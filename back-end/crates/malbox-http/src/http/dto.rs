@@ -143,7 +143,7 @@ pub(crate) struct Aggregate {
 #[derive(Serialize)]
 pub(crate) struct PluginReportView {
     pub plugin_name: String,
-    pub report: Option<serde_json::Value>,
+    pub report: Option<Box<serde_json::value::RawValue>>,
     pub synthesized: bool,
     pub failed: bool,
     pub artifacts: Vec<ArtifactLink>,
@@ -179,7 +179,7 @@ pub(crate) struct SampleReportResponse {
 pub(crate) struct SinglePluginReportResponse {
     pub plugin_name: String,
     pub task_id: i32,
-    pub report: Option<serde_json::Value>,
+    pub report: Option<Box<serde_json::value::RawValue>>,
     pub synthesized: bool,
     pub failed: bool,
     pub artifacts: Vec<ArtifactLink>,

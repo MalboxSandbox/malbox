@@ -23,16 +23,20 @@ time = { workspace = true, features = ["formatting"] }
 tracing = { workspace = true }
 thiserror = { workspace = true }
 uuid.workspace = true
+futures = { workspace = true }
 axum = { version = "0.8.9", features = ["multipart"] }
 axum-macros = "0.5.1"
 axum_typed_multipart = "0.16.6"
 dotenvy = "0.15.7"
 sqlx = { workspace = true }
 base64 = "0.22"
-serde_json = "1.0.150"
+serde_json = { version = "1.0.150", features = ["raw_value"] }
 toml.workspace = true
 tower-http = { version = "0.6.11", features = ["trace", "fs", "cors"] }
 axum-server = { version = "0.9.2", features = ["tls-rustls"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

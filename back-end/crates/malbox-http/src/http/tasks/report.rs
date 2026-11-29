@@ -16,7 +16,7 @@ use crate::http::dto::{
     ReportBody, SinglePluginReportResponse, TaskReportResponse, attach_one_task,
 };
 use crate::http::report_service::{
-    aggregate_plugin_reports, plugin_views_for_artifact, single_plugin_view,
+    ReportDetail, aggregate_plugin_reports, plugin_views_for_artifact, single_plugin_view,
 };
 use crate::http::{Result, error::Error};
 
@@ -32,6 +32,12 @@ pub(crate) fn router() -> Router<AppState> {
 #[derive(Deserialize)]
 struct ArtifactQuery {
     artifact_id: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct ReportQuery {
+    artifact_id: Option<i64>,
+    include: Option<String>,
 }
 
 /// The requested artifact of `task_id`, or its root when none is given.
@@ -61,8 +67,9 @@ async fn resolve_artifact(
 async fn get_task_report(
     State(state): State<AppState>,
     Path(task_id): Path<i32>,
-    Query(q): Query<ArtifactQuery>,
+    Query(q): Query<ReportQuery>,
 ) -> Result<Json<TaskReportResponse>> {
+    let detail = ReportDetail::from_include(q.include.as_deref())?;
     let task = fetch_task(&state.pool, task_id)
         .await
         .map_err(|e| Error::Internal(e.to_string()))?
@@ -70,9 +77,9 @@ async fn get_task_report(
 
     let artifact = resolve_artifact(&state, task_id, q.artifact_id).await?;
     let plugins = match &artifact {
-        Some(a) => plugin_views_for_artifact(&state.pool, task_id, a.id)
-            .await
-            .map_err(|e| Error::Internal(e.to_string()))?,
+        Some(a) => {
+            plugin_views_for_artifact(&state.pool, &state.blobs, task_id, a.id, detail).await?
+        }
         None => Vec::new(),
     };
 

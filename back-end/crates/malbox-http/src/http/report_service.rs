@@ -1,6 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
+use futures::{StreamExt, TryStreamExt, stream};
 use malbox_database::PgPool;
+use malbox_database::error::DatabaseError;
 use malbox_database::repositories::{
     artifacts::{ArtifactEdge, TaskArtifact, fetch_edges_from_job},
     jobs::{Job, fetch_task_jobs},
@@ -13,9 +15,35 @@ use malbox_plugin_sdk::report::{
 };
 use malbox_utils::BlobStore;
 use serde::Serialize;
+use serde_json::value::RawValue;
 
 use crate::http::dto::{Aggregate, PluginReportView};
 use crate::http::error::Error;
+
+/// Full plugin reports read from the blob store at once while embedding them
+/// in a report response.
+const FULL_REPORT_CONCURRENCY: usize = 8;
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "a `map_err` adapter, which hands over the error by value"
+)]
+fn db_err(e: DatabaseError) -> Error {
+    Error::Internal(e.to_string())
+}
+
+/// A stored artifact and the edge that names it.
+type Edge = (ArtifactEdge, TaskArtifact);
+
+/// Encode `value` once into a raw JSON value for a report response.
+///
+/// # Errors
+///
+/// Returns [`Error::Internal`] when `value` fails to serialize.
+fn to_raw(value: &impl Serialize) -> Result<Box<RawValue>, Error> {
+    serde_json::value::to_raw_value(value)
+        .map_err(|e| Error::Internal(format!("failed to encode plugin report: {e}")))
+}
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -139,7 +167,8 @@ pub(crate) fn build_plugin_report_envelope(report: &PluginReport) -> serde_json:
 // Report loading / synthesis
 // ---------------------------------------------------------------------------
 
-/// Read a plugin's full report JSON from the blob store key `report_path`.
+/// Read a plugin's full report JSON from the blob store key `report_path`,
+/// validated as a [`Report`] and kept as the stored bytes.
 ///
 /// `Ok(None)` when the blob is missing or not a valid report, so the caller
 /// can synthesize one.
@@ -148,10 +177,10 @@ pub(crate) fn build_plugin_report_envelope(report: &PluginReport) -> serde_json:
 ///
 /// Returns [`Error::ServiceUnavailable`] when the blob backend fails, so
 /// clients do not cache a synthesized stand-in for a report that exists.
-pub(crate) async fn load_full_report(
+async fn load_full_report(
     blobs: &BlobStore,
     report_path: &str,
-) -> Result<Option<Report>, Error> {
+) -> Result<Option<Box<RawValue>>, Error> {
     let bytes = match blobs.get_report(report_path).await {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Ok(None),
@@ -162,8 +191,15 @@ pub(crate) async fn load_full_report(
             ));
         }
     };
-    match serde_json::from_slice::<Report>(&bytes) {
-        Ok(report) => Ok(Some(report)),
+    if let Err(e) = serde_json::from_slice::<Report>(&bytes) {
+        tracing::warn!(key = report_path, error = %e, "stored plugin report is not valid JSON; synthesizing");
+        return Ok(None);
+    }
+    let raw = String::from_utf8(Vec::from(bytes))
+        .map_err(|e| e.to_string())
+        .and_then(|json| RawValue::from_string(json).map_err(|e| e.to_string()));
+    match raw {
+        Ok(raw) => Ok(Some(raw)),
         Err(e) => {
             tracing::warn!(key = report_path, error = %e, "stored plugin report is not valid JSON; synthesizing");
             Ok(None)
@@ -282,55 +318,310 @@ fn job_failed_for_plugin(job: &Job, plugin_name: &str) -> bool {
     }
 }
 
-/// Plugin views for one artifact, derived from its jobs: one view per host
-/// job, and per detonation job one view per guest plugin with a report plus,
-/// once the job has finished, a failed view for every guest plugin it ran
-/// without producing one.
-pub(crate) async fn plugin_views_for_artifact(
+// ---------------------------------------------------------------------------
+// Report detail (`?include=`)
+// ---------------------------------------------------------------------------
+
+/// How much of each plugin's report a report response embeds, chosen by the
+/// `include` query parameter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ReportDetail {
+    /// Summary envelopes without sections (no `include`).
+    #[default]
+    Summary,
+    /// Every plugin's full report with sections (`include=sections`).
+    Sections,
+}
+
+impl ReportDetail {
+    /// Parse the `include` query parameter.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnprocessableEntity`] for any value but `sections`.
+    pub(crate) fn from_include(include: Option<&str>) -> Result<Self, Error> {
+        match include {
+            None => Ok(Self::Summary),
+            Some("sections") => Ok(Self::Sections),
+            Some(_) => Err(Error::unprocessable_entity([(
+                "include",
+                "must be 'sections'",
+            )])),
+        }
+    }
+}
+
+/// One plugin's report inputs on an artifact: its stored summary row, whether
+/// it failed without one, and the stored artifacts it emitted.
+struct PluginSource<'a> {
+    plugin_name: &'a str,
+    row: Option<&'a PluginReport>,
+    failed: bool,
+    edges: Vec<Edge>,
+}
+
+impl PluginSource<'_> {
+    /// The full report as the per-plugin endpoints return it, and whether it
+    /// was synthesized: the stored blob, else one synthesized from the emitted
+    /// artifacts; `None` when the plugin failed without a report.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ServiceUnavailable`] when the blob backend fails and
+    /// [`Error::Internal`] when a synthesized report fails to encode.
+    async fn full_report(&self, blobs: &BlobStore) -> Result<(Option<Box<RawValue>>, bool), Error> {
+        let stored = match self.row {
+            Some(row) => load_full_report(blobs, &row.report_path).await?,
+            None if self.failed => return Ok((None, false)),
+            None => None,
+        };
+        if let Some(raw) = stored {
+            return Ok((Some(raw), false));
+        }
+        let report = synthesize_report(self.plugin_name, &self.edges);
+        Ok((Some(to_raw(&report)?), true))
+    }
+
+    /// The plugin's view at `detail`, its artifacts linked under `task_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ServiceUnavailable`] when the blob backend fails and
+    /// [`Error::Internal`] when a report fails to encode.
+    async fn into_view(
+        self,
+        blobs: &BlobStore,
+        task_id: i32,
+        detail: ReportDetail,
+        source_task_id: Option<i32>,
+    ) -> Result<PluginReportView, Error> {
+        let (report, synthesized) = match detail {
+            ReportDetail::Summary => (
+                self.row
+                    .map(|row| to_raw(&build_plugin_report_envelope(row)))
+                    .transpose()?,
+                false,
+            ),
+            ReportDetail::Sections => self.full_report(blobs).await?,
+        };
+        Ok(PluginReportView {
+            plugin_name: self.plugin_name.to_string(),
+            report,
+            synthesized,
+            failed: self.failed,
+            artifacts: artifact_links(task_id, &self.edges),
+            source_task_id,
+        })
+    }
+}
+
+/// Whether `job` ran `plugin_name` on `artifact_id`: as its analyzer, or as a
+/// guest plugin of a detonation.
+fn job_runs_plugin(job: &Job, artifact_id: i64, plugin_name: &str) -> bool {
+    job.artifact_id == artifact_id
+        && (job.analyzer == plugin_name
+            || (job.kind == "detonation"
+                && job.guest_plugins.iter().flatten().any(|p| p == plugin_name)))
+}
+
+/// `plugin_name`'s jobs on `artifact_id` and the stored artifacts they emitted
+/// for it.
+async fn plugin_jobs_and_edges(
     pool: &PgPool,
     task_id: i32,
     artifact_id: i64,
-) -> Result<Vec<PluginReportView>, malbox_database::error::DatabaseError> {
+    plugin_name: &str,
+) -> Result<(Vec<Job>, Vec<Edge>), DatabaseError> {
+    let mut jobs = fetch_task_jobs(pool, task_id).await?;
+    jobs.retain(|j| job_runs_plugin(j, artifact_id, plugin_name));
+    let mut edges = Vec::new();
+    for job in &jobs {
+        edges.extend(plugin_edges(
+            &fetch_edges_from_job(pool, job.id).await?,
+            plugin_name,
+        ));
+    }
+    Ok((jobs, edges))
+}
+
+/// Plugin views for one artifact, derived from its jobs: one view per host
+/// job, and per detonation job one view per guest plugin with a report plus,
+/// once the job has finished, a failed view for every guest plugin it ran
+/// without producing one. At [`ReportDetail::Sections`] each view carries the
+/// full report the per-plugin endpoint returns, read with bounded concurrency.
+///
+/// # Errors
+///
+/// Returns [`Error::Internal`] on a database failure and
+/// [`Error::ServiceUnavailable`] when the blob backend fails.
+pub(crate) async fn plugin_views_for_artifact(
+    pool: &PgPool,
+    blobs: &BlobStore,
+    task_id: i32,
+    artifact_id: i64,
+    detail: ReportDetail,
+) -> Result<Vec<PluginReportView>, Error> {
     let jobs: Vec<Job> = fetch_task_jobs(pool, task_id)
-        .await?
+        .await
+        .map_err(db_err)?
         .into_iter()
         .filter(|j| j.artifact_id == artifact_id)
         .collect();
-    let reports = fetch_plugin_reports_for_artifact(pool, artifact_id).await?;
-    let mut views = Vec::new();
+    let reports = fetch_plugin_reports_for_artifact(pool, artifact_id)
+        .await
+        .map_err(db_err)?;
+    let mut sources = Vec::new();
 
     for job in &jobs {
-        let edges = fetch_edges_from_job(pool, job.id).await?;
-        let view_for = |name: &str, report: Option<&PluginReport>, failed: bool| PluginReportView {
-            plugin_name: name.to_string(),
-            report: report.map(build_plugin_report_envelope),
-            synthesized: false,
-            failed,
-            artifacts: artifact_links(task_id, &plugin_edges(&edges, name)),
-            source_task_id: None,
-        };
+        let edges = fetch_edges_from_job(pool, job.id).await.map_err(db_err)?;
         if job.kind == "detonation" {
             let mut reported: BTreeSet<&str> = BTreeSet::new();
             for r in reports.iter().filter(|r| r.job_id == Some(job.id)) {
                 reported.insert(r.plugin_name.as_str());
-                views.push(view_for(&r.plugin_name, Some(r), false));
+                sources.push(PluginSource {
+                    plugin_name: &r.plugin_name,
+                    row: Some(r),
+                    failed: false,
+                    edges: plugin_edges(&edges, &r.plugin_name),
+                });
             }
             let finished = job_finished(job);
             for name in job.guest_plugins.iter().flatten() {
                 if !reported.contains(name.as_str()) {
-                    views.push(view_for(name, None, finished));
+                    sources.push(PluginSource {
+                        plugin_name: name,
+                        row: None,
+                        failed: finished,
+                        edges: plugin_edges(&edges, name),
+                    });
                 }
             }
         } else {
-            let report = reports.iter().find(|r| r.plugin_name == job.analyzer);
-            views.push(view_for(&job.analyzer, report, job_failed(job)));
+            sources.push(PluginSource {
+                plugin_name: &job.analyzer,
+                row: reports.iter().find(|r| r.plugin_name == job.analyzer),
+                failed: job_failed(job),
+                edges: plugin_edges(&edges, &job.analyzer),
+            });
         }
     }
-    Ok(views)
+
+    let views: Vec<_> = sources
+        .into_iter()
+        .map(|source| source.into_view(blobs, task_id, detail, None))
+        .collect();
+    await_views(views).await
+}
+
+/// Await `views` in order with at most [`FULL_REPORT_CONCURRENCY`] in flight.
+///
+/// The futures are built up front (they are lazy) so the stream's type names
+/// no closure, which would make the handler future fail axum's `Send` check.
+async fn await_views<F>(views: Vec<F>) -> Result<Vec<PluginReportView>, Error>
+where
+    F: Future<Output = Result<PluginReportView, Error>>,
+{
+    stream::iter(views)
+        .buffered(FULL_REPORT_CONCURRENCY)
+        .try_collect()
+        .await
+}
+
+/// Plugin views of a sample rollup, one per latest report row, each naming the
+/// task that produced it. The rows come from each plugin's latest finished
+/// run, so each view equals `GET /v1/tasks/{source_task_id}/report/plugins/{plugin}?artifact_id=...`
+/// for that run (at [`ReportDetail::Sections`], with the full report and
+/// emitted artifacts) and may differ from the sample per-plugin endpoint
+/// while a rescan is running. Jobs and edges are fetched up front; only the
+/// blob reads run with bounded concurrency.
+///
+/// # Errors
+///
+/// Returns [`Error::Internal`] on a database failure and
+/// [`Error::ServiceUnavailable`] when the blob backend fails.
+pub(crate) async fn sample_plugin_views(
+    pool: &PgPool,
+    blobs: &BlobStore,
+    reports: &[PluginReport],
+    detail: ReportDetail,
+) -> Result<Vec<PluginReportView>, Error> {
+    let (jobs_by_task, edges_by_job) = match detail {
+        ReportDetail::Summary => (HashMap::new(), HashMap::new()),
+        ReportDetail::Sections => sample_jobs_and_edges(pool, reports).await.map_err(db_err)?,
+    };
+    let views: Vec<_> = sample_sources(reports, &jobs_by_task, &edges_by_job)
+        .into_iter()
+        .map(|source| {
+            let task_id = source.row.map_or(0, |row| row.task_id);
+            source.into_view(blobs, task_id, detail, Some(task_id))
+        })
+        .collect();
+    await_views(views).await
+}
+
+/// The jobs of every task among `reports`, by task, and the edges of every
+/// job that ran a row's plugin on its artifact, by job.
+async fn sample_jobs_and_edges(
+    pool: &PgPool,
+    reports: &[PluginReport],
+) -> Result<(HashMap<i32, Vec<Job>>, HashMap<i64, Vec<Edge>>), DatabaseError> {
+    let task_ids: BTreeSet<i32> = reports.iter().map(|r| r.task_id).collect();
+    let mut jobs_by_task = HashMap::with_capacity(task_ids.len());
+    for task_id in task_ids {
+        jobs_by_task.insert(task_id, fetch_task_jobs(pool, task_id).await?);
+    }
+    let job_ids: BTreeSet<i64> = reports
+        .iter()
+        .flat_map(|row| {
+            jobs_by_task
+                .get(&row.task_id)
+                .into_iter()
+                .flatten()
+                .filter(|j| job_runs_plugin(j, row.artifact_id, &row.plugin_name))
+                .map(|j| j.id)
+        })
+        .collect();
+    let mut edges_by_job = HashMap::with_capacity(job_ids.len());
+    for job_id in job_ids {
+        edges_by_job.insert(job_id, fetch_edges_from_job(pool, job_id).await?);
+    }
+    Ok((jobs_by_task, edges_by_job))
+}
+
+/// One source per sample report row, carrying the stored artifacts its
+/// plugin's jobs on the row's artifact emitted. Rows are finished reports, so
+/// none is failed.
+fn sample_sources<'a>(
+    reports: &'a [PluginReport],
+    jobs_by_task: &HashMap<i32, Vec<Job>>,
+    edges_by_job: &HashMap<i64, Vec<Edge>>,
+) -> Vec<PluginSource<'a>> {
+    reports
+        .iter()
+        .map(|row| PluginSource {
+            plugin_name: &row.plugin_name,
+            row: Some(row),
+            failed: false,
+            edges: jobs_by_task
+                .get(&row.task_id)
+                .into_iter()
+                .flatten()
+                .filter(|j| job_runs_plugin(j, row.artifact_id, &row.plugin_name))
+                .filter_map(|j| edges_by_job.get(&j.id))
+                .flat_map(|edges| plugin_edges(edges, &row.plugin_name))
+                .collect(),
+        })
+        .collect()
 }
 
 /// Single-plugin view for one artifact: the full report (or a synthesized one)
 /// plus the plugin's emitted artifacts. `None` when the plugin never ran on it.
+///
+/// # Errors
+///
+/// Returns [`Error::Internal`] on a database failure or when a synthesized
+/// report fails to encode, and [`Error::ServiceUnavailable`] when the blob
+/// backend fails.
 pub(crate) async fn single_plugin_view(
     pool: &PgPool,
     blobs: &BlobStore,
@@ -338,18 +629,9 @@ pub(crate) async fn single_plugin_view(
     artifact_id: i64,
     plugin_name: &str,
 ) -> Result<Option<SinglePluginView>, Error> {
-    let db_err = |e: malbox_database::error::DatabaseError| Error::Internal(e.to_string());
-    let jobs: Vec<Job> = fetch_task_jobs(pool, task_id)
+    let (jobs, edges) = plugin_jobs_and_edges(pool, task_id, artifact_id, plugin_name)
         .await
-        .map_err(db_err)?
-        .into_iter()
-        .filter(|j| {
-            j.artifact_id == artifact_id
-                && (j.analyzer == plugin_name
-                    || (j.kind == "detonation"
-                        && j.guest_plugins.iter().flatten().any(|p| p == plugin_name)))
-        })
-        .collect();
+        .map_err(db_err)?;
     let row = fetch_plugin_report(pool, artifact_id, plugin_name)
         .await
         .map_err(db_err)?;
@@ -357,50 +639,24 @@ pub(crate) async fn single_plugin_view(
         return Ok(None);
     }
 
-    let mut edges = Vec::new();
-    for job in &jobs {
-        edges.extend(plugin_edges(
-            &fetch_edges_from_job(pool, job.id).await.map_err(db_err)?,
-            plugin_name,
-        ));
-    }
-    let artifacts = artifact_links(task_id, &edges);
-
-    let view = match row {
-        Some(r) => {
-            let (report, synthesized) = match load_full_report(blobs, &r.report_path).await? {
-                Some(rep) => (rep, false),
-                None => (synthesize_report(plugin_name, &edges), true),
-            };
-            SinglePluginView {
-                report: Some(serde_json::to_value(report).unwrap_or(serde_json::Value::Null)),
-                synthesized,
-                failed: false,
-                artifacts,
-            }
-        }
-        None if jobs.iter().all(|j| job_failed_for_plugin(j, plugin_name)) => SinglePluginView {
-            report: None,
-            synthesized: false,
-            failed: true,
-            artifacts,
-        },
-        None => SinglePluginView {
-            report: Some(
-                serde_json::to_value(synthesize_report(plugin_name, &edges))
-                    .unwrap_or(serde_json::Value::Null),
-            ),
-            synthesized: true,
-            failed: false,
-            artifacts,
-        },
+    let source = PluginSource {
+        plugin_name,
+        row: row.as_ref(),
+        failed: row.is_none() && jobs.iter().all(|j| job_failed_for_plugin(j, plugin_name)),
+        edges,
     };
-    Ok(Some(view))
+    let (report, synthesized) = source.full_report(blobs).await?;
+    Ok(Some(SinglePluginView {
+        report,
+        synthesized,
+        failed: source.failed,
+        artifacts: artifact_links(task_id, &source.edges),
+    }))
 }
 
 /// Body of a single-plugin report, shared by the task and sample surfaces.
 pub(crate) struct SinglePluginView {
-    pub report: Option<serde_json::Value>,
+    pub report: Option<Box<RawValue>>,
     pub synthesized: bool,
     pub failed: bool,
     pub artifacts: Vec<ArtifactLink>,
@@ -574,5 +830,249 @@ mod tests {
         assert!(matches!(r.sections[1].blocks[0], Block::Download { .. }));
         assert_eq!(r.artifacts.len(), 2);
         assert_eq!(r.schema_version, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn include_accepts_only_sections() {
+        assert_eq!(
+            ReportDetail::from_include(None).unwrap(),
+            ReportDetail::Summary
+        );
+        assert_eq!(
+            ReportDetail::from_include(Some("sections")).unwrap(),
+            ReportDetail::Sections
+        );
+        for bad in ["", "Sections", "sections,raw", "raw"] {
+            assert!(
+                matches!(
+                    ReportDetail::from_include(Some(bad)),
+                    Err(Error::UnprocessableEntity { .. })
+                ),
+                "include={bad:?} must be rejected"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn views_embed_stored_or_synthesized_full_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let blobs = BlobStore::local(dir.path()).unwrap();
+
+        let mut full = synthesize_report("stored", &[]);
+        full.summary = Some("from blob".to_string());
+        full.sections = vec![Section {
+            id: "s".to_string(),
+            title: "S".to_string(),
+            blocks: vec![],
+        }];
+        let mut stored = make_report(
+            "stored",
+            Some(DbClassification::Malicious),
+            Some(90),
+            &[],
+            &[],
+        );
+        stored.report_path = blobs
+            .put_report(1, 1, "stored", serde_json::to_vec(&full).unwrap().into())
+            .await
+            .unwrap();
+        let mut missing = make_report("missing", None, None, &[], &[]);
+        missing.report_path = BlobStore::report_key(1, 1, "missing");
+
+        let view = |plugin_name, row, failed, detail| {
+            let blobs = &blobs;
+            async move {
+                PluginSource {
+                    plugin_name,
+                    row,
+                    failed,
+                    edges: vec![],
+                }
+                .into_view(blobs, 1, detail, None)
+                .await
+                .unwrap()
+            }
+        };
+
+        let json = |report: Option<Box<RawValue>>| -> serde_json::Value {
+            serde_json::from_str(report.unwrap().get()).unwrap()
+        };
+
+        let summary = view("stored", Some(&stored), false, ReportDetail::Summary).await;
+        assert!(!summary.synthesized);
+        assert_eq!(json(summary.report), build_plugin_report_envelope(&stored));
+
+        let loaded = view("stored", Some(&stored), false, ReportDetail::Sections).await;
+        assert!(!loaded.synthesized);
+        let report = json(loaded.report);
+        assert_eq!(report["summary"], "from blob");
+        assert_eq!(report["sections"][0]["id"], "s");
+
+        let fallback = view("missing", Some(&missing), false, ReportDetail::Sections).await;
+        assert!(fallback.synthesized);
+        assert_eq!(json(fallback.report)["plugin"]["id"], "missing");
+
+        let pending = view("pending", None, false, ReportDetail::Sections).await;
+        assert!(pending.synthesized);
+        assert!(pending.report.is_some());
+
+        let failed = view("failed", None, true, ReportDetail::Sections).await;
+        assert!(failed.failed);
+        assert!(!failed.synthesized);
+        assert!(failed.report.is_none());
+    }
+
+    fn make_job(id: i64, task_id: i32, artifact_id: i64, kind: &str, analyzer: &str) -> Job {
+        Job {
+            id,
+            task_id,
+            artifact_id,
+            kind: kind.to_string(),
+            analyzer: analyzer.to_string(),
+            stage: "analysis".to_string(),
+            priority: 0,
+            state: "completed".to_string(),
+            attempts: 1,
+            max_attempts: 1,
+            reruns: 0,
+            ignore_cache: false,
+            error_class: None,
+            error_message: None,
+            cache_key: None,
+            cached_from_job_id: None,
+            drop_requested: false,
+            machine_id: None,
+            snapshot_id: None,
+            guest_plugins: None,
+            detonation: None,
+            not_before: None,
+            started_on: None,
+            completed_on: None,
+            created_on: OffsetDateTime::now_utc(),
+        }
+    }
+
+    fn make_edge(job_id: i64, child: i64, plugin: &str) -> Edge {
+        let now = OffsetDateTime::now_utc();
+        (
+            ArtifactEdge {
+                task_id: 1,
+                parent_artifact_id: 1,
+                child_artifact_id: child,
+                relation: "output".into(),
+                source_job_id: Some(job_id),
+                source_plugin: Some(plugin.into()),
+                name: Some(format!("{child}.bin")),
+                created_on: now,
+            },
+            TaskArtifact {
+                id: child,
+                task_id: 1,
+                sha256: format!("{child:064}"),
+                size_bytes: 1,
+                storage_path: Some(format!("samples/{child}")),
+                analyze: false,
+                sample_id: None,
+                depth: 1,
+                artifact_type: "unknown".into(),
+                mime: "application/octet-stream".into(),
+                state: "stored".into(),
+                drop_reason: None,
+                priority: 1,
+                deadline: None,
+                canceled_by: None,
+                promoted_task_id: None,
+                dynamic_recursion_bypass: false,
+                analyze_requested: false,
+                created_on: now,
+            },
+        )
+    }
+
+    #[test]
+    fn sample_sources_pick_each_rows_plugin_edges() {
+        let mut host = make_report("host", None, None, &[], &[]);
+        host.task_id = 1;
+        let mut guest = make_report("guest", None, None, &[], &[]);
+        guest.task_id = 2;
+        let mut other_artifact = make_report("host", None, None, &[], &[]);
+        other_artifact.task_id = 1;
+        other_artifact.artifact_id = 9;
+        let reports = vec![host, guest, other_artifact];
+
+        let mut detonation = make_job(20, 2, 1, "detonation", "sandbox");
+        detonation.guest_plugins = Some(vec!["guest".to_string()]);
+        let jobs_by_task = HashMap::from([
+            (
+                1,
+                vec![
+                    make_job(10, 1, 1, "host", "host"),
+                    make_job(11, 1, 1, "host", "unrelated"),
+                ],
+            ),
+            (2, vec![detonation]),
+        ]);
+        let edges_by_job = HashMap::from([
+            (10, vec![make_edge(10, 100, "host")]),
+            (11, vec![make_edge(11, 110, "unrelated")]),
+            (
+                20,
+                vec![make_edge(20, 200, "guest"), make_edge(20, 201, "sandbox")],
+            ),
+        ]);
+
+        let sources = sample_sources(&reports, &jobs_by_task, &edges_by_job);
+        let children =
+            |s: &PluginSource<'_>| -> Vec<i64> { s.edges.iter().map(|(_, a)| a.id).collect() };
+        assert_eq!(sources.len(), 3);
+        assert!(sources.iter().all(|s| !s.failed && s.row.is_some()));
+        assert_eq!(sources[0].plugin_name, "host");
+        assert_eq!(children(&sources[0]), vec![100]);
+        assert_eq!(sources[1].plugin_name, "guest");
+        assert_eq!(children(&sources[1]), vec![200]);
+        assert!(children(&sources[2]).is_empty());
+
+        let summary = sample_sources(&reports, &HashMap::new(), &HashMap::new());
+        assert!(summary.iter().all(|s| s.edges.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn await_views_keeps_order_and_stops_on_error() {
+        use std::time::Duration;
+
+        let view = |name: &str| PluginReportView {
+            plugin_name: name.to_string(),
+            report: None,
+            synthesized: false,
+            failed: false,
+            artifacts: vec![],
+            source_task_id: None,
+        };
+        // `None` never finishes, so a collected result proves short-circuiting.
+        let make = |delay: Option<u64>, result: Result<PluginReportView, Error>| async move {
+            match delay {
+                Some(ms) => tokio::time::sleep(Duration::from_millis(ms)).await,
+                None => std::future::pending().await,
+            }
+            result
+        };
+
+        let ordered = await_views(vec![
+            make(Some(30), Ok(view("a"))),
+            make(Some(1), Ok(view("b"))),
+            make(Some(15), Ok(view("c"))),
+        ])
+        .await
+        .unwrap();
+        let names: Vec<_> = ordered.iter().map(|v| v.plugin_name.as_str()).collect();
+        assert_eq!(names, ["a", "b", "c"]);
+
+        let failed = await_views(vec![
+            make(Some(5), Ok(view("a"))),
+            make(Some(1), Err(Error::Internal("boom".to_string()))),
+            make(None, Ok(view("never"))),
+        ])
+        .await;
+        assert!(matches!(failed, Err(Error::Internal(m)) if m == "boom"));
     }
 }

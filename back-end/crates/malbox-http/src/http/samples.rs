@@ -15,11 +15,9 @@ use malbox_database::repositories::{
 use serde::{Deserialize, Serialize};
 
 use super::AppState;
-use crate::http::dto::{
-    PluginReportView, ReportBody, SampleDto, SampleReportResponse, SinglePluginReportResponse,
-};
+use crate::http::dto::{ReportBody, SampleDto, SampleReportResponse, SinglePluginReportResponse};
 use crate::http::report_service::{
-    aggregate_plugin_reports, build_plugin_report_envelope, single_plugin_view,
+    ReportDetail, aggregate_plugin_reports, sample_plugin_views, single_plugin_view,
 };
 use crate::http::{Result, error::Error};
 
@@ -195,11 +193,18 @@ async fn get_sample_overview(
     }))
 }
 
-// GET /v1/samples/{sha256}/report - per-plugin-latest rollup
+#[derive(Deserialize)]
+struct ReportQuery {
+    include: Option<String>,
+}
+
+// GET /v1/samples/{sha256}/report[?include=sections] - per-plugin-latest rollup
 async fn get_sample_report(
     State(state): State<AppState>,
     Path(sha256): Path<String>,
+    Query(q): Query<ReportQuery>,
 ) -> Result<Json<SampleReportResponse>> {
+    let detail = ReportDetail::from_include(q.include.as_deref())?;
     let sample = fetch_sample_by_hash(&state.pool, "sha256", &sha256)
         .await
         .map_err(|e| Error::Internal(e.to_string()))?
@@ -210,18 +215,7 @@ async fn get_sample_report(
         .map_err(|e| Error::Internal(e.to_string()))?;
 
     // Per-plugin views (borrowed pass) before `aggregate_plugin_reports` consumes `reports`.
-    let plugins: Vec<PluginReportView> = reports
-        .iter()
-        .map(|r| PluginReportView {
-            plugin_name: r.plugin_name.clone(),
-            report: Some(build_plugin_report_envelope(r)),
-            synthesized: false,
-            failed: false,
-            artifacts: vec![],
-            source_task_id: Some(r.task_id),
-        })
-        .collect();
-
+    let plugins = sample_plugin_views(&state.pool, &state.blobs, &reports, detail).await?;
     let plugin_count = u32::try_from(plugins.len()).unwrap_or(u32::MAX);
     let aggregate = aggregate_plugin_reports(reports, plugin_count);
 
