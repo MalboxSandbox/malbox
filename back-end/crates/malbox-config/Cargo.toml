@@ -13,6 +13,7 @@ tracing = { workspace = true }
 directories = "6.0.0"
 toml.workspace = true
 regex = { workspace = true }
+url = "2"
 
 [lints]
 workspace = true

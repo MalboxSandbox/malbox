@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use tokio::sync::OnceCell;
 use tracing::debug;
 
+/// Blob store (`[storage]`) for samples, artifacts and reports.
+pub mod blob_storage;
 /// CLI client configuration (`cli.toml`).
 pub mod cli;
 /// Top-level daemon configuration and its general, HTTP, and database sections.
@@ -26,11 +28,14 @@ pub mod plugins;
 pub mod providers;
 /// Machine provisioning pipeline steps.
 pub mod provisioning;
+/// Search backend selection (`[search]`).
+pub mod search;
 /// XDG-derived filesystem layout used by malbox.
 pub mod storage;
 /// Shared enums such as platform, environment, and log level.
 pub mod types;
 
+pub use blob_storage::{S3StorageConfig, StorageBackendKind, StorageConfig, validate_storage};
 pub use cli::CliConfig;
 pub use core::Config;
 pub use error::ConfigError;
@@ -45,6 +50,9 @@ pub use orchestration::{
 pub use plugins::{PluginsConfig, RegistryConfig};
 pub use providers::ProvidersConfig;
 pub use provisioning::ProvisionStep;
+pub use search::{
+    OpenSearchConfig, PostgresSearchConfig, SearchBackendKind, SearchConfig, validate_search,
+};
 pub use storage::PathConfig;
 pub use types::*;
 
