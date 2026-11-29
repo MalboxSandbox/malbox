@@ -86,10 +86,7 @@ impl PluginManager {
 
         // Spawn all persistent host plugins at startup.
         for entry in snapshot.list() {
-            let is_persistent = entry.manifest.runtime.state == PluginStateConfig::Persistent;
-            let is_host = entry.manifest.plugin.plugin_type == PluginTypeConfig::Host;
-
-            if is_persistent && is_host {
+            if is_persistent_host(entry) {
                 info!(plugin = %entry.id, "spawning persistent host plugin");
                 match spawn_host_plugin(entry, ipc.clone()) {
                     Ok(instance) => {
@@ -126,21 +123,23 @@ impl PluginManager {
     /// - **Persistent**: looks up the already-running instance, checks that it
     ///   is [`Ready`](PluginLifecycle::Ready), transitions it to `Busy`, and
     ///   returns a handle.
-    /// - **Ephemeral**: spawns a fresh process, marks it `Ready` then `Busy`,
-    ///   and returns a handle. The handle owns the instance - it is not inserted
-    ///   into `self.instances`.
+    /// - **Ephemeral**: spawns a fresh process from the current registry
+    ///   entry, marks it `Ready` then `Busy`, and returns a handle. The handle
+    ///   owns the instance - it is not inserted into `self.instances`.
     /// - **Scoped**: not yet implemented.
     ///
-    /// A persistent instance found in [`Failed`](PluginLifecycle::Failed) is
-    /// restarted once and the call returns [`ManagerError::PluginBusy`]; the
-    /// health loop promotes the new instance to `Ready`.
+    /// A persistent instance found in [`Failed`](PluginLifecycle::Failed), or
+    /// an idle one spawned from a registry entry that has since been reloaded
+    /// from disk, is restarted once and the call returns
+    /// [`ManagerError::PluginBusy`]; the health loop promotes the new instance
+    /// to `Ready`.
     ///
     /// # Errors
     ///
     /// - [`ManagerError::PluginNotFound`] if the plugin is not registered or a
     ///   persistent plugin has no running instance.
     /// - [`ManagerError::PluginBusy`] if the instance is not ready or was just
-    ///   restarted after failing.
+    ///   restarted.
     /// - [`ManagerError::SpawnFailed`] if an ephemeral or restarted process
     ///   cannot be spawned.
     /// - [`ManagerError::ScopedNotImplemented`] for scoped plugins.
@@ -159,9 +158,16 @@ impl PluginManager {
                     .ok_or_else(|| ManagerError::PluginNotFound(plugin_id.clone()))?;
 
                 let mut instance = instance_lock.lock().await;
-                if instance.lifecycle.is_failed() {
+                let outdated =
+                    !Arc::ptr_eq(&instance.entry, entry) && !instance.lifecycle.is_busy();
+                if instance.lifecycle.is_failed() || outdated {
+                    if outdated {
+                        info!(plugin = %plugin_id, "plugin changed on disk, restarting persistent instance");
+                        stop_instance(&mut instance).await;
+                    } else {
+                        warn!(plugin = %plugin_id, "persistent plugin failed, restarting");
+                    }
                     drop(instance);
-                    warn!(plugin = %plugin_id, "persistent plugin failed, restarting");
                     self.restart_persistent(plugin_id).await?;
                     return Err(ManagerError::PluginBusy(plugin_id.clone()));
                 }
@@ -364,44 +370,64 @@ impl PluginManager {
     }
 
     /// Reconcile the running instances with the current registry state.
+    /// Never interrupts a task: an instance that is executing one is left
+    /// alone.
     ///
-    /// - Stops instances whose plugins have been removed from the registry.
+    /// - Stops idle instances whose plugins have been removed from the
+    ///   registry or are no longer persistent host plugins.
+    /// - Restarts idle persistent instances whose plugin was reloaded from
+    ///   disk. Busy ones are restarted by their next
+    ///   [`acquire`](Self::acquire).
     /// - Spawns newly discovered persistent host plugins.
-    pub async fn reconcile(&self) {
+    ///
+    /// Returns how many instances of no-longer-registered plugins were busy
+    /// and still need stopping; call again later to retire them.
+    pub async fn reconcile(&self) -> usize {
         let snapshot = self.registry.snapshot();
+        let mut deferred = 0;
 
-        // Check for removed plugins - stop instances that are no longer registered.
-        let orphaned_ids: Vec<PluginId> = self
+        let instances: Vec<(PluginId, Arc<Mutex<PluginInstance>>)> = self
             .instances
             .iter()
-            .filter(|entry| snapshot.get(entry.key()).is_none())
-            .map(|entry| entry.key().clone())
+            .map(|r| (r.key().clone(), Arc::clone(r.value())))
             .collect();
 
-        for plugin_id in &orphaned_ids {
-            if let Some(instance_ref) = self.instances.get(plugin_id) {
-                let mut instance = instance_ref.value().lock().await;
-                if instance.lifecycle.is_running() {
-                    warn!(plugin = %plugin_id, "plugin removed from registry, stopping instance");
-                    instance.lifecycle = PluginLifecycle::Stopping;
+        for (plugin_id, instance_lock) in instances {
+            let current = snapshot
+                .get(&plugin_id)
+                .filter(|entry| is_persistent_host(entry));
 
-                    if let PluginRuntime::Host(ref mut host) = instance.runtime {
-                        let _ = host.process.kill().await;
-                    }
-
-                    instance.lifecycle = PluginLifecycle::Stopped;
-                }
+            // A held lock means the instance is executing a task.
+            let Ok(mut instance) = instance_lock.try_lock() else {
+                deferred += usize::from(current.is_none());
+                continue;
+            };
+            if current.is_some_and(|entry| Arc::ptr_eq(entry, &instance.entry)) {
+                continue;
             }
-            self.instances.remove(plugin_id);
-            self.ipc.remove_channels(plugin_id.clone());
+            if instance.lifecycle.is_busy() {
+                deferred += usize::from(current.is_none());
+                continue;
+            }
+
+            stop_instance(&mut instance).await;
+            drop(instance);
+
+            if current.is_some() {
+                info!(plugin = %plugin_id, "plugin changed on disk, restarting persistent instance");
+                if let Err(e) = self.restart_persistent(&plugin_id).await {
+                    warn!(plugin = %plugin_id, error = %e, "failed to restart reloaded persistent plugin");
+                }
+            } else {
+                info!(plugin = %plugin_id, "plugin no longer registered as persistent host, instance stopped");
+                self.instances.remove(&plugin_id);
+                self.ipc.remove_channels(plugin_id.clone());
+            }
         }
 
         // Spawn new persistent host plugins that should be running.
         for entry in snapshot.list() {
-            let is_persistent = entry.manifest.runtime.state == PluginStateConfig::Persistent;
-            let is_host = entry.manifest.plugin.plugin_type == PluginTypeConfig::Host;
-
-            if is_persistent && is_host && !self.instances.contains_key(&entry.id) {
+            if is_persistent_host(entry) && !self.instances.contains_key(&entry.id) {
                 info!(plugin = %entry.id, "spawning newly discovered persistent host plugin");
                 match spawn_host_plugin(entry, self.ipc.clone()) {
                     Ok(instance) => {
@@ -414,6 +440,8 @@ impl PluginManager {
                 }
             }
         }
+
+        deferred
     }
 
     /// Shut down the plugin manager, stopping all running instances and the
@@ -456,11 +484,30 @@ impl PluginManager {
     }
 }
 
+/// Whether the registry entry describes a plugin the manager keeps running:
+/// a persistent host plugin.
+fn is_persistent_host(entry: &PluginEntry) -> bool {
+    entry.manifest.runtime.state == PluginStateConfig::Persistent
+        && entry.manifest.plugin.plugin_type == PluginTypeConfig::Host
+}
+
+/// Stop an idle instance, killing its process if it is a host plugin.
+async fn stop_instance(instance: &mut PluginInstance) {
+    instance.lifecycle = PluginLifecycle::Stopping;
+    if let PluginRuntime::Host(host) = &mut instance.runtime
+        && let Err(e) = host.process.kill().await
+    {
+        debug!(plugin = %instance.entry.id, error = %e, "kill failed (process likely exited)");
+    }
+    instance.lifecycle = PluginLifecycle::Stopped;
+}
+
 /// Spawn a host plugin as a child process.
 ///
 /// The returned instance is in the [`Starting`](PluginLifecycle::Starting)
-/// state with the process handle attached.
-fn spawn_host_plugin(entry: &PluginEntry, ipc: IpcReactorHandle) -> Result<PluginInstance> {
+/// state with the process handle attached and keeps `entry` to tell whether
+/// the registry has reloaded the plugin since.
+fn spawn_host_plugin(entry: &Arc<PluginEntry>, ipc: IpcReactorHandle) -> Result<PluginInstance> {
     let child = tokio::process::Command::new(&entry.binary_path)
         .env("MALBOX_PLUGIN_ID", entry.id.as_str())
         .kill_on_drop(true)
@@ -469,7 +516,7 @@ fn spawn_host_plugin(entry: &PluginEntry, ipc: IpcReactorHandle) -> Result<Plugi
         .map_err(|e| ManagerError::SpawnFailed(entry.id.clone(), e.to_string()))?;
 
     Ok(PluginInstance {
-        entry: Arc::new(entry.clone()),
+        entry: Arc::clone(entry),
         lifecycle: PluginLifecycle::Starting,
         runtime: PluginRuntime::Host(HostRuntime {
             process: child,

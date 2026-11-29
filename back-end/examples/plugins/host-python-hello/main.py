@@ -1,4 +1,4 @@
-#!/home/shard/Documents/git-cloned/malbox/back-end/crates/malbox-plugin-sdk-python/.venv/bin/python3
+#!/usr/bin/env python3
 
 """Example Python host plugin that computes basic file information."""
 

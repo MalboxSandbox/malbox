@@ -7,14 +7,21 @@ use malbox_http::http;
 use malbox_machinery::ProviderHandle;
 use malbox_machinery::provider::{create_provider, list_providers};
 use malbox_plugin_internal::manager::PluginManager;
-use malbox_plugin_internal::manager::ipc_reactor::IpcReactor;
+use malbox_plugin_internal::manager::ipc_reactor::{IpcReactor, IpcReactorHandle};
 use malbox_plugin_internal::registry::PluginRegistry;
+use malbox_plugin_internal::registry::types::PluginId;
 use malbox_resources::{MachinePool, NetworkMode, ResolvedTransport, resolve_transport};
-use malbox_scheduler::OrchestratorCore;
+use malbox_scheduler::{OrchestratorCore, OrchestratorHandle};
 use malbox_utils::BlobStore;
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, info_span, instrument, warn};
+
+/// How often the plugin reload task retries stopping instances of removed
+/// plugins that were busy with a task.
+const PLUGIN_RETIRE_RETRY: Duration = Duration::from_secs(5);
 
 /// Daemon error type and result alias.
 pub mod error;
@@ -61,21 +68,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
     // tokio::signal listeners registered earlier are silently dead.
     signal::spawn_signal_handlers(&shutdown_token);
 
-    let plugin_manager = {
-        let _span = info_span!("init.plugin_manager").entered();
-
-        Arc::new(
-            PluginManager::new(
-                Arc::clone(&registry),
-                ipc.clone(),
-                std::time::Duration::from_secs(10),
-                shutdown_token.child_token(),
-                config.paths.data_dir.join("logs"),
-            )
-            .await
-            .map_err(|e| DaemonError::Internal(format!("Failed to create plugin manager: {e}")))?,
-        )
-    };
+    let plugin_manager = init_plugin_manager(config, &registry, &ipc, &shutdown_token).await?;
 
     warn_missing_soft_deps(config);
 
@@ -113,6 +106,14 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
         .map_err(|e| DaemonError::Internal(format!("Failed to start orchestrator: {e}")))?
     };
 
+    let plugin_reload_join = start_plugin_reload(
+        config,
+        &registry,
+        &plugin_manager,
+        &orchestrator,
+        &shutdown_token,
+    );
+
     // Start HTTP server (this blocks until shutdown — no init span here;
     // per-request spans come from `tower_http::TraceLayer` inside `serve`).
     http::serve(
@@ -137,6 +138,11 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
         }
         if search_join.await.is_err() {
             warn!("Search indexer task panicked during shutdown");
+        }
+        if let Some(join) = plugin_reload_join
+            && join.await.is_err()
+        {
+            warn!("Plugin reload task panicked during shutdown");
         }
         plugin_manager.shutdown().await;
         db.close().await;
@@ -272,7 +278,8 @@ fn init_provider(
     Ok((provider_arc, transport))
 }
 
-/// Ensures the plugin directory exists and loads the plugin registry from it.
+/// Ensures the plugin directory exists and loads the plugin registry from it,
+/// watching the directory when `plugins.watch` is set.
 fn init_registry(config: &Config) -> error::Result<Arc<PluginRegistry>> {
     let _span = info_span!("init.plugins").entered();
 
@@ -288,7 +295,12 @@ fn init_registry(config: &Config) -> error::Result<Arc<PluginRegistry>> {
         })?;
     }
 
-    let registry = Arc::new(PluginRegistry::new(plugin_dir.clone()).map_err(|e| {
+    let registry = if config.plugins.watch {
+        PluginRegistry::watching(plugin_dir.clone())
+    } else {
+        PluginRegistry::new(plugin_dir.clone())
+    };
+    let registry = Arc::new(registry.map_err(|e| {
         DaemonError::Internal(format!("Failed to initialize plugin registry: {e}"))
     })?);
 
@@ -296,6 +308,7 @@ fn init_registry(config: &Config) -> error::Result<Arc<PluginRegistry>> {
     info!(
         plugins = initial_snapshot.len(),
         dir = %plugin_dir.display(),
+        watch = config.plugins.watch,
         "Plugin registry initialized"
     );
 
@@ -308,6 +321,85 @@ fn init_registry(config: &Config) -> error::Result<Arc<PluginRegistry>> {
     }
 
     Ok(registry)
+}
+
+/// Creates the plugin manager, which spawns persistent host plugins.
+async fn init_plugin_manager(
+    config: &Config,
+    registry: &Arc<PluginRegistry>,
+    ipc: &IpcReactorHandle,
+    shutdown_token: &CancellationToken,
+) -> error::Result<Arc<PluginManager>> {
+    let _span = info_span!("init.plugin_manager").entered();
+    let manager = PluginManager::new(
+        Arc::clone(registry),
+        ipc.clone(),
+        Duration::from_secs(10),
+        shutdown_token.child_token(),
+        config.paths.data_dir.join("logs"),
+    )
+    .await
+    .map_err(|e| DaemonError::Internal(format!("Failed to create plugin manager: {e}")))?;
+    Ok(Arc::new(manager))
+}
+
+/// When `plugins.watch` is set, starts a task that applies plugin directory
+/// changes until shutdown: rescans changed plugins, lets the plugin manager
+/// start, restart or stop persistent instances (never interrupting a running
+/// task), and rebuilds the scheduler's routing table so new plugins are
+/// routed and removed ones are not.
+fn start_plugin_reload(
+    config: &Config,
+    registry: &Arc<PluginRegistry>,
+    manager: &Arc<PluginManager>,
+    orchestrator: &OrchestratorHandle,
+    shutdown_token: &CancellationToken,
+) -> Option<JoinHandle<()>> {
+    if !config.plugins.watch {
+        return None;
+    }
+    let registry = Arc::clone(registry);
+    let manager = Arc::clone(manager);
+    let orchestrator = orchestrator.clone();
+    let token = shutdown_token.child_token();
+    Some(tokio::spawn(async move {
+        let mut deferred = 0;
+        loop {
+            // A retry tick can cut a settle wait short; applying whatever is
+            // pending then keeps those changes from waiting for the next event.
+            tokio::select! {
+                () = token.cancelled() => break,
+                () = registry.changed() => {}
+                () = tokio::time::sleep(PLUGIN_RETIRE_RETRY), if deferred > 0 => {}
+            }
+
+            let diff = registry.apply_pending();
+            for (dir, error) in &diff.errors {
+                warn!(dir = %dir.display(), %error, "Plugin directory not reloaded");
+            }
+            let changed = diff.changes_plugins();
+            if changed {
+                info!(
+                    added = ?plugin_names(&diff.added),
+                    updated = ?plugin_names(&diff.updated),
+                    removed = ?plugin_names(&diff.removed),
+                    "Plugin registry reloaded"
+                );
+            } else if deferred == 0 {
+                continue;
+            }
+
+            deferred = manager.reconcile().await;
+            if changed && let Err(e) = orchestrator.reload_routing(&registry.snapshot()) {
+                warn!(error = %e, "Plugin routing not updated; keeping the previous routing table");
+            }
+        }
+    }))
+}
+
+/// Plugin names for log fields.
+fn plugin_names(ids: &[PluginId]) -> Vec<&str> {
+    ids.iter().map(PluginId::as_str).collect()
 }
 
 /// Reconciles DB machines against provider state and the configured machine list.

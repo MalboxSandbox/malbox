@@ -13,7 +13,7 @@ use malbox_installer::manifest::Manifest;
     after_help = "Examples:\n  malbox daemon provider uninstall libvirt\n  malbox daemon provider uninstall xen --no-rebuild"
 )]
 pub(crate) struct UninstallCommand {
-    /// Provider name (e.g., "libvirt", "xen")
+    /// Provider name (e.g., "libvirt", "container")
     pub name: String,
 
     /// Skip automatic rebuild (only update config)

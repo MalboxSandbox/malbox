@@ -15,7 +15,7 @@ use malbox_installer::manifest::Manifest;
     after_help = "Examples:\n  malbox daemon provider install libvirt\n  malbox daemon provider install xen --no-rebuild"
 )]
 pub(crate) struct InstallCommand {
-    /// Provider name (e.g., "libvirt", "xen")
+    /// Provider name (e.g., "libvirt", "container")
     pub name: String,
 
     /// Skip automatic rebuild (only update config)

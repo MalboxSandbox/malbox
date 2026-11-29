@@ -64,7 +64,6 @@ impl PluginLifecycle {
     }
 
     /// Returns `true` if the plugin is in the [`Busy`](Self::Busy) state.
-    #[cfg(test)]
     pub(crate) fn is_busy(&self) -> bool {
         matches!(self, Self::Busy { .. })
     }

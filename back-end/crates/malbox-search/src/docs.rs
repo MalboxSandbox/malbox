@@ -50,7 +50,7 @@ pub(crate) async fn render_sample_hits(
     ids: &[i64],
 ) -> Result<Vec<SampleHit>, SearchError> {
     let rows = sqlx::query(
-        "SELECT s.id::bigint AS id, s.sha256, s.sha1, s.md5, s.sha512, s.file_size::bigint AS size, \
+        "SELECT s.id::bigint AS id, s.sha256, s.sha1, s.md5, s.sha512, s.ssdeep, s.file_size::bigint AS size, \
                 s.file_type AS magic, \
                 (SELECT ta.artifact_type FROM task_artifacts ta WHERE ta.sample_id = s.id \
                   ORDER BY ta.id DESC LIMIT 1) AS kind, \
@@ -72,6 +72,7 @@ pub(crate) async fn render_sample_hits(
             sha1: r.try_get("sha1")?,
             md5: r.try_get("md5")?,
             sha512: r.try_get("sha512")?,
+            ssdeep: r.try_get("ssdeep")?,
             size: r.try_get("size")?,
             magic: r.try_get("magic")?,
             kind: r.try_get("kind")?,

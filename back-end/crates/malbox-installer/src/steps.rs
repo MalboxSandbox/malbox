@@ -48,4 +48,5 @@ pub(crate) async fn download_with_progress(
             observer.download_progress(done, total, label);
         })
         .await
+        .map(|download| download.bytes)
 }

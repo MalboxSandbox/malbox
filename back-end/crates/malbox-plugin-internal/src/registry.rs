@@ -8,13 +8,19 @@ mod watcher;
 use arc_swap::ArcSwap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tracing::info;
 
-use error::RegistryError;
+use error::{RegistryError, ScanError};
 use scanner::Scanner;
 use snapshot::{PluginSnapshot, PluginSnapshotInner};
 use types::PluginId;
-use watcher::{PendingChange, Watcher};
+use watcher::Watcher;
+
+/// Quiet period [`PluginRegistry::changed`] waits for after the last
+/// filesystem event, so a plugin directory that is still being copied is
+/// rescanned once it is complete.
+const SETTLE: Duration = Duration::from_millis(500);
 
 /// Tracks what changed during an `apply_pending()` call.
 #[derive(Debug, Default)]
@@ -37,12 +43,18 @@ impl RegistryDiff {
             && self.removed.is_empty()
             && self.errors.is_empty()
     }
+
+    /// Whether the pass added, updated or removed at least one plugin, i.e.
+    /// whether it published a new snapshot.
+    pub fn changes_plugins(&self) -> bool {
+        !(self.added.is_empty() && self.updated.is_empty() && self.removed.is_empty())
+    }
 }
 
 /// The plugin registry: discovers, tracks, and provides access to plugins.
 pub struct PluginRegistry {
     scanner: Scanner,
-    watcher: Watcher,
+    watcher: Option<Watcher>,
     current: ArcSwap<PluginSnapshotInner>,
 }
 
@@ -51,19 +63,43 @@ impl std::fmt::Debug for PluginRegistry {
         f.debug_struct("PluginRegistry")
             .field("plugin_dir", &self.scanner.plugin_dir())
             .field("plugins", &self.current.load().plugins.len())
+            .field("watching", &self.watcher.is_some())
             .finish_non_exhaustive()
     }
 }
 
 impl PluginRegistry {
-    /// Create the registry, scan for existing plugins, and start watching for changes.
+    /// Create the registry and scan for existing plugins. The directory is
+    /// not watched: the plugin set stays fixed, [`changed`](Self::changed)
+    /// never completes and [`apply_pending`](Self::apply_pending) is a no-op.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError::Scan`] if the plugin directory is missing or
+    /// unreadable.
+    pub fn new(plugin_dir: PathBuf) -> Result<Self, RegistryError> {
+        Self::scan(plugin_dir, None)
+    }
+
+    /// Create the registry, scan for existing plugins, and watch the directory
+    /// so [`changed`](Self::changed) and [`apply_pending`](Self::apply_pending)
+    /// pick up plugins that are added, edited or removed later.
     ///
     /// # Errors
     ///
     /// Returns [`RegistryError::Scan`] if the plugin directory is missing or
     /// unreadable, or [`RegistryError::Watcher`] if the filesystem watcher
     /// cannot be started.
-    pub fn new(plugin_dir: PathBuf) -> Result<Self, RegistryError> {
+    pub fn watching(plugin_dir: PathBuf) -> Result<Self, RegistryError> {
+        if !plugin_dir.is_dir() {
+            return Err(ScanError::DirectoryNotFound(plugin_dir).into());
+        }
+        // Watch before scanning so nothing changed during the scan is missed.
+        let watcher = Watcher::start(&plugin_dir)?;
+        Self::scan(plugin_dir, Some(watcher))
+    }
+
+    fn scan(plugin_dir: PathBuf, watcher: Option<Watcher>) -> Result<Self, RegistryError> {
         let scanner = Scanner::new(plugin_dir);
         let plugin_dir = scanner.plugin_dir();
         let entries = scanner.scan_all()?;
@@ -80,8 +116,6 @@ impl PluginRegistry {
             .collect();
         let snapshot = PluginSnapshotInner::new(plugins);
 
-        let watcher = Watcher::start(plugin_dir)?;
-
         Ok(Self {
             scanner,
             watcher,
@@ -94,44 +128,85 @@ impl PluginRegistry {
         PluginSnapshot::from_inner(self.current.load_full())
     }
 
-    /// Apply any pending filesystem changes. Returns a diff of what changed.
+    /// Wait until the plugin directory changed and then stayed quiet for a
+    /// short settle period. Never completes when the registry is not watching.
+    pub async fn changed(&self) {
+        let Some(watcher) = &self.watcher else {
+            return std::future::pending().await;
+        };
+        watcher.activity().await;
+        while tokio::time::timeout(SETTLE, watcher.activity())
+            .await
+            .is_ok()
+        {}
+    }
+
+    /// Rescan every plugin directory that changed since the last call and
+    /// publish a new snapshot. Returns a diff of what changed; always empty
+    /// when the registry is not watching.
+    ///
+    /// A directory whose `plugin.toml` is gone removes the plugin it held. A
+    /// directory without a manifest that held no plugin is ignored until its
+    /// manifest appears. A manifest that fails to parse, or that reuses the
+    /// name of a plugin from another directory, is reported in
+    /// [`RegistryDiff::errors`] and leaves the previous entry in place.
     pub fn apply_pending(&self) -> RegistryDiff {
-        let changes = self.watcher.drain_pending();
-        if changes.is_empty() {
+        let Some(watcher) = &self.watcher else {
+            return RegistryDiff::default();
+        };
+        let dirs = watcher.drain_pending();
+        if dirs.is_empty() {
             return RegistryDiff::default();
         }
 
         let mut plugins = self.current.load().plugins.clone();
         let mut diff = RegistryDiff::default();
 
-        for change in changes {
-            match change {
-                PendingChange::Added(path) | PendingChange::Modified(path) => {
-                    match Scanner::scan_one(&path) {
-                        Ok(entry) => {
-                            let id = entry.id.clone();
-                            if plugins.contains_key(&id) {
-                                diff.updated.push(id.clone());
-                            } else {
-                                diff.added.push(id.clone());
-                            }
-                            plugins.insert(id, Arc::new(entry));
-                        }
-                        Err(e) => {
-                            diff.errors.push((path, e.to_string()));
-                        }
-                    }
+        for dir in dirs {
+            let previous = plugins
+                .values()
+                .find(|e| e.plugin_dir == dir)
+                .map(|e| e.id.clone());
+
+            if !dir.join("plugin.toml").is_file() {
+                if let Some(id) = previous {
+                    plugins.remove(&id);
+                    diff.removed.push(id);
                 }
-                PendingChange::Removed(id) => {
-                    if plugins.remove(&id).is_some() {
-                        diff.removed.push(id);
-                    }
+                continue;
+            }
+
+            let entry = match Scanner::scan_one(&dir) {
+                Ok(entry) => entry,
+                Err(e) => {
+                    diff.errors.push((dir, e.to_string()));
+                    continue;
                 }
+            };
+            let id = entry.id.clone();
+            if let Some(other) = plugins.get(&id).filter(|e| e.plugin_dir != dir) {
+                let message = format!(
+                    "plugin name '{id}' is already registered from {}",
+                    other.plugin_dir.display()
+                );
+                diff.errors.push((dir, message));
+                continue;
+            }
+            if let Some(old) = previous.filter(|old| *old != id) {
+                plugins.remove(&old);
+                diff.removed.push(old);
+            }
+            if plugins.insert(id.clone(), Arc::new(entry)).is_some() {
+                diff.updated.push(id);
+            } else {
+                diff.added.push(id);
             }
         }
 
-        self.current
-            .store(Arc::new(PluginSnapshotInner::new(plugins)));
+        if diff.changes_plugins() {
+            self.current
+                .store(Arc::new(PluginSnapshotInner::new(plugins)));
+        }
         diff
     }
 }
@@ -175,7 +250,7 @@ execution = "parallel"
         create_plugin(tmp.path(), "plugin-a");
         create_plugin(tmp.path(), "plugin-b");
 
-        let registry = PluginRegistry::new(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
         let snapshot = registry.snapshot();
 
         assert_eq!(snapshot.len(), 2);
@@ -186,7 +261,7 @@ execution = "parallel"
         let tmp = TempDir::new().unwrap();
         create_plugin(tmp.path(), "my-plugin");
 
-        let registry = PluginRegistry::new(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
         let snap1 = registry.snapshot();
         let snap2 = registry.snapshot();
 
@@ -197,7 +272,7 @@ execution = "parallel"
     #[test]
     fn apply_pending_no_changes() {
         let tmp = TempDir::new().unwrap();
-        let registry = PluginRegistry::new(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
         let diff = registry.apply_pending();
         assert!(diff.is_empty());
     }
@@ -205,7 +280,7 @@ execution = "parallel"
     #[test]
     fn apply_pending_picks_up_new_plugin() {
         let tmp = TempDir::new().unwrap();
-        let registry = PluginRegistry::new(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
 
         assert_eq!(registry.snapshot().len(), 0);
 
@@ -213,20 +288,106 @@ execution = "parallel"
         thread::sleep(Duration::from_millis(800));
 
         let diff = registry.apply_pending();
-        assert!(!diff.is_empty());
+        assert_eq!(diff.added, vec![PluginId::new("new-plugin")]);
         assert_eq!(registry.snapshot().len(), 1);
     }
 
     #[test]
+    fn apply_pending_updates_and_removes_by_directory() {
+        let tmp = TempDir::new().unwrap();
+        create_plugin(tmp.path(), "plugin-dir");
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+        let before = Arc::clone(
+            registry
+                .snapshot()
+                .get(&PluginId::new("plugin-dir"))
+                .unwrap(),
+        );
+
+        create_plugin(tmp.path(), "plugin-dir");
+        thread::sleep(Duration::from_millis(800));
+        let diff = registry.apply_pending();
+        assert_eq!(diff.updated, vec![PluginId::new("plugin-dir")]);
+        let after = Arc::clone(
+            registry
+                .snapshot()
+                .get(&PluginId::new("plugin-dir"))
+                .unwrap(),
+        );
+        assert!(!Arc::ptr_eq(&before, &after));
+
+        std::fs::remove_dir_all(tmp.path().join("plugin-dir")).unwrap();
+        thread::sleep(Duration::from_millis(800));
+        let diff = registry.apply_pending();
+        assert_eq!(diff.removed, vec![PluginId::new("plugin-dir")]);
+        assert!(registry.snapshot().is_empty());
+    }
+
+    #[test]
+    fn apply_pending_rejects_duplicate_name_from_other_directory() {
+        let tmp = TempDir::new().unwrap();
+        create_plugin(tmp.path(), "dup");
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+
+        let other = tmp.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::copy(
+            tmp.path().join("dup/plugin.toml"),
+            other.join("plugin.toml"),
+        )
+        .unwrap();
+        thread::sleep(Duration::from_millis(800));
+
+        let diff = registry.apply_pending();
+        assert!(!diff.changes_plugins());
+        assert_eq!(diff.errors.len(), 1);
+        assert_eq!(
+            registry
+                .snapshot()
+                .get(&PluginId::new("dup"))
+                .unwrap()
+                .plugin_dir,
+            tmp.path().join("dup")
+        );
+    }
+
+    #[tokio::test]
+    async fn changed_fires_once_a_dropped_plugin_settles() {
+        let tmp = TempDir::new().unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+
+        create_plugin(tmp.path(), "dropped");
+        tokio::time::timeout(Duration::from_secs(5), registry.changed())
+            .await
+            .unwrap();
+
+        let diff = registry.apply_pending();
+        assert_eq!(diff.added, vec![PluginId::new("dropped")]);
+        assert!(registry.snapshot().get(&PluginId::new("dropped")).is_some());
+    }
+
+    #[tokio::test]
+    async fn unwatched_registry_ignores_changes() {
+        let tmp = TempDir::new().unwrap();
+        let registry = PluginRegistry::new(tmp.path().to_path_buf()).unwrap();
+
+        create_plugin(tmp.path(), "ignored");
+        let changed = tokio::time::timeout(Duration::from_millis(800), registry.changed()).await;
+        assert!(changed.is_err());
+        assert!(registry.apply_pending().is_empty());
+        assert!(registry.snapshot().is_empty());
+    }
+
+    #[test]
     fn new_with_nonexistent_dir_fails() {
-        let result = PluginRegistry::new(PathBuf::from("/nonexistent/plugins"));
+        let result = PluginRegistry::watching(PathBuf::from("/nonexistent/plugins"));
         assert!(result.is_err());
     }
 
     #[test]
     fn empty_dir_creates_empty_registry() {
         let tmp = TempDir::new().unwrap();
-        let registry = PluginRegistry::new(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
         assert!(registry.snapshot().is_empty());
     }
 }

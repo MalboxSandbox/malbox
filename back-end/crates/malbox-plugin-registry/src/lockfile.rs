@@ -25,7 +25,9 @@ pub struct LockedPlugin {
     pub install_method: InstallMethod,
     /// Name of the downloaded release asset for prebuilt installs.
     pub asset: Option<String>,
-    /// Checksum of the downloaded asset, when recorded.
+    /// `sha256:<hex>` digest of the downloaded asset for prebuilt installs.
+    /// `None` for source and local installs, which `commit` and `path`
+    /// identify instead.
     pub checksum: Option<String>,
     /// RFC 3339 timestamp of the installation.
     pub installed_at: String,

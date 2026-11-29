@@ -6,10 +6,11 @@ use axum::{
     response::IntoResponse,
     routing::{delete, get, post},
 };
+use malbox_database::error::{DatabaseError, ImageError};
 use malbox_database::repositories::images::{self, NewImage};
 use malbox_database::repositories::machinery::{MachineArch, MachinePlatform};
 use serde::Deserialize;
-use tracing::info;
+use tracing::{info, warn};
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
@@ -152,16 +153,42 @@ async fn get_image(
     }
 }
 
+/// Unregister the named image and remove its file from the image store.
+///
+/// An image still used by a machine is refused with `409 Conflict`. The file
+/// is removed only once the row is gone; an already-missing file is logged,
+/// not an error.
 async fn delete_image(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> Result<impl IntoResponse> {
-    let image = images::delete_image_by_name(&state.pool, &name)
-        .await
-        .map_err(|e| Error::Internal(format!("Failed to delete image: {e}")))?;
+    let image = match images::delete_image_by_name(&state.pool, &name).await {
+        Ok(Some(image)) => image,
+        Ok(None) => return Ok((StatusCode::NOT_FOUND, "Image not found").into_response()),
+        Err(DatabaseError::Image(ImageError::DeleteFailed { source, .. }))
+            if source
+                .as_database_error()
+                .is_some_and(sqlx::error::DatabaseError::is_foreign_key_violation) =>
+        {
+            return Err(Error::Conflict(format!(
+                "image '{name}' is used by one or more machines; remove them first"
+            )));
+        }
+        Err(e) => return Err(Error::Internal(format!("Failed to delete image: {e}"))),
+    };
 
-    match image {
-        Some(_) => Ok(StatusCode::NO_CONTENT.into_response()),
-        None => Ok((StatusCode::NOT_FOUND, "Image not found").into_response()),
+    match tokio::fs::remove_file(&image.path).await {
+        Ok(()) => info!(image = %image.name, path = %image.path, "Removed image file"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            warn!(image = %image.name, path = %image.path, "Image file already missing");
+        }
+        Err(e) => {
+            return Err(Error::Internal(format!(
+                "image '{}' was unregistered but its file {} could not be removed: {e}",
+                image.name, image.path
+            )));
+        }
     }
+
+    Ok(StatusCode::NO_CONTENT.into_response())
 }

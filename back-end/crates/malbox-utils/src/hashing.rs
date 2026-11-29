@@ -45,7 +45,40 @@ pub fn get_crc32(buf: &[u8]) -> String {
     format!("{:08x}", hasher.finalize())
 }
 
-// NOTE: temporarly removing ssdeep crate because of build issues..
-// pub fn get_ssdeep(buf: &[u8]) -> String {
-//    ssdeep::hash(buf).unwrap()
-// }
+/// Compute the ssdeep fuzzy hash (CTPH) of `buf` as a standard
+/// `blocksize:hash1:hash2` digest, byte-for-byte compatible with the
+/// `ssdeep` tool.
+///
+/// # Panics
+///
+/// Panics if `buf` exceeds ssdeep's 192 GiB input limit, which no in-memory
+/// sample can reach.
+pub fn get_ssdeep(buf: &[u8]) -> String {
+    ssdeep::hash_buf(buf)
+        .expect("in-memory buffer is within ssdeep's 192 GiB input limit")
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::get_ssdeep;
+
+    // Expected digests were produced by the reference `ssdeep` 2.14.1 CLI
+    // (`ssdeep -s -b <file>`) on the same bytes.
+
+    #[test]
+    fn ssdeep_matches_reference_for_short_input() {
+        assert_eq!(get_ssdeep(b"Hello, World!\n"), "3:aaX8v:aV");
+    }
+
+    #[test]
+    fn ssdeep_matches_reference_for_larger_block_size() {
+        let data: Vec<u8> = (0..65_536u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13).to_le_bytes()[0])
+            .collect();
+        assert_eq!(
+            get_ssdeep(&data),
+            "96:O9R/J/ZLkrihjP1rPFpzUF1KPDzbVP7nPkj/kRXt3N5A3N:miihdfrzbpnCQ3c9"
+        );
+    }
+}

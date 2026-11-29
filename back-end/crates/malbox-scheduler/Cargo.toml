@@ -13,6 +13,7 @@ malbox-plugin-manifest = { path = "../malbox-plugin-manifest" }
 malbox-plugin-sdk = { path = "../malbox-plugin-sdk" }
 malbox-plugin-transport = { path = "../malbox-plugin-transport" }
 malbox-utils = { path = "../malbox-utils" }
+arc-swap = "1.9.1"
 async-trait.workspace = true
 futures.workspace = true
 bytes = "1"

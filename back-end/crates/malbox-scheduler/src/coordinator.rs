@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use arc_swap::ArcSwap;
 use malbox_database::repositories::{jobs, result_cache, tasks};
 use malbox_plugin_transport::messages::events::Event;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -53,6 +54,7 @@ pub(crate) async fn launch(
     token: CancellationToken,
 ) -> Result<(OrchestratorHandle, JoinHandle<()>)> {
     let core = Arc::new(core);
+    let routing = Arc::new(ArcSwap::new(routing));
     let (commands, rx) = mpsc::unbounded_channel();
     let shared = Arc::new(Shared {
         core: Arc::clone(&core),

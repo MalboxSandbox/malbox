@@ -299,11 +299,11 @@ impl GitHubClient {
         Ok(bytes)
     }
 
-    /// Download a release asset and, when the release ships a sibling
-    /// `<name>.sha256` asset (the release workflow generates one per
-    /// tarball), verify the payload against it. URLs that do not correspond
-    /// to a release asset (e.g. source tarballs) have no checksum and are
-    /// returned as-is.
+    /// Download a release asset, compute its SHA-256 and, when the release
+    /// ships a sibling `<name>.sha256` asset (the release workflow generates
+    /// one per tarball), verify the payload against it. URLs that do not
+    /// correspond to a release asset (e.g. source tarballs) have no published
+    /// checksum and are returned unverified.
     ///
     /// # Errors
     ///
@@ -315,20 +315,22 @@ impl GitHubClient {
         release: &Release,
         url: &str,
         on_progress: &mut (dyn FnMut(u64, Option<u64>) + Send),
-    ) -> crate::Result<Vec<u8>> {
+    ) -> crate::Result<VerifiedDownload> {
         let bytes = self.download_asset(url, on_progress).await?;
+        let sha256 = hex::encode(Sha256::digest(&bytes));
+        let download = VerifiedDownload { bytes, sha256 };
 
         let Some(asset) = release
             .assets
             .iter()
             .find(|a| a.browser_download_url == url)
         else {
-            return Ok(bytes);
+            return Ok(download);
         };
 
         let checksum_name = format!("{}.sha256", asset.name);
         let Some(checksum_asset) = release.assets.iter().find(|a| a.name == checksum_name) else {
-            return Ok(bytes);
+            return Ok(download);
         };
 
         let sidecar = self
@@ -339,15 +341,21 @@ impl GitHubClient {
             InstallError::GitHub(format!("malformed checksum file {checksum_name}"))
         })?;
 
-        let digest = Sha256::digest(&bytes);
-        let actual = hex::encode(digest);
-
-        if !actual.eq_ignore_ascii_case(expected) {
+        if !download.sha256.eq_ignore_ascii_case(expected) {
             return Err(InstallError::ChecksumMismatch {
                 asset: asset.name.clone(),
             });
         }
 
-        Ok(bytes)
+        Ok(download)
     }
+}
+
+/// Payload returned by [`GitHubClient::download_verified`].
+#[derive(Debug)]
+pub struct VerifiedDownload {
+    /// Downloaded bytes.
+    pub bytes: Vec<u8>,
+    /// Lowercase hex SHA-256 of `bytes`.
+    pub sha256: String,
 }

@@ -149,7 +149,7 @@ pub async fn ensure_sample_for_artifact(
         sha1: hashing::get_sha1(&data),
         sha256,
         sha512: hashing::get_sha512(&data),
-        ssdeep: "not-available".to_string(),
+        ssdeep: hashing::get_ssdeep(&data),
     })
     .await
     .map_err(|e| SchedulerError::Internal(format!("hashing task failed: {e}")))?;

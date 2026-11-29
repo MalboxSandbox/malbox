@@ -82,11 +82,11 @@ struct ProvisionHistoryArgs {
 #[command(after_help = "Examples:\n  \
                   malbox machine provision win10-dev --provisioner ansible --snapshot with-yara\n  \
                   malbox machine provision win10-dev --provisioner ansible --config '{\"playbook\": \"setup.yml\"}'\n  \
-                  malbox machine provision win10-dev --provisioner native --plugins yara capa")]
+                  malbox machine provision win10-dev --provisioner ansible --plugins yara capa")]
 struct ProvisionArgs {
     /// Machine name or ID
     machine: Option<String>,
-    /// Provisioner type (e.g., "ansible", "native")
+    /// Provisioner type (e.g., "ansible")
     #[arg(long)]
     provisioner: String,
     /// Snapshot name to create after provisioning

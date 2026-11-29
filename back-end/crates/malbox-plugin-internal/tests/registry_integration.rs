@@ -40,7 +40,7 @@ fn full_lifecycle() {
     create_plugin(tmp.path(), "plugin-a");
     create_plugin(tmp.path(), "plugin-b");
 
-    let registry = PluginRegistry::new(tmp.path().to_path_buf()).unwrap();
+    let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
     let snap = registry.snapshot();
     assert_eq!(snap.len(), 2);
 
@@ -58,19 +58,18 @@ fn full_lifecycle() {
     std::fs::remove_dir_all(tmp.path().join("plugin-a")).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(800));
 
-    let _diff = registry.apply_pending();
-    // The watcher should detect the removal -- behavior is OS-dependent
+    let diff = registry.apply_pending();
+    assert!(diff.removed.iter().any(|id| id.as_str() == "plugin-a"));
+
     let snap = registry.snapshot();
-    // After applying, plugin-a should be gone (if Remove detected)
-    // or still present (if only Modify events for deleted files).
-    // Just verify no panic and snapshot is consistent.
-    assert!(snap.len() >= 2);
+    assert_eq!(snap.len(), 2);
+    assert!(snap.list().all(|e| e.id.as_str() != "plugin-a"));
 }
 
 #[test]
 fn empty_directory_works() {
     let tmp = TempDir::new().unwrap();
-    let registry = PluginRegistry::new(tmp.path().to_path_buf()).unwrap();
+    let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
     assert!(registry.snapshot().is_empty());
     assert!(registry.apply_pending().is_empty());
 }

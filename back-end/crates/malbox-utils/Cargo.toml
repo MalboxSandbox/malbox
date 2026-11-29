@@ -10,7 +10,8 @@ md5 = "0.8.0"
 sha1 = "0.11.0"
 sha2 = { workspace = true }
 hex = { workspace = true }
-#ssdeep = "0.6.0"
+# ssdeep-compatible fuzzy hashing (pure Rust); the crate's library name is `ssdeep`.
+ffuzzy = "0.3.16"
 
 # storage
 tokio = { workspace = true }

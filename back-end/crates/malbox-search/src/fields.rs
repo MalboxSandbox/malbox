@@ -150,12 +150,13 @@ pub fn custom_indicator_term(name: &str, value: &str) -> String {
 use FieldType::{Boolean, Date, Enum, Integer, Keyword, Text};
 use Normalize::{Lowercase, Uppercase};
 
-static SAMPLE_FIELDS: [FieldDef; 15] = [
+static SAMPLE_FIELDS: [FieldDef; 16] = [
     FieldDef::new("id", Integer),
     FieldDef::new("sha256", Keyword).norm(Lowercase),
     FieldDef::new("sha1", Keyword).norm(Lowercase),
     FieldDef::new("md5", Keyword).norm(Lowercase),
     FieldDef::new("sha512", Keyword).norm(Lowercase),
+    FieldDef::new("ssdeep", Keyword),
     FieldDef::new("size", Integer),
     FieldDef::new("magic", Text),
     FieldDef::new("type", Keyword).facet(),

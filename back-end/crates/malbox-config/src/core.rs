@@ -70,7 +70,7 @@ impl Config {
                 cert_path: None,
                 key_path: None,
                 cors_origins: vec!["http://localhost:5173".to_string()],
-                max_upload_size: 100 * 1024 * 1024,
+                max_upload_size: default_max_upload_size(),
                 web_dir: None,
             },
             database: DatabaseConfig::default(),
@@ -110,17 +110,21 @@ pub struct HttpConfig {
     /// TCP port the API listens on.
     pub port: u16,
     #[serde(default)]
-    /// Serve HTTPS using `cert_path` and `key_path`.
+    /// Serve HTTPS instead of plain HTTP, using `cert_path` and `key_path`.
+    /// The daemon refuses to start when either is unset or unreadable.
     pub tls_enabled: bool,
-    /// PEM certificate file used when TLS is enabled.
+    /// PEM certificate chain file used when TLS is enabled.
     pub cert_path: Option<String>,
     /// PEM private key file used when TLS is enabled.
     pub key_path: Option<String>,
     #[serde(default)]
-    /// Origins allowed by CORS.
+    /// Browser origins (e.g. `http://localhost:5173`) allowed to call the API
+    /// cross-origin; `"*"` allows any origin. Empty disables CORS, so only
+    /// same-origin pages can call the API.
     pub cors_origins: Vec<String>,
-    #[serde(default)]
-    /// Maximum accepted upload body size, in bytes.
+    #[serde(default = "default_max_upload_size")]
+    /// Maximum request body size of a sample upload, in bytes; larger uploads
+    /// are rejected with `413 Payload Too Large`. Defaults to 100 MiB.
     pub max_upload_size: usize,
     /// Directory of the built front-end SPA to serve (same-origin) alongside
     /// the API. When unset the daemon runs API-only - e.g. in development,
@@ -163,6 +167,10 @@ impl Default for DatabaseConfig {
     }
 }
 
+fn default_max_upload_size() -> usize {
+    100 * 1024 * 1024
+}
+
 fn default_log_level() -> LogLevel {
     LogLevel::Info
 }
@@ -195,6 +203,13 @@ port = 8080
             cfg.orchestration.max_depth,
             OrchestrationConfig::default().max_depth
         );
+    }
+
+    #[test]
+    fn max_upload_size_defaults_to_100_mib() {
+        let cfg: Config = toml::from_str(BASE).expect("parse");
+        assert_eq!(cfg.http.max_upload_size, 100 * 1024 * 1024);
+        assert!(cfg.http.cors_origins.is_empty() && !cfg.http.tls_enabled);
     }
 
     #[test]

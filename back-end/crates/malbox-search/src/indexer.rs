@@ -17,7 +17,7 @@ use crate::index::SearchIndex;
 /// Version of the derived index shape. Bump whenever the `OpenSearch`
 /// mappings, the document shape, or the `search_indicators` contents change;
 /// the daemon then requests a full reindex at startup.
-pub const MAPPING_VERSION: i32 = 2;
+pub const MAPPING_VERSION: i32 = 3;
 
 /// Outbox rows drained per batch by the indexer loop.
 const BATCH_SIZE: i64 = 500;

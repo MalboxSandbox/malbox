@@ -10,7 +10,8 @@ pub struct PluginsConfig {
     pub directory: PathBuf,
 
     #[serde(default = "default_watch")]
-    /// Reload plugins when the directory changes.
+    /// Watch `directory` and load added, changed or removed plugins while
+    /// the daemon runs; when off, plugins are loaded only at startup.
     pub watch: bool,
 
     #[serde(default)]

@@ -498,7 +498,7 @@ impl TaskActor {
                 {
                     out.insert(DYNAMIC.to_string());
                 }
-            } else if let Some(spec) = self.shared.routing.analyzer(&j.analyzer) {
+            } else if let Some(spec) = self.shared.routing.load().analyzer(&j.analyzer) {
                 out.extend(spec.recursion_prevention.iter().cloned());
             }
         }
@@ -573,7 +573,7 @@ impl TaskActor {
             selected: selected.unwrap_or_else(|| self.task.plugins.clone()),
             excluded: self.task.excluded_plugins.clone(),
         };
-        let routing = Arc::clone(&self.shared.routing);
+        let routing = self.shared.routing.load_full();
         let explicit = if is_root {
             explicit_detonation(&self.task, &self.params, &routing)
         } else {
@@ -755,25 +755,27 @@ impl TaskActor {
         if !changed_keys.is_empty() {
             let max_reruns =
                 i16::try_from(self.shared.core.settings.max_reruns).unwrap_or(i16::MAX);
-            let rerun: Vec<Job> =
-                self.jobs
-                    .values()
-                    .filter(|j| j.id != job_id && j.kind == "host")
-                    .filter(|j| {
-                        matches!(j.state.as_str(), "completed" | "failed") && j.reruns < max_reruns
-                    })
-                    .filter(|j| {
-                        self.shared.routing.analyzer(&j.analyzer).is_some_and(|s| {
-                            s.monitored_keys.iter().any(|k| changed_keys.contains(k))
-                        })
-                    })
-                    .filter(|j| {
-                        self.artifacts
-                            .get(&j.artifact_id)
-                            .is_some_and(|a| a.state != "canceled")
-                    })
-                    .cloned()
-                    .collect();
+            let rerun: Vec<Job> = self
+                .jobs
+                .values()
+                .filter(|j| j.id != job_id && j.kind == "host")
+                .filter(|j| {
+                    matches!(j.state.as_str(), "completed" | "failed") && j.reruns < max_reruns
+                })
+                .filter(|j| {
+                    self.shared
+                        .routing
+                        .load()
+                        .analyzer(&j.analyzer)
+                        .is_some_and(|s| s.monitored_keys.iter().any(|k| changed_keys.contains(k)))
+                })
+                .filter(|j| {
+                    self.artifacts
+                        .get(&j.artifact_id)
+                        .is_some_and(|a| a.state != "canceled")
+                })
+                .cloned()
+                .collect();
             for j in rerun {
                 info!(task_id = self.task.id, job_id = j.id, analyzer = %j.analyzer, "monitored key changed, re-running");
                 jobs::reset_job_for_rerun(&self.shared.core.db, j.id, true).await?;

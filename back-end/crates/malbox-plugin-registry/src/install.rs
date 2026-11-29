@@ -239,11 +239,16 @@ pub async fn install_resolved_plugin(
         _ => None,
     };
 
-    let (plugin_type, installed_dir, commit) = match &resolved.strategy {
+    let (plugin_type, installed_dir, commit, checksum) = match &resolved.strategy {
         InstallStrategy::Prebuilt { release, asset } => {
-            let (ptype, dest) =
+            let prebuilt =
                 install_prebuilt(&resolved, release, asset, plugins_dir, observer).await?;
-            (ptype, dest, None)
+            (
+                prebuilt.plugin_type,
+                prebuilt.plugin_dir,
+                None,
+                Some(prebuilt.checksum),
+            )
         }
         InstallStrategy::Source {
             clone_url,
@@ -261,12 +266,13 @@ pub async fn install_resolved_plugin(
                 outcome.plugin_type,
                 outcome.plugin_dir,
                 Some(outcome.commit),
+                None,
             )
         }
         InstallStrategy::Local { path } => {
             let (ptype, local_dir) =
                 source::install_from_local(path, &resolved.name, plugins_dir, observer).await?;
-            (ptype, local_dir, None)
+            (ptype, local_dir, None, None)
         }
     };
 
@@ -288,7 +294,7 @@ pub async fn install_resolved_plugin(
             source: resolved.source.clone(),
             install_method,
             asset: asset_name,
-            checksum: None,
+            checksum,
             installed_at: chrono::Utc::now().to_rfc3339(),
             pin,
             commit,
@@ -330,15 +336,25 @@ fn missing_deps_of(metadata: Option<&PluginMetadata>, lockfile: &Lockfile) -> Ve
     })
 }
 
+/// A prebuilt asset installed by [`install_prebuilt`].
+struct PrebuiltInstall {
+    /// Plugin type label from the manifest (`host` or `guest`).
+    plugin_type: String,
+    /// Directory the plugin was installed into.
+    plugin_dir: PathBuf,
+    /// `sha256:<hex>` digest of the downloaded archive.
+    checksum: String,
+}
+
 /// Download, verify and extract a prebuilt release asset into the plugins
-/// directory, returning the plugin type label and installed directory.
+/// directory.
 async fn install_prebuilt(
     resolved: &ResolvedPlugin,
     release: &Release,
     asset: &ReleaseAsset,
     plugins_dir: &Path,
     observer: &dyn ProgressObserver,
-) -> Result<(String, PathBuf)> {
+) -> Result<PrebuiltInstall> {
     let (owner, repo) = resolved
         .repository
         .split_once('/')
@@ -347,18 +363,18 @@ async fn install_prebuilt(
     let gh = GitHubClient::new(owner, repo)?;
 
     observer.step_started("Downloading asset");
-    let bytes = gh
+    let download = gh
         .download_verified(release, &asset.browser_download_url, &mut |done, total| {
             observer.download_progress(done, total, "plugin archive");
         })
         .await?;
-    observer.step_completed("Downloading asset", &format_megabytes(bytes.len()));
+    observer.step_completed("Downloading asset", &format_megabytes(download.bytes.len()));
 
     std::fs::create_dir_all(plugins_dir)?;
 
     observer.step_started("Extracting archive");
     let temp_dir = tempfile::tempdir_in(plugins_dir)?;
-    extract_tarball(&bytes, temp_dir.path())?;
+    extract_tarball(&download.bytes, temp_dir.path())?;
     let extracted_dir = find_extracted_subdir(temp_dir.path())?;
     observer.step_completed("Extracting archive", "");
 
@@ -375,7 +391,11 @@ async fn install_prebuilt(
     observer.step_started("Installing to plugins directory");
     observer.step_completed("Installing to plugins directory", "");
 
-    Ok((ptype, dest))
+    Ok(PrebuiltInstall {
+        plugin_type: ptype,
+        plugin_dir: dest,
+        checksum: format!("sha256:{}", download.sha256),
+    })
 }
 
 /// Format a byte count as mebibytes with one decimal, e.g. `"3.2 MB"`.

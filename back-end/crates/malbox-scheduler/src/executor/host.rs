@@ -77,7 +77,7 @@ async fn run_one(shared: Arc<Shared>, runner: Arc<dyn HostJobRunner>, job: Job, 
 }
 
 async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
-    let Some(spec) = shared.routing.analyzer(&job.analyzer).cloned() else {
+    let Some(spec) = shared.routing.load().analyzer(&job.analyzer).cloned() else {
         let message = format!("analyzer {} is not registered", job.analyzer);
         fail_job(shared, &job, ErrorClass::Nonrecoverable, message).await;
         return;

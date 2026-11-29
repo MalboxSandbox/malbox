@@ -15,17 +15,18 @@ use malbox_database::repositories::{
 };
 use malbox_scheduler::{NewSubmission, SubmissionParams, create_task as orchestrator_create_task};
 use malbox_utils::blob::StorageError;
-use malbox_utils::hashing::{get_crc32, get_md5, get_sha1, get_sha256, get_sha512};
+use malbox_utils::hashing::{get_crc32, get_md5, get_sha1, get_sha256, get_sha512, get_ssdeep};
 use malbox_utils::identify::{Identification, identify};
 use serde::Deserialize;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use tracing::info;
 
-pub(crate) fn router() -> Router<AppState> {
+/// Routes of task creation; uploads are capped at `max_upload_size` bytes.
+pub(crate) fn router(max_upload_size: usize) -> Router<AppState> {
     Router::new()
         .route("/v1/tasks", post(create_task))
-        .layer(DefaultBodyLimit::max(1024 * 1024 * 10_000_000))
+        .layer(DefaultBodyLimit::max(max_upload_size))
 }
 
 /// Created-task response. The FE reads `task_id` and `sample.sha256`.
@@ -256,7 +257,7 @@ pub(super) async fn submit(
     }
     if let Err(pairs) = opts
         .params
-        .validate(&state.config.orchestration, state.orchestrator.routing())
+        .validate(&state.config.orchestration, &state.orchestrator.routing())
     {
         for (field, msg) in pairs {
             push_error(&mut errors, field, msg);
@@ -338,7 +339,7 @@ async fn create_from_upload(state: &AppState, request: UploadFields) -> Result<R
             sha1: get_sha1(&contents),
             sha256: get_sha256(&contents),
             sha512: get_sha512(&contents),
-            ssdeep: "not-available".to_string(),
+            ssdeep: get_ssdeep(&contents),
         };
         (sample, identification)
     })

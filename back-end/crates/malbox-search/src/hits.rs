@@ -18,6 +18,8 @@ pub struct SampleHit {
     pub md5: String,
     /// SHA-512 digest.
     pub sha512: String,
+    /// ssdeep fuzzy hash (`blocksize:hash1:hash2`).
+    pub ssdeep: String,
     /// Size in bytes.
     pub size: i64,
     /// libmagic description.

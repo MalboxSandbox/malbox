@@ -8,9 +8,11 @@
 
 use std::sync::Arc;
 
+use arc_swap::ArcSwap;
 use malbox_config::OrchestrationConfig;
 use malbox_database::PgPool;
 use malbox_plugin_internal::manager::PluginManager;
+use malbox_plugin_internal::registry::snapshot::PluginSnapshot;
 use malbox_plugin_transport::TransportEmitter;
 use malbox_resources::{MachinePool, ResolvedTransport};
 use malbox_utils::BlobStore;
@@ -142,7 +144,8 @@ pub enum ControlError {
 /// State shared by the coordinator, the task actors and the executors.
 pub(crate) struct Shared {
     pub core: Arc<OrchestratorCore>,
-    pub routing: Arc<RoutingTable>,
+    /// Current routing table; replaced when the plugin set reloads.
+    pub routing: Arc<ArcSwap<RoutingTable>>,
     pub running: RunningJobs,
     pub executors: Executors,
     pub commands: mpsc::UnboundedSender<Command>,
@@ -153,7 +156,7 @@ pub(crate) struct Shared {
 #[derive(Clone)]
 pub struct OrchestratorHandle {
     commands: mpsc::UnboundedSender<Command>,
-    routing: Arc<RoutingTable>,
+    routing: Arc<ArcSwap<RoutingTable>>,
     core: Arc<OrchestratorCore>,
 }
 
@@ -166,9 +169,24 @@ impl std::fmt::Debug for OrchestratorHandle {
 }
 
 impl OrchestratorHandle {
-    /// Plugin routing table the orchestrator was started with.
-    pub fn routing(&self) -> &Arc<RoutingTable> {
-        &self.routing
+    /// Current plugin routing table. Replaced by
+    /// [`reload_routing`](Self::reload_routing); work already planned keeps
+    /// the table it was planned with.
+    pub fn routing(&self) -> Arc<RoutingTable> {
+        self.routing.load_full()
+    }
+
+    /// Rebuild the routing table from a new plugin registry snapshot so newly
+    /// added, changed or removed plugins are routed from now on.
+    ///
+    /// # Errors
+    ///
+    /// Fails, keeping the current table, when a plugin's `accepts`/`rejects`
+    /// or a profile's `accepts` is an invalid regular expression.
+    pub fn reload_routing(&self, snapshot: &PluginSnapshot) -> Result<()> {
+        let table = RoutingTable::from_registry(snapshot, &self.core.settings.detonation_profiles)?;
+        self.routing.store(Arc::new(table));
+        Ok(())
     }
 
     /// Shared stores, database and settings used by the orchestrator.
