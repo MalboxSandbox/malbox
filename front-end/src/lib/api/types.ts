@@ -482,11 +482,17 @@ export interface AggregateView {
 	report_count: number;
 }
 
-// Full report (sections stripped from plugin envelopes)
+// Task report. Plugin reports are summary envelopes (no sections) unless
+// requested with `include=sections`.
 export interface TaskReport {
 	task: Task;
 	aggregate: AggregateView;
 	plugins: PluginReportView[];
+}
+
+export interface ReportOptions {
+	/** Embed every plugin's full report, with sections (`include=sections`). */
+	sections?: boolean;
 }
 
 // Single plugin full report (with sections)

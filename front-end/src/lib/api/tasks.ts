@@ -10,7 +10,8 @@ import type {
 	SampleLookup,
 	CreateTaskFromFileRequest,
 	CreateTaskFromUrlRequest,
-	RescanSampleRequest
+	RescanSampleRequest,
+	ReportOptions
 } from './types';
 
 export interface ListTasksParams {
@@ -52,15 +53,18 @@ export async function getTask(fetchFn: FetchLike, id: number): Promise<Task> {
 	return requestJson<Task>(fetchFn, `/v1/tasks/${id}`);
 }
 
-// Full report with sections stripped from plugin envelopes. Without
-// `artifactId` the plugin views are the root artifact's and the aggregate
-// covers the whole artifact tree.
+// Task report. Without `artifactId` the plugin views are the root artifact's
+// and the aggregate covers the whole artifact tree. Plugin reports are summary
+// envelopes unless `sections` embeds the full reports.
 export async function getTaskReport(
 	fetchFn: FetchLike,
 	id: number,
-	artifactId?: number
+	opts: ReportOptions & { artifactId?: number } = {}
 ): Promise<TaskReport> {
-	const qs = buildQueryString({ artifact_id: artifactId });
+	const qs = buildQueryString({
+		artifact_id: opts.artifactId,
+		include: opts.sections ? 'sections' : undefined
+	});
 	return requestJson<TaskReport>(fetchFn, `/v1/tasks/${id}/report${qs}`);
 }
 

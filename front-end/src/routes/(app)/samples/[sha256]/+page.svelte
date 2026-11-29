@@ -65,7 +65,7 @@
 		return goto(url, { replace: true, reset: false });
 	}
 
-	const aggregate = $derived(activeRun ? activeRun.aggregate : data.sampleReport.aggregate);
+	const aggregate = $derived(data.report.aggregate);
 
 	const isViewingHistorical = $derived(
 		activeRun !== null &&
