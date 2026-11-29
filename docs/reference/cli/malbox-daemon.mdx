@@ -71,7 +71,7 @@ Without systemd, the installer starts managed services for the current session o
 | OpenSearch, container | `podman start malbox-opensearch` (or `docker`) |
 | Malbox | `malbox daemon start` |
 
-On hosts where the session is not in a systemd cgroup, such as WSL, add `-Dopensearch.cgroups.hierarchy.override=<cgroup>` to `OPENSEARCH_JAVA_OPTS` for the native OpenSearch, where `<cgroup>` is the path after `0::` in `/proc/self/cgroup` (for example `/non-systemd`). Without it, OpenSearch's security policy blocks the JVM from reading its memory limit and the node aborts at startup.
+On hosts where the session is not in a systemd cgroup, such as WSL, add `-Dopensearch.cgroups.hierarchy.override=<cgroup>` to `OPENSEARCH_JAVA_OPTS` for the native OpenSearch. Set `<cgroup>` to the path after `0::` in `/proc/self/cgroup` (for example `/non-systemd`). Without it, OpenSearch's security policy blocks the JVM from reading its memory limit and the node aborts at startup.
 
 After the install, the wizard writes your search and storage choices to the `[search]` and `[storage]` sections of `malbox.toml`. This also applies when a `malbox.toml` already existed, in which case only those two sections are replaced.
 
@@ -86,7 +86,7 @@ After the install, the wizard writes your search and storage choices to the `[se
 
 The managed options are listed only when the host supports them. When one is missing, the wizard prints why: `Native install unavailable: requires x86_64 or aarch64` or `Container install unavailable: podman or docker not found`. A managed OpenSearch needs about 4 GB of RAM, and the native install downloads about 1.1 GB. Neither option requires the systemd service: see [Managed services and systemd](#managed-services-and-systemd).
 
-Both managed runtimes run a single node with a 1 GiB JVM heap, listen only on `127.0.0.1:9200`, and have the OpenSearch security plugin disabled (no authentication, like the managed PostgreSQL's local trust authentication).
+Both managed runtimes run a single node with a 1 GiB JVM heap and listen only on `127.0.0.1:9200`. The OpenSearch security plugin is disabled, so there is no authentication, like the managed PostgreSQL's local trust authentication.
 
 | | Native | Container |
 | --- | --- | --- |
@@ -155,7 +155,7 @@ malbox daemon upgrade [options]
 - choosing a managed runtime installs it (downloading the tarball or pulling the image) and either installs the unit or, without systemd, starts it for the current session. Switching between native and container works the same way;
 - choosing an existing cluster tests the connection and only warns if it fails.
 
-The new choice is written to `[search]` in `malbox.toml` before the daemon restarts. The daemon then rebuilds the search index in the background: after a backend change, or when it finds its indices missing on a new OpenSearch instance (the native and container runtimes do not share data).
+The new choice is written to `[search]` in `malbox.toml` before the daemon restarts. The daemon then rebuilds the search index in the background after a backend change, or when it finds its indices missing on a new OpenSearch instance. The native and container runtimes do not share data.
 
 `--reconfigure` does not change the PostgreSQL setup. Its connectivity check for a container PostgreSQL runs `pg_isready` inside the container, so it does not need `psql` on the host.
 
