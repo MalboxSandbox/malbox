@@ -30,7 +30,7 @@ malbox daemon install [options]
 The wizard walks you through:
 
 1. Release channel (stable or nightly)
-2. Provider selection (e.g. `libvirt`, `vmware`)
+2. Provider selection (`libvirt`, `container`)
 3. Daemon source (prebuilt binary or build from source)
 4. Frontend source (prebuilt or compile)
 5. PostgreSQL (see [PostgreSQL setup](#postgresql-setup)). The installer provisions the `malbox` database.
@@ -249,7 +249,7 @@ malbox daemon provider install <name> [options]
 
 | Argument / Flag | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `name` | `string` | Yes | - | Provider name (for example, `libvirt` or `xen`) |
+| `name` | `string` | Yes | - | Provider name (`libvirt` or `container`) |
 | `--no-rebuild` | - | No | `false` | Update the config only; do not rebuild now |
 
 ### provider uninstall
@@ -431,6 +431,21 @@ repository = "MalboxSandbox/malbox-plugin-registry"
 # Local cache directory for downloaded index data and assets.
 cache_dir = "~/.cache/malbox/registry"
 ```
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `directory` | `path` | Platform config dir under `malbox/plugins` | Directory the daemon loads plugins from. |
+| `watch` | `bool` | `true` | Pick up plugins added to, changed in, or removed from `directory` while the daemon runs, without a restart. |
+
+With `watch = true`, the daemon reloads a plugin's directory shortly after its files stop changing, so you can install a plugin by copying its directory into `directory`:
+
+- **Added plugins** become available to new analyses.
+- **Removed plugins** are no longer selected for new analyses.
+- **Changed plugins**: ephemeral plugins use the new version on their next run, and persistent plugins restart with it.
+
+Reloads never interrupt a running analysis: a persistent plugin that is busy finishes its current job before it stops or restarts. If a changed `plugin.toml` fails to parse, the daemon keeps the previous version and logs a warning. Hidden files and `__pycache__` directories are ignored. With `watch = false`, the daemon loads plugins only at startup.
+
+Registry fields:
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |

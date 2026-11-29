@@ -17,7 +17,7 @@ Provisioning is driven through the `malbox` CLI. Each invocation runs a single p
 malbox machine provision win10-dev \
   --provisioner ansible \
   --snapshot with-yara \
-  --config '{"playbook": "playbooks/windows/provision.yml"}' \
+  --config '{"playbook": "playbooks/windows/provision.yml", "winrm": {"password_file": "/etc/malbox/winrm-password"}}' \
   --plugins guest-windows-agent
 ```
 
@@ -55,14 +55,14 @@ To build up a machine in layers, run multiple provision commands, each snapshott
 # Step 1: Configure auto-login, snapshot as "configured"
 malbox machine provision win10-dev \
   --provisioner ansible \
-  --config '{"playbook": "playbooks/windows/provision.yml", "extra_vars": {"skip_plugins": "true"}}' \
+  --config '{"playbook": "playbooks/windows/provision.yml", "winrm": {"password_file": "/etc/malbox/winrm-password"}, "extra_vars": {"skip_plugins": "true"}}' \
   --snapshot configured
 
 # Step 2: Deploy guest plugins on top of the configured snapshot
 malbox machine provision win10-dev \
   --provisioner ansible \
   --revert-to configured \
-  --config '{"playbook": "playbooks/windows/provision.yml", "extra_vars": {"skip_autologin": "true"}}' \
+  --config '{"playbook": "playbooks/windows/provision.yml", "winrm": {"password_file": "/etc/malbox/winrm-password"}, "extra_vars": {"skip_autologin": "true"}}' \
   --plugins guest-windows-agent \
   --snapshot ready
 ```
@@ -93,16 +93,47 @@ The built-in Ansible provisioner runs Ansible playbooks against allocated machin
 | `inventory` | `string` | `"dynamic"` | Inventory source. Set to `"dynamic"` to auto-generate a temporary inventory with the machine IP, or provide a path to a static inventory file. |
 | `extra_vars` | `table` | `{}` | Extra variables passed to `ansible-playbook --extra-vars`. |
 | `plugins` | `table` | `{}` | Plugin entries resolved by the daemon. Each key is a plugin name with `binary`, `manifest`, and `port` fields. |
-| `timeout` | `integer` | `1800` | Timeout in seconds for the `ansible-playbook` process. |
+| `timeout` | `integer` | `600` | Timeout in seconds for the `ansible-playbook` process. |
 | `ansible_bin` | `string` | `"ansible-playbook"` | Path to the `ansible-playbook` binary. |
+| `winrm` | `table` | see below | How the dynamic inventory connects to Windows machines. |
+
+Unknown fields are rejected, so a misspelled field fails the step instead of being ignored.
+
+#### WinRM credentials
+
+Windows machines are reached over WinRM. The provisioner has no built-in password: provisioning a Windows machine with the dynamic inventory fails until you set `winrm.password_file`.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `user` | `string` | `"Administrator"` | Account Ansible logs in as. The default matches the account the bundled [Packer](/machinery/packer) templates create. |
+| `password_file` | `string` | (required for Windows) | Path, on the daemon host, of a file holding the account's password. A trailing line break is ignored. |
+| `transport` | `string` | `"ntlm"` | WinRM authentication transport: `"ntlm"`, `"basic"`, `"kerberos"`, or `"credssp"`. |
+| `cert_validation` | `string` | `"ignore"` | `"ignore"` accepts the self-signed certificate Packer-built images use; `"validate"` requires a certificate the daemon host trusts. |
+
+Store the password the image was built with (`winrm_password` in the Packer template) in a file only the daemon's user can read:
+
+```bash
+sudo install -d -m 700 -o "$USER" /etc/malbox
+printf '%s\n' 'your-winrm-password' > /etc/malbox/winrm-password
+chmod 600 /etc/malbox/winrm-password
+```
+
+The daemon reads the file each time a provisioning step runs and never logs the password. Credentials only apply to the dynamic inventory; a static inventory supplies its own.
 
 #### Dynamic inventory
 
-When `inventory = "dynamic"` (the default), the provisioner generates a temporary inventory file containing the machine's IP address. For Windows machines, it automatically adds WinRM connection variables:
+When `inventory = "dynamic"` (the default), the provisioner writes a temporary YAML inventory, readable only by the daemon's user, containing just the target machine. For Windows machines it adds the WinRM connection variables from `winrm`:
 
-```ini
-[malbox]
-192.168.1.50 ansible_connection=winrm ansible_winrm_transport=ntlm ansible_winrm_server_cert_validation=ignore ansible_port=5986 ansible_user=Administrator ansible_password=packer
+```yaml
+malbox:
+  hosts:
+    192.168.1.50:
+      ansible_connection: winrm
+      ansible_winrm_transport: ntlm
+      ansible_winrm_server_cert_validation: ignore
+      ansible_port: 5986
+      ansible_user: Administrator
+      ansible_password: <contents of winrm.password_file>
 ```
 
 For Linux machines, only the IP is added (SSH is the default connection).
@@ -141,7 +172,7 @@ Each sub-step can be skipped via extra variables (`skip_plugins`, `skip_autologi
 # Plugins only (auto-login already configured):
 malbox machine provision win10-dev \
   --provisioner ansible \
-  --config '{"playbook": "playbooks/windows/provision.yml", "extra_vars": {"skip_autologin": "true"}}' \
+  --config '{"playbook": "playbooks/windows/provision.yml", "winrm": {"password_file": "/etc/malbox/winrm-password"}, "extra_vars": {"skip_autologin": "true"}}' \
   --plugins guest-windows-agent \
   --snapshot with-plugins
 ```

@@ -3,6 +3,44 @@ title: "Changelog"
 description: "Release notes for Malbox covering new features, plugin SDK updates, CLI changes, UI improvements, and bug fixes shipped each week."
 ---
 
+<Update label="November 29, 2026" tags={["release"]}>
+
+This release fixes a batch of long-standing bugs: the `[http]` settings now take effect, plugins reload without a daemon restart, samples get ssdeep digests again, and Windows provisioning no longer uses built-in credentials. Read the breaking changes below before upgrading.
+
+## New features
+
+- **ssdeep fuzzy hashes.** New samples get a real ssdeep digest instead of `not-available`. It is shown with the other hashes and is searchable as `ssdeep:"<digest>"`; quote the value because digests contain `:`.
+- **Plugin hot reload.** With `[plugins] watch = true` (the default), adding, updating, or removing a plugin directory takes effect without restarting the daemon. New plugins are routed right away. Persistent plugins restart once idle, and running jobs are never interrupted. See [`[plugins]`](/reference/cli/malbox-daemon).
+- **HTTPS, CORS, and upload limit.** `tls_enabled`, `cert_path`, `key_path`, `cors_origins`, and `max_upload_size` under `[http]` now take effect. See the new [`[http]` reference](/reference/configuration/http).
+- **Configurable WinRM credentials.** The Ansible provisioner takes a `winrm` table (`user`, `password_file`, `transport`, `cert_validation`). See [Provisioning](/machinery/provisioners).
+- **Recent submissions on the dashboard.** The dashboard lists the 10 latest submissions.
+- **Packer guide.** [Packer](/machinery/packer) documents how to build and register Windows and Linux base images with the bundled templates.
+
+## Updates
+
+- **Submission filters work.** Status, platform, owner, tag, and date range filters are sent to the server and kept in the URL. The score filter and the Type and File type pickers were removed, because the API cannot filter on them.
+- **Faster sample page.** The sample page loads only the run you are viewing. Other runs load when you open their tab.
+- **Search reindex.** The search index mapping changed, so the daemon rebuilds the index in the background on first start. `malbox daemon search status` shows `reindexing` until it finishes.
+- **Image delete removes the file.** `DELETE /v1/images/{name}` and `malbox image delete` also delete the image file. Deleting an image that a machine still uses returns `409 Conflict`.
+- **Plugin lockfile checksums.** Prebuilt plugin installs record the `sha256:` digest of the downloaded archive in the lockfile.
+
+## Bug fixes
+
+- **Send to Workbench** from the context menu now opens the workbench with the selected value.
+- **Custom transforms:** disabled transforms are no longer loaded, and enabling or disabling one takes effect immediately. WASM transforms now run in the same Web Worker sandbox as JS transforms. JS and WASM transforms no longer take part in auto-detect.
+- **`host-python-hello`** example plugin uses `#!/usr/bin/env python3` instead of a developer-specific interpreter path.
+- **Docs:** removed references to the dropped `native` provisioner and to the `vmware` and `xen` providers.
+
+## Breaking changes
+
+<Warning>
+- **Uploads are limited to `max_upload_size`.** The default is 100 MiB (previously unlimited). Larger uploads get `413 Payload Too Large`. Raise `[http] max_upload_size` if you submit bigger files. An explicit `0` rejects every upload.
+- **CORS follows `cors_origins`.** An empty list allows only same-origin requests. Add the UI origin, such as `http://localhost:5173` for the Vite dev server, or `"*"` to allow any origin.
+- **Windows provisioning needs `winrm.password_file`.** The Ansible provisioner no longer uses the built-in `Administrator` / `packer` credentials. Provisioning a Windows machine with the dynamic inventory fails until you set `winrm.password_file` in the provisioner config. The Ansible provisioner config now also rejects unknown fields.
+</Warning>
+
+</Update>
+
 <Update label="November 28, 2026" tags={["release"]}>
 
 This release adds search over samples, tasks, and plugin results, pluggable blob storage, and typed indicator kinds. Typed indicator kinds are a breaking change for plugins: read the breaking changes below before upgrading.

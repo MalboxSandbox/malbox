@@ -89,6 +89,7 @@
                     {
                         "group": "Configuration",
                         "pages": [
+                            "reference/configuration/http",
                             "reference/configuration/orchestration",
                             "reference/configuration/plugins",
                             "reference/configuration/search",

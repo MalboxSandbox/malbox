@@ -148,7 +148,7 @@ malbox machine provision [machine] --provisioner <type> [options]
 | Argument / Flag | Type | Required | Default | Description |
 |-----------------|------|----------|---------|-------------|
 | `machine` | `string` | No | - | Machine name or ID. If omitted, an interactive fuzzy-select menu is shown. |
-| `--provisioner` | `string` | Yes | - | Provisioner type (for example, `ansible` or `native`) |
+| `--provisioner` | `string` | Yes | - | Provisioner type (`ansible`) |
 | `--snapshot` | `string` | No | - | Snapshot name to create after provisioning |
 | `--revert-to` | `string` | No | `base` | Snapshot to revert to before provisioning |
 | `--config` | `string` | No | - | Provisioner config as JSON (for example, `'{"playbook": "setup.yml"}'`) |

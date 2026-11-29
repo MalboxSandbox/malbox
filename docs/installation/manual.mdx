@@ -47,7 +47,7 @@ nix develop .#backend
 This provides the Rust toolchain, PostgreSQL tools, MinGW cross-compilation, and all native dependencies. Then build:
 
 ```bash
-SQLX_OFFLINE=true cargo build --release --workspace --exclude malbox-provider-xen
+SQLX_OFFLINE=true cargo build --release --workspace
 ```
 
 ### Without Nix

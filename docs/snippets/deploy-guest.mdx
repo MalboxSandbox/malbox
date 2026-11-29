@@ -12,7 +12,9 @@ Provision into the VM using the deploy playbook:
 ```bash
 cargo run -p malbox-cli machine provision <machine_id> \
   --provisioner ansible \
-  --config '{"playbook": "configuration/infrastructure/ansible/playbooks/windows/deploy-guest-plugin.yml"}' \
+  --config '{"playbook": "configuration/infrastructure/ansible/playbooks/windows/deploy-guest-plugin.yml", "winrm": {"password_file": "/etc/malbox/winrm-password"}}' \
   --snapshot <snapshot_name> \
   --plugins my-guest-plugin
 ```
+
+`winrm.password_file` points to a file holding the VM's WinRM password; see [WinRM credentials](/machinery/provisioners#winrm-credentials).

@@ -126,6 +126,7 @@ A query may be at most 4096 bytes, contain at most 256 predicates, and nest at m
 |-------|------|-------|-------------|
 | `id` | integer | | Sample ID |
 | `sha256`, `sha1`, `md5`, `sha512` | keyword, lowercased | | Hashes |
+| `ssdeep` | keyword | | ssdeep fuzzy hash (`blocksize:hash1:hash2`), case-sensitive. Quote the value: `ssdeep:"3:aaX8v:aV"` |
 | `size` | integer | | Size in bytes |
 | `magic` | text | | File type description |
 | `type` | keyword | ✓ | [File type](/task-management/orchestration#file-types) of the latest artifact with this hash, such as `executable/windows/pe32` |
@@ -220,6 +221,7 @@ curl -s --get 'http://127.0.0.1:8080/v1/search/samples' \
       "sha1": "…",
       "md5": "…",
       "sha512": "…",
+      "ssdeep": "…",
       "size": 73802,
       "magic": "PE32 executable (GUI) Intel 80386, for MS Windows",
       "type": "executable/windows/pe32",

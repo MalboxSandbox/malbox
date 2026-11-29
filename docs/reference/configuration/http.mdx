@@ -1,0 +1,48 @@
+---
+title: "HTTP"
+description: "Reference for the [http] section of malbox.toml: API listener, TLS, CORS, upload size limit, and the bundled front-end"
+---
+
+This page documents the `[http]` section of `malbox.toml`. It controls where the daemon serves its API, whether it uses TLS, which browser origins may call it, and how large a sample upload may be.
+
+## `[http]`
+
+```toml
+[http]
+host = "127.0.0.1"
+port = 8080
+cors_origins = ["http://localhost:5173"]
+max_upload_size = 104857600
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `host` | `string` | required | Address the API binds to. |
+| `port` | `integer` | required | TCP port the API listens on. |
+| `tls_enabled` | `bool` | `false` | Serve HTTPS instead of plain HTTP, using `cert_path` and `key_path`. |
+| `cert_path` | `string` | - | PEM certificate chain file. Required when `tls_enabled` is `true`. |
+| `key_path` | `string` | - | PEM private key file. Required when `tls_enabled` is `true`. |
+| `cors_origins` | `string[]` | `[]` | Browser origins allowed to call the API from another origin, such as `http://localhost:5173`. `"*"` allows any origin. |
+| `max_upload_size` | `integer` | `104857600` (100 MiB) | Largest sample upload accepted by `POST /v1/tasks`, in bytes. |
+| `web_dir` | `string` | - | Directory of the built front-end to serve from the same origin as the API. Without it, the daemon serves the API only. |
+
+### TLS
+
+With `tls_enabled = true`, the daemon serves HTTPS on `host:port` using the certificate and key files. It refuses to start if either path is unset, or if a file cannot be read or parsed.
+
+```toml
+[http]
+host = "0.0.0.0"
+port = 8443
+tls_enabled = true
+cert_path = "/etc/malbox/tls/fullchain.pem"
+key_path = "/etc/malbox/tls/privkey.pem"
+```
+
+### CORS
+
+An empty `cors_origins` list sends no CORS headers, so only pages served from the API's own origin (such as the front-end served from `web_dir`) can call it. List an origin when the front-end runs elsewhere, for example the Vite dev server. Every entry must be a valid origin, otherwise the daemon refuses to start.
+
+### Upload size
+
+A sample upload larger than `max_upload_size` is rejected with `413 Payload Too Large`. Setting it to `0` rejects every upload.

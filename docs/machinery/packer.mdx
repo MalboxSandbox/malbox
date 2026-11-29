@@ -1,6 +1,111 @@
 ---
 title: "Packer"
-description: "Build automated machine images"
+description: "Build Windows and Linux qcow2 base images for the libvirt provider with the bundled Packer templates"
 ---
 
+Malbox ships [Packer](https://developer.hashicorp.com/packer) templates that build unattended Windows and Linux base images for the [libvirt provider](/machinery/providers). The templates live in `back-end/configuration/infrastructure/packer/`:
 
+| Path | Contents |
+|------|----------|
+| `common/packer_plugins.pkr.hcl` | Required Packer plugins: `qemu` (>= 1.0.9) and `ansible` (>= 1.1.0) |
+| `templates/windows/` | `base.pkr.hcl`, `autounattend/Autounattend.xml`, PowerShell setup scripts |
+| `templates/linux/` | `base.pkr.hcl` and the Ubuntu autoinstall cloud-init files in `http/` |
+
+Both templates build a qcow2 disk with QEMU/KVM, then run the matching Ansible playbook from `back-end/configuration/infrastructure/ansible/playbooks/`. Malbox does not run Packer for you: build the image yourself, then register it with `malbox image register`.
+
+## Requirements
+
+- Packer, Ansible, and QEMU with KVM (`/dev/kvm` accessible to your user)
+- For Windows: a Windows 10/11 ISO and the [VirtIO drivers ISO](https://github.com/virtio-win/virtio-win-pkg-scripts) (`virtio-win.iso`)
+- For Linux: an Ubuntu Server ISO (the template boots the live installer with `autoinstall`)
+
+The Nix dev shell (`nix develop .#backend`) provides Packer and Ansible.
+
+## Install the Packer plugins
+
+```bash
+cd back-end/configuration/infrastructure/packer
+packer init common/packer_plugins.pkr.hcl
+```
+
+## Build a Windows image
+
+Run Packer from the template directory: the template refers to `scripts/` and `autounattend/` with relative paths.
+
+```bash
+cd back-end/configuration/infrastructure/packer/templates/windows
+packer build \
+  -var name=win10-sandbox \
+  -var iso_url=/path/to/windows10.iso \
+  -var iso_checksum=sha256:<checksum> \
+  -var virtio_iso_path=/path/to/virtio-win.iso \
+  base.pkr.hcl
+```
+
+Windows Setup runs unattended from `Autounattend.xml`, `scripts/enable-winrm.ps1` enables WinRM over HTTPS (port 5986), `scripts/disable-updates.ps1` turns off Windows Update, and the `windows/windows.yml` playbook finishes the configuration. The first boot waits 6 minutes before Packer connects.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `name` | required | Image file name, written to `<output_directory>/<name>` |
+| `iso_url` | required | URL or local path of the Windows ISO |
+| `iso_checksum` | required | ISO checksum, for example `sha256:...` |
+| `virtio_iso_path` | required | Path to `virtio-win.iso` |
+| `disk_size` | `61440M` | Disk size |
+| `cpus` | `2` | vCPUs during the build |
+| `memory` | `4096` | Memory in MB during the build |
+| `output_directory` | `output` | Output directory |
+| `headless` | `true` | Build without a display window |
+| `autounattend_path` | `autounattend/Autounattend.xml` | Answer file |
+| `tools_path` | `C:\Tools` | Folder for analysis tools, passed to the scripts and playbook |
+| `winrm_username` | `Administrator` | WinRM user; must match the answer file |
+| `winrm_password` | `packer` | WinRM password; must match the answer file |
+
+<Warning>
+The default credentials (`Administrator` / `packer`) are baked into `Autounattend.xml`. Change both the answer file and `winrm_password` for any image that is reachable from an untrusted network, and give the same credentials to the [Ansible provisioner](/machinery/provisioners).
+</Warning>
+
+## Build a Linux image
+
+```bash
+cd back-end/configuration/infrastructure/packer/templates/linux
+packer build \
+  -var name=ubuntu-sandbox \
+  -var iso_url=/path/to/ubuntu-server.iso \
+  -var iso_checksum=sha256:<checksum> \
+  base.pkr.hcl
+```
+
+Packer serves `http/user-data` to the Ubuntu installer, connects over SSH as `malbox`, installs `python3` and `qemu-guest-agent`, then runs the `linux/base.yml` playbook.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `name` | required | Image file name, written to `<output_directory>/<name>` |
+| `iso_url` | required | URL or local path of the Ubuntu Server ISO |
+| `iso_checksum` | required | ISO checksum |
+| `disk_size` | `40960M` | Disk size |
+| `cpus` | `2` | vCPUs during the build |
+| `memory` | `2048` | Memory in MB during the build |
+| `output_directory` | `output` | Output directory |
+| `headless` | `true` | Build without a display window |
+| `ssh_username` | `malbox` | SSH user; must match `http/user-data` |
+| `ssh_password` | `packer` | SSH password; must match the password hash in `http/user-data` |
+
+## Register the image
+
+Register the built disk so machines can use it:
+
+```bash
+malbox image register \
+  --name win10-sandbox \
+  --platform windows \
+  --arch x64 \
+  --image-format qcow2 \
+  --path back-end/configuration/infrastructure/packer/templates/windows/output/win10-sandbox
+```
+
+Then reference the image from a machine in `malbox.toml`, start the machine, and use [provisioning](/machinery/provisioners) to deploy guest plugins and take the analysis snapshot.
+
+## Next steps
+
+- [Providers](/machinery/providers): configure libvirt machines that use the image
+- [Provisioners](/machinery/provisioners): deploy guest plugins and create snapshots
