@@ -2,7 +2,7 @@
 	import AggregateSummary from '#lib/components/report/AggregateSummary.svelte';
 	import ArtifactTree from '#lib/components/report/ArtifactTree.svelte';
 	import { invalidate } from '$app/navigation';
-	import { startPolling } from '#lib/api/polling.ts';
+	import { isJobFinished, refreshOnEvents } from '#lib/api/events.ts';
 	import { isTerminalStatus } from '#lib/api/format.ts';
 	import { isApiError } from '#lib/api/errors.ts';
 	import { reportStore } from '#lib/stores/report.svelte.ts';
@@ -27,15 +27,16 @@
 		return () => reportStore.set(null);
 	});
 
+	// Primitives, so reloads that keep them unchanged do not re-run the effect.
+	const taskId = $derived(data.task.id);
+	const runOpen = $derived(!isTerminalStatus(data.task.status));
+
+	// While the run is open, its status changes and finished jobs reload the report.
 	$effect(() => {
-		if (isTerminalStatus(data.task.status)) return;
-		const stop = startPolling(
-			async () => {
-				await invalidate('malbox:run-report');
-			},
-			{ intervalMs: 2000, pauseWhenHidden: true }
-		);
-		return stop;
+		if (!runOpen) return;
+		return refreshOnEvents({ taskId }, () => invalidate('malbox:run-report'), {
+			filter: (e) => e.kind === 'task' || isJobFinished(e)
+		});
 	});
 </script>
 

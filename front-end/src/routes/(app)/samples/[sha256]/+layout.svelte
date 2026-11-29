@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
-	import { startPolling } from '#lib/api/polling.ts';
+	import { refreshOnEvents } from '#lib/api/events.ts';
 	import type { Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
 
@@ -10,20 +10,13 @@
 	}
 	let { data, children }: Props = $props();
 
-	const hasPendingTasks = $derived(
-		data.overview.tasks.some((t) => !['completed', 'failed', 'canceled'].includes(t.status))
+	// A status change of any of the sample's tasks (started, finished, reopened
+	// by a rescan) reloads the overview and, through `parent()`, the page.
+	$effect(() =>
+		refreshOnEvents({}, () => invalidate('malbox:sample'), {
+			filter: (e) => data.overview.tasks.some((t) => t.id === e.task_id)
+		})
 	);
-
-	$effect(() => {
-		if (!hasPendingTasks) return;
-		const stop = startPolling(
-			async () => {
-				await invalidate('malbox:sample');
-			},
-			{ intervalMs: 3000, pauseWhenHidden: true }
-		);
-		return stop;
-	});
 </script>
 
 <div class="mx-auto max-w-7xl">

@@ -132,6 +132,16 @@ export interface TaskJob {
 	machine_id: number | null;
 	started_on: string | null;
 	completed_on: string | null;
+	/** Latest progress of each plugin of a running job, sorted by plugin; empty when none. */
+	progress: JobPluginProgress[];
+}
+
+/** Latest progress one plugin reported for a running job. */
+export interface JobPluginProgress {
+	plugin: string;
+	/** Completion fraction, 0–1. */
+	progress: number;
+	message: string;
 }
 
 export interface TaskTree {
@@ -141,6 +151,46 @@ export interface TaskTree {
 	edges: ArtifactEdge[];
 	jobs: TaskJob[];
 }
+
+// --- Live events (GET /v1/events; mirrors malbox_scheduler::LiveEvent)
+
+export interface TaskLiveEvent {
+	kind: 'task';
+	task_id: number;
+	status: TaskStatus;
+}
+
+export interface ArtifactLiveEvent {
+	kind: 'artifact';
+	task_id: number;
+	artifact_id: number;
+	state: ArtifactState;
+	drop_reason: string | null;
+	canceled_by: string | null;
+}
+
+export interface JobLiveEvent {
+	kind: 'job';
+	task_id: number;
+	job_id: number;
+	artifact_id: number;
+	plugin: string;
+	state: JobState;
+	attempt: number;
+	error_class: JobErrorClass | null;
+}
+
+export interface ProgressLiveEvent {
+	kind: 'progress';
+	task_id: number;
+	job_id: number;
+	plugin: string;
+	progress: number;
+	message: string;
+}
+
+export type LiveEvent = TaskLiveEvent | ArtifactLiveEvent | JobLiveEvent | ProgressLiveEvent;
+export type LiveEventKind = LiveEvent['kind'];
 
 // --- Submission parameters (mirrors malbox_scheduler::SubmissionParams)
 

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto, invalidate } from '$app/navigation';
-	import { startPolling } from '#lib/api/polling.ts';
+	import { isJobFinished, refreshOnEvents } from '#lib/api/events.ts';
 	import { formatBytes } from '#lib/api/format.ts';
 	import { rescanSample } from '#lib/api/tasks.ts';
 	import { isApiError } from '#lib/api/errors.ts';
@@ -187,19 +187,24 @@
 		return () => reportStore.setSamplePage(null);
 	});
 
-	const hasPendingRuns = $derived(
-		tasks.some((t) => !['completed', 'failed', 'canceled'].includes(t.status))
+	// Ids of unfinished runs, as a string so the effect below only re-runs
+	// when the set changes, not on every reload.
+	const pendingRunIds = $derived(
+		tasks
+			.filter((t) => !['completed', 'failed', 'canceled'].includes(t.status))
+			.map((t) => t.id)
+			.join(',')
 	);
 
+	// Each finished job of an unfinished run may add a plugin report.
 	$effect(() => {
-		if (!hasPendingRuns) return;
-		const stop = startPolling(
-			async () => {
-				await invalidate('malbox:sample-report');
-			},
-			{ intervalMs: 3000, pauseWhenHidden: true }
+		const ids = pendingRunIds ? pendingRunIds.split(',').map(Number) : [];
+		const stops = ids.map((taskId) =>
+			refreshOnEvents({ taskId }, () => invalidate('malbox:sample-report'), {
+				filter: isJobFinished
+			})
 		);
-		return stop;
+		return () => stops.forEach((stop) => stop());
 	});
 </script>
 

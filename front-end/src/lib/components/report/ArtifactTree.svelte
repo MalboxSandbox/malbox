@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { SvelteSet } from 'svelte/reactivity';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { getTaskTree } from '#lib/api/tasks.ts';
-	import { startPolling } from '#lib/api/polling.ts';
+	import { refreshOnEvents, subscribeEvents } from '#lib/api/events.ts';
 	import { formatBytes, isTerminalStatus } from '#lib/api/format.ts';
 	import { isApiError } from '#lib/api/errors.ts';
 	import { buildArtifactTree, type ArtifactTreeNode } from '#lib/artifacts/tree.ts';
@@ -28,13 +28,36 @@
 	let loadError = $state<string | null>(null);
 	let previewArtifact = $state<ArtifactLink | null>(null);
 	let collapsed = new SvelteSet<number>();
+	interface LiveProgress {
+		plugin: string;
+		progress: number;
+		message: string;
+	}
+	/** Latest progress of running jobs, by job id then plugin; fed by progress events. */
+	let liveProgress = new SvelteMap<number, SvelteMap<string, LiveProgress>>();
+
+	function setProgress(jobId: number, p: LiveProgress) {
+		let plugins = liveProgress.get(jobId);
+		if (!plugins) {
+			plugins = new SvelteMap();
+			liveProgress.set(jobId, plugins);
+		}
+		plugins.set(p.plugin, p);
+	}
+
+	/** A running job's progress, one entry per plugin sorted by name. */
+	function jobProgress(jobId: number): LiveProgress[] {
+		const plugins = liveProgress.get(jobId);
+		if (!plugins) return [];
+		return [...plugins.values()].sort((a, b) => a.plugin.localeCompare(b.plugin));
+	}
 
 	const root = $derived(tree ? buildArtifactTree(tree) : null);
 
 	const hasActiveArtifacts = $derived(
 		tree?.artifacts.some((a) => a.state === 'pending' || a.state === 'running') ?? false
 	);
-	const shouldPoll = $derived(!isTerminalStatus(taskStatus) || hasActiveArtifacts);
+	const watching = $derived(!isTerminalStatus(taskStatus) || hasActiveArtifacts);
 
 	async function load(id: number) {
 		try {
@@ -42,6 +65,11 @@
 			if (id === taskId) {
 				tree = next;
 				loadError = null;
+				liveProgress.clear();
+				for (const job of next.jobs) {
+					if (job.state !== 'running') continue;
+					for (const p of job.progress) setProgress(job.id, p);
+				}
 			}
 		} catch (err) {
 			if (id === taskId) loadError = isApiError(err) ? err.message : 'Failed to load artifacts';
@@ -55,10 +83,22 @@
 		load(id);
 	});
 
+	// State changes refetch the tree; progress updates the chips in place.
 	$effect(() => {
-		if (!shouldPoll) return;
+		if (!watching) return;
 		const id = taskId;
-		return startPolling(() => load(id), { intervalMs: 3000, pauseWhenHidden: true });
+		const stopRefresh = refreshOnEvents({ taskId: id }, () => load(id));
+		const stopProgress = subscribeEvents(
+			{ taskId: id },
+			{
+				progress: (e) =>
+					setProgress(e.job_id, { plugin: e.plugin, progress: e.progress, message: e.message })
+			}
+		);
+		return () => {
+			stopRefresh();
+			stopProgress();
+		};
 	});
 
 	function toggle(id: number) {
@@ -235,12 +275,40 @@
 				{#if node.jobs.length > 0}
 					<div class="ml-[1.625rem] flex flex-wrap gap-1.5 py-0.5">
 						{#each node.jobs as job (job.id)}
+							{@const lives = job.state === 'running' ? jobProgress(job.id) : []}
+							{@const named =
+								lives.length > 1 || (lives.length === 1 && lives[0].plugin !== job.analyzer)}
 							<span
-								class="flex items-center gap-1.5 rounded-full bg-[var(--color-bg-tertiary)] px-2 py-0.5 text-[11px] text-[var(--color-text-secondary)]"
-								title={job.error_message ?? undefined}
+								class="relative flex items-center gap-1.5 overflow-hidden rounded-full bg-[var(--color-bg-tertiary)] px-2 py-0.5 text-[11px] text-[var(--color-text-secondary)]"
+								title={lives
+									.filter((l) => l.message)
+									.map((l) => (named ? `${l.plugin}: ${l.message}` : l.message))
+									.join('\n') ||
+									job.error_message ||
+									undefined}
 							>
 								<span class="size-1.5 shrink-0 rounded-full {jobDotClass(job.state)}"></span>
 								<span>{job.analyzer}: {job.state}</span>
+								{#each lives as live (live.plugin)}
+									<span class="tabular-nums text-sky-300"
+										>{named ? `${live.plugin} ` : ''}{Math.round(live.progress * 100)}%</span
+									>
+								{/each}
+								{#if lives.length > 0}
+									<span class="absolute inset-x-0 bottom-0 flex flex-col">
+										{#each lives as live (live.plugin)}
+											<span
+												class="h-0.5 bg-sky-400 transition-[width] duration-300"
+												style:width="{live.progress * 100}%"
+												role="progressbar"
+												aria-label="{named ? live.plugin : job.analyzer} progress"
+												aria-valuemin={0}
+												aria-valuemax={100}
+												aria-valuenow={Math.round(live.progress * 100)}
+											></span>
+										{/each}
+									</span>
+								{/if}
 							</span>
 						{/each}
 					</div>

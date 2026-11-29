@@ -61,7 +61,8 @@ function job(id: number, artifactId: number, analyzer: string): TaskJob {
 		cached_from_job_id: null,
 		machine_id: null,
 		started_on: null,
-		completed_on: null
+		completed_on: null,
+		progress: []
 	};
 }
 

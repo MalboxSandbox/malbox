@@ -4,7 +4,7 @@
 	import SystemStats from '#lib/components/SystemStats.svelte';
 	import SubmissionsTable from '#lib/components/SubmissionsTable.svelte';
 	import { invalidate } from '$app/navigation';
-	import { startPolling } from '#lib/api/polling.ts';
+	import { refreshOnEvents } from '#lib/api/events.ts';
 	import type { PageData } from './$types';
 
 	interface Props {
@@ -13,13 +13,8 @@
 
 	let { data }: Props = $props();
 
-	$effect(() => {
-		const stop = startPolling(() => invalidate('malbox:tasks'), {
-			intervalMs: 10_000,
-			pauseWhenHidden: true
-		});
-		return stop;
-	});
+	// Task status changes (new, started, finished) refresh the stats and list.
+	$effect(() => refreshOnEvents({}, () => invalidate('malbox:tasks')));
 </script>
 
 <div class="mx-auto flex max-w-7xl flex-col gap-8">
