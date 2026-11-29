@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use malbox_database::repositories::jobs::{self, Job};
+use malbox_database::repositories::snapshots;
 use malbox_utils::blob::StorageError;
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
@@ -16,8 +17,8 @@ use crate::jobctx::build_job_config;
 use crate::live::{LiveEvent, ProgressReporter};
 use crate::plan::{DetonationRequest, UNMATCHED_PROFILE};
 use crate::runner::{
-    AcquireResult, DetonationJobRequest, DetonationRunner, JobRunError, LAUNCH_FAILURE_PLUGIN,
-    Lease,
+    AcquireResult, DetonationJobRequest, DetonationRunner, JobRunError, Lease,
+    selected_snapshot_plugins,
 };
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -140,6 +141,25 @@ async fn run_one(
     shared.executors.detonation_notify().notify_one();
 }
 
+/// Record on `job` the guest plugins the leased snapshot runs, before the
+/// run, so the report lists each of them: pending while the job runs, failed
+/// when it ends without their reports.
+async fn record_guest_plugins(shared: &Shared, job: &Job, lease: &Lease, requested: &[String]) {
+    let db = &shared.core.db;
+    let snapshot = match snapshots::fetch_snapshot_by_id(db, lease.snapshot_id).await {
+        Ok(Some(s)) => s,
+        Ok(None) => return,
+        Err(e) => {
+            warn!(job_id = job.id, error = %e, "failed to load snapshot for guest plugins");
+            return;
+        }
+    };
+    let names = selected_snapshot_plugins(&snapshot, requested);
+    if let Err(e) = jobs::set_job_guest_plugins(db, job.id, &names).await {
+        warn!(job_id = job.id, error = %e, "failed to record guest plugins");
+    }
+}
+
 async fn execute(
     shared: &Shared,
     runner: &dyn DetonationRunner,
@@ -147,6 +167,7 @@ async fn execute(
     job: Job,
     request: DetonationRequest,
 ) {
+    record_guest_plugins(shared, &job, &lease, &request.guest_plugins).await;
     let prepared = async {
         let (task, artifact) = load_job_inputs(shared, &job).await?;
         let base_config = build_job_config(&shared.core, &task, &job, &artifact, None).await?;
@@ -192,16 +213,6 @@ async fn execute(
     if shared.token.is_cancelled() {
         // Shutdown: leave the job running; startup recovery re-queues it.
         return;
-    }
-    if let Ok(outputs) = &result {
-        let names: Vec<String> = outputs
-            .iter()
-            .filter(|p| p.plugin != LAUNCH_FAILURE_PLUGIN)
-            .map(|p| p.plugin.clone())
-            .collect();
-        if let Err(e) = jobs::set_job_guest_plugins(&shared.core.db, job.id, &names).await {
-            warn!(job_id = job.id, error = %e, "failed to record guest plugins");
-        }
     }
     finish_job(shared, task, job, artifact, None, result).await;
 }

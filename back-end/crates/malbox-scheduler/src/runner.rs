@@ -380,6 +380,24 @@ fn snapshot_guest_plugins(snapshot: &MachineSnapshot) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Whether a detonation requesting `requested` runs guest plugin `name`;
+/// empty `requested` runs all.
+fn is_requested(requested: &[String], name: &str) -> bool {
+    requested.is_empty() || requested.iter().any(|r| r == name)
+}
+
+/// Names of the guest plugins of `snapshot` a detonation requesting
+/// `requested` runs, in port order.
+pub(crate) fn selected_snapshot_plugins(
+    snapshot: &MachineSnapshot,
+    requested: &[String],
+) -> Vec<String> {
+    snapshot_guest_plugins(snapshot)
+        .into_iter()
+        .filter(|p| is_requested(requested, p))
+        .collect()
+}
+
 /// Guest plugins of `snapshot` to run, each with its port, plus the first port;
 /// empty `requested` keeps all.
 fn select_guest_plugins(
@@ -389,7 +407,7 @@ fn select_guest_plugins(
     let plugins = snapshot_guest_plugins(snapshot)
         .into_iter()
         .enumerate()
-        .filter(|(_, p)| requested.is_empty() || requested.contains(p))
+        .filter(|(_, p)| is_requested(requested, p))
         .map(|(i, p)| {
             u16::try_from(i)
                 .ok()
