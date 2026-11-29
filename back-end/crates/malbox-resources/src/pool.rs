@@ -13,6 +13,7 @@ use malbox_database::repositories::machinery::{self, MachinePlatform, MachineSta
 use malbox_machinery::ProviderHandle;
 use malbox_machinery::machine::MachineEndpoint;
 use malbox_machinery::{Machine as RuntimeMachine, MachineId, Platform};
+use malbox_pki::GuestPki;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
@@ -37,16 +38,21 @@ pub struct MachinePool {
     /// its hash, so revert-by-reprovision reads the value from here.
     /// Populated by `reconcile_config`.
     pub(crate) provider_configs: Arc<RwLock<HashMap<String, toml::Value>>>,
+    /// Guest CA that issues each machine's guest plugin server certificate
+    /// when provisioning deploys guest plugins.
+    pub(crate) guest_pki: Arc<GuestPki>,
 }
 
 impl MachinePool {
-    /// Create a pool backed by `provider` and the machine tables in `db`.
-    pub fn new(provider: Arc<ProviderHandle>, db: PgPool) -> Self {
+    /// Create a pool backed by `provider` and the machine tables in `db`,
+    /// issuing guest plugin TLS credentials from `guest_pki`.
+    pub fn new(provider: Arc<ProviderHandle>, db: PgPool, guest_pki: Arc<GuestPki>) -> Self {
         Self {
             provider,
             db,
             machine_available: Arc::new(Notify::new()),
             provider_configs: Arc::new(RwLock::new(HashMap::new())),
+            guest_pki,
         }
     }
 

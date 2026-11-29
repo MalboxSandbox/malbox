@@ -1,12 +1,16 @@
 //! gRPC client for connecting to guest plugins running inside VMs.
 //!
 //! The daemon uses `GrpcClient` to call RPC methods on the plugin's gRPC server.
-//! All methods are async.
+//! Every connection is mutual TLS: the daemon presents its client certificate
+//! and accepts only a server certificate issued by the guest CA for the
+//! machine it is connecting to. All methods are async.
 
 use crate::error::{Result, TransportError};
 use crate::grpc::proto;
 use crate::grpc::proto::guest_plugin_service_client::GuestPluginServiceClient;
 use std::collections::HashMap;
+use std::net::SocketAddr;
+use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
 
 /// Whether a guest plugin should finish in-flight work before shutting down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +42,45 @@ pub enum ExecMode {
     Background,
 }
 
+/// The daemon's mutual-TLS credentials for guest plugin connections: the
+/// guest CA it verifies servers against and the client identity it presents.
+#[derive(Clone)]
+pub struct GuestClientTls {
+    ca: Certificate,
+    identity: Identity,
+}
+
+impl GuestClientTls {
+    /// Build from PEM: the guest CA certificate, the daemon client
+    /// certificate, and its private key. Parsed when a connection is made.
+    pub fn from_pem(
+        ca_pem: impl AsRef<[u8]>,
+        cert_pem: impl AsRef<[u8]>,
+        key_pem: impl AsRef<[u8]>,
+    ) -> Self {
+        Self {
+            ca: Certificate::from_pem(ca_pem),
+            identity: Identity::from_pem(cert_pem, key_pem),
+        }
+    }
+}
+
+impl std::fmt::Debug for GuestClientTls {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GuestClientTls").finish_non_exhaustive()
+    }
+}
+
+/// Where a guest plugin listens, and the DNS name its server certificate
+/// must carry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestEndpoint {
+    /// Guest IP and plugin port.
+    pub addr: SocketAddr,
+    /// Expected server certificate name (the machine's guest server name).
+    pub server_name: String,
+}
+
 /// Daemon-side gRPC client wrapping the generated tonic stub.
 #[derive(Debug)]
 pub struct GrpcClient {
@@ -45,17 +88,28 @@ pub struct GrpcClient {
 }
 
 impl GrpcClient {
-    /// Connect to a guest plugin gRPC server at the given address.
+    /// Connect to a guest plugin over mutual TLS.
     ///
     /// # Errors
     ///
-    /// Returns [`TransportError::GrpcTransport`] if the address is invalid or
-    /// the connection cannot be established.
-    pub async fn connect(addr: impl Into<String>) -> Result<Self> {
-        let inner = GuestPluginServiceClient::connect(addr.into())
+    /// Returns [`TransportError::GrpcTransport`] if the credentials do not
+    /// parse, the connection cannot be established, or the TLS handshake
+    /// fails (e.g. the server certificate is not from the guest CA or not
+    /// issued for `endpoint.server_name`).
+    pub async fn connect(endpoint: &GuestEndpoint, tls: &GuestClientTls) -> Result<Self> {
+        let config = ClientTlsConfig::new()
+            .ca_certificate(tls.ca.clone())
+            .identity(tls.identity.clone())
+            .domain_name(endpoint.server_name.clone());
+        let channel = Endpoint::from_shared(format!("https://{}", endpoint.addr))
+            .and_then(|e| e.tls_config(config))
+            .map_err(TransportError::GrpcTransport)?
+            .connect()
             .await
             .map_err(TransportError::GrpcTransport)?;
-        Ok(Self { inner })
+        Ok(Self {
+            inner: GuestPluginServiceClient::new(channel),
+        })
     }
 
     /// Send an `InitializeRequest` and return the response.

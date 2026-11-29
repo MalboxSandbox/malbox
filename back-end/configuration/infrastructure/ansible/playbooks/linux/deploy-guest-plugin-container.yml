@@ -19,6 +19,13 @@
     # Each entry has: {name, binary, toml, port} and optionally paths
     # (paths.sample_dir, paths.artifact_dir, paths.stash_dir, paths.log_dir).
     guest_plugins: []
+    # guest_tls ({ca, cert, key}, PEM) is injected alongside guest_plugins:
+    # the daemon's guest CA and this machine's server certificate and key.
+    # Plugins refuse to start without them (they only serve mutual TLS).
+    guest_tls_files:
+      - { key: ca, file: ca.pem }
+      - { key: cert, file: server.pem }
+      - { key: key, file: server.key }
     # Account the plugins (and therefore the samples) run as.
     sandbox_username: sandbox
     # Guest SDK's unix runtime root; sample_dir must match the plugins'
@@ -27,6 +34,15 @@
     sample_dir: "{{ malbox_runtime_dir }}/samples"
 
   tasks:
+    - name: Require guest plugin TLS credentials
+      ansible.builtin.assert:
+        that: guest_tls is defined
+        fail_msg: >-
+          guest_tls is missing. Guest plugins only serve mutual TLS with
+          credentials issued by the daemon; deploy them with
+          `malbox machine provision <machine> --plugins ...`.
+      when: guest_plugins | length > 0
+
     - name: Create the sandbox user
       ansible.builtin.user:
         name: "{{ sandbox_username }}"
@@ -109,6 +125,24 @@
         dest: "/opt/malbox/plugins/{{ item.name }}/plugin.toml"
         mode: "0644"
       loop: "{{ guest_plugins }}"
+
+    # The plugin reads tls/ next to its executable, as the sandbox user.
+    - name: Create guest plugin TLS directory
+      ansible.builtin.file:
+        path: "/opt/malbox/plugins/{{ item.name }}/tls"
+        state: directory
+        owner: "{{ sandbox_username }}"
+        mode: "0700"
+      loop: "{{ guest_plugins }}"
+
+    - name: Install guest plugin TLS credentials
+      ansible.builtin.copy:
+        content: "{{ guest_tls[item.1.key] }}"
+        dest: "/opt/malbox/plugins/{{ item.0.name }}/tls/{{ item.1.file }}"
+        owner: "{{ sandbox_username }}"
+        mode: "0600"
+      loop: "{{ guest_plugins | product(guest_tls_files) | list }}"
+      no_log: true
 
     # cd before su: su without a login flag keeps the working directory, so
     # the plugin and the sample it launches start in the sample directory.

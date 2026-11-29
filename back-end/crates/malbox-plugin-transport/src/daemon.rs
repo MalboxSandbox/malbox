@@ -5,4 +5,4 @@
 
 mod grpc;
 
-pub use grpc::{ExecMode, GrpcClient, LogReplay, ShutdownMode};
+pub use grpc::{ExecMode, GrpcClient, GuestClientTls, GuestEndpoint, LogReplay, ShutdownMode};

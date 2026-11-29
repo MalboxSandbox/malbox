@@ -32,6 +32,7 @@ use crate::manager::runtime::{GuestRuntime, HostRuntime, PluginRuntime};
 use crate::registry::PluginRegistry;
 use crate::registry::manifest::{PluginStateConfig, PluginTypeConfig};
 use crate::registry::types::{PluginEntry, PluginId};
+use crate::transport::daemon::{GrpcClient, GuestClientTls, GuestEndpoint, LogReplay};
 
 /// Central plugin lifecycle manager.
 ///
@@ -46,6 +47,8 @@ pub struct PluginManager {
     registry: Arc<PluginRegistry>,
     ipc: IpcReactorHandle,
     log_dir: PathBuf,
+    /// Mutual-TLS credentials for every guest plugin connection.
+    guest_tls: GuestClientTls,
     /// Held to keep the background health-check task alive for the lifetime of the manager.
     #[expect(
         dead_code,
@@ -66,7 +69,8 @@ impl std::fmt::Debug for PluginManager {
 
 impl PluginManager {
     /// Create a new plugin manager, spawning all persistent host plugins and
-    /// starting the background health check loop.
+    /// starting the background health check loop. Guest plugins are reached
+    /// over mutual TLS with `guest_tls`.
     ///
     /// # Errors
     ///
@@ -79,6 +83,7 @@ impl PluginManager {
         health_check_interval: Duration,
         token: CancellationToken,
         log_dir: PathBuf,
+        guest_tls: GuestClientTls,
     ) -> Result<Self> {
         let snapshot = registry.snapshot();
         let instances: Arc<DashMap<PluginId, Arc<Mutex<PluginInstance>>>> =
@@ -112,6 +117,7 @@ impl PluginManager {
             registry,
             ipc,
             log_dir,
+            guest_tls,
             health_check_handle,
             token,
         })
@@ -260,9 +266,14 @@ impl PluginManager {
         Ok(())
     }
 
-    /// Register a guest plugin that connected from inside a VM.
+    /// The daemon's mutual-TLS credentials for guest plugin connections.
+    pub fn guest_tls(&self) -> &GuestClientTls {
+        &self.guest_tls
+    }
+
+    /// Register a guest plugin running inside a VM.
     ///
-    /// Establishes a gRPC client connection to the given address and creates a
+    /// Establishes mutual-TLS gRPC connections to `endpoint` and creates a
     /// [`PluginInstance`] in the [`Ready`](PluginLifecycle::Ready) state.
     /// Returns a [`PluginHandle`] that the caller owns exclusively, bypassing
     /// the shared instances map to avoid contention between parallel tasks.
@@ -270,20 +281,25 @@ impl PluginManager {
     /// # Errors
     ///
     /// - [`ManagerError::PluginNotFound`] if the plugin is not registered.
-    /// - [`ManagerError::Transport`] if connecting or the `Initialize` RPC fails.
+    /// - [`ManagerError::Transport`] if connecting (including the TLS
+    ///   handshake) or the `Initialize` RPC fails.
     /// - [`ManagerError::ExecutionFailed`] if the guest reports initialization failure.
-    #[instrument(skip_all, fields(plugin = %plugin_id, addr = %addr), err)]
-    pub async fn register_guest(&self, plugin_id: &PluginId, addr: String) -> Result<PluginHandle> {
+    #[instrument(skip_all, fields(plugin = %plugin_id, addr = %endpoint.addr, server_name = %endpoint.server_name), err)]
+    pub async fn register_guest(
+        &self,
+        plugin_id: &PluginId,
+        endpoint: &GuestEndpoint,
+    ) -> Result<PluginHandle> {
         let snapshot = self.registry.snapshot();
         let entry = snapshot
             .get(plugin_id)
             .ok_or_else(|| ManagerError::PluginNotFound(plugin_id.clone()))?;
 
-        let mut grpc_client = crate::transport::daemon::GrpcClient::connect(&addr)
+        let mut grpc_client = GrpcClient::connect(endpoint, &self.guest_tls)
             .await
             .map_err(ManagerError::Transport)?;
         let control_client = Arc::new(Mutex::new(
-            crate::transport::daemon::GrpcClient::connect(&addr)
+            GrpcClient::connect(endpoint, &self.guest_tls)
                 .await
                 .map_err(ManagerError::Transport)?,
         ));
@@ -317,7 +333,7 @@ impl PluginManager {
         if let PluginRuntime::Guest(guest) = &mut instance.runtime {
             match guest
                 .grpc_client
-                .stream_logs(crate::transport::daemon::LogReplay::IncludeBuffered)
+                .stream_logs(LogReplay::IncludeBuffered)
                 .await
             {
                 Ok(stream) => {
@@ -347,7 +363,7 @@ impl PluginManager {
             }
         }
 
-        info!(plugin = %plugin_id, addr = %addr, "guest plugin registered");
+        info!(plugin = %plugin_id, addr = %endpoint.addr, "guest plugin registered");
 
         let instance_lock = Arc::new(Mutex::new(instance));
 

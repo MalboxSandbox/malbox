@@ -24,6 +24,7 @@ malbox-machinery = { path = "../malbox-machinery" }
 malbox-resources = { path = "../malbox-resources" }
 malbox-plugin-internal = { path = "../malbox-plugin-internal" }
 malbox-plugin-registry = { path = "../malbox-plugin-registry" }
+malbox-pki = { path = "../malbox-pki" }
 
 # Provider implementations (optional, feature-gated)
 malbox-provider-libvirt = { path = "../malbox-provider-libvirt", optional = true }

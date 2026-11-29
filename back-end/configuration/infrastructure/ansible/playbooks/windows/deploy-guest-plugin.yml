@@ -12,6 +12,13 @@
     # paths.sample_dir, paths.artifact_dir, paths.stash_dir, paths.log_dir
     # are resolved from the plugin's [runtime.paths] in plugin.toml.
     guest_plugins: []
+    # guest_tls ({ca, cert, key}, PEM) is injected alongside guest_plugins:
+    # the daemon's guest CA and this machine's server certificate and key.
+    # Plugins refuse to start without them (they only serve mutual TLS).
+    guest_tls_files:
+      - { key: ca, file: ca.pem }
+      - { key: cert, file: server.pem }
+      - { key: key, file: server.key }
     # Must match the user created in configure-autologin.yml.
     sandbox_username: John
     sandbox_password: malbox!sandbox42
@@ -21,6 +28,15 @@
     sample_dir: C:\malbox\samples
 
   tasks:
+    - name: Require guest plugin TLS credentials
+      assert:
+        that: guest_tls is defined
+        fail_msg: >-
+          guest_tls is missing. Guest plugins only serve mutual TLS with
+          credentials issued by the daemon; deploy them with
+          `malbox machine provision <machine> --plugins ...`.
+      when: guest_plugins | length > 0
+
     - name: Create plugin install directory
       win_file:
         path: "{{ malbox_plugins_dir }}\\{{ item.name }}"
@@ -68,6 +84,29 @@
         dest: "{{ malbox_plugins_dir }}\\{{ item.name }}\\plugin.toml"
       loop: "{{ guest_plugins }}"
 
+    # The plugin reads tls\ next to its executable. Only SYSTEM (S-1-5-18),
+    # Administrators (S-1-5-32-544) and the sandbox user the plugin runs as
+    # may read the credentials, so tls\ is restricted before they are written
+    # and the files inherit the restricted ACL.
+    - name: Create guest plugin TLS directory
+      win_file:
+        path: "{{ malbox_plugins_dir }}\\{{ item.name }}\\tls"
+        state: directory
+      loop: "{{ guest_plugins }}"
+
+    - name: Restrict guest plugin TLS directory
+      win_shell: |
+        icacls "{{ malbox_plugins_dir }}\{{ item.name }}\tls" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "{{ sandbox_username }}:(OI)(CI)RX" /T /Q
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      loop: "{{ guest_plugins }}"
+
+    - name: Install guest plugin TLS credentials
+      win_copy:
+        content: "{{ guest_tls[item.1.key] }}"
+        dest: "{{ malbox_plugins_dir }}\\{{ item.0.name }}\\tls\\{{ item.1.file }}"
+      loop: "{{ guest_plugins | product(guest_tls_files) | list }}"
+      no_log: true
+
     - name: Create guest plugin startup script
       # Runtime settings (port, log_filter, stash thresholds, etc.) are baked
       # into the plugin binary at compile time from its plugin.toml [runtime]
@@ -90,6 +129,18 @@
       loop: "{{ guest_plugins }}"
       when: item.paths is defined
       failed_when: false
+
+    # The grant above reaches every plugin's tls\ through /T, including those
+    # installed by earlier provisioning steps, so restrict all of them again.
+    - name: Re-restrict every guest plugin TLS directory
+      win_shell: |
+        foreach ($plugin in Get-ChildItem -LiteralPath "{{ malbox_plugins_dir }}" -Directory) {
+          $tls = Join-Path $plugin.FullName 'tls'
+          if (-not (Test-Path -LiteralPath $tls -PathType Container)) { continue }
+          icacls "$tls" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "{{ sandbox_username }}:(OI)(CI)RX" /T /Q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+      when: guest_plugins | length > 0
 
     - name: Register guest plugin as scheduled task (interactive session)
       win_scheduled_task:

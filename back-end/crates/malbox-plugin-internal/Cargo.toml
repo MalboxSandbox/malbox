@@ -29,6 +29,7 @@ color-eyre.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+malbox-pki = { path = "../malbox-pki" }
 tempfile.workspace = true
 tonic = "0.14.6"
 tokio-stream = { workspace = true }

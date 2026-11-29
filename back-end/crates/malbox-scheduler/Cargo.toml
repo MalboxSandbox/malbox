@@ -10,6 +10,7 @@ malbox-machinery = { path = "../malbox-machinery" }
 malbox-resources = { path = "../malbox-resources" }
 malbox-plugin-internal = { path = "../malbox-plugin-internal" }
 malbox-plugin-manifest = { path = "../malbox-plugin-manifest" }
+malbox-pki = { path = "../malbox-pki" }
 malbox-plugin-sdk = { path = "../malbox-plugin-sdk" }
 malbox-plugin-transport = { path = "../malbox-plugin-transport" }
 malbox-utils = { path = "../malbox-utils" }

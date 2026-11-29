@@ -11,5 +11,5 @@ pub use emitter::GrpcEmitter;
 pub use receiver::GrpcReceiver;
 pub use server::{
     FileChunkStream, GuestPluginService, GuestPluginServiceServer, LogEntryStream,
-    ResultChunkStream, TaskResultStream,
+    ResultChunkStream, TaskResultStream, guest_server_tls,
 };

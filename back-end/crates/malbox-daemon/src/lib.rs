@@ -6,10 +6,12 @@ use malbox_database::{PgPool, init_database};
 use malbox_http::http;
 use malbox_machinery::ProviderHandle;
 use malbox_machinery::provider::{create_provider, list_providers};
+use malbox_pki::GuestPki;
 use malbox_plugin_internal::manager::PluginManager;
 use malbox_plugin_internal::manager::ipc_reactor::{IpcReactor, IpcReactorHandle};
 use malbox_plugin_internal::registry::PluginRegistry;
 use malbox_plugin_internal::registry::types::PluginId;
+use malbox_plugin_internal::transport::daemon::GuestClientTls;
 use malbox_resources::{MachinePool, NetworkMode, ResolvedTransport, resolve_transport};
 use malbox_scheduler::{OrchestratorCore, OrchestratorHandle};
 use malbox_utils::BlobStore;
@@ -52,7 +54,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
     let (provider_arc, transport) = init_provider(config)?;
     let registry = init_registry(config)?;
 
-    let machine_pool = Arc::new(MachinePool::new(Arc::clone(&provider_arc), db.clone()));
+    let (pki, machine_pool) = init_machine_pool(config, &provider_arc, &db)?;
     reconcile_machines(&machine_pool, config).await?;
 
     // Spawn the IPC reactor thread (owns all daemon-side iceoryx2 state)
@@ -68,7 +70,8 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
     // tokio::signal listeners registered earlier are silently dead.
     signal::spawn_signal_handlers(&shutdown_token);
 
-    let plugin_manager = init_plugin_manager(config, &registry, &ipc, &shutdown_token).await?;
+    let plugin_manager =
+        init_plugin_manager(config, &registry, &ipc, &pki, &shutdown_token).await?;
 
     warn_missing_soft_deps(config);
 
@@ -323,20 +326,44 @@ fn init_registry(config: &Config) -> error::Result<Arc<PluginRegistry>> {
     Ok(registry)
 }
 
-/// Creates the plugin manager, which spawns persistent host plugins.
+/// Loads the guest plugin CA from `<data_dir>/pki`, creating it (and the
+/// daemon's client certificate) on first start, and creates the machine pool,
+/// which issues guest plugin credentials from it at provisioning.
+fn init_machine_pool(
+    config: &Config,
+    provider: &Arc<ProviderHandle>,
+    db: &PgPool,
+) -> error::Result<(Arc<GuestPki>, Arc<MachinePool>)> {
+    let _span = info_span!("init.guest_pki").entered();
+    let pki = GuestPki::load_or_create(&config.paths.data_dir.join("pki"))
+        .map_err(|e| DaemonError::Internal(format!("Failed to load guest plugin CA: {e}")))?;
+    let pki = Arc::new(pki);
+    let pool = MachinePool::new(Arc::clone(provider), db.clone(), Arc::clone(&pki));
+    Ok((pki, Arc::new(pool)))
+}
+
+/// Creates the plugin manager, which spawns persistent host plugins and
+/// reaches guest plugins with the daemon's client certificate.
 async fn init_plugin_manager(
     config: &Config,
     registry: &Arc<PluginRegistry>,
     ipc: &IpcReactorHandle,
+    guest_pki: &GuestPki,
     shutdown_token: &CancellationToken,
 ) -> error::Result<Arc<PluginManager>> {
     let _span = info_span!("init.plugin_manager").entered();
+    let daemon_cert = guest_pki.daemon_cert();
     let manager = PluginManager::new(
         Arc::clone(registry),
         ipc.clone(),
         Duration::from_secs(10),
         shutdown_token.child_token(),
         config.paths.data_dir.join("logs"),
+        GuestClientTls::from_pem(
+            guest_pki.ca_pem(),
+            &daemon_cert.cert_pem,
+            &daemon_cert.key_pem,
+        ),
     )
     .await
     .map_err(|e| DaemonError::Internal(format!("Failed to create plugin manager: {e}")))?;

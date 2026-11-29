@@ -8,7 +8,9 @@ use malbox_database::repositories::snapshots;
 use malbox_machinery::Machine;
 use malbox_machinery::machine::{CreateMachineParams, ManagementAccess};
 use malbox_machinery::provider::capabilities::{Allocate, StopMode};
-use malbox_machinery::provisioner::{ProvisionContext, ProvisionStatus, create_provisioner};
+use malbox_machinery::provisioner::{
+    GuestTlsCredentials, ProvisionContext, ProvisionStatus, create_provisioner,
+};
 use sha2::{Digest, Sha256};
 use std::net::{IpAddr, SocketAddr};
 use tokio::net::TcpStream;
@@ -324,17 +326,12 @@ impl MachinePool {
         }
 
         // Validate preconditions before creating the provision run
-        let (provider_id, ip) = match provision_target(&db_machine) {
+        let target = match provision_target(&db_machine) {
             Ok(target) => target,
             Err(e) => {
                 self.restore_ready(machine_id).await;
                 return Err(e);
             }
-        };
-
-        let platform = match db_machine.platform {
-            MachinePlatform::Windows => malbox_machinery::Platform::Windows,
-            MachinePlatform::Linux => malbox_machinery::Platform::Linux,
         };
 
         // Convert step config to JSON for storage
@@ -352,7 +349,7 @@ impl MachinePool {
 
         // Run the provisioner
         let result = self
-            .do_provision_step(machine_id, &provider_id, ip, platform, step, revert_to)
+            .do_provision_step(machine_id, &target, step, revert_to)
             .await;
 
         let completed_run = self
@@ -418,12 +415,17 @@ impl MachinePool {
     async fn do_provision_step(
         &self,
         machine_id: i32,
-        provider_id: &str,
-        ip: std::net::IpAddr,
-        platform: malbox_machinery::Platform,
+        target: &ProvisionTarget,
         step: &malbox_config::provisioning::ProvisionStep,
         revert_to: Option<&str>,
     ) -> Result<()> {
+        let ProvisionTarget {
+            name,
+            provider_id,
+            ip,
+            platform,
+        } = target;
+        let (ip, platform) = (*ip, *platform);
         let allocate = self.provider.allocate();
         let provider_vms = allocate
             .list()
@@ -432,9 +434,9 @@ impl MachinePool {
 
         let runtime_vm = provider_vms
             .iter()
-            .find(|vm| vm.id.0 == provider_id)
+            .find(|vm| vm.id.0 == *provider_id)
             .ok_or_else(|| ResourceError::MachineNotFound {
-                id: provider_id.to_string(),
+                id: provider_id.clone(),
             })?;
 
         // Validate provisioner config early — before starting the VM.
@@ -442,6 +444,7 @@ impl MachinePool {
         // of booting the VM and waiting for connectivity.
         let provisioner = create_provisioner(&step.provisioner_type, &step.config)
             .map_err(|e| ResourceError::Provisioner(e.to_string()))?;
+        let guest_tls = self.guest_tls_for(name, step)?;
 
         // Revert to a snapshot so we provision from a clean state
         self.revert_before_provisioning(
@@ -484,11 +487,12 @@ impl MachinePool {
         let context = ProvisionContext {
             endpoint: malbox_machinery::machine::MachineEndpoint {
                 address: ip,
-                id: provider_id.to_string(),
+                id: provider_id.clone(),
                 platform,
             },
             config: step.config.clone(),
             access,
+            guest_tls,
         };
 
         info!(
@@ -520,6 +524,36 @@ impl MachinePool {
 
         self.snapshot_after_provisioning(machine_id, runtime_vm, step)
             .await
+    }
+
+    /// Issue mutual-TLS credentials for the guest plugins `step` deploys onto
+    /// `machine_name`; `None` when it deploys none.
+    fn guest_tls_for(
+        &self,
+        machine_name: &str,
+        step: &malbox_config::provisioning::ProvisionStep,
+    ) -> Result<Option<GuestTlsCredentials>> {
+        if step.guest_plugins.is_empty() {
+            return Ok(None);
+        }
+        let cert = self
+            .guest_pki
+            .issue_guest_server(machine_name)
+            .map_err(|e| {
+                ResourceError::Internal(format!(
+                    "failed to issue guest TLS certificate for machine '{machine_name}': {e}"
+                ))
+            })?;
+        info!(
+            machine = machine_name,
+            server_name = %malbox_pki::guest_server_name(machine_name),
+            "Issued guest plugin TLS certificate"
+        );
+        Ok(Some(GuestTlsCredentials {
+            ca_pem: self.guest_pki.ca_pem().to_owned(),
+            cert_pem: cert.cert_pem,
+            key_pem: cert.key_pem,
+        }))
     }
 
     /// Restore the DB-tracked snapshot `revert_name` so provisioning starts clean.
@@ -652,8 +686,18 @@ impl MachinePool {
     }
 }
 
-/// Provider ID and management IP of a machine about to be provisioned.
-fn provision_target(db_machine: &machinery::Machine) -> Result<(String, IpAddr)> {
+/// A machine about to be provisioned.
+struct ProvisionTarget {
+    /// Machine name; guest plugin certificates are issued for it.
+    name: String,
+    provider_id: String,
+    /// Management IP.
+    ip: IpAddr,
+    platform: malbox_machinery::Platform,
+}
+
+/// Validate that a machine can be provisioned and collect what provisioning needs.
+fn provision_target(db_machine: &machinery::Machine) -> Result<ProvisionTarget> {
     let provider_id = match db_machine.provider_id.as_deref() {
         Some(id) if !id.is_empty() => id.to_string(),
         _ => {
@@ -670,7 +714,16 @@ fn provision_target(db_machine: &machinery::Machine) -> Result<(String, IpAddr)>
     let ip = ip_str
         .parse()
         .map_err(|e| ResourceError::Internal(format!("Invalid IP in DB: {e}")))?;
-    Ok((provider_id, ip))
+    let platform = match db_machine.platform {
+        MachinePlatform::Windows => malbox_machinery::Platform::Windows,
+        MachinePlatform::Linux => malbox_machinery::Platform::Linux,
+    };
+    Ok(ProvisionTarget {
+        name: db_machine.name.clone(),
+        provider_id,
+        ip,
+        platform,
+    })
 }
 
 /// Wait until a machine has an endpoint (IP address) available.

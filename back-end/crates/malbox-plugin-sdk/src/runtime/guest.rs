@@ -2,19 +2,23 @@
 //!
 //! Guest plugins run inside a VM. The daemon is the gRPC client; this
 //! runtime spins up the matching server using the [`GuestPlugin`] trait
-//! implementation.
+//! implementation. The server only speaks mutual TLS, with credentials
+//! installed by provisioning (see [`GUEST_TLS_DIR_ENV`]).
 //!
 //! Module layout:
 //! - [`mod@self`] - `GuestRuntime`, `GuestRuntimeConfig` (public API)
 //! - [`files`] - file push/pull and path-traversal protection
 //! - [`stream`] - result streaming + log entry conversion
 //! - [`collector`] - auto-collection logic
+//! - [`tls`] - mutual-TLS credential loading
 
 pub(crate) mod collector;
 mod files;
 mod stream;
+mod tls;
 
 use collector::{AutoCollectRule, AutoCollectSection};
+pub use tls::GUEST_TLS_DIR_ENV;
 
 use crate::error::{Result, SdkError};
 use crate::log::LogBus;
@@ -577,11 +581,19 @@ impl<P: GuestPlugin> GuestRuntime<P> {
 
     /// Start the gRPC server and block until shutdown.
     ///
+    /// The server requires mutual TLS: it loads `ca.pem`, `server.pem` and
+    /// `server.key` from `tls/` next to the executable (or from
+    /// [`GUEST_TLS_DIR_ENV`]) and accepts only clients whose certificate was
+    /// issued by that CA.
+    ///
     /// # Errors
     ///
-    /// Returns [`SdkError::Init`] if a runtime directory or the result stash
-    /// cannot be created, or if the gRPC server fails to bind or serve.
+    /// Returns [`SdkError::Init`] if the TLS credentials are missing or
+    /// invalid, a runtime directory or the result stash cannot be created,
+    /// or the gRPC server fails to bind or serve.
     pub async fn run(self) -> Result<()> {
+        let tls_dir = tls::tls_dir()?;
+        let mut server = tls::server(&tls_dir)?;
         let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
 
         let sample_dir: PathBuf = PathBuf::from(self.config.sample_dir);
@@ -652,9 +664,9 @@ impl<P: GuestPlugin> GuestRuntime<P> {
 
         let addr = self.config.listen_addr;
 
-        info!(address = %addr, "Guest plugin gRPC server starting");
+        info!(address = %addr, tls_dir = %tls_dir.display(), "Guest plugin gRPC server starting (mutual TLS)");
 
-        tonic::transport::Server::builder()
+        server
             .add_service(GuestPluginServiceServer::new(service))
             .serve_with_shutdown(addr, async {
                 let _ = shutdown_rx.await;

@@ -22,7 +22,7 @@ use malbox_plugin_internal::manager::PluginManager;
 use malbox_plugin_internal::manager::error::ManagerError;
 use malbox_plugin_internal::manager::handle::{PluginHandle, PluginOutput};
 use malbox_plugin_internal::registry::types::PluginId;
-use malbox_plugin_internal::transport::daemon::{ExecMode, GrpcClient};
+use malbox_plugin_internal::transport::daemon::{ExecMode, GrpcClient, GuestEndpoint};
 use malbox_plugin_transport::job_config;
 use malbox_resources::{AcquireOutcome, MachinePool, MachineRequest, ResolvedTransport};
 use thiserror::Error;
@@ -278,6 +278,36 @@ impl MachineDetonationRunner {
     }
 }
 
+/// Where a machine's guest plugins listen and the certificate name they
+/// must present (issued at provisioning for the machine's name).
+struct GuestHost {
+    ip: std::net::IpAddr,
+    server_name: String,
+}
+
+impl GuestHost {
+    fn of(machine: &DbMachine) -> Result<Self, JobRunError> {
+        let ip = machine
+            .ip
+            .as_deref()
+            .ok_or_else(|| JobRunError::MachineLost("machine has no IP".into()))?;
+        let ip = ip
+            .parse()
+            .map_err(|e| JobRunError::MachineLost(format!("machine has invalid IP '{ip}': {e}")))?;
+        Ok(Self {
+            ip,
+            server_name: malbox_pki::guest_server_name(&machine.name),
+        })
+    }
+
+    fn endpoint(&self, port: u16) -> GuestEndpoint {
+        GuestEndpoint {
+            addr: std::net::SocketAddr::new(self.ip, port),
+            server_name: self.server_name.clone(),
+        }
+    }
+}
+
 /// Releases the machine on every exit path unless disarmed (after
 /// `mark_failed` took it out of rotation).
 struct ReleaseGuard {
@@ -454,13 +484,13 @@ impl MachineDetonationRunner {
     async fn register_guests(
         &self,
         plugins: &[(String, u16)],
-        ip: &str,
+        guest: &GuestHost,
     ) -> Result<Vec<(String, PluginHandle)>, JobRunError> {
         let mut handles: Vec<(String, PluginHandle)> = Vec::with_capacity(plugins.len());
         for (name, port) in plugins {
             match self
                 .manager
-                .register_guest(&PluginId::new(name), format!("http://{ip}:{port}"))
+                .register_guest(&PluginId::new(name), &guest.endpoint(*port))
                 .await
             {
                 Ok(h) => handles.push((name.clone(), h)),
@@ -482,7 +512,7 @@ impl MachineDetonationRunner {
     async fn push_sample(
         &self,
         machine: &DbMachine,
-        ip: &str,
+        guest: &GuestHost,
         first_port: u16,
         sample_path: &std::path::Path,
         target: &str,
@@ -505,7 +535,7 @@ impl MachineDetonationRunner {
             }
             return Ok(Some(session));
         }
-        let mut client = GrpcClient::connect(format!("http://{ip}:{first_port}"))
+        let mut client = GrpcClient::connect(&guest.endpoint(first_port), self.manager.guest_tls())
             .await
             .map_err(|e| machine_lost("failed to connect to guest", e))?;
         let data = tokio::fs::read(sample_path)
@@ -527,7 +557,7 @@ impl MachineDetonationRunner {
     async fn launch(
         &self,
         session: Option<&dyn GuestSession>,
-        ip: &str,
+        guest: &GuestHost,
         first_port: u16,
         command: &package::LaunchCommand,
     ) -> Result<(), String> {
@@ -547,9 +577,10 @@ impl MachineDetonationRunner {
                 .map(|_| ())
                 .map_err(|e| format!("failed to launch sample: {e}"))
         } else {
-            let mut client = GrpcClient::connect(format!("http://{ip}:{first_port}"))
-                .await
-                .map_err(|e| format!("failed to connect to guest: {e}"))?;
+            let mut client =
+                GrpcClient::connect(&guest.endpoint(first_port), self.manager.guest_tls())
+                    .await
+                    .map_err(|e| format!("failed to connect to guest: {e}"))?;
             client
                 .execute_command(
                     &command.command,
@@ -620,10 +651,7 @@ impl DetonationRunner for MachineDetonationRunner {
 
         let (machine, snapshot) = self.boot_machine(&lease, &mut guard).await?;
         let (plugins, first_port) = select_guest_plugins(&snapshot, &req.request.guest_plugins)?;
-        let ip = machine
-            .ip
-            .clone()
-            .ok_or_else(|| JobRunError::MachineLost("machine has no IP".into()))?;
+        let guest = GuestHost::of(&machine)?;
 
         let target = package::guest_file_name(
             req.base_config
@@ -634,11 +662,11 @@ impl DetonationRunner for MachineDetonationRunner {
             &req.artifact.mime,
         );
         let session = self
-            .push_sample(&machine, &ip, first_port, &req.sample_path, &target)
+            .push_sample(&machine, &guest, first_port, &req.sample_path, &target)
             .await?;
         info!(task_id, machine_id = lease.machine_id, target = %target, "sample pushed to guest");
 
-        let handles = match self.register_guests(&plugins, &ip).await {
+        let handles = match self.register_guests(&plugins, &guest).await {
             Ok(h) => h,
             Err(e) => {
                 close_session(session).await;
@@ -681,7 +709,7 @@ impl DetonationRunner for MachineDetonationRunner {
                 ) {
                     Err(e) => Some(e),
                     Ok(command) => self
-                        .launch(session.as_deref(), &ip, first_port, &command)
+                        .launch(session.as_deref(), &guest, first_port, &command)
                         .await
                         .err(),
                 }
