@@ -15,6 +15,7 @@ import {
 	setArtifactPriority
 } from '#lib/api/tasks.ts';
 import { isApiError } from '#lib/api/errors.ts';
+import { relatedSamplesHref } from '#lib/search/query.ts';
 import type { TaskStatus } from '#lib/api/types.ts';
 
 function defang(value: string): string {
@@ -355,8 +356,17 @@ function buildIndicatorMenu(ctx: ContextPayload): MenuItem[] {
 		items.push(copyAction('Copy (defanged)', (c) => defang(c.value)));
 	}
 	const lookup = lookupSubmenu(ctx);
-	if (lookup) {
-		items.push(SEP, lookup);
+	const subtype = ctx.subtype;
+	if (lookup || subtype) items.push(SEP);
+	if (lookup) items.push(lookup);
+	if (subtype) {
+		items.push({
+			kind: 'action',
+			id: 'find-related',
+			label: 'Find related samples',
+			icon: 'lookup',
+			handler: () => goto(relatedSamplesHref(subtype, ctx.value))
+		});
 	}
 	if (s.showTransformSubmenu) {
 		const transform = transformSubmenu();

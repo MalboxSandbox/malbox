@@ -600,3 +600,98 @@ export interface CustomTransform {
 	created_on: string;
 	updated_at: string | null;
 }
+
+// --- Search
+
+export type SearchIndex = 'samples' | 'tasks' | 'results';
+
+export interface SearchFieldInfo {
+	name: string;
+	type: 'keyword' | 'text' | 'integer' | 'date' | 'boolean' | 'enum';
+	multi: boolean;
+	facetable: boolean;
+	indicator: boolean;
+	values: string[] | null;
+}
+
+export interface SearchCapabilities {
+	backend: 'postgres' | 'opensearch';
+	state: 'ready' | 'reindexing' | 'degraded';
+	operators: { fuzzy: boolean; proximity: boolean };
+	trigram_index: boolean | null;
+	facet_window_days: number | null;
+	pending_updates: number;
+	last_error: string | null;
+	indices: Record<SearchIndex, SearchFieldInfo[]>;
+}
+
+export interface SampleHit {
+	id: number;
+	sha256: string;
+	sha1: string;
+	md5: string;
+	sha512: string;
+	size: number;
+	magic: string;
+	type: string | null;
+	created: string;
+	verdict: Classification | null;
+	score: number | null;
+	task_count: number;
+	indicator_count: number;
+	plugins: string[];
+}
+
+export interface TaskHit {
+	id: number;
+	status: TaskStatus;
+	target: string;
+	platform: Platform | null;
+	owner: string | null;
+	tags: string[];
+	created: string;
+	completed: string | null;
+	verdict: Classification | null;
+	score: number | null;
+	sha256: string | null;
+	partial: boolean;
+	error_count: number;
+	artifact_count: number;
+}
+
+export interface ResultHit {
+	id: number;
+	task_id: number;
+	artifact_id: number;
+	sha256: string;
+	type: string;
+	plugin: string;
+	plugin_version: string;
+	verdict: Classification | null;
+	score: number | null;
+	confidence: 'low' | 'medium' | 'high' | null;
+	labels: string[];
+	summary: string | null;
+	ttps: string[];
+	source: 'static' | 'dynamic';
+	created: string;
+	indicator_count: number;
+	indicators: { kind: string; value: string }[];
+}
+
+export interface SearchPage<T> {
+	items: T[];
+	next_cursor: string | null;
+	has_more: boolean;
+	total: { value: number; relation: 'eq' | 'gte' };
+}
+
+export interface FacetBucket {
+	value: string;
+	count: number;
+}
+
+export interface FacetResponse {
+	facets: Record<string, FacetBucket[]>;
+	window_days: number | null;
+}

@@ -4,6 +4,7 @@
 	import CopyButton from '#lib/components/ui/CopyButton.svelte';
 	import { contextmenu } from '#lib/actions/contextmenu.ts';
 	import type { Indicator, Ttp } from '#lib/api/types.ts';
+	import { kindCategory, type IndicatorCategory } from '#lib/indicators/kinds.ts';
 
 	interface Props {
 		indicators: Indicator[];
@@ -11,34 +12,15 @@
 	}
 	let { indicators, ttps }: Props = $props();
 
-	const CATEGORY_DEFS = [
-		{
-			id: 'network',
-			label: 'Network',
-			kinds: new Set(['domain', 'ip', 'ipv4', 'ipv6', 'url', 'email', 'uri', 'hostname']),
-			dot: 'bg-sky-400'
-		},
-		{
-			id: 'hash',
-			label: 'Hashes',
-			kinds: new Set(['md5', 'sha1', 'sha256', 'sha512', 'ssdeep', 'crc32']),
-			dot: 'bg-amber-400'
-		},
-		{
-			id: 'filesystem',
-			label: 'Filesystem',
-			kinds: new Set(['filename', 'filepath', 'path', 'file']),
-			dot: 'bg-violet-400'
-		},
-		{
-			id: 'system',
-			label: 'System',
-			kinds: new Set(['mutex', 'registry', 'process', 'service', 'pipe', 'command', 'cmd']),
-			dot: 'bg-rose-400'
-		}
-	] as const;
-
-	const OTHER_STYLE = { dot: 'bg-slate-400' };
+	const CATEGORY_DEFS: { id: IndicatorCategory; label: string; dot: string }[] = [
+		{ id: 'network', label: 'Network', dot: 'bg-sky-400' },
+		{ id: 'hash', label: 'Hashes', dot: 'bg-amber-400' },
+		{ id: 'filesystem', label: 'Filesystem', dot: 'bg-violet-400' },
+		{ id: 'system', label: 'System', dot: 'bg-rose-400' },
+		{ id: 'detection', label: 'Detection', dot: 'bg-red-400' },
+		{ id: 'attribution', label: 'Attribution', dot: 'bg-emerald-400' },
+		{ id: 'other', label: 'Other', dot: 'bg-slate-400' }
+	];
 
 	interface CategoryGroup {
 		id: string;
@@ -60,24 +42,9 @@
 				total: 0
 			});
 		}
-		groups.set('other', {
-			id: 'other',
-			label: 'Other',
-			...OTHER_STYLE,
-			kinds: new Map(),
-			total: 0
-		});
 
 		for (const ind of indicators) {
-			const kindLower = ind.kind.toLowerCase();
-			let catId = 'other';
-			for (const def of CATEGORY_DEFS) {
-				if (def.kinds.has(kindLower)) {
-					catId = def.id;
-					break;
-				}
-			}
-			const group = groups.get(catId)!;
+			const group = groups.get(kindCategory(ind.kind))!;
 			if (!group.kinds.has(ind.kind)) group.kinds.set(ind.kind, []);
 			group.kinds.get(ind.kind)!.push(ind);
 			group.total++;

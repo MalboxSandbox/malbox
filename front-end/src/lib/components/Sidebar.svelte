@@ -10,6 +10,7 @@
 	const navItems: { href: string; icon: IconName; label: string }[] = [
 		{ href: '/dashboard', icon: 'home', label: 'Home' },
 		{ href: '/submissions', icon: 'upload', label: 'Submissions' },
+		{ href: '/search', icon: 'lookup', label: 'Search' },
 		{ href: '/marketplace', icon: 'marketplace', label: 'Marketplace' },
 		{ href: '/automation', icon: 'api', label: 'Automation API' },
 		{ href: '/workbench', icon: 'workbench', label: 'Workbench' }

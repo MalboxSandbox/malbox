@@ -12,6 +12,7 @@
 	import { FileTextIcon, PlayIcon } from '@lucide/svelte';
 	import type { Task, TaskReport } from '#lib/api/types.ts';
 	import { contextmenu } from '#lib/actions/contextmenu.ts';
+	import { kindLabel } from '#lib/indicators/kinds.ts';
 
 	interface Props {
 		task: Task;
@@ -24,23 +25,22 @@
 	// Hashes from the sample when present (file uploads); otherwise fall back
 	// to any hash-kind indicators a plugin emitted. Avoids double-rendering
 	// when both are available.
-	const HASH_KINDS = new Set(['md5', 'sha1', 'sha256', 'sha512', 'ssdeep', 'crc32']);
-	type HashPair = { kind: string; value: string };
+	type HashPair = { label: string; subtype: string; value: string };
 	const hashes = $derived.by<HashPair[]>(() => {
 		if (sample) {
 			return [
-				{ kind: 'MD5', value: sample.md5 },
-				{ kind: 'SHA1', value: sample.sha1 },
-				{ kind: 'SHA256', value: sample.sha256 },
-				{ kind: 'SHA512', value: sample.sha512 },
-				{ kind: 'CRC32', value: sample.crc32 },
-				{ kind: 'SSDEEP', value: sample.ssdeep }
+				{ label: 'MD5', subtype: 'hash.md5', value: sample.md5 },
+				{ label: 'SHA1', subtype: 'hash.sha1', value: sample.sha1 },
+				{ label: 'SHA256', subtype: 'hash.sha256', value: sample.sha256 },
+				{ label: 'SHA512', subtype: 'hash.sha512', value: sample.sha512 },
+				{ label: 'CRC32', subtype: 'crc32', value: sample.crc32 },
+				{ label: 'SSDEEP', subtype: 'ssdeep', value: sample.ssdeep }
 			];
 		}
 		if (!report) return [];
 		return report.aggregate.indicators
-			.filter((i) => HASH_KINDS.has(i.kind))
-			.map((i) => ({ kind: i.kind.toUpperCase(), value: i.value }));
+			.filter((i) => i.kind.startsWith('hash.'))
+			.map((i) => ({ label: kindLabel(i.kind).toUpperCase(), subtype: i.kind, value: i.value }));
 	});
 
 	const running = $derived(!isTerminalStatus(task.status));
@@ -157,14 +157,13 @@
 					<dt class="text-[var(--color-text-secondary)]">Type</dt>
 					<dd class="text-[var(--color-text-primary)]">{sample.file_type}</dd>
 				{/if}
-				{#each hashes as h (h.kind)}
-					<dt class="text-[var(--color-text-secondary)]">{h.kind}</dt>
+				{#each hashes as h (h.subtype + ':' + h.value)}
+					<dt class="text-[var(--color-text-secondary)]">{h.label}</dt>
 					<dd class="flex min-w-0 items-center gap-2 text-[var(--color-text-primary)]">
 						<span
 							class="truncate"
 							title={h.value}
-							use:contextmenu={{ type: 'hash', value: h.value, subtype: h.kind.toLowerCase() }}
-							>{h.value}</span
+							use:contextmenu={{ type: 'hash', value: h.value, subtype: h.subtype }}>{h.value}</span
 						>
 						<CopyButton value={h.value} />
 					</dd>

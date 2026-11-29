@@ -2,6 +2,10 @@
 	import type { Indicator } from '#lib/api/types.ts';
 	import { contextmenu } from '#lib/actions/contextmenu.ts';
 	import CopyButton from './CopyButton.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import { icons } from '#lib/icons/index.ts';
+	import { kindLabel } from '#lib/indicators/kinds.ts';
+	import { relatedSamplesHref } from '#lib/search/query.ts';
 
 	interface Props {
 		indicators: Indicator[];
@@ -41,8 +45,9 @@
 						? 'bg-[var(--color-accent)] text-white'
 						: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
 					onclick={() => (activeKind = group.kind)}
+					title={group.kind}
 				>
-					{group.kind}
+					{kindLabel(group.kind)}
 					<span class="ml-1 opacity-70">{group.items.length}</span>
 				</button>
 			{/each}
@@ -59,7 +64,17 @@
 					>
 						{indicator.value}
 					</span>
-					<CopyButton text={indicator.value} />
+					<div class="flex shrink-0 items-center gap-1">
+						<a
+							href={relatedSamplesHref(indicator.kind, indicator.value)}
+							title="Find related samples"
+							aria-label="Find related samples"
+							class="rounded p-1 text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)]"
+						>
+							<Icon path={icons.lookup} class="size-3.5" />
+						</a>
+						<CopyButton text={indicator.value} />
+					</div>
 				</div>
 			{/each}
 		</div>

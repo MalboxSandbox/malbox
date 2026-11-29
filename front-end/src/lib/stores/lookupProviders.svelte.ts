@@ -1,4 +1,5 @@
 import type { LookupProvider } from '#lib/components/context-menu/types.ts';
+import { migrateKindList } from '#lib/indicators/kinds.ts';
 
 const STORAGE_KEY = 'malbox:lookupProviders';
 
@@ -20,7 +21,15 @@ const DEFAULT_PROVIDERS: LookupProvider[] = [
 		id: 'virustotal',
 		name: 'VirusTotal',
 		urlTemplate: 'https://www.virustotal.com/gui/search/{value}',
-		indicatorTypes: ['sha256', 'sha1', 'md5', 'ip', 'domain', 'url'],
+		indicatorTypes: [
+			'hash.sha256',
+			'hash.sha1',
+			'hash.md5',
+			'network.ipv4',
+			'network.ipv6',
+			'network.domain',
+			'network.url'
+		],
 		favicon: faviconUrl('https://www.virustotal.com/'),
 		enabled: true
 	},
@@ -28,7 +37,7 @@ const DEFAULT_PROVIDERS: LookupProvider[] = [
 		id: 'malwarebazaar',
 		name: 'MalwareBazaar',
 		urlTemplate: 'https://bazaar.abuse.ch/sample/{value}/',
-		indicatorTypes: ['sha256', 'md5'],
+		indicatorTypes: ['hash.sha256', 'hash.md5'],
 		favicon: faviconUrl('https://bazaar.abuse.ch/'),
 		enabled: true
 	},
@@ -36,7 +45,7 @@ const DEFAULT_PROVIDERS: LookupProvider[] = [
 		id: 'hybrid-analysis',
 		name: 'Hybrid Analysis',
 		urlTemplate: 'https://www.hybrid-analysis.com/search?query={value}',
-		indicatorTypes: ['sha256', 'sha1', 'md5'],
+		indicatorTypes: ['hash.sha256', 'hash.sha1', 'hash.md5'],
 		favicon: faviconUrl('https://www.hybrid-analysis.com/'),
 		enabled: true
 	},
@@ -44,7 +53,7 @@ const DEFAULT_PROVIDERS: LookupProvider[] = [
 		id: 'abuseipdb',
 		name: 'AbuseIPDB',
 		urlTemplate: 'https://www.abuseipdb.com/check/{value}',
-		indicatorTypes: ['ip'],
+		indicatorTypes: ['network.ipv4', 'network.ipv6'],
 		favicon: faviconUrl('https://www.abuseipdb.com/'),
 		enabled: true
 	},
@@ -52,7 +61,7 @@ const DEFAULT_PROVIDERS: LookupProvider[] = [
 		id: 'shodan',
 		name: 'Shodan',
 		urlTemplate: 'https://www.shodan.io/host/{value}',
-		indicatorTypes: ['ip'],
+		indicatorTypes: ['network.ipv4', 'network.ipv6'],
 		favicon: faviconUrl('https://www.shodan.io/'),
 		enabled: true
 	},
@@ -60,7 +69,7 @@ const DEFAULT_PROVIDERS: LookupProvider[] = [
 		id: 'urlhaus',
 		name: 'URLhaus',
 		urlTemplate: 'https://urlhaus.abuse.ch/browse.php?search={value}',
-		indicatorTypes: ['url', 'domain'],
+		indicatorTypes: ['network.url', 'network.domain'],
 		favicon: faviconUrl('https://urlhaus.abuse.ch/'),
 		enabled: true
 	},
@@ -68,7 +77,7 @@ const DEFAULT_PROVIDERS: LookupProvider[] = [
 		id: 'urlscan',
 		name: 'URLScan.io',
 		urlTemplate: 'https://urlscan.io/search/#{value}',
-		indicatorTypes: ['url'],
+		indicatorTypes: ['network.url'],
 		favicon: faviconUrl('https://urlscan.io/'),
 		enabled: true
 	}
@@ -79,7 +88,10 @@ function loadFromStorage(): LookupProvider[] {
 	const raw = localStorage.getItem(STORAGE_KEY);
 	if (!raw) return DEFAULT_PROVIDERS;
 	try {
-		return JSON.parse(raw) as LookupProvider[];
+		return (JSON.parse(raw) as LookupProvider[]).map((p) => ({
+			...p,
+			indicatorTypes: migrateKindList(p.indicatorTypes)
+		}));
 	} catch {
 		return DEFAULT_PROVIDERS;
 	}

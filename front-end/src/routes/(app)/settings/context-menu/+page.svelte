@@ -4,6 +4,7 @@
 	import { transformStore } from '#lib/stores/transforms.svelte.ts';
 	import { listRecipes } from '#lib/api/recipes.ts';
 	import { GlobeIcon } from '@lucide/svelte';
+	import { INDICATOR_KINDS } from '#lib/indicators/kinds.ts';
 	import type {
 		LookupProvider,
 		CustomAction,
@@ -28,7 +29,7 @@
 	let providerFormTypes = $state<string[]>([]);
 	let providerFormEnabled = $state(true);
 
-	const allIndicatorTypes = ['sha256', 'sha1', 'md5', 'ip', 'domain', 'url', 'email', 'filename'];
+	const allIndicatorTypes = [...INDICATOR_KINDS];
 
 	function openAddProvider() {
 		providerEditing = null;
@@ -78,7 +79,7 @@
 	}
 
 	// --- Behavior state ---
-	const allDefangTypes = ['ip', 'domain', 'url', 'email', 'sha256', 'sha1', 'md5', 'filename'];
+	const allDefangTypes = [...INDICATOR_KINDS];
 	const dotOptions: { value: '[.]' | '(.)' | '{.}'; label: string }[] = [
 		{ value: '[.]', label: '[.]' },
 		{ value: '(.)', label: '(.)' },

@@ -21,7 +21,7 @@
 	let { view, sample = null, compact = false }: Props = $props();
 
 	const report = $derived(view.report);
-	const schemaWarning = $derived(report && report.schema_version > 1);
+	const schemaWarning = $derived(report && report.schema_version > 2);
 	const displayName = $derived(
 		report?.plugin.display_name ?? report?.plugin.id ?? view.plugin_name
 	);

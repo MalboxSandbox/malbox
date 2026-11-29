@@ -354,25 +354,25 @@
 							label="MD5"
 							value={sample.md5}
 							copyable
-							context={{ type: 'hash', subtype: 'md5' }}
+							context={{ type: 'hash', subtype: 'hash.md5' }}
 						/>
 						<DataRow
 							label="SHA1"
 							value={sample.sha1}
 							copyable
-							context={{ type: 'hash', subtype: 'sha1' }}
+							context={{ type: 'hash', subtype: 'hash.sha1' }}
 						/>
 						<DataRow
 							label="SHA256"
 							value={sample.sha256}
 							copyable
-							context={{ type: 'hash', subtype: 'sha256' }}
+							context={{ type: 'hash', subtype: 'hash.sha256' }}
 						/>
 						<DataRow
 							label="SHA512"
 							value={sample.sha512}
 							copyable
-							context={{ type: 'hash', subtype: 'sha512' }}
+							context={{ type: 'hash', subtype: 'hash.sha512' }}
 						/>
 						<DataRow
 							label="CRC32"

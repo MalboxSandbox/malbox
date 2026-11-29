@@ -1,4 +1,5 @@
 import type { CustomAction } from '#lib/components/context-menu/types.ts';
+import { migrateKindList } from '#lib/indicators/kinds.ts';
 
 const STORAGE_KEY = 'malbox:contextMenuSettings';
 
@@ -21,7 +22,7 @@ const DEFAULTS: ContextMenuSettingsData = {
 	showTransformSubmenu: true,
 	dotReplacement: '[.]',
 	protocolReplacement: 'hxxp',
-	defangTypes: ['ip', 'domain', 'url', 'email'],
+	defangTypes: ['network.ipv4', 'network.ipv6', 'network.domain', 'network.url', 'network.email'],
 	customActions: []
 };
 
@@ -30,7 +31,8 @@ function loadFromStorage(): ContextMenuSettingsData {
 	const raw = localStorage.getItem(STORAGE_KEY);
 	if (!raw) return DEFAULTS;
 	try {
-		return { ...DEFAULTS, ...JSON.parse(raw) } as ContextMenuSettingsData;
+		const data = { ...DEFAULTS, ...JSON.parse(raw) } as ContextMenuSettingsData;
+		return { ...data, defangTypes: migrateKindList(data.defangTypes) };
 	} catch {
 		return DEFAULTS;
 	}
