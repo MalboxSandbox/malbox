@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
+use malbox_database::repositories::tasks::TaskState;
 use malbox_database::repositories::{jobs, result_cache, tasks};
 use malbox_plugin_transport::messages::events::Event;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -17,6 +18,7 @@ use crate::actor::{ActorEvent, ControlCmd, JobFinished, run_actor};
 use crate::config::EffectiveLimits;
 use crate::error::Result;
 use crate::executor::{self, Executors};
+use crate::live::{LiveEvent, LiveEvents};
 use crate::runner::{DetonationRunner, HostJobRunner};
 use crate::running::RunningJobs;
 use crate::submission::task_params;
@@ -56,10 +58,12 @@ pub(crate) async fn launch(
     let core = Arc::new(core);
     let routing = Arc::new(ArcSwap::new(routing));
     let (commands, rx) = mpsc::unbounded_channel();
+    let live = Arc::new(LiveEvents::new());
     let shared = Arc::new(Shared {
         core: Arc::clone(&core),
         routing: Arc::clone(&routing),
         running: RunningJobs::new(token.clone()),
+        live: Arc::clone(&live),
         executors: Executors::default(),
         commands: commands.clone(),
         token,
@@ -76,6 +80,7 @@ pub(crate) async fn launch(
             detonation,
             machine_available,
         )),
+        tokio::spawn(Arc::clone(&live).run_flusher(shared.token.clone())),
     ];
     let mut coordinator = Coordinator {
         shared,
@@ -92,6 +97,7 @@ pub(crate) async fn launch(
             commands,
             routing,
             core,
+            live,
         },
         join,
     ))
@@ -240,6 +246,9 @@ impl Coordinator {
                         let _ = reply.send(Err(ControlError::Internal(e.into())));
                         return;
                     }
+                    self.shared
+                        .live
+                        .publish(LiveEvent::task(task_id, TaskState::Running));
                     let tx = self.spawn(task_id);
                     let _ = tx.send(ActorEvent::Control(cmd, reply));
                 }

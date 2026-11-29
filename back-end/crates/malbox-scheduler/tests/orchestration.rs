@@ -21,7 +21,7 @@ use malbox_database::repositories::jobs::{self, Job, NewJob};
 use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_database::repositories::samples::{self, Sample};
 use malbox_database::repositories::tasks::{self, Task, TaskState};
-use malbox_plugin_internal::manager::handle::{OutputFormat, PluginOutput};
+use malbox_plugin_internal::manager::handle::{OutputFormat, PluginOutput, TaskProgress};
 use malbox_plugin_manifest::Stage;
 use malbox_plugin_transport::artifact::{ArtifactMeta, ArtifactRelation};
 use malbox_plugin_transport::job_config;
@@ -29,7 +29,7 @@ use malbox_scheduler::routing::anchored;
 use malbox_scheduler::{
     AcquireResult, AnalyzerSpec, ChildDetonation, DescendantPolicy, DetonationJobRequest,
     DetonationProfile, DetonationRunner, HostJobRequest, HostJobRunner, JobRunError, Lease,
-    NewSubmission, OrchestratorCore, OrchestratorHandle, PluginOutputs, RoutingTable,
+    LiveEvent, NewSubmission, OrchestratorCore, OrchestratorHandle, PluginOutputs, RoutingTable,
     SubmissionParams, create_task, start_with_runners,
 };
 use malbox_utils::identify::Identification;
@@ -111,6 +111,8 @@ enum Reply {
     Fail(JobRunError),
     /// Run until cancelled.
     Block,
+    /// Report these progress values in a burst, then finish without outputs.
+    Progress(Vec<f64>),
 }
 
 type HostScript = dyn Fn(&str, &str, u32) -> Reply + Send + Sync;
@@ -161,6 +163,18 @@ impl HostJobRunner for FakeHostRunner {
             Reply::Block => {
                 cancel.cancelled().await;
                 Err(JobRunError::Canceled)
+            }
+            Reply::Progress(steps) => {
+                for progress in steps {
+                    req.progress.report(
+                        &req.spec.name,
+                        TaskProgress {
+                            progress,
+                            message: format!("step {progress}"),
+                        },
+                    );
+                }
+                Ok(vec![])
             }
         }
     }
@@ -1124,5 +1138,83 @@ async fn unserviceable_detonation() {
     assert_eq!(jobs[0].error_class.as_deref(), Some("nonrecoverable"));
     assert_eq!(jobs[0].error_message.as_deref(), Some("no machine"));
     assert_eq!(task.status, TaskState::Failed);
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_events_follow_persisted_state() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|_, _, _| Reply::Progress(vec![0.2, 0.4, 0.6, 1.0]));
+    let run = env
+        .start(
+            routing(vec![spec("pe", Stage::Static, "executable/.*")], vec![]),
+            host,
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let mut rx = run.handle.subscribe();
+    let task_id = env
+        .submit(&run, b"MZ live", "live.exe", SubmissionParams::default())
+        .await;
+
+    let mut job_states = Vec::new();
+    let mut progress = Vec::new();
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(30), rx.recv())
+            .await
+            .expect("live event within 30s")
+            .unwrap();
+        assert_eq!(event.task_id(), task_id);
+        match event {
+            LiveEvent::Job(j) => {
+                if j.state == "completed" {
+                    let row = jobs::fetch_job(env.pool(), j.job_id)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(row.state, "completed", "published after the write");
+                    assert!(
+                        run.handle.job_progress(task_id).is_empty(),
+                        "progress is dropped once the job leaves running"
+                    );
+                }
+                job_states.push(j.state);
+            }
+            LiveEvent::Progress(p) => progress.push(p.progress),
+            LiveEvent::Task(t) if t.status == "completed" => {
+                let task = tasks::fetch_task(env.pool(), task_id)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    task.status,
+                    TaskState::Completed,
+                    "published after the write"
+                );
+                break;
+            }
+            _ => {}
+        }
+    }
+
+    // Pollers may publish the same state again, so check order, not contiguity.
+    let mut expected = ["blocked", "ready", "running", "completed"]
+        .into_iter()
+        .peekable();
+    for state in &job_states {
+        if expected.peek() == Some(&state.as_str()) {
+            expected.next();
+        }
+    }
+    assert_eq!(expected.next(), None, "states out of order: {job_states:?}");
+    assert_eq!(progress.first(), Some(&0.2));
+    assert_eq!(
+        progress.last(),
+        Some(&1.0),
+        "the final update is never throttled"
+    );
+    assert!(progress.len() < 4, "the burst is throttled: {progress:?}");
     env.finish(run).await;
 }

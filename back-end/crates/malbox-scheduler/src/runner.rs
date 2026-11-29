@@ -20,7 +20,7 @@ use malbox_machinery::{
 };
 use malbox_plugin_internal::manager::PluginManager;
 use malbox_plugin_internal::manager::error::ManagerError;
-use malbox_plugin_internal::manager::handle::{PluginHandle, PluginOutput};
+use malbox_plugin_internal::manager::handle::{PluginHandle, PluginOutput, TaskObservers};
 use malbox_plugin_internal::registry::types::PluginId;
 use malbox_plugin_internal::transport::daemon::{ExecMode, GrpcClient, GuestEndpoint};
 use malbox_plugin_transport::job_config;
@@ -32,6 +32,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use crate::live::ProgressReporter;
 use crate::package;
 use crate::plan::DetonationRequest;
 use crate::routing::AnalyzerSpec;
@@ -66,6 +67,8 @@ pub struct HostJobRequest {
     pub sample_path: PathBuf,
     /// Job configuration passed to the plugin.
     pub config: HashMap<String, String>,
+    /// Forwards the plugin's progress to live subscribers.
+    pub progress: ProgressReporter,
 }
 
 /// Why a job run failed; the variant decides retry behaviour.
@@ -115,6 +118,8 @@ pub struct DetonationJobRequest {
     pub sample_path: PathBuf,
     /// Job configuration shared by every guest plugin.
     pub base_config: HashMap<String, String>,
+    /// Forwards the guest plugins' progress to live subscribers.
+    pub progress: ProgressReporter,
 }
 
 /// One guest plugin's result from a detonation.
@@ -207,8 +212,12 @@ impl HostJobRunner for PluginManagerHostRunner {
         };
 
         let sample_path = req.sample_path.to_string_lossy().into_owned();
+        let observers = TaskObservers {
+            ready: None,
+            progress: Some(req.progress.sink(&req.spec.name)),
+        };
         let outcome = tokio::select! {
-            r = handle.execute_task(req.task_id, &sample_path, req.config, req.spec.timeout, None) => Some(r),
+            r = handle.execute_task(req.task_id, &sample_path, req.config, req.spec.timeout, observers) => Some(r),
             () = cancel.cancelled() => None,
         };
         match outcome {
@@ -678,7 +687,7 @@ impl DetonationRunner for MachineDetonationRunner {
         let stream_timeout =
             Duration::from_secs(timeout_secs.saturating_add(GUEST_STREAM_SLACK_SECS));
         let mut ready_rxs = Vec::with_capacity(handles.len());
-        let streams = futures::future::join_all(handles.iter().map(|(_, h)| {
+        let streams = futures::future::join_all(handles.iter().map(|(name, h)| {
             let (ready_tx, ready_rx) = oneshot::channel();
             ready_rxs.push(ready_rx);
             let mut config = req.base_config.clone();
@@ -687,7 +696,11 @@ impl DetonationRunner for MachineDetonationRunner {
                 job_config::ANALYSIS_TIMEOUT.into(),
                 timeout_secs.to_string(),
             );
-            h.execute_task(task_id, &target, config, stream_timeout, Some(ready_tx))
+            let observers = TaskObservers {
+                ready: Some(ready_tx),
+                progress: Some(req.progress.sink(name)),
+            };
+            h.execute_task(task_id, &target, config, stream_timeout, observers)
         }));
 
         let control = async {

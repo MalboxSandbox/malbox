@@ -23,6 +23,7 @@ use tracing::{Level, info, warn};
 
 mod dto;
 mod error;
+mod events;
 mod images;
 mod machines;
 mod plugins;
@@ -46,6 +47,8 @@ struct AppState {
     machine_pool: Arc<MachinePool>,
     plugin_registry: Arc<PluginRegistry>,
     search: Arc<SearchService>,
+    /// Fires on daemon shutdown; ends long-lived event streams.
+    shutdown: CancellationToken,
 }
 
 /// Run the HTTP API server until `shutdown_token` is cancelled.
@@ -80,6 +83,7 @@ pub async fn serve(
         machine_pool,
         plugin_registry,
         search,
+        shutdown: shutdown_token.clone(),
     };
 
     let http_conf = &shared_state.config.http;
@@ -231,6 +235,7 @@ fn api_router(max_upload_size: usize) -> Router<AppState> {
         .merge(transforms::update::router())
         .merge(transforms::delete::router())
         .merge(search::router())
+        .merge(events::router())
 }
 
 async fn health() -> &'static str {

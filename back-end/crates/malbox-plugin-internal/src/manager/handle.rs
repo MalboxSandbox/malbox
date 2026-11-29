@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use malbox_plugin_transport::artifact::ArtifactMeta;
 use tokio::sync::{Mutex, oneshot};
-use tracing::instrument;
+use tracing::{debug, instrument};
 
 use crate::manager::error::{ManagerError, Result};
 use crate::manager::instance::{PluginInstance, PluginLifecycle};
@@ -40,6 +40,77 @@ pub struct PluginOutput {
     pub format: OutputFormat,
     /// Artifact metadata the plugin attached to this output, if any.
     pub artifact: Option<ArtifactMeta>,
+}
+
+/// One progress update a plugin reported while running a task
+/// (SDK `ctx.progress(progress, message)`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskProgress {
+    /// Completion fraction as reported, nominally in `[0.0, 1.0]`; not validated.
+    pub progress: f64,
+    /// Status message the plugin attached.
+    pub message: String,
+}
+
+/// Wire form of a PROGRESS frame payload, shared by the IPC and gRPC paths.
+#[derive(serde::Deserialize)]
+struct ProgressPayload {
+    progress: f64,
+    #[serde(default)]
+    message: String,
+}
+
+impl TaskProgress {
+    /// Decode a PROGRESS frame payload (`{"progress": f64, "message": str}`).
+    /// `None` when the payload is not valid JSON. Values are passed through
+    /// unvalidated; the scheduler's progress reporter clamps and bounds them.
+    pub(crate) fn decode(payload: &[u8]) -> Option<Self> {
+        let p: ProgressPayload = serde_json::from_slice(payload).ok()?;
+        Some(Self {
+            progress: p.progress,
+            message: p.message,
+        })
+    }
+}
+
+/// Receives the progress updates of one task run. Called on the transport's
+/// thread (the IPC reactor thread for host plugins), so it must not block.
+pub type ProgressSink = Arc<dyn Fn(TaskProgress) + Send + Sync>;
+
+/// Decode a PROGRESS frame payload and hand it to `sink`. Undecodable
+/// payloads are logged and dropped.
+pub(crate) fn forward_progress(
+    sink: Option<&ProgressSink>,
+    plugin_id: &PluginId,
+    task_id: i32,
+    payload: &[u8],
+) {
+    let Some(p) = TaskProgress::decode(payload) else {
+        debug!(plugin = %plugin_id, task_id, "ignoring undecodable progress update");
+        return;
+    };
+    if let Some(sink) = sink {
+        sink(p);
+    }
+}
+
+/// Per-run observers of a task execution.
+#[derive(Default)]
+pub struct TaskObservers {
+    /// Fires on the plugin's first READY message. Only guest plugins send
+    /// READY; host runtimes drop it.
+    pub ready: Option<oneshot::Sender<()>>,
+    /// Receives every progress update the plugin reports during the run.
+    pub progress: Option<ProgressSink>,
+}
+
+impl std::fmt::Debug for TaskObservers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TaskObservers")
+            .field("ready", &self.ready.is_some())
+            .field("progress", &self.progress.is_some())
+            .finish()
+    }
 }
 
 /// A handle to a running plugin instance, used by workers to execute tasks.
@@ -98,8 +169,8 @@ impl PluginHandle {
 
     /// Execute a task on the plugin and collect the resulting outputs.
     ///
-    /// `timeout` bounds the whole execution. For guest plugins, `ready` fires
-    /// on the plugin's first READY message; host runtimes drop it.
+    /// `timeout` bounds the whole execution. `observers` receive the run's
+    /// READY signal (guest plugins only) and its progress updates.
     ///
     /// # Errors
     ///
@@ -115,7 +186,7 @@ impl PluginHandle {
         sample_path: &str,
         config: HashMap<String, String>,
         timeout: Duration,
-        ready: Option<oneshot::Sender<()>>,
+        observers: TaskObservers,
     ) -> Result<Vec<PluginOutput>> {
         let mut instance = self.instance.lock().await;
         instance
@@ -127,7 +198,7 @@ impl PluginHandle {
                 sample_path,
                 config,
                 timeout,
-                ready,
+                observers,
             )
             .await
     }
@@ -175,5 +246,29 @@ impl PluginHandle {
                 instance.lifecycle = PluginLifecycle::Stopped;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_payload_decodes() {
+        assert_eq!(
+            TaskProgress::decode(br#"{"progress":0.25,"message":"unpacking"}"#),
+            Some(TaskProgress {
+                progress: 0.25,
+                message: "unpacking".into()
+            })
+        );
+        assert_eq!(
+            TaskProgress::decode(br#"{"progress":1.5}"#),
+            Some(TaskProgress {
+                progress: 1.5,
+                message: String::new()
+            })
+        );
+        assert_eq!(TaskProgress::decode(b"not json"), None);
     }
 }

@@ -3,11 +3,10 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use tokio::sync::oneshot;
 use tracing::{debug, info};
 
 use crate::manager::error::{ManagerError, Result};
-use crate::manager::handle::{OutputFormat, PluginOutput};
+use crate::manager::handle::{OutputFormat, PluginOutput, TaskObservers, forward_progress};
 use crate::manager::ipc_reactor::IpcReactorHandle;
 use crate::registry::types::{PluginEntry, PluginId};
 use crate::transport::daemon::GrpcClient;
@@ -33,7 +32,7 @@ pub(crate) trait PluginExecution: Send {
         sample_path: &str,
         config: HashMap<String, String>,
         timeout: Duration,
-        ready: Option<oneshot::Sender<()>>,
+        observers: TaskObservers,
     ) -> Result<Vec<PluginOutput>>;
 
     /// Whether the plugin is alive and responsive.
@@ -72,12 +71,19 @@ impl PluginExecution for HostRuntime {
         sample_path: &str,
         config: HashMap<String, String>,
         timeout: Duration,
-        _ready: Option<oneshot::Sender<()>>,
+        observers: TaskObservers,
     ) -> Result<Vec<PluginOutput>> {
         debug!(plugin = %plugin_id, task_id, "executing task on host plugin via IPC reactor");
 
         self.ipc
-            .execute_task(plugin_id, task_id, sample_path.to_string(), config, timeout)
+            .execute_task(
+                plugin_id,
+                task_id,
+                sample_path.to_string(),
+                config,
+                timeout,
+                observers.progress,
+            )
             .await
     }
 
@@ -99,11 +105,15 @@ impl GuestRuntime {
     async fn collect_stream(
         plugin_id: &PluginId,
         stream: &mut tonic::Streaming<proto::TaskResult>,
-        mut ready: Option<oneshot::Sender<()>>,
+        observers: TaskObservers,
     ) -> Result<(Vec<PluginOutput>, Vec<proto::ResultRef>)> {
         use crate::transport::grpc::proto::ResultKind;
         use prost::Message;
 
+        let TaskObservers {
+            mut ready,
+            progress,
+        } = observers;
         let mut inline_outputs: Vec<PluginOutput> = Vec::new();
         let mut pending_refs: Vec<proto::ResultRef> = Vec::new();
 
@@ -114,9 +124,12 @@ impl GuestRuntime {
                     let is_final = result.is_final;
 
                     match kind {
-                        ResultKind::Progress => {
-                            debug!(plugin = %plugin_id, task_id = result.task_id, "received progress update");
-                        }
+                        ResultKind::Progress => forward_progress(
+                            progress.as_ref(),
+                            plugin_id,
+                            result.task_id,
+                            &result.data,
+                        ),
                         ResultKind::Ready => {
                             debug!(plugin = %plugin_id, task_id = result.task_id, "plugin signaled ready");
                             if let Some(tx) = ready.take() {
@@ -196,7 +209,7 @@ impl PluginExecution for GuestRuntime {
         sample_path: &str,
         config: HashMap<String, String>,
         timeout: Duration,
-        ready: Option<oneshot::Sender<()>>,
+        observers: TaskObservers,
     ) -> Result<Vec<PluginOutput>> {
         debug!(plugin = %plugin_id, task_id, "executing task on guest plugin via gRPC");
 
@@ -206,7 +219,7 @@ impl PluginExecution for GuestRuntime {
                 .execute_task(task_id, sample_path.to_string(), config)
                 .await
                 .map_err(|e| ManagerError::ExecutionFailed(plugin_id.clone(), e.to_string()))?;
-            Self::collect_stream(plugin_id, &mut stream, ready).await
+            Self::collect_stream(plugin_id, &mut stream, observers).await
         })
         .await
         .map_err(|_| ManagerError::Timeout(plugin_id.clone()))?;
@@ -243,7 +256,7 @@ impl PluginRuntime {
         sample_path: &str,
         config: HashMap<String, String>,
         timeout: Duration,
-        ready: Option<oneshot::Sender<()>>,
+        observers: TaskObservers,
     ) -> Result<Vec<PluginOutput>> {
         match self {
             Self::Host(h) => {
@@ -254,7 +267,7 @@ impl PluginRuntime {
                     sample_path,
                     config,
                     timeout,
-                    ready,
+                    observers,
                 )
                 .await
             }
@@ -266,7 +279,7 @@ impl PluginRuntime {
                     sample_path,
                     config,
                     timeout,
-                    ready,
+                    observers,
                 )
                 .await
             }

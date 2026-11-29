@@ -13,6 +13,7 @@ use tracing::{info, warn};
 use super::{ErrorClass, fail_job, finish_job, load_job_inputs};
 use crate::Shared;
 use crate::jobctx::build_job_config;
+use crate::live::{LiveEvent, ProgressReporter};
 use crate::plan::{DetonationRequest, UNMATCHED_PROFILE};
 use crate::runner::{
     AcquireResult, DetonationJobRequest, DetonationRunner, JobRunError, LAUNCH_FAILURE_PLUGIN,
@@ -79,6 +80,7 @@ pub(crate) async fn run(
                 AcquireResult::Acquired(lease) => {
                     match jobs::claim_job_by_id(&shared.core.db, job.id).await {
                         Ok(Some(job)) => {
+                            shared.live.publish(LiveEvent::job(&job));
                             if let Err(e) = jobs::set_job_machine(
                                 &shared.core.db,
                                 job.id,
@@ -134,6 +136,7 @@ async fn run_one(
     let job_id = job.id;
     execute(&shared, &*runner, lease, job, request).await;
     shared.running.remove(job_id);
+    shared.live.forget_job(job_id);
     shared.executors.detonation_notify().notify_one();
 }
 
@@ -182,6 +185,7 @@ async fn execute(
             request,
             sample_path,
             base_config,
+            progress: ProgressReporter::new(Arc::clone(&shared.live), task.id, job.id),
         };
         runner.run(lease, req, token).await
     };

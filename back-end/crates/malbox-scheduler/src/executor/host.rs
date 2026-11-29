@@ -14,6 +14,7 @@ use tracing::{debug, warn};
 use super::{ErrorClass, fail_job, finish_job, load_job_inputs};
 use crate::Shared;
 use crate::jobctx::build_job_config;
+use crate::live::{LiveEvent, ProgressReporter};
 use crate::runner::{HostJobRequest, HostJobRunner, JobRunError, PluginOutputs};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -48,6 +49,7 @@ pub(crate) async fn run(shared: Arc<Shared>, runner: Arc<dyn HostJobRunner>) {
             match jobs::claim_host_job(&shared.core.db, &busy_list, per_task).await {
                 Ok(Some(job)) => {
                     debug!(job_id = job.id, analyzer = %job.analyzer, "claimed host job");
+                    shared.live.publish(LiveEvent::job(&job));
                     busy_lock(&busy).insert(job.analyzer.clone());
                     inflight.spawn(run_one(
                         Arc::clone(&shared),
@@ -72,6 +74,7 @@ async fn run_one(shared: Arc<Shared>, runner: Arc<dyn HostJobRunner>, job: Job, 
     let analyzer = job.analyzer.clone();
     execute(&shared, &*runner, job).await;
     shared.running.remove(job_id);
+    shared.live.forget_job(job_id);
     busy_lock(&busy).remove(&analyzer);
     shared.executors.host_notify().notify_one();
 }
@@ -126,6 +129,7 @@ async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
             spec: spec.clone(),
             sample_path,
             config,
+            progress: ProgressReporter::new(Arc::clone(&shared.live), task.id, job.id),
         };
         runner.run(req, token).await
     };

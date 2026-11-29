@@ -6,6 +6,7 @@
 //! Postgres and are released stage by stage; one actor per active task owns
 //! every artifact and task state change, while executors claim and run jobs.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
@@ -18,7 +19,7 @@ use malbox_resources::{MachinePool, ResolvedTransport};
 use malbox_utils::BlobStore;
 use malbox_utils::identify::Identification;
 use serde::Deserialize;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -32,6 +33,7 @@ mod executor;
 mod ingest;
 mod interest;
 mod jobctx;
+mod live;
 pub mod package;
 mod params;
 mod plan;
@@ -43,6 +45,9 @@ mod submission;
 mod verdict;
 
 pub use error::{Result, SchedulerError};
+pub use live::{
+    ArtifactChanged, JobChanged, JobProgress, LiveEvent, ProgressReporter, TaskChanged,
+};
 pub use params::*;
 pub use plan::DetonationRequest;
 pub use routing::{AnalyzerSpec, DetonationProfile, RoutingTable};
@@ -55,6 +60,7 @@ pub use submission::{NewSubmission, create_task, ensure_sample_for_artifact};
 use actor::ControlCmd;
 use coordinator::Command;
 use executor::Executors;
+use live::LiveEvents;
 use runner::{MachineDetonationRunner, PluginManagerHostRunner};
 use running::RunningJobs;
 
@@ -147,6 +153,8 @@ pub(crate) struct Shared {
     /// Current routing table; replaced when the plugin set reloads.
     pub routing: Arc<ArcSwap<RoutingTable>>,
     pub running: RunningJobs,
+    /// Live events for UI subscribers.
+    pub live: Arc<LiveEvents>,
     pub executors: Executors,
     pub commands: mpsc::UnboundedSender<Command>,
     pub token: CancellationToken,
@@ -158,6 +166,7 @@ pub struct OrchestratorHandle {
     commands: mpsc::UnboundedSender<Command>,
     routing: Arc<ArcSwap<RoutingTable>>,
     core: Arc<OrchestratorCore>,
+    live: Arc<LiveEvents>,
 }
 
 impl std::fmt::Debug for OrchestratorHandle {
@@ -192,6 +201,22 @@ impl OrchestratorHandle {
     /// Shared stores, database and settings used by the orchestrator.
     pub fn core(&self) -> &OrchestratorCore {
         &self.core
+    }
+
+    /// Subscribe to live task, artifact, job and progress events. Events are
+    /// published after the change is persisted. A receiver that falls more
+    /// than the channel capacity behind gets
+    /// [`RecvError::Lagged`](broadcast::error::RecvError::Lagged) and should
+    /// refetch the state it shows.
+    pub fn subscribe(&self) -> broadcast::Receiver<LiveEvent> {
+        self.live.subscribe()
+    }
+
+    /// Latest progress of each running job of a task, by job id, one entry
+    /// per reporting plugin sorted by plugin name. Jobs that reported no
+    /// progress yet are absent.
+    pub fn job_progress(&self, task_id: i32) -> HashMap<i64, Vec<JobProgress>> {
+        self.live.task_progress(task_id)
     }
 
     /// Start driving a task created with [`create_task`].

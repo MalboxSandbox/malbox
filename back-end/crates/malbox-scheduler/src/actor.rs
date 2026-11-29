@@ -24,6 +24,7 @@ use crate::coordinator::Command;
 use crate::error::{Result, SchedulerError};
 use crate::ingest::IngestSummary;
 use crate::interest::{Candidate, order_candidates};
+use crate::live::LiveEvent;
 use crate::params::{ChildDetonation, SubmissionParams, resolve_plugin_params};
 use crate::plan::{JobKindPlan, PlanInput, TaskSelection, plan_artifact};
 use crate::recursion::{DYNAMIC, ParentContext, RecursionOverrides, forbidden_for_child};
@@ -307,10 +308,30 @@ impl TaskActor {
         }
     }
 
+    /// Publish a persisted change to live subscribers.
+    fn publish(&self, event: LiveEvent) {
+        self.shared.live.publish(event);
+    }
+
+    /// Publish the in-memory state of a job.
+    fn publish_job(&self, id: i64) {
+        if let Some(j) = self.jobs.get(&id) {
+            self.publish(LiveEvent::job(j));
+        }
+    }
+
+    /// Publish the in-memory state of an artifact.
+    fn publish_artifact(&self, id: i64) {
+        if let Some(a) = self.artifacts.get(&id) {
+            self.publish(LiveEvent::artifact(a));
+        }
+    }
+
     async fn start(&mut self) -> Result<()> {
         let task_id = self.task.id;
         self.emit(Event::TaskStarting { task_id });
         tasks::set_task_running(&self.shared.core.db, task_id).await?;
+        self.publish(LiveEvent::task(task_id, TaskState::Running));
         self.resume().await
     }
 
@@ -441,6 +462,7 @@ impl TaskActor {
             a.drop_reason = drop_reason.map(str::to_string);
             a.canceled_by = canceled_by.map(str::to_string);
         }
+        self.publish_artifact(id);
         Ok(())
     }
 
@@ -465,6 +487,7 @@ impl TaskActor {
             if let Some(j) = self.jobs.get_mut(id) {
                 j.state = "ready".to_string();
             }
+            self.publish_job(*id);
         }
         self.shared.executors.notify(kind);
         Ok(())
@@ -476,6 +499,7 @@ impl TaskActor {
             j.state = "skipped".to_string();
             j.error_message = Some(message.to_string());
         }
+        self.publish_job(id);
         Ok(())
     }
 
@@ -640,6 +664,7 @@ impl TaskActor {
             "planned artifact"
         );
         for j in inserted {
+            self.publish(LiveEvent::job(&j));
             self.put_job(j);
         }
         if let Some(a) = self.artifacts.get_mut(&id) {
@@ -648,6 +673,7 @@ impl TaskActor {
             a.drop_reason = None;
             a.canceled_by = None;
         }
+        self.publish_artifact(id);
         if has_jobs {
             self.dirty.insert(id);
         } else if let Some(sample_id) = art.sample_id {
@@ -712,6 +738,7 @@ impl TaskActor {
                     a.state = "dropped".to_string();
                     a.drop_reason = Some(reason.to_string());
                 }
+                self.publish_artifact(id);
                 Ok(())
             }
             Admission::Analyse { depth } => {
@@ -731,6 +758,7 @@ impl TaskActor {
             a.drop_reason = None;
             a.depth = a.depth.min(depth);
         }
+        self.publish_artifact(id);
         Ok(())
     }
 
@@ -780,6 +808,7 @@ impl TaskActor {
                 info!(task_id = self.task.id, job_id = j.id, analyzer = %j.analyzer, "monitored key changed, re-running");
                 jobs::reset_job_for_rerun(&self.shared.core.db, j.id, true).await?;
                 self.refresh_job(j.id).await?;
+                self.publish_job(j.id);
                 if self
                     .artifacts
                     .get(&j.artifact_id)
@@ -888,7 +917,11 @@ impl TaskActor {
             "cache hit"
         );
         self.refresh_job(job.id).await?;
+        self.publish_job(job.id);
         self.absorb_job_edges(job.id).await?;
+        for id in &replayed {
+            self.publish_artifact(*id);
+        }
         self.after_outputs(job.id, &replayed, &[]).await?;
         Ok(true)
     }
@@ -1323,6 +1356,7 @@ impl TaskActor {
                 if let Some(j) = self.jobs.get_mut(id) {
                     j.state = "canceled".to_string();
                 }
+                self.publish_job(*id);
             } else {
                 self.shared.running.cancel(*id);
             }
@@ -1417,6 +1451,7 @@ impl TaskActor {
                 self.detonations_used = (self.detonations_used - 1).max(0);
             }
             self.refresh_job(j.id).await.map_err(internal)?;
+            self.publish_job(j.id);
         }
         self.dirty.insert(id);
         Ok(())
@@ -1529,6 +1564,7 @@ impl TaskActor {
             },
         )
         .await?;
+        self.publish(LiveEvent::task(task_id, status));
         info!(
             task_id,
             status = status.as_str(),

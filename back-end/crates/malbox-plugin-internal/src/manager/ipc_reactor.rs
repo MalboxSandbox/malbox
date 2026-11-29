@@ -35,7 +35,7 @@ use malbox_plugin_transport::messages::events::Event;
 use malbox_plugin_transport::traits::TransportEmitter;
 
 use crate::manager::error::{ManagerError, Result};
-use crate::manager::handle::{OutputFormat, PluginOutput};
+use crate::manager::handle::{OutputFormat, PluginOutput, ProgressSink, forward_progress};
 use crate::registry::types::PluginId;
 
 /// Tick driving deadline sweeps and disconnect detection. Data-path latency
@@ -49,16 +49,20 @@ struct TaskRequestPayload<'a> {
     pub config: Vec<(&'a str, &'a str)>,
 }
 
+/// A task dispatch queued for the reactor thread.
+pub(crate) struct ExecuteRequest {
+    plugin_id: PluginId,
+    task_id: i32,
+    sample_path: String,
+    config: HashMap<String, String>,
+    timeout: Duration,
+    progress: Option<ProgressSink>,
+    reply: oneshot::Sender<Result<Vec<PluginOutput>>>,
+}
+
 /// Commands accepted by the reactor thread.
 pub(crate) enum IpcCommand {
-    ExecuteTask {
-        plugin_id: PluginId,
-        task_id: i32,
-        sample_path: String,
-        config: HashMap<String, String>,
-        timeout: Duration,
-        reply: oneshot::Sender<Result<Vec<PluginOutput>>>,
-    },
+    ExecuteTask(ExecuteRequest),
     EmitEvent(Event),
     /// Clean up iceoryx2 resources left by dead plugin processes. Awaited by
     /// the caller so the cleanup is ordered before an ephemeral respawn.
@@ -93,6 +97,7 @@ impl IpcReactorHandle {
     }
 
     /// Dispatch a task to a host plugin and await its streamed outputs.
+    /// `progress` receives the plugin's progress updates on the reactor thread.
     ///
     /// # Errors
     ///
@@ -107,16 +112,18 @@ impl IpcReactorHandle {
         sample_path: String,
         config: HashMap<String, String>,
         timeout: Duration,
+        progress: Option<ProgressSink>,
     ) -> Result<Vec<PluginOutput>> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        self.send(IpcCommand::ExecuteTask {
+        self.send(IpcCommand::ExecuteTask(ExecuteRequest {
             plugin_id: plugin_id.clone(),
             task_id,
             sample_path,
             config,
             timeout,
+            progress,
             reply: reply_tx,
-        })
+        }))
         .map_err(|()| reactor_gone(plugin_id))?;
 
         reply_rx.await.map_err(|_| reactor_gone(plugin_id))?
@@ -380,6 +387,7 @@ struct ActiveTask {
     task_id: i32,
     deadline: Instant,
     reply: oneshot::Sender<Result<Vec<PluginOutput>>>,
+    progress: Option<ProgressSink>,
     state: TaskState,
 }
 
@@ -415,14 +423,7 @@ impl Reactor {
 
     fn handle_command(&mut self, cmd: IpcCommand) {
         match cmd {
-            IpcCommand::ExecuteTask {
-                plugin_id,
-                task_id,
-                sample_path,
-                config,
-                timeout,
-                reply,
-            } => self.handle_execute(plugin_id, task_id, &sample_path, &config, timeout, reply),
+            IpcCommand::ExecuteTask(req) => self.handle_execute(req),
             IpcCommand::EmitEvent(event) => {
                 if let Err(e) = self.emitter.emit(event) {
                     error!(error = %e, "failed to emit daemon event");
@@ -452,15 +453,16 @@ impl Reactor {
         }
     }
 
-    fn handle_execute(
-        &mut self,
-        plugin_id: PluginId,
-        task_id: i32,
-        sample_path: &str,
-        config: &HashMap<String, String>,
-        timeout: Duration,
-        reply: oneshot::Sender<Result<Vec<PluginOutput>>>,
-    ) {
+    fn handle_execute(&mut self, req: ExecuteRequest) {
+        let ExecuteRequest {
+            plugin_id,
+            task_id,
+            sample_path,
+            config,
+            timeout,
+            progress,
+            reply,
+        } = req;
         if !self.channels.contains_key(&plugin_id) {
             match PluginChannels::new(&self.node, plugin_id.as_str()) {
                 Ok(channels) => {
@@ -486,7 +488,7 @@ impl Reactor {
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
         let payload = match postcard::to_allocvec(&TaskRequestPayload {
-            sample_path,
+            sample_path: &sample_path,
             config: config_vec,
         }) {
             Ok(p) => p,
@@ -542,6 +544,7 @@ impl Reactor {
             task_id,
             deadline,
             reply,
+            progress,
             state,
         });
     }
@@ -636,6 +639,7 @@ impl Reactor {
                 pending,
                 accum,
                 server_connected,
+                task.progress.as_ref(),
             ),
         }
     }
@@ -648,13 +652,14 @@ impl Reactor {
         pending: &TaskPendingResponse,
         accum: &mut ChunkAccum,
         server_connected: &mut bool,
+        progress: Option<&ProgressSink>,
     ) -> TaskOutcome {
         loop {
             match pending.try_recv() {
                 Ok(Some(response)) => {
                     *server_connected = true;
                     if let Some(outcome) =
-                        Self::handle_response(plugin_id, task_id, response, accum)
+                        Self::handle_response(plugin_id, task_id, response, accum, progress)
                     {
                         return outcome;
                     }
@@ -690,6 +695,7 @@ impl Reactor {
         task_id: i32,
         response: TaskResponse,
         accum: &mut ChunkAccum,
+        progress: Option<&ProgressSink>,
     ) -> Option<TaskOutcome> {
         let TaskResponse { header: h, payload } = response;
         let kind = ResponseKind::try_from(h.kind).unwrap_or(ResponseKind::Result);
@@ -723,9 +729,7 @@ impl Reactor {
                     "ignoring undecodable artifact metadata frame"
                 ),
             },
-            ResponseKind::Progress => {
-                debug!(plugin = %plugin_id, task_id, "progress update");
-            }
+            ResponseKind::Progress => forward_progress(progress, plugin_id, task_id, &payload),
             ResponseKind::Ready => {
                 debug!(plugin = %plugin_id, task_id, "plugin ready");
             }

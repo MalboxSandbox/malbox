@@ -18,7 +18,7 @@ use malbox_database::repositories::{
     tasks::{Task, fetch_task},
 };
 use malbox_scheduler::{
-    CacheUse, DescendantPolicy, PriorityScope, ensure_sample_for_artifact,
+    CacheUse, DescendantPolicy, JobProgress, PriorityScope, ensure_sample_for_artifact,
     package::sanitize_file_name,
 };
 use malbox_utils::blob::StorageError;
@@ -130,14 +130,37 @@ struct JobDto {
     machine_id: Option<i32>,
     started_on: Option<String>,
     completed_on: Option<String>,
+    /// Latest progress of each plugin of the running job, sorted by plugin;
+    /// empty when none.
+    progress: Vec<ProgressDto>,
+}
+
+/// Latest progress one plugin reported for a running job.
+#[derive(Serialize)]
+struct ProgressDto {
+    plugin: String,
+    /// Completion fraction in `[0.0, 1.0]`.
+    progress: f64,
+    message: String,
 }
 
 fn rfc3339(t: Option<OffsetDateTime>) -> Option<String> {
     t.and_then(|t| t.format(&Rfc3339).ok())
 }
 
-impl From<Job> for JobDto {
-    fn from(j: Job) -> Self {
+impl JobDto {
+    /// DTO of `j`, taking its live progress out of `progress`.
+    fn new(j: Job, progress: &mut HashMap<i64, Vec<JobProgress>>) -> Self {
+        let progress = progress
+            .remove(&j.id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| ProgressDto {
+                plugin: p.plugin,
+                progress: p.progress,
+                message: p.message,
+            })
+            .collect();
         JobDto {
             id: j.id,
             artifact_id: j.artifact_id,
@@ -154,8 +177,17 @@ impl From<Job> for JobDto {
             machine_id: j.machine_id,
             started_on: rfc3339(j.started_on),
             completed_on: rfc3339(j.completed_on),
+            progress,
         }
     }
+}
+
+/// DTOs of a task's jobs with the live progress of the running ones.
+fn job_dtos(state: &AppState, task_id: i32, jobs: Vec<Job>) -> Vec<JobDto> {
+    let mut progress = state.orchestrator.job_progress(task_id);
+    jobs.into_iter()
+        .map(|j| JobDto::new(j, &mut progress))
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -287,7 +319,7 @@ async fn get_tree(
         root_artifact_id,
         artifacts: artifact_dtos,
         edges: edges.into_iter().map(EdgeDto::from).collect(),
-        jobs: jobs.into_iter().map(JobDto::from).collect(),
+        jobs: job_dtos(&state, task_id, jobs),
     }))
 }
 
@@ -299,7 +331,7 @@ async fn get_jobs(
     let jobs = fetch_task_jobs(&state.pool, task_id)
         .await
         .map_err(|e| Error::Internal(e.to_string()))?;
-    Ok(Json(jobs.into_iter().map(JobDto::from).collect()))
+    Ok(Json(job_dtos(&state, task_id, jobs)))
 }
 
 async fn get_artifact_content(
