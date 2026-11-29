@@ -1,0 +1,93 @@
+---
+title: "Search"
+description: "Reference for the [search] section of malbox.toml: the PostgreSQL and OpenSearch search backends"
+---
+
+This page documents the `[search]` section of `malbox.toml`, which picks the engine behind the [search API](/task-management/search).
+
+The whole section is optional. Without it, search runs on PostgreSQL and needs no extra service.
+
+Search indexes are derived data. They are rebuilt from the database and the [blob store](/reference/configuration/storage), so switching backend only costs a reindex. When the daemon starts on a different backend than the one it last indexed, it rebuilds the index in the background.
+
+## `[search]`
+
+```toml
+[search]
+backend = "postgres"
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `backend` | `postgres` \| `opensearch` | `postgres` | Engine that serves `/v1/search`. `opensearch` requires a `[search.opensearch]` section. |
+
+## `[search.postgres]`
+
+Settings for the PostgreSQL backend. Queries run directly against the database tables, plus one derived table of indicator values.
+
+```toml
+[search.postgres]
+facet_window_days = 90
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `facet_window_days` | `integer` | `90` | Facet counts and histograms only cover items created in the last this-many days, which keeps them fast on large databases. Search results and totals are not limited. Must be between 1 and 3650. |
+
+Wildcard and regular-expression queries are faster when the PostgreSQL `pg_trgm` extension is available. The database migration creates trigram indexes when it can and skips them otherwise; some distributions (for example Fedora and RHEL) ship `pg_trgm` in a separate `postgresql-contrib` package. `malbox daemon search status` shows whether the trigram index is in use.
+
+## `[search.opensearch]`
+
+Settings for an OpenSearch cluster. Required when `backend = "opensearch"`.
+
+```toml
+[search]
+backend = "opensearch"
+
+[search.opensearch]
+url = "https://opensearch.example:9200"
+username = "malbox"
+password_file = "/home/malbox/.config/malbox/secrets/opensearch-password"
+ca_cert = "/etc/ssl/opensearch-ca.pem"
+index_prefix = "malbox"
+shards = 1
+replicas = 0
+```
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `url` | `string` | Yes | - | URL of a node or load balancer. Only one URL is supported. Must be an `http://` or `https://` URL. |
+| `username` | `string` | No | - | Basic-auth username. |
+| `password_file` | `path` | No | - | File holding the basic-auth password. Surrounding whitespace is trimmed. Requires `username`. |
+| `ca_cert` | `path` | No | system roots | PEM CA certificate used to verify the cluster. |
+| `index_prefix` | `string` | No | `malbox` | Index names are `{prefix}-samples`, `{prefix}-tasks`, and `{prefix}-results`. Lowercase letters, digits, `_` and `-`, starting with a letter or digit, at most 64 characters. |
+| `shards` | `integer` | No | `1` | Primary shards per index. Must be at least 1. Applies when an index is created. |
+| `replicas` | `integer` | No | `0` | Replicas per shard. Applies when an index is created. |
+
+The daemon reads `password_file` and `ca_cert` at startup and refuses to start if either cannot be read. It does not wait for the cluster: if OpenSearch is unreachable, the daemon starts anyway, searches return HTTP 503, and the indexer keeps retrying in the background. New samples and reports are indexed once the cluster is back.
+
+<Note>
+  `malbox daemon install` can run a managed single-node OpenSearch for you, either installed natively from the official tarball or in a podman or docker container, with or without systemd. It listens on `http://127.0.0.1:9200` with the security plugin disabled, so it needs no `username`, `password_file`, or `ca_cert`. See [Search backend](/reference/cli/malbox-daemon#search-backend).
+</Note>
+
+## Switching backend
+
+1. Change `backend` (and add `[search.opensearch]` if needed).
+2. Restart the daemon.
+
+The daemon sees that the stored index was built for the other backend and starts a full reindex. Until it finishes, searches return partial results and the search page shows a banner. Run `malbox daemon search status` to follow progress.
+
+`malbox daemon upgrade --reconfigure` also offers a search backend choice and updates this section for you.
+
+## Validation
+
+The daemon validates the section at startup and refuses to start if:
+
+- `facet_window_days` is outside 1 to 3650;
+- `backend = "opensearch"` has no `[search.opensearch]` section;
+- `url` is not a valid `http://` or `https://` URL;
+- `password_file` is set without `username`;
+- `index_prefix` does not match `^[a-z0-9][a-z0-9_-]{0,63}$`;
+- `shards` is 0;
+- an unknown key appears anywhere in the section.
+
+`[search.opensearch]` is validated whenever it is present, even while `backend = "postgres"`.

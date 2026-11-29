@@ -67,10 +67,55 @@ An indicator of compromise (IOC) observed during analysis.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `kind` | `string` | Yes | IOC type (e.g. `sha256`, `ipv4`, `domain`, `url`, `mutex`, `registry`, `filepath`) |
+| `kind` | `string` | Yes | One of the [indicator kinds](#indicator-kinds) (e.g. `hash.sha256`), or `custom.<name>` |
 | `value` | `string` | Yes | The observed value |
 | `context` | `string` | No | Where or how the IOC was observed |
 | `first_seen` | `string` | No | ISO 8601 timestamp of first observation |
+
+#### Indicator kinds
+
+`kind` must be one of these wire names, or a custom kind. Each kind is also a search field; see [indicator fields](/task-management/search#indicator-fields).
+
+| Kind | Description |
+|------|-------------|
+| `hash.md5` | MD5 digest |
+| `hash.sha1` | SHA-1 digest |
+| `hash.sha256` | SHA-256 digest |
+| `hash.sha512` | SHA-512 digest |
+| `hash.ssdeep` | ssdeep fuzzy hash |
+| `hash.tlsh` | TLSH locality-sensitive hash |
+| `network.ipv4` | IPv4 address |
+| `network.ipv6` | IPv6 address |
+| `network.domain` | Domain name |
+| `network.url` | URL |
+| `network.email` | Email address |
+| `network.port` | Network port |
+| `network.user_agent` | HTTP User-Agent string |
+| `network.ja3` | JA3 TLS client fingerprint |
+| `host.mutex` | Mutex name |
+| `host.registry_key` | Windows registry key |
+| `host.file_path` | File system path |
+| `host.process_name` | Process name |
+| `host.command_line` | Process command line |
+| `host.service_name` | Service name |
+| `host.pipe_name` | Named pipe |
+| `file.name` | File name |
+| `file.pe.imphash` | PE import hash |
+| `file.pe.pdb_path` | PE debug (PDB) path |
+| `file.pe.export` | PE exported function |
+| `file.pe.import` | PE imported function |
+| `file.cert.thumbprint` | Signing certificate thumbprint |
+| `file.cert.subject` | Signing certificate subject |
+| `file.string` | String extracted from a file |
+| `detection.yara_rule` | Matched YARA rule name |
+| `detection.av_label` | Antivirus detection label |
+| `detection.signature` | Matched behavioral or detection signature |
+| `attribution.family` | Malware family |
+| `attribution.actor` | Threat actor |
+| `attribution.campaign` | Campaign |
+| `crypto.wallet` | Cryptocurrency wallet address |
+
+A plugin-specific kind is `custom.<name>`, where `<name>` matches `^[a-z0-9_]+(\.[a-z0-9_]+)*$` and is at most 64 bytes (for example `custom.my_tag`). Any other `kind` is rejected.
 
 ### Ttp
 

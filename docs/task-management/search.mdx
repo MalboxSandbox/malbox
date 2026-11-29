@@ -1,0 +1,332 @@
+---
+title: "Search"
+description: "Search samples, tasks, and plugin results with one query language, from the web UI or the HTTP API"
+---
+
+Malbox indexes every sample, task, and plugin result so you can search them with one query language. You can search from the **Search** page of the web UI or through the `/v1/search` HTTP API.
+
+Search runs on PostgreSQL by default, with no extra service. For large deployments, you can switch to OpenSearch. See the [`[search]` reference](/reference/configuration/search) for the configuration.
+
+## Indexes
+
+There are three indexes. Each query runs against one of them.
+
+| Index | One entry per | Typical use |
+|-------|---------------|-------------|
+| `samples` | Submitted sample or analysed artifact, one entry per SHA256 | "Which files contacted this domain?" |
+| `tasks` | Submitted task | "Which of my tasks tagged `urgent` failed?" |
+| `results` | Plugin report on one artifact | "Which plugin reports mention this mutex?" |
+
+Results are sorted newest first.
+
+## Web UI
+
+Open **Search** in the sidebar.
+
+- Pick the **Samples**, **Tasks**, or **Results** tab and type a query. Errors in the query are shown under the search box.
+- Facets next to the results show the most common values of a few fields. Click a value to add `field:"value"` to the query.
+- **Load more** fetches the next 25 results.
+- On a sample page, each IOC row has a **Find related samples** link, and the IOC context menu has a **Find related samples** item. Both open a sample search for that indicator, such as `network.domain:"evil.example"`.
+
+A banner appears while the index is being rebuilt (results may be incomplete) or when the search backend reports an error.
+
+## Query language
+
+The syntax is close to Lucene query syntax.
+
+### Basics
+
+| Query | Meaning |
+|-------|---------|
+| `evil.example` | A bare term. Searched in the index's [default fields](#default-fields). |
+| `verdict:malicious` | Field `verdict` equals `malicious`. |
+| `"command server"` | A phrase. |
+| `verdict:malicious network.domain:evil.example` | Both clauses must match (implicit `AND`). |
+| `verdict:malicious AND label:packed` | Both clauses must match. |
+| `verdict:malicious OR verdict:suspicious` | Either clause matches. |
+| `NOT verdict:clean`, `-verdict:clean` | The clause must not match. |
+| `(verdict:malicious OR verdict:suspicious) AND label:packed` | Grouping. |
+| `tag:(urgent triage)`, `tag:(urgent OR triage)` | Either value matches the field. |
+| `_exists_:summary` | The field has a value. |
+| empty query, `*` | Matches everything. |
+
+`AND`, `OR`, and `NOT` are case-sensitive; lowercase `and` is an ordinary term. `AND` binds tighter than `OR`, so `a b OR c` means `(a AND b) OR c`.
+
+### Values
+
+| Syntax | Example | Meaning |
+|--------|---------|---------|
+| Term | `label:packed` | Exact value (keyword fields) or word (text fields). |
+| Phrase | `type:"document/pdf"`, `summary:"command server"` | Exact value, or words in order on text fields. Escape `"` and `\` with `\`. |
+| Wildcard | `type:executable*`, `network.domain:ev?l.example` | `*` matches any characters, `?` one character. |
+| Regular expression | `network.domain:/evil\..*/` | The whole value must match. See [Regular expressions](#regular-expressions). |
+| Range | `score:[50 TO 100]`, `score:{0 TO 50}`, `score:[50 TO *]` | `[` `]` include the bound, `{` `}` exclude it, `*` is open. `TO` is uppercase. |
+| Comparison | `score:>=70`, `created:<2026-11-01` | `>`, `>=`, `<`, `<=`. |
+| Fuzzy | `summary:comand~1` | Up to 1 edit away. `~` alone means 2; the maximum is 2. OpenSearch only. |
+| Proximity | `summary:"command server"~3` | The words appear within 3 positions. OpenSearch only. |
+
+To use a special character literally in a term, escape it with `\`: whitespace, `(`, `)`, `:`, `"`, `\`, `[`, `]`, `{`, `}`, `~`, `/`, and `*`/`?` (which otherwise make a wildcard). Quoting the value also works: `host.file_path:"C:\\Users\\Public\\a.exe"`.
+
+### Field types
+
+Each field has a type, which decides the values and operators it accepts.
+
+| Type | Accepts | Matching |
+|------|---------|----------|
+| keyword | terms, phrases, wildcards, regular expressions, fuzzy | Exact and case-sensitive, unless the field is normalized (see the field tables). Ranges are rejected. |
+| text | terms, phrases, `foo*` prefixes, fuzzy, proximity | Word match, case-insensitive. Only a trailing `*` after letters, digits, and `_` is allowed. |
+| integer | numbers, ranges, comparisons | Numeric. |
+| date | dates, ranges, comparisons | See [Dates](#dates). |
+| enum | one of the listed values | Case-insensitive, so `verdict:MALICIOUS` works. |
+| boolean | `true`, `false` | |
+
+A value the field cannot accept fails with a message such as ``range queries are not supported on keyword field `type` `` or `` `abc` is not a valid integer for field `size` ``.
+
+### Dates
+
+Date values can be:
+
+- `YYYY-MM-DD`: a whole UTC day. `created:2026-11-28` matches the entire day; `created:[2026-11-01 TO 2026-11-30]` includes all of November 30.
+- An RFC 3339 instant, quoted because it contains `:`: `created:>"2026-11-28T10:00:00Z"`.
+- `now`, or `now-<n>` followed by `d` (days), `h` (hours), or `m` (minutes): `created:>now-7d`.
+
+### Regular expressions
+
+Regular expressions work on keyword fields and must match the whole value; `^` and `$` are implicit and rejected. Both backends accept the same subset:
+
+- literals and `.`;
+- character classes `[...]` and `[^...]`;
+- groups `(...)` and alternation `|`;
+- repetition `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`;
+- `\d`, `\s`, `\w` and their negations `\D`, `\S`, `\W`.
+
+`#`, `@`, `&`, `<`, `>`, `~`, and `"` must be escaped. Flags and `(?...)` groups are not supported.
+
+### Default fields
+
+A bare term (or phrase, or wildcard) without a field is searched in these fields:
+
+| Index | Default fields |
+|-------|----------------|
+| `samples` | `sha256`, `sha1`, `md5`, `sha512`, and every indicator value |
+| `tasks` | `target`, `tag`, `owner`, `sha256` |
+| `results` | `summary`, `label`, and every indicator value |
+
+Indicator values are compared both as typed and lowercased, so `Evil.Example` finds a domain stored as `evil.example`. Regular expressions, ranges, and fuzzy terms need a field.
+
+### Limits
+
+A query may be at most 4096 bytes, contain at most 256 predicates, and nest at most 32 levels deep.
+
+## Fields
+
+### `samples`
+
+| Field | Type | Facet | Description |
+|-------|------|-------|-------------|
+| `id` | integer | | Sample ID |
+| `sha256`, `sha1`, `md5`, `sha512` | keyword, lowercased | | Hashes |
+| `size` | integer | | Size in bytes |
+| `magic` | text | | File type description |
+| `type` | keyword | ✓ | [File type](/task-management/orchestration#file-types) of the latest artifact with this hash, such as `executable/windows/pe32` |
+| `created` | date | | When the sample was first stored |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | Sample verdict |
+| `score` | integer | | Sample score |
+| `task_count` | integer | | Number of tasks that analysed the sample |
+| `plugin` | keyword, multi | ✓ | Plugins that reported on the sample |
+| `label` | keyword, multi | | Labels from every report on the sample |
+| `ttp` | keyword, multi, uppercased | | MITRE ATT&CK technique IDs from every report on the sample, such as `T1055` |
+| [indicator kinds](#indicator-fields) | keyword, multi | ✓ | Indicator values from every report on the sample |
+
+### `tasks`
+
+| Field | Type | Facet | Description |
+|-------|------|-------|-------------|
+| `id` | integer | | Task ID |
+| `status` | enum: `pending`, `running`, `completed`, `failed`, `canceled` | ✓ | Task status |
+| `target` | keyword | | Task target |
+| `platform` | enum: `windows`, `linux` | ✓ | Requested platform |
+| `owner` | keyword | ✓ | Task owner |
+| `tag` | keyword, multi | ✓ | Task tags |
+| `created`, `completed` | date | | When the task was created and completed |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | Task verdict |
+| `score` | integer | | Task score |
+| `error_count`, `artifact_count` | integer | | Number of errors and artifacts |
+| `sha256` | keyword, lowercased | | SHA256 of the submitted sample |
+| `partial` | boolean | | The task completed as partial |
+
+### `results`
+
+| Field | Type | Facet | Description |
+|-------|------|-------|-------------|
+| `id` | integer | | Report ID |
+| `task_id`, `artifact_id` | integer | | Task and artifact the report belongs to |
+| `sha256` | keyword, lowercased | | SHA256 of the analysed artifact |
+| `type` | keyword | ✓ | File type of the analysed artifact |
+| `plugin` | keyword | ✓ | Plugin name |
+| `plugin_version` | keyword | | Plugin version |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | Report classification |
+| `confidence` | enum: `low`, `medium`, `high` | ✓ | Report confidence |
+| `score` | integer | | Report score |
+| `label` | keyword, multi | ✓ | Report labels |
+| `summary` | text | | Report summary |
+| `ttp` | keyword, multi, uppercased | | MITRE ATT&CK technique IDs |
+| `source` | enum: `static`, `dynamic` | ✓ | `dynamic` for reports from a detonation, `static` for host plugins |
+| `created` | date | | When the report was stored |
+| [indicator kinds](#indicator-fields) | keyword, multi | ✓ | Indicator values in the report |
+
+### Indicator fields
+
+The `samples` and `results` indexes have one field per [indicator kind](/reference/plugin-sdk/results#indicator), named after the kind: `network.domain:evil.example`, `hash.sha256:<hash>`, `host.mutex:Global\\abc`.
+
+Values of these kinds are lowercased when indexed and queried, so matching ignores case: `hash.md5`, `hash.sha1`, `hash.sha256`, `hash.sha512`, `hash.tlsh`, `network.ipv6`, `network.domain`, `network.email`, `network.ja3`, `file.pe.imphash`, `file.cert.thumbprint`, `attribution.family`.
+
+All other kinds are matched exactly: `hash.ssdeep`, `network.ipv4`, `network.url`, `network.port`, `network.user_agent`, `host.mutex`, `host.registry_key`, `host.file_path`, `host.process_name`, `host.command_line`, `host.service_name`, `host.pipe_name`, `file.name`, `file.pe.pdb_path`, `file.pe.export`, `file.pe.import`, `file.cert.subject`, `file.string`, `detection.yara_rule`, `detection.av_label`, `detection.signature`, `attribution.actor`, `attribution.campaign`, `crypto.wallet`.
+
+Plugin-specific `custom.<name>` kinds are searchable as fields too (`custom.my_tag:x`). They are matched exactly and cannot be used as facets.
+
+## HTTP API
+
+All endpoints are under the daemon's API address (by default `http://127.0.0.1:8080`). `{index}` is `samples`, `tasks`, or `results`; any other value returns 404.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/v1/search/{index}` | One page of results |
+| `GET` | `/v1/search/{index}/facets` | Value counts for up to five fields |
+| `GET` | `/v1/search/{index}/histogram` | Result counts over time |
+| `GET` | `/v1/search/capabilities` | Backend, index state, and the field list of every index |
+| `POST` | `/v1/search/reindex` | Queue a full rebuild of the index; returns `202` |
+
+### Search
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `q` | `string` | `*` | Query |
+| `limit` | `integer` | `25` | Results per page, 1 to 100 |
+| `cursor` | `string` | - | `next_cursor` from the previous page |
+
+```bash
+curl -s --get 'http://127.0.0.1:8080/v1/search/samples' \
+  --data-urlencode 'q=network.domain:evil.example AND verdict:malicious' \
+  --data-urlencode 'limit=10'
+```
+
+```json
+{
+  "items": [
+    {
+      "id": 42,
+      "sha256": "…",
+      "sha1": "…",
+      "md5": "…",
+      "sha512": "…",
+      "size": 73802,
+      "magic": "PE32 executable (GUI) Intel 80386, for MS Windows",
+      "type": "executable/windows/pe32",
+      "created": "2026-11-28T09:14:03Z",
+      "verdict": "malicious",
+      "score": 90,
+      "task_count": 1,
+      "indicator_count": 12,
+      "plugins": ["host-report-showcase"]
+    }
+  ],
+  "next_cursor": "eyJ0IjoxNzk1…",
+  "has_more": true,
+  "total": { "value": 37, "relation": "eq" }
+}
+```
+
+To get the next page, pass `next_cursor` as `cursor` with the same `q`. `has_more` is `false` on the last page. `total` is exact up to 10,000; above that it reads `{"value": 10000, "relation": "gte"}`.
+
+Task items carry `id`, `status`, `target`, `platform`, `owner`, `tags`, `created`, `completed`, `verdict`, `score`, `sha256`, `partial`, `error_count`, and `artifact_count`. Result items carry `id`, `task_id`, `artifact_id`, `sha256`, `type`, `plugin`, `plugin_version`, `verdict`, `score`, `confidence`, `labels`, `summary`, `ttps`, `source`, `created`, `indicator_count`, and `indicators` (the first 50 indicators of the report, as `{"kind", "value"}`).
+
+### Facets
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `q` | `string` | `*` | Query |
+| `fields` | `string` | - | Required. One to five comma-separated facetable fields (marked ✓ in the [field tables](#fields)). |
+| `size` | `integer` | `10` | Values per field, 1 to 50 |
+
+```bash
+curl -s --get 'http://127.0.0.1:8080/v1/search/results/facets' \
+  --data-urlencode 'q=label:packed' \
+  --data-urlencode 'fields=plugin,verdict'
+```
+
+```json
+{
+  "facets": {
+    "plugin": [{ "value": "host-report-showcase", "count": 4 }],
+    "verdict": [{ "value": "malicious", "count": 3 }, { "value": "suspicious", "count": 1 }]
+  },
+  "window_days": 90
+}
+```
+
+`window_days` is set on the PostgreSQL backend: the counts only cover items created in that many recent days. It is `null` on OpenSearch.
+
+### Histogram
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `q` | `string` | `*` | Query |
+| `interval` | `string` | `day` | `day`, `week`, or `month` |
+
+The response has `interval`, `buckets` (each with a UTC `start` and a `count`; empty buckets are left out), and `window_days` as for facets.
+
+### Capabilities
+
+`GET /v1/search/capabilities` returns:
+
+| Field | Description |
+|-------|-------------|
+| `backend` | `postgres` or `opensearch` |
+| `state` | `ready`; `reindexing` while a full reindex runs; `degraded` when the indexer's last attempt failed |
+| `operators` | `{"fuzzy": bool, "proximity": bool}` |
+| `trigram_index` | PostgreSQL only: whether the `pg_trgm` extension is installed. `null` on OpenSearch. |
+| `facet_window_days` | PostgreSQL only: the facet and histogram window. `null` on OpenSearch. |
+| `pending_updates` | Changes waiting to be indexed |
+| `last_error` | The indexer's last error, or `null` |
+| `indices` | For each index, its fields with `name`, `type`, `multi`, `facetable`, `indicator`, and `values` (enum fields only) |
+
+### Errors
+
+| Status | When |
+|--------|------|
+| `404` | Unknown `{index}` |
+| `422` | The query or a parameter is invalid, or the query uses an operator the backend does not support. The body names the parameter, for example ``{"errors": {"q": ["unknown field `nonexistent` for index samples"]}}``. Query syntax errors include the byte position, such as ``missing value for field `verdict` at position 8``. |
+| `503` | The search backend is unreachable: `{"error": "search backend unavailable: ..."}` |
+
+## Backend differences
+
+Both backends accept the same query language and return the same results, with these exceptions:
+
+| | PostgreSQL | OpenSearch |
+|---|---|---|
+| Fuzzy terms (`~`) | Rejected with 422 (`fuzzy queries require the OpenSearch backend`) | Supported |
+| Phrase proximity (`"a b"~n`) | Rejected with 422 (`phrase proximity requires the OpenSearch backend`) | Supported |
+| Facet and histogram counts | Items created in the last [`facet_window_days`](/reference/configuration/search) days | All items |
+| Wildcards and regular expressions | Faster with the optional `pg_trgm` extension | Native |
+| Extra service | None | An OpenSearch cluster |
+
+## Index updates and reindexing
+
+Changes that affect the index are queued in the database in the same transaction, and a background indexer applies the queue to the search backend about once a second. With OpenSearch, every change to samples, tasks, plugin reports, artifacts, or verdicts is queued. With PostgreSQL, only plugin report changes are queued, because samples and tasks are searched directly in their tables. If the backend is unreachable, the queue grows and the indexer retries with a backoff of up to 30 seconds; nothing is lost.
+
+The daemon starts a full reindex on its own when:
+
+- it starts for the first time with search support, which indexes existing data;
+- the configured backend differs from the one the index was built for;
+- its OpenSearch indices are missing, for example on a new cluster or after switching a managed OpenSearch between native and container;
+- a new Malbox release changes the index layout.
+
+You can also queue one by hand:
+
+```bash
+malbox daemon search reindex
+malbox daemon search status
+```
+
+or with `POST /v1/search/reindex`. While a reindex runs, `state` is `reindexing` and searches may return incomplete results. See [`malbox daemon search`](/reference/cli/malbox-daemon#search).

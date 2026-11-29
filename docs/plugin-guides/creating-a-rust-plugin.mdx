@@ -174,12 +174,12 @@ See the [SDK reference](/reference/plugin-sdk/sdk) for every accessor.
 <ReportsGuide />
 
 ```rust
-use malbox::types::report::{ReportBuilder, Classification, Confidence, Indicator};
+use malbox::report::{ReportBuilder, Classification, Confidence, Indicator, IndicatorKind};
 
 let report = ReportBuilder::new("my-plugin", "0.1.0")
     .summary("Analysis complete")
     .verdict(Classification::Malicious, Some(85), Some(Confidence::High))
-    .indicator(Indicator::new("sha256", "abc123..."))
+    .indicator(Indicator::new(IndicatorKind::HashSha256, "abc123..."))
     .section("overview", "Overview", |s| {
         s.markdown("Found malicious indicators")
     })
@@ -415,12 +415,12 @@ Each result name should match an entry in your `plugin.toml` under `[results.*]`
 <ReportsGuide />
 
 ```rust
-use malbox::types::report::{ReportBuilder, Classification, Confidence, Indicator};
+use malbox::report::{ReportBuilder, Classification, Confidence, Indicator, IndicatorKind};
 
 let report = ReportBuilder::new("my-plugin", "0.1.0")
     .summary("Analysis complete")
     .verdict(Classification::Malicious, Some(85), Some(Confidence::High))
-    .indicator(Indicator::new("sha256", "abc123..."))
+    .indicator(Indicator::new(IndicatorKind::HashSha256, "abc123..."))
     .section("overview", "Overview", |s| {
         s.markdown("Found malicious indicators")
     })

@@ -25,18 +25,105 @@ malbox daemon install [options]
 
 | Flag | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--yes` | - | No | `false` | Skip prompts and install with defaults (nightly channel, default features, prebuilt binaries when available, managed PostgreSQL, systemd unit) |
+| `--yes` | - | No | `false` | Skip prompts and install with defaults (nightly channel, default features, prebuilt binaries when available, managed PostgreSQL, systemd unit, PostgreSQL search, local blob storage). The managed PostgreSQL is installed natively when `initdb` and `psql` are present, otherwise in a container when podman or docker is present; with neither, the command fails before downloading anything. |
 
 The wizard walks you through:
 
 1. Release channel (stable or nightly)
 2. Provider selection (e.g. `libvirt`, `vmware`)
-3. Daemon source (prebuilt binary or compile from source)
+3. Daemon source (prebuilt binary or build from source)
 4. Frontend source (prebuilt or compile)
-5. PostgreSQL setup (managed instance or connect to an existing server). The installer provisions the `malbox` database and role.
-6. Systemd service configuration
+5. PostgreSQL (see [PostgreSQL setup](#postgresql-setup)). The installer provisions the `malbox` database.
+6. Systemd user services
+7. Search backend (see [Search backend](#search-backend))
+8. Blob storage (see [Blob storage](#blob-storage))
 
-If a previous installation stopped partway through, the wizard offers to resume from the last completed step or start fresh.
+If a previous installation stopped partway through, the wizard offers to resume from the last completed step or start over.
+
+### PostgreSQL setup
+
+| Choice | What it does |
+| --- | --- |
+| Use existing server | Prompts for a connection URL (default `postgres://postgres@localhost:5432`) and tests it right away. |
+| Install natively | Creates a cluster with `initdb` from your distribution's PostgreSQL packages in `~/.local/share/malbox/pgdata`. Requires `initdb` and `psql`. |
+| Install in container | Runs `docker.io/library/postgres:16` with podman or docker (podman is preferred), data in the `malbox-postgres-data` volume, published on `127.0.0.1:5432` with trust authentication. The superuser is your OS user name. Fails if another server already listens on that port. |
+
+Only the options this host supports are listed. When one is missing, the wizard prints why: `Native install unavailable: PostgreSQL server packages not found` or `Container install unavailable: podman or docker not found`. The preselected option is native when available, otherwise the container.
+
+The PostgreSQL setup cannot be changed later with `--reconfigure`.
+
+### Managed services and systemd
+
+With the systemd service enabled, each managed service gets its own user unit, which runs either the native install or the container:
+
+| Service | Unit |
+| --- | --- |
+| PostgreSQL | `malbox-postgres.service` (the daemon unit wants it) |
+| OpenSearch | `malbox-opensearch.service` |
+
+Without systemd, the installer starts managed services for the current session only, and nothing starts at boot. After a reboot, start them with:
+
+| Service | Command |
+| --- | --- |
+| PostgreSQL, native | `pg_ctl -D ~/.local/share/malbox/pgdata start` |
+| PostgreSQL, container | `podman start malbox-postgres` (or `docker`) |
+| OpenSearch, native | `OPENSEARCH_JAVA_OPTS="-Xms1g -Xmx1g" ~/.local/share/malbox/opensearch/opensearch-3.10.1/bin/opensearch -d -p ~/.local/share/malbox/opensearch/opensearch.pid` |
+| OpenSearch, container | `podman start malbox-opensearch` (or `docker`) |
+| Malbox | `malbox daemon start` |
+
+On hosts where the session is not in a systemd cgroup, such as WSL, add `-Dopensearch.cgroups.hierarchy.override=<cgroup>` to `OPENSEARCH_JAVA_OPTS` for the native OpenSearch, where `<cgroup>` is the path after `0::` in `/proc/self/cgroup` (for example `/non-systemd`). Without it, OpenSearch's security policy blocks the JVM from reading its memory limit and the node aborts at startup.
+
+After the install, the wizard writes your search and storage choices to the `[search]` and `[storage]` sections of `malbox.toml`. This also applies when a `malbox.toml` already existed, in which case only those two sections are replaced.
+
+### Search backend
+
+| Choice | What it does |
+| --- | --- |
+| Use PostgreSQL (built-in) | Default. Search runs on the Malbox database; no extra service. |
+| Use existing OpenSearch | Prompts for the URL (default `https://localhost:9200`), an optional username and password, and an optional CA certificate path, then tests the connection. If the test fails, you can re-enter the settings or keep them; the daemon retries in the background until the cluster is reachable. |
+| Install OpenSearch natively | Downloads the official OpenSearch 3.10.1 tarball (about 1.1 GB, with a bundled JDK), verifies it against the published SHA-512 checksum, and installs it under `~/.local/share/malbox/opensearch/`. Offered on x86_64 and aarch64. |
+| Install OpenSearch in container | Runs `docker.io/opensearchproject/opensearch:3.10.1` with podman or docker (podman is preferred). Offered when one of them is installed. |
+
+The managed options are listed only when the host supports them. When one is missing, the wizard prints why: `Native install unavailable: requires x86_64 or aarch64` or `Container install unavailable: podman or docker not found`. A managed OpenSearch needs about 4 GB of RAM, and the native install downloads about 1.1 GB. Neither option requires the systemd service: see [Managed services and systemd](#managed-services-and-systemd).
+
+Both managed runtimes run a single node with a 1 GiB JVM heap, listen only on `127.0.0.1:9200`, and have the OpenSearch security plugin disabled (no authentication, like the managed PostgreSQL's local trust authentication).
+
+| | Native | Container |
+| --- | --- | --- |
+| Program | `~/.local/share/malbox/opensearch/opensearch-3.10.1/` | Image `docker.io/opensearchproject/opensearch:3.10.1` |
+| Data | `~/.local/share/malbox/opensearch/data/` | Volume `malbox-opensearch-data` |
+| Logs | `~/.local/share/malbox/opensearch/logs/` | `podman logs malbox-opensearch` (or `docker`) |
+| Configuration | `opensearch-3.10.1/config/opensearch.yml`, rewritten by the installer | Environment variables set by the installer |
+
+OpenSearch performs best with `vm.max_map_count` at 262144 or higher. If it is lower, the managed instance runs with mmap disabled and the install summary tells you how to raise it:
+
+```bash
+sudo sysctl -w vm.max_map_count=262144
+echo 'vm.max_map_count=262144' | sudo tee /etc/sysctl.d/99-malbox-opensearch.conf
+malbox daemon upgrade --reconfigure
+```
+
+Re-run `--reconfigure` and keep the same managed choice: the installer then reconfigures and restarts the instance with mmap enabled.
+
+See the [`[search]` reference](/reference/configuration/search) for the resulting configuration.
+
+### Blob storage
+
+| Choice | What it does |
+| --- | --- |
+| Local disk | Default. Samples, artifacts, and reports are stored under the data directory. |
+| S3-compatible bucket | Prompts for the bucket, an optional endpoint URL (empty for AWS S3), the region (default `us-east-1`), and an optional access key ID. With an access key ID, it also asks for the secret access key; leave the ID empty to use AWS environment or instance credentials. An `http://` endpoint sets `allow_http = true`. |
+
+The wizard does not test the bucket; the daemon checks it at startup and refuses to start if it is unreachable. Blob storage can only be chosen at install time. See the [`[storage]` reference](/reference/configuration/storage).
+
+### Secrets
+
+Passwords and keys you enter are never written to `malbox.toml` or the installation manifest. They are stored in files under `~/.config/malbox/secrets/` (directory mode `0700`, file mode `0600`), and the configuration references the file:
+
+| Secret | File | Referenced by |
+| --- | --- | --- |
+| OpenSearch password | `secrets/opensearch-password` | `search.opensearch.password_file` |
+| S3 secret access key | `secrets/s3-secret-access-key` | `storage.s3.secret_access_key_file` |
 
 ### Non-interactive install
 
@@ -57,8 +144,22 @@ malbox daemon upgrade [options]
 | Flag | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--force` | - | No | `false` | Force reinstall even if already up to date |
-| `--reconfigure` | - | No | `false` | Re-prompt the build-related choices (channel, daemon features, binary source) and rebuild |
+| `--reconfigure` | - | No | `false` | Re-prompt the build-related choices (channel, daemon features, binary source) and the search backend, then rebuild |
 | `--rollback` | - | No | `false` | Roll back to the previous version |
+
+### Changing the search backend
+
+`--reconfigure` offers the same [search backend](#search-backend) choices as the installer, including both managed runtimes, and preselects the current one. If you change it:
+
+- the old managed instance is stopped and, with systemd, its `malbox-opensearch.service` unit is disabled and removed. Its data (the `malbox-opensearch-data` volume or `~/.local/share/malbox/opensearch/data/`) is kept;
+- choosing a managed runtime installs it (downloading the tarball or pulling the image) and either installs the unit or, without systemd, starts it for the current session. Switching between native and container works the same way;
+- choosing an existing cluster tests the connection and only warns if it fails.
+
+The new choice is written to `[search]` in `malbox.toml` before the daemon restarts. The daemon then rebuilds the search index in the background: after a backend change, or when it finds its indices missing on a new OpenSearch instance (the native and container runtimes do not share data).
+
+`--reconfigure` does not change the PostgreSQL setup. Its connectivity check for a container PostgreSQL runs `pg_isready` inside the container, so it does not need `psql` on the host.
+
+Blob storage is not offered: it is chosen at install time, and a hand-edited `[storage]` section is left untouched.
 
 ## start
 
@@ -92,6 +193,37 @@ malbox daemon config init [options]
 | `-o`, `--output` | `path` | No | `~/.config/malbox/malbox.toml` | Path to write the configuration file |
 
 This command also writes a `cli.toml` alongside the daemon configuration so the [`malbox`](/reference/cli/malbox) client CLI can find the API URL.
+
+## search
+
+Inspect and rebuild the search index of a running daemon. These commands call the daemon's HTTP API, so the daemon must be running. See [Search](/task-management/search) for the query language and API.
+
+### search status
+
+Show the search backend and indexer state.
+
+```bash
+malbox daemon search status
+```
+
+| Field | Description |
+| --- | --- |
+| Backend | `postgres` or `opensearch` |
+| State | `ready`, `reindexing` (a full reindex is running; searches may be incomplete), or `degraded` (the indexer's last attempt failed) |
+| Pending updates | Changes waiting to be indexed |
+| Facet window (days) | PostgreSQL only: how many recent days facet counts and histograms cover |
+| Trigram index | PostgreSQL only: whether the `pg_trgm` extension is installed |
+| Last error | The indexer's last error, shown only when set |
+
+### search reindex
+
+Queue a full rebuild of the search index. The command returns immediately; run `malbox daemon search status` until the state is `ready` again.
+
+```bash
+malbox daemon search reindex
+```
+
+You rarely need this: the daemon reindexes on its own after a backend change or an upgrade that changes the index layout.
 
 ## provider
 

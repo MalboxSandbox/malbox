@@ -392,7 +392,20 @@ A structured result envelope with semantic metadata and a presentation layer for
 enum class Classification { Clean, Suspicious, Malicious, Unknown };
 enum class Confidence { Low, Medium, High };
 enum class CalloutLevel { Info, Success, Warn, Error };
+enum class IndicatorKind {
+    HashMd5, HashSha1, HashSha256, HashSha512,
+    HashSsdeep, HashTlsh, NetworkIpv4, NetworkIpv6,
+    NetworkDomain, NetworkUrl, NetworkEmail, NetworkPort,
+    NetworkUserAgent, NetworkJa3, HostMutex, HostRegistryKey,
+    HostFilePath, HostProcessName, HostCommandLine, HostServiceName,
+    HostPipeName, FileName, FilePeImphash, FilePePdbPath,
+    FilePeExport, FilePeImport, FileCertThumbprint, FileCertSubject,
+    FileString, DetectionYaraRule, DetectionAvLabel, DetectionSignature,
+    AttributionFamily, AttributionActor, AttributionCampaign, CryptoWallet,
+};
 ```
+
+`IndicatorKind` covers the typed [indicator kinds](/reference/plugin-sdk/results#indicator-kinds); `Indicator(kind, value)` throws `std::invalid_argument` for a value outside the enum. For a plugin-specific kind use `Indicator::custom(name, value)`, which produces `custom.<name>` and throws `std::invalid_argument` if `name` is invalid.
 
 ```cpp
 struct Verdict {
@@ -403,12 +416,15 @@ struct Verdict {
 };
 
 struct Indicator {
-    std::string kind;
+    std::string kind;                       // dotted wire kind, e.g. "hash.sha256"
     std::string value;
     std::optional<std::string> context;
     std::optional<std::string> first_seen;  // ISO 8601
 
-    Indicator(std::string kind, std::string value);
+    Indicator(IndicatorKind kind, std::string value);
+    // `custom.<name>`; throws std::invalid_argument unless name matches
+    // ^[a-z0-9_]+(\.[a-z0-9_]+)*$ and is at most 64 bytes.
+    static Indicator custom(const std::string& name, std::string value);
     Indicator& with_context(std::string ctx);
     Indicator& with_first_seen(std::string ts);
 };
@@ -533,7 +549,7 @@ public:
 ### Constants
 
 ```cpp
-constexpr uint32_t SCHEMA_VERSION = 1;
+constexpr uint32_t SCHEMA_VERSION = 2;
 constexpr const char* REPORT_RESULT_NAME = "report";
 ```
 
@@ -912,6 +928,8 @@ malbox.Confidence.Low / .Medium / .High
 ```python
 malbox.Indicator(kind: str, value: str, context: str | None = None, first_seen: str | None = None)
 ```
+
+`kind` must be a typed dotted kind (`hash.sha256`, `network.ipv4`, `network.domain`, ...) or `custom.<name>`; any other string raises `ValueError`.
 
 ### Ttp
 

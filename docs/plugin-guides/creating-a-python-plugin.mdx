@@ -195,7 +195,7 @@ report.verdict(
     score=85,
     confidence=malbox.Confidence.High,
 )
-report.indicator(malbox.Indicator("sha256", "abc123..."))
+report.indicator(malbox.Indicator("hash.sha256", "abc123..."))
 report.section("overview", "Overview", [
     malbox.Block.markdown("Found malicious indicators"),
     malbox.Block.kv([
@@ -205,6 +205,8 @@ report.section("overview", "Overview", [
 ])
 ctx.results().push(report.build())
 ```
+
+The indicator `kind` must be a typed dotted kind such as `hash.sha256`, `network.ipv4` or `network.domain`, or `custom.<name>` for plugin-specific kinds; any other string raises `ValueError`.
 
 ## Context methods
 

@@ -3,6 +3,45 @@ title: "Changelog"
 description: "Release notes for Malbox covering new features, plugin SDK updates, CLI changes, UI improvements, and bug fixes shipped each week."
 ---
 
+<Update label="November 28, 2026" tags={["release"]}>
+
+This release adds search over samples, tasks, and plugin results, pluggable blob storage, and typed indicator kinds. Typed indicator kinds are a breaking change for plugins: read the breaking changes below before upgrading.
+
+## New features
+
+- **Search.** Search samples, tasks, and plugin results with one Lucene-style query language: fields, phrases, wildcards, regular expressions, ranges, relative dates such as `created:>now-7d`, and boolean operators. Every indicator kind is a field, so `network.domain:evil.example` finds every sample that contacted that domain. See [Search](/task-management/search).
+- **Search API.** New `GET /v1/search/{samples|tasks|results}` endpoints with cursor pagination, plus `/facets`, `/histogram`, `GET /v1/search/capabilities`, and `POST /v1/search/reindex`. See [HTTP API](/task-management/search#http-api).
+- **PostgreSQL or OpenSearch.** Search runs on PostgreSQL by default, with no extra service. Set `[search] backend = "opensearch"` to use an OpenSearch cluster instead; fuzzy (`~`) and phrase-proximity queries need OpenSearch. The search index is rebuilt from the database, so switching backend is a background reindex. See the [`[search]` reference](/reference/configuration/search).
+- **Search page in the web UI.** A new **Search** page has Samples, Tasks, and Results tabs, clickable facets, and paging. IOC rows on sample pages and the IOC context menu gain a **Find related samples** action.
+- **S3-compatible blob storage.** Samples, artifacts, and full plugin reports can be stored in an S3-compatible bucket (AWS S3, MinIO, Ceph, ...) instead of local disk, with a size-limited local cache for files that plugins and VMs need. Local disk stays the default and keeps the existing layout. See the [`[storage]` reference](/reference/configuration/storage).
+- **Installer choices.** `malbox daemon install` asks for a search backend (built-in PostgreSQL, an existing OpenSearch cluster, or a managed OpenSearch) and for blob storage (local disk or S3). Passwords and secret keys are stored in files under `~/.config/malbox/secrets/`. `malbox daemon upgrade --reconfigure` can switch the search backend later. See [`malbox daemon install`](/reference/cli/malbox-daemon#install).
+- **Native or container managed services.** Every service the installer manages can run natively or in a podman or docker container. PostgreSQL is set up with `initdb` from your distribution's packages or as a `postgres:16` container. OpenSearch is installed from the official 3.10.1 tarball (about 1.1 GB, SHA-512 verified, under `~/.local/share/malbox/opensearch/`) or as a container. The wizard only lists the options your host supports, and the PostgreSQL prompt explains why a missing option is unavailable. With systemd, managed services run as the `malbox-postgres.service` and `malbox-opensearch.service` user units; without systemd, they start for the current session only. Neither runtime requires systemd. `--reconfigure` can switch a managed OpenSearch between native and container and keeps the old data. See [Managed services and systemd](/reference/cli/malbox-daemon#managed-services-and-systemd).
+- **`malbox daemon search`.** `malbox daemon search status` shows the backend, index state, and pending updates; `malbox daemon search reindex` queues a full rebuild. See [`malbox daemon search`](/reference/cli/malbox-daemon#search).
+- **Typed indicator kinds.** Indicators now use a fixed set of 36 dotted kinds, such as `hash.sha256`, `network.domain`, `host.mutex`, `file.pe.imphash`, `detection.yara_rule`, and `attribution.family`, plus `custom.<name>` for plugin-specific kinds. The Rust and C++ SDKs expose them as an `IndicatorKind` enum. See [Indicator](/reference/plugin-sdk/results#indicator).
+
+## Updates
+
+- **Existing data is indexed automatically.** On first start, the daemon indexes the samples, tasks, and reports already in the database in the background. `malbox daemon search status` shows `reindexing` until it finishes.
+- **Faster hash lookups.** New indexes on the sample hash columns speed up lookups such as `GET /v1/samples?sha256=`.
+- **Web UI indicator settings.** Lookup provider and defang settings now use the dotted kinds. Saved settings that use the old names (`ip`, `domain`, `sha256`, ...) are converted when loaded.
+- **Plugin report view.** Reports with schema version 2 no longer show the "some fields may not render" warning in the web UI.
+- **`--yes` falls back to a container PostgreSQL.** `malbox daemon install --yes` installs PostgreSQL natively when `initdb` and `psql` are present, otherwise in a container when podman or docker is present, and fails only when neither is available.
+- **Upgrade check for container PostgreSQL.** `malbox daemon upgrade` checks a container PostgreSQL with `pg_isready` inside the container, so the host needs no `psql`.
+
+## Breaking changes
+
+<Warning>
+- **Report `schema_version` 2 required.** The SDKs now write `schema_version` 2. The daemon rejects reports with any other schema version, and the job fails as non-recoverable with `invalid report: unsupported report schema_version 1 (expected 2)`. Rebuild plugins against the new SDKs.
+- **Free-form indicator kinds rejected.** Indicator kinds must be one of the typed dotted kinds or `custom.<name>` (`<name>`: lowercase letters, digits, `_`, and `.`; at most 64 bytes). Old values such as `sha256`, `ip`, or `domain` are rejected by the SDKs.
+  - **Rust:** `Indicator::new` takes an `IndicatorKind` (`Indicator::new(IndicatorKind::HashSha256, value)`); custom kinds use `IndicatorKind::custom("name")?`.
+  - **C++:** the public `Indicator(std::string, std::string)` constructor was removed. Use `Indicator(IndicatorKind::HashSha256, value)` or `Indicator::custom("name", value)`, which throws `std::invalid_argument` for an invalid name.
+  - **Python:** `Indicator(kind, value)` raises `ValueError` for an unknown kind.
+- **Stored indicators migrated.** Indicator kinds already stored in the database are rewritten to the new kinds by a migration that runs when the daemon starts (for example `sha256` becomes `hash.sha256`, `registry` becomes `host.registry_key`, and unrecognised kinds become `custom.<name>`). No fresh database is needed. Full report files written by earlier releases are not rewritten; their report views fall back to the summary built from the database, as for any unreadable report file.
+- **`SampleStore` and `ResultStore` removed.** `malbox-utils` replaces both with `BlobStore`, which serves local disk and S3 through one API.
+</Warning>
+
+</Update>
+
 <Update label="November 27, 2026" tags={["release"]}>
 
 This release replaces the flat task runner with a recursive analysis orchestrator. It is a breaking release: read the breaking changes below before upgrading.

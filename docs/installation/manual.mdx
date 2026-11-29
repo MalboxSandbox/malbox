@@ -141,6 +141,8 @@ user = "postgres"
 
 See the [orchestration reference](/reference/configuration/orchestration) for analysis limits, concurrency, and detonation profiles.
 
+Search and blob storage work without configuration: search runs on PostgreSQL and blobs are stored under the data directory. To use OpenSearch or an S3-compatible bucket instead, add a [`[search]`](/reference/configuration/search) or [`[storage]`](/reference/configuration/storage) section. Store passwords and secret keys in files readable only by you (`chmod 600`) and reference them with `password_file` or `secret_access_key_file`.
+
 ## Start the daemon
 
 ```bash

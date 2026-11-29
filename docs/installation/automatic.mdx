@@ -8,7 +8,8 @@ keywords: ["install", "setup", "automatic", "bootstrap", "curl"]
 
 - A **Linux** host (x86\_64 or aarch64)
 - **curl** installed
-- **PostgreSQL 16\+** installed and running (or let the installer manage one for you)
+- **PostgreSQL 16\+** installed and running, or let the installer manage one for you: natively (needs your distribution's PostgreSQL server packages with `initdb` and `psql`) or in a container (needs **podman** or **docker**)
+- Optional: **podman** or **docker**, if you want to run managed services in containers instead of natively
 
 <Note>
   Malbox does not support macOS or Windows hosts directly. Use WSL2 on Windows.
@@ -67,12 +68,20 @@ The installer walks you through each step:
     Download a prebuilt binary or compile from source. Compiling from source lets you choose exactly which virtualization providers and machine provisioners to include.
   </Step>
   <Step title="PostgreSQL setup">
-    Connect to an existing PostgreSQL server or let Malbox set up a managed instance. The installer validates the connection before continuing.
+    Connect to an existing PostgreSQL server, install a managed instance natively with `initdb`, or run one in a container (`postgres:16` with podman or docker). Only the options your host supports are listed, with a note explaining any that are missing. See [PostgreSQL setup](/reference/cli/malbox-daemon#postgresql-setup).
   </Step>
   <Step title="Systemd service">
-    Optionally install a systemd user service so the daemon starts automatically.
+    Optionally install systemd user services so the daemon and any managed PostgreSQL or OpenSearch start automatically. Without systemd, managed services run for the current session only; start them manually after each reboot. See [Managed services and systemd](/reference/cli/malbox-daemon#managed-services-and-systemd).
+  </Step>
+  <Step title="Search backend">
+    Keep the built-in PostgreSQL search (recommended for local installs, no extra service), connect to an existing OpenSearch cluster, install OpenSearch natively from the official tarball, or run it in a container. See [Search backend](/reference/cli/malbox-daemon#search-backend).
+  </Step>
+  <Step title="Blob storage">
+    Store samples, artifacts, and reports on local disk (default) or in an S3-compatible bucket. This choice cannot be changed later with `--reconfigure`. See [Blob storage](/reference/cli/malbox-daemon#blob-storage).
   </Step>
 </Steps>
+
+Passwords and secret keys you enter are saved to files under `~/.config/malbox/secrets/` and referenced from `malbox.toml`, never stored in it.
 
 The installer shows a live progress display as it downloads binaries, sets up the database, writes configuration, and configures services.
 
@@ -80,14 +89,14 @@ If the install is interrupted, re-running `malbox daemon install` detects the in
 
 ### Non-interactive install
 
-Skip all prompts with `--yes`. This selects nightly channel, prebuilt binaries, a managed PostgreSQL instance, and systemd:
+Skip all prompts with `--yes`. This selects nightly channel, prebuilt binaries, a managed PostgreSQL instance, systemd, PostgreSQL search, and local blob storage:
 
 ```bash
 malbox daemon install --yes
 ```
 
 <Warning>
-  `--yes` requires PostgreSQL tools (`initdb`, `psql`) to be installed on the system. If they are missing, the command fails immediately with an error.
+  `--yes` installs PostgreSQL natively when `initdb` and `psql` are present, otherwise in a container when podman or docker is present. If neither is available, the command fails immediately with an error.
 </Warning>
 
 ## Start the daemon
@@ -115,7 +124,12 @@ The daemon serves the HTTP API on `http://127.0.0.1:8080` by default.
 | Front-end assets | `~/.local/share/malbox/web` |
 | Configuration | `~/.config/malbox/malbox.toml` |
 | Installation manifest | `~/.config/malbox/manifest.json` |
-| Systemd unit (if enabled) | `~/.config/systemd/user/malbox.service` |
+| Systemd units (if enabled) | `~/.config/systemd/user/malbox.service`, plus `malbox-postgres.service` and `malbox-opensearch.service` for managed services |
+| Secrets (if any) | `~/.config/malbox/secrets/` |
+| Managed PostgreSQL, native | `~/.local/share/malbox/pgdata` |
+| Managed PostgreSQL, container | Container `malbox-postgres`, volume `malbox-postgres-data` |
+| Managed OpenSearch, native | `~/.local/share/malbox/opensearch/` |
+| Managed OpenSearch, container | Container `malbox-opensearch`, volume `malbox-opensearch-data` |
 
 ## Upgrading
 
@@ -125,7 +139,7 @@ Upgrade to the latest version on your current release channel:
 malbox daemon upgrade
 ```
 
-To change providers or switch channels during an upgrade:
+To change providers, switch channels, or change the search backend (including switching a managed OpenSearch between native and container) during an upgrade:
 
 ```bash
 malbox daemon upgrade --reconfigure
@@ -141,7 +155,32 @@ See the [`malbox daemon upgrade`](/reference/cli/malbox-daemon#upgrade) referenc
 
 ## Uninstalling
 
-There is no dedicated uninstall command yet. Remove the installed files manually:
+There is no dedicated uninstall command yet. Stop the managed services first, then remove the installed files manually.
+
+With systemd, stop and remove the managed service units you have:
+
+```bash
+systemctl --user disable --now malbox-postgres.service malbox-opensearch.service
+rm -f ~/.config/systemd/user/malbox-postgres.service ~/.config/systemd/user/malbox-opensearch.service
+```
+
+Without systemd, stop the session instances:
+
+```bash
+# Native PostgreSQL
+pg_ctl -D ~/.local/share/malbox/pgdata stop
+# Native OpenSearch
+kill "$(cat ~/.local/share/malbox/opensearch/opensearch.pid)"
+```
+
+Remove containers and volumes if you used the container runtime (use `docker` instead of `podman` if that is your engine):
+
+```bash
+podman rm -f malbox-postgres malbox-opensearch
+podman volume rm malbox-postgres-data malbox-opensearch-data
+```
+
+Then remove the daemon, binaries, and data:
 
 ```bash
 # Stop the daemon
@@ -154,10 +193,4 @@ rm -rf ~/.local/share/malbox
 rm -rf ~/.config/malbox
 rm ~/.config/systemd/user/malbox.service
 systemctl --user daemon-reload
-```
-
-If the installer set up a managed PostgreSQL instance, stop it first:
-
-```bash
-pg_ctl -D ~/.local/share/malbox/pgdata stop
 ```

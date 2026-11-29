@@ -1,0 +1,100 @@
+---
+title: "Storage"
+description: "Reference for the [storage] section of malbox.toml: local disk or S3-compatible blob storage for samples, artifacts, and reports"
+---
+
+This page documents the `[storage]` section of `malbox.toml`. It decides where Malbox keeps samples, extracted artifacts, and full plugin reports.
+
+The whole section is optional. Without it, blobs are stored on local disk under the data directory (`[paths] data_dir`, by default `~/.local/share/malbox`).
+
+VM images and plugin logs always stay on local disk.
+
+## `[storage]`
+
+```toml
+[storage]
+backend = "local"
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `backend` | `local` \| `s3` | `local` | Where blobs are stored. `s3` requires a `[storage.s3]` section. |
+
+Both backends use the same object keys:
+
+| Blob | Key |
+|------|-----|
+| Samples and artifacts | `samples/{sha256[0..2]}/{sha256[2..4]}/{sha256}` |
+| Full plugin reports | `results/{task_id}/{artifact_id}/{plugin_name}/report.json` |
+
+With `local`, the keys are paths relative to the data directory, which is the layout earlier releases used. Existing data needs no migration.
+
+## `[storage.s3]`
+
+Settings for an S3-compatible object store such as AWS S3, MinIO, or Ceph. Required when `backend = "s3"`.
+
+```toml
+[storage]
+backend = "s3"
+
+[storage.s3]
+bucket = "malbox"
+endpoint = "http://127.0.0.1:9000"
+region = "us-east-1"
+access_key_id = "malbox"
+secret_access_key_file = "/home/malbox/.config/malbox/secrets/s3-secret-access-key"
+prefix = ""
+allow_http = true
+virtual_hosted_style = false
+cache_max_bytes = 10737418240
+```
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `bucket` | `string` | Yes | - | Bucket name. Must not be empty. |
+| `endpoint` | `string` | No | AWS S3 | Endpoint URL for non-AWS stores. Must start with `http://` or `https://`. |
+| `region` | `string` | No | `us-east-1` | Bucket region. |
+| `access_key_id` | `string` | No | - | Access key ID. Set it together with `secret_access_key_file`, or leave both unset to use the standard AWS environment variables or instance credentials. |
+| `secret_access_key_file` | `path` | No | - | File holding the secret access key. Surrounding whitespace is trimmed. |
+| `prefix` | `string` | No | `""` | Key prefix inside the bucket, so several installs can share one bucket. |
+| `allow_http` | `boolean` | No | `false` | Allow a plain `http://` endpoint. |
+| `virtual_hosted_style` | `boolean` | No | `false` | Use virtual-hosted-style requests (`bucket.host`) instead of path-style requests (`host/bucket`). |
+| `cache_max_bytes` | `integer` | No | `10737418240` (10 GiB) | Size limit of the local blob cache. Must be at least 1 GiB (`1073741824`). |
+
+### IAM permissions
+
+The credentials need these actions:
+
+| Action | Resource | Used for |
+|--------|----------|----------|
+| `s3:ListBucket` | The bucket (`arn:aws:s3:::malbox`) | Existence checks. Without it, AWS answers `403` instead of `404` for a missing key, so the startup reachability check and sample uploads fail. |
+| `s3:GetObject` | Objects in the bucket (`arn:aws:s3:::malbox/*`) | Reading samples, artifacts, and reports. |
+| `s3:PutObject` | Objects in the bucket (`arn:aws:s3:::malbox/*`) | Storing samples, artifacts, and reports. |
+
+Malbox never deletes objects from the bucket, so `s3:DeleteObject` is not needed.
+
+### Local cache
+
+Plugins and VMs need samples as local files. With S3, Malbox downloads a blob to `{cache_dir}/blobs/` the first time it needs a local copy, where `cache_dir` is `[paths] cache_dir` (by default `~/.cache/malbox`). When the cache grows past `cache_max_bytes`, the least recently used files are deleted.
+
+If a job cannot fetch a sample from S3 because of a network or store error, the job fails as recoverable and is retried.
+
+## Choosing a backend
+
+`malbox daemon install` asks for the blob storage backend and writes this section. `malbox daemon upgrade --reconfigure` does not change it: there is no tool to move existing blobs between local disk and S3. To switch by hand, copy the blobs to the new location with the same keys, then edit this section and restart the daemon.
+
+## Validation
+
+The daemon validates the section at startup and refuses to start if:
+
+- `backend = "s3"` has no `[storage.s3]` section;
+- `bucket` is empty;
+- only one of `access_key_id` and `secret_access_key_file` is set;
+- `endpoint` does not start with `http://` or `https://`;
+- `endpoint` starts with `http://` and `allow_http` is not `true`;
+- `cache_max_bytes` is below 1 GiB;
+- an unknown key appears anywhere in the section.
+
+`[storage.s3]` is validated whenever it is present, even while `backend = "local"`.
+
+After validation, the daemon checks that the store is reachable and exits with `blob storage unreachable: ...` if it is not.

@@ -165,7 +165,7 @@ using namespace malbox::report;
 auto report = ReportBuilder("my-plugin", "0.1.0")
     .summary("Analysis complete")
     .verdict(Classification::Malicious, 85, Confidence::High)
-    .indicator(Indicator("sha256", "abc123..."))
+    .indicator(Indicator(IndicatorKind::HashSha256, "abc123..."))
     .section("overview", "Overview", [](SectionBuilder& s) {
         s.markdown("Found malicious indicators");
     })
@@ -173,6 +173,8 @@ auto report = ReportBuilder("my-plugin", "0.1.0")
 
 ctx.results().push(into_plugin_result(report));
 ```
+
+Indicator kinds are typed (`IndicatorKind::NetworkDomain`, `IndicatorKind::HostMutex`, ...). For a plugin-specific kind use `Indicator::custom("my_tag", value)`, which emits `custom.my_tag` and throws `std::invalid_argument` if the name is not lowercase letters, digits, `_` and `.` (at most 64 bytes).
 
 ## Handling errors
 
@@ -363,7 +365,7 @@ using namespace malbox::report;
 auto report = ReportBuilder("my-plugin", "0.1.0")
     .summary("Analysis complete")
     .verdict(Classification::Malicious, 85, Confidence::High)
-    .indicator(Indicator("sha256", "abc123..."))
+    .indicator(Indicator(IndicatorKind::HashSha256, "abc123..."))
     .section("overview", "Overview", [](SectionBuilder& s) {
         s.markdown("Found malicious indicators");
     })
@@ -371,6 +373,8 @@ auto report = ReportBuilder("my-plugin", "0.1.0")
 
 ctx.results().push(into_plugin_result(report));
 ```
+
+Indicator kinds are typed (`IndicatorKind::NetworkDomain`, `IndicatorKind::HostMutex`, ...). For a plugin-specific kind use `Indicator::custom("my_tag", value)`, which emits `custom.my_tag` and throws `std::invalid_argument` if the name is not lowercase letters, digits, `_` and `.` (at most 64 bytes).
 
 ## Handling errors
 

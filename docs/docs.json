@@ -42,7 +42,8 @@
                         "group": "Task Management",
                         "pages": [
                             "task-management/orchestration",
-                            "task-management/scheduling"
+                            "task-management/scheduling",
+                            "task-management/search"
                         ]
                     },
                     {
@@ -89,7 +90,9 @@
                         "group": "Configuration",
                         "pages": [
                             "reference/configuration/orchestration",
-                            "reference/configuration/plugins"
+                            "reference/configuration/plugins",
+                            "reference/configuration/search",
+                            "reference/configuration/storage"
                         ]
                     },
                     {
