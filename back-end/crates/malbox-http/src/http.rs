@@ -22,6 +22,7 @@ mod plugins;
 mod recipes;
 pub(crate) mod report_service;
 mod samples;
+mod search;
 mod tasks;
 mod transforms;
 
@@ -37,6 +38,7 @@ struct AppState {
     blobs: Arc<BlobStore>,
     machine_pool: Arc<MachinePool>,
     plugin_registry: Arc<PluginRegistry>,
+    search: Arc<SearchService>,
 }
 
 /// Run the HTTP API server until `shutdown_token` is cancelled.
@@ -47,6 +49,10 @@ struct AppState {
 ///
 /// Fails if the listener cannot bind to the configured host and port, or if
 /// the server itself errors while running.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one handle per daemon service; bundled into AppState right away"
+)]
 pub async fn serve(
     conf: MalboxConfig,
     db: PgPool,
@@ -54,6 +60,7 @@ pub async fn serve(
     blobs: Arc<BlobStore>,
     machine_pool: Arc<MachinePool>,
     plugin_registry: Arc<PluginRegistry>,
+    search: Arc<SearchService>,
     shutdown_token: CancellationToken,
 ) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let shared_state = AppState {
@@ -63,6 +70,7 @@ pub async fn serve(
         blobs,
         machine_pool,
         plugin_registry,
+        search,
     };
 
     let app = api_router();
@@ -136,6 +144,7 @@ fn api_router() -> Router<AppState> {
         .merge(transforms::get::router())
         .merge(transforms::update::router())
         .merge(transforms::delete::router())
+        .merge(search::router())
 }
 
 async fn health() -> &'static str {

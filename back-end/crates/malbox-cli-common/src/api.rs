@@ -3,6 +3,7 @@
 pub mod images;
 pub mod machines;
 pub mod plugins;
+pub mod search;
 pub mod tasks;
 
 use crate::error::{CliError, Result};

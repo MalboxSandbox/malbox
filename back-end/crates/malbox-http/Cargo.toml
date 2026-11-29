@@ -14,6 +14,7 @@ malbox-plugin-internal = { path = "../malbox-plugin-internal" }
 malbox-plugin-sdk = { path = "../malbox-plugin-sdk" }
 malbox-plugin-transport = { path = "../malbox-plugin-transport" }
 malbox-scheduler = { path = "../malbox-scheduler" }
+malbox-search = { path = "../malbox-search" }
 malbox-tracing = { path = "../malbox-tracing" }
 tokio = { workspace = true }
 tokio-util = { workspace = true, features = ["io"] }

@@ -7,6 +7,7 @@ pub(crate) mod config;
 pub(crate) mod install;
 pub(crate) mod plugin;
 pub(crate) mod provider;
+mod search;
 mod start;
 pub(crate) mod upgrade;
 
@@ -36,6 +37,8 @@ pub(crate) enum DaemonCommands {
     Provider(provider::ProviderCommand),
     /// Manage installed plugins on this host
     Plugin(plugin::PluginCommand),
+    /// Inspect and rebuild the search index
+    Search(search::SearchCommand),
 }
 
 impl Command for DaemonCommand {
@@ -47,6 +50,7 @@ impl Command for DaemonCommand {
             DaemonCommands::Config(cmd) => cmd.execute(ctx).await,
             DaemonCommands::Provider(cmd) => cmd.execute(ctx).await,
             DaemonCommands::Plugin(cmd) => cmd.execute(ctx).await,
+            DaemonCommands::Search(cmd) => cmd.execute(ctx).await,
         }
     }
 }

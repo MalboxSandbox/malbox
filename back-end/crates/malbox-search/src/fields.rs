@@ -1,0 +1,327 @@
+//! Field registry: which fields each index exposes, and how they behave.
+
+use std::borrow::Cow;
+use std::str::FromStr;
+
+use malbox_plugin_sdk::IndicatorKind;
+
+use crate::index::SearchIndex;
+
+/// Value type of a field; decides which predicates it accepts.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldType {
+    /// Exact-match string.
+    Keyword,
+    /// Tokenized full text.
+    Text,
+    /// 64-bit integer.
+    Integer,
+    /// Instant in time.
+    Date,
+    /// `true` / `false`.
+    Boolean,
+    /// One of a fixed set of lowercase values.
+    Enum(&'static [&'static str]),
+}
+
+impl FieldType {
+    /// Lowercase type name as reported by the capabilities endpoint.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Keyword => "keyword",
+            Self::Text => "text",
+            Self::Integer => "integer",
+            Self::Date => "date",
+            Self::Boolean => "boolean",
+            Self::Enum(_) => "enum",
+        }
+    }
+}
+
+/// Normalization applied to values of a field, both at index and query time.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Normalize {
+    /// Values are compared as given.
+    AsIs,
+    /// Values are lowercased.
+    Lowercase,
+    /// Values are uppercased.
+    Uppercase,
+}
+
+impl Normalize {
+    /// Apply the normalization to `value`.
+    pub fn apply(self, value: &str) -> String {
+        match self {
+            Self::AsIs => value.to_owned(),
+            Self::Lowercase => value.to_lowercase(),
+            Self::Uppercase => value.to_uppercase(),
+        }
+    }
+}
+
+/// One searchable field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldDef {
+    /// Name used in queries; the wire kind for indicator fields.
+    pub name: Cow<'static, str>,
+    /// Value type.
+    pub ty: FieldType,
+    /// Holds several values per document.
+    pub multi: bool,
+    /// Can be used in facet requests.
+    pub facetable: bool,
+    /// Normalization of values.
+    pub normalize: Normalize,
+    /// Document path in the `OpenSearch` index.
+    pub os_path: Cow<'static, str>,
+    /// An indicator-kind (or `custom.*`) field.
+    pub indicator: bool,
+}
+
+impl FieldDef {
+    const fn new(name: &'static str, ty: FieldType) -> Self {
+        Self {
+            name: Cow::Borrowed(name),
+            ty,
+            multi: false,
+            facetable: false,
+            normalize: Normalize::AsIs,
+            os_path: Cow::Borrowed(name),
+            indicator: false,
+        }
+    }
+
+    const fn multi(name: &'static str, os_path: &'static str, ty: FieldType) -> Self {
+        Self {
+            name: Cow::Borrowed(name),
+            ty,
+            multi: true,
+            facetable: false,
+            normalize: Normalize::AsIs,
+            os_path: Cow::Borrowed(os_path),
+            indicator: false,
+        }
+    }
+
+    const fn facet(mut self) -> Self {
+        self.facetable = true;
+        self
+    }
+
+    const fn norm(mut self, normalize: Normalize) -> Self {
+        self.normalize = normalize;
+        self
+    }
+}
+
+/// Sample / task / report verdict classifications.
+pub const VERDICTS: &[&str] = &["clean", "unknown", "suspicious", "malicious"];
+/// Task states.
+pub const TASK_STATUSES: &[&str] = &["pending", "running", "completed", "failed", "canceled"];
+/// Detonation platforms.
+pub const PLATFORMS: &[&str] = &["windows", "linux"];
+/// Report confidences.
+pub const CONFIDENCES: &[&str] = &["low", "medium", "high"];
+/// Report sources: host plugin (`static`) or detonation (`dynamic`).
+pub const SOURCES: &[&str] = &["static", "dynamic"];
+
+/// Pseudo default field meaning "any indicator value" (the `search_indicators`
+/// table in `PostgreSQL`, the `indicator_values` field in `OpenSearch`).
+pub const ANY_INDICATOR: &str = "indicator_values";
+
+/// `OpenSearch` field holding every custom indicator as one keyword term per
+/// value, built by [`custom_indicator_term`]: a single fixed field keeps the
+/// mapping bounded however many custom kinds plugins report.
+pub const CUSTOM_INDICATORS: &str = "custom_indicators";
+
+/// Separates the kind name from the value in [`CUSTOM_INDICATORS`] terms; it
+/// is never part of a custom name.
+pub const CUSTOM_SEPARATOR: char = '\u{1f}';
+
+/// The [`CUSTOM_INDICATORS`] term of `value` under custom kind `name` (the
+/// part after `custom.`); an empty `value` gives the prefix of every term of `name`.
+pub fn custom_indicator_term(name: &str, value: &str) -> String {
+    format!("{name}{CUSTOM_SEPARATOR}{value}")
+}
+
+use FieldType::{Boolean, Date, Enum, Integer, Keyword, Text};
+use Normalize::{Lowercase, Uppercase};
+
+static SAMPLE_FIELDS: [FieldDef; 15] = [
+    FieldDef::new("id", Integer),
+    FieldDef::new("sha256", Keyword).norm(Lowercase),
+    FieldDef::new("sha1", Keyword).norm(Lowercase),
+    FieldDef::new("md5", Keyword).norm(Lowercase),
+    FieldDef::new("sha512", Keyword).norm(Lowercase),
+    FieldDef::new("size", Integer),
+    FieldDef::new("magic", Text),
+    FieldDef::new("type", Keyword).facet(),
+    FieldDef::new("created", Date),
+    FieldDef::new("verdict", Enum(VERDICTS)).facet(),
+    FieldDef::new("score", Integer),
+    FieldDef::new("task_count", Integer),
+    FieldDef::multi("plugin", "plugins", Keyword).facet(),
+    FieldDef::multi("label", "labels", Keyword),
+    FieldDef::multi("ttp", "ttps", Keyword).norm(Uppercase),
+];
+
+static TASK_FIELDS: [FieldDef; 14] = [
+    FieldDef::new("id", Integer),
+    FieldDef::new("status", Enum(TASK_STATUSES)).facet(),
+    FieldDef::new("target", Keyword),
+    FieldDef::new("platform", Enum(PLATFORMS)).facet(),
+    FieldDef::new("owner", Keyword).facet(),
+    FieldDef::multi("tag", "tags", Keyword).facet(),
+    FieldDef::new("created", Date),
+    FieldDef::new("completed", Date),
+    FieldDef::new("verdict", Enum(VERDICTS)).facet(),
+    FieldDef::new("score", Integer),
+    FieldDef::new("error_count", Integer),
+    FieldDef::new("artifact_count", Integer),
+    FieldDef::new("sha256", Keyword).norm(Lowercase),
+    FieldDef::new("partial", Boolean),
+];
+
+static RESULT_FIELDS: [FieldDef; 15] = [
+    FieldDef::new("id", Integer),
+    FieldDef::new("task_id", Integer),
+    FieldDef::new("artifact_id", Integer),
+    FieldDef::new("sha256", Keyword).norm(Lowercase),
+    FieldDef::new("type", Keyword).facet(),
+    FieldDef::new("plugin", Keyword).facet(),
+    FieldDef::new("plugin_version", Keyword),
+    FieldDef::new("verdict", Enum(VERDICTS)).facet(),
+    FieldDef::new("confidence", Enum(CONFIDENCES)).facet(),
+    FieldDef::new("score", Integer),
+    FieldDef::multi("label", "labels", Keyword).facet(),
+    FieldDef::new("summary", Text),
+    FieldDef::multi("ttp", "ttps", Keyword).norm(Uppercase),
+    FieldDef::new("source", Enum(SOURCES)).facet(),
+    FieldDef::new("created", Date),
+];
+
+/// The fixed (non-indicator) fields of `index`.
+pub fn static_fields(index: SearchIndex) -> &'static [FieldDef] {
+    match index {
+        SearchIndex::Samples => &SAMPLE_FIELDS,
+        SearchIndex::Tasks => &TASK_FIELDS,
+        SearchIndex::Results => &RESULT_FIELDS,
+    }
+}
+
+/// Whether `index` carries indicator fields.
+pub fn has_indicators(index: SearchIndex) -> bool {
+    matches!(index, SearchIndex::Samples | SearchIndex::Results)
+}
+
+/// Normalization of values of indicator `kind`.
+pub fn indicator_normalize(kind: &IndicatorKind) -> Normalize {
+    use IndicatorKind::{
+        AttributionFamily, FileCertThumbprint, FilePeImphash, HashMd5, HashSha1, HashSha256,
+        HashSha512, HashTlsh, NetworkDomain, NetworkEmail, NetworkIpv6, NetworkJa3,
+    };
+    match kind {
+        HashMd5 | HashSha1 | HashSha256 | HashSha512 | HashTlsh | NetworkIpv6 | NetworkDomain
+        | NetworkEmail | NetworkJa3 | FilePeImphash | FileCertThumbprint | AttributionFamily => {
+            Lowercase
+        }
+        _ => Normalize::AsIs,
+    }
+}
+
+/// Wire names of the indicator kinds whose values are lowercased.
+pub fn lowercase_kinds() -> Vec<String> {
+    IndicatorKind::ALL
+        .iter()
+        .filter(|k| indicator_normalize(k) == Lowercase)
+        .map(|k| k.as_str().to_owned())
+        .collect()
+}
+
+/// Document path of indicator `kind` in `OpenSearch`: the wire name, except
+/// that every custom kind shares [`CUSTOM_INDICATORS`].
+pub fn indicator_os_path(kind: &IndicatorKind) -> Cow<'static, str> {
+    match kind {
+        IndicatorKind::Custom(_) => Cow::Borrowed(CUSTOM_INDICATORS),
+        _ => Cow::Owned(kind.as_str().to_owned()),
+    }
+}
+
+/// The field definition of indicator `kind`.
+pub fn indicator_field(kind: &IndicatorKind) -> FieldDef {
+    let name = Cow::Owned(kind.as_str().to_owned());
+    let custom = matches!(kind, IndicatorKind::Custom(_));
+    FieldDef {
+        os_path: indicator_os_path(kind),
+        name,
+        ty: Keyword,
+        multi: true,
+        facetable: !custom,
+        normalize: indicator_normalize(kind),
+        indicator: true,
+    }
+}
+
+/// Look up field `name` on `index`: static fields first, then indicator kinds.
+pub fn resolve(index: SearchIndex, name: &str) -> Option<FieldDef> {
+    if let Some(f) = static_fields(index).iter().find(|f| f.name == name) {
+        return Some(f.clone());
+    }
+    if !has_indicators(index) {
+        return None;
+    }
+    IndicatorKind::from_str(name)
+        .ok()
+        .map(|k| indicator_field(&k))
+}
+
+/// Fields searched by a bare term; [`ANY_INDICATOR`] stands for every indicator value.
+pub fn default_fields(index: SearchIndex) -> &'static [&'static str] {
+    match index {
+        SearchIndex::Samples => &["sha256", "sha1", "md5", "sha512", ANY_INDICATOR],
+        SearchIndex::Tasks => &["target", "tag", "owner", "sha256"],
+        SearchIndex::Results => &["summary", "label", ANY_INDICATOR],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_static_and_indicator_fields() {
+        let f = resolve(SearchIndex::Samples, "plugin").expect("plugin");
+        assert_eq!(f.os_path, "plugins");
+        let d = resolve(SearchIndex::Results, "network.domain").expect("domain");
+        assert!(d.indicator && d.facetable);
+        assert_eq!(d.normalize, Lowercase);
+        let c = resolve(SearchIndex::Samples, "custom.my_tag").expect("custom");
+        assert!(c.indicator && !c.facetable);
+        assert_eq!(c.normalize, Normalize::AsIs);
+        assert_eq!(c.os_path, CUSTOM_INDICATORS);
+        let dotted = resolve(SearchIndex::Results, "custom.my_tag.sub").expect("dotted");
+        assert_eq!(
+            (dotted.name.as_ref(), dotted.os_path.as_ref()),
+            ("custom.my_tag.sub", CUSTOM_INDICATORS)
+        );
+        assert!(resolve(SearchIndex::Tasks, "network.domain").is_none());
+        assert!(resolve(SearchIndex::Samples, "nope").is_none());
+    }
+
+    #[test]
+    fn field_names_unique_per_index() {
+        for index in SearchIndex::ALL {
+            let fields = static_fields(index);
+            for (i, f) in fields.iter().enumerate() {
+                assert!(
+                    fields[i + 1..].iter().all(|g| g.name != f.name),
+                    "duplicate {} in {index}",
+                    f.name
+                );
+            }
+        }
+    }
+}

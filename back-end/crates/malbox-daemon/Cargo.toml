@@ -18,6 +18,7 @@ malbox-utils = { path = "../malbox-utils" }
 malbox-tracing = { path = "../malbox-tracing" }
 malbox-config = { path = "../malbox-config" }
 malbox-scheduler = { path = "../malbox-scheduler" }
+malbox-search = { path = "../malbox-search" }
 malbox-http = { path = "../malbox-http" }
 malbox-machinery = { path = "../malbox-machinery" }
 malbox-resources = { path = "../malbox-resources" }

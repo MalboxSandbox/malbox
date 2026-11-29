@@ -81,6 +81,18 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
 
     let blobs = init_blob_store(config).await?;
 
+    let (search, search_join) = {
+        let _span = info_span!("init.search").entered();
+        malbox_search::start(&config.search, db.clone(), shutdown_token.child_token())
+            .await
+            .map_err(|e| match e {
+                malbox_search::SearchError::Config(msg) => {
+                    DaemonError::Configuration(format!("Invalid search config: {msg}"))
+                }
+                e => DaemonError::Internal(format!("Failed to start search: {e}")),
+            })?
+    };
+
     let (orchestrator, orchestrator_join) = {
         let _span = info_span!("init.orchestrator").entered();
         let core = OrchestratorCore {
@@ -110,6 +122,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
         blobs,
         machine_pool,
         registry,
+        search,
         shutdown_token.child_token(),
     )
     .await
@@ -121,6 +134,9 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
     let teardown = async {
         if orchestrator_join.await.is_err() {
             warn!("Orchestrator task panicked during shutdown");
+        }
+        if search_join.await.is_err() {
+            warn!("Search indexer task panicked during shutdown");
         }
         plugin_manager.shutdown().await;
         db.close().await;
