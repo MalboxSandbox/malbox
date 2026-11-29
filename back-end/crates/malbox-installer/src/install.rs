@@ -1,10 +1,15 @@
-use crate::config::{DaemonSource, FrontendSource, InstallConfig, PostgresStrategy};
+use crate::config::{
+    DaemonSource, FrontendSource, InstallConfig, PostgresStrategy, SearchStrategy, StorageStrategy,
+    storage_strategy_from,
+};
 use crate::error::{InstallError, Step};
 use crate::github::{GitHubClient, Release};
 use crate::manifest::{
-    CliManifest, DaemonManifest, FrontendManifest, Manifest, PostgresManifest, SystemdManifest,
+    CliManifest, DaemonManifest, FrontendManifest, Manifest, PostgresManifest, SearchManifest,
+    StorageManifest, SystemdManifest,
 };
 use crate::progress::{ProgressObserver, observe};
+use crate::steps::systemd::UnitInstall;
 use std::path::{Path, PathBuf};
 
 /// Builds the manifest for a fresh install before any step runs, recording the
@@ -30,9 +35,19 @@ pub fn build_initial_manifest(
         FrontendSource::Compile => "compiled",
     };
 
-    let (postgres_strategy, postgres_url) = match &config.postgres {
-        PostgresStrategy::Existing { url } => ("existing", url.clone()),
-        PostgresStrategy::Setup => ("setup", crate::steps::postgres::setup_url()),
+    let postgres = match &config.postgres {
+        PostgresStrategy::Existing { url } => PostgresManifest {
+            strategy: "existing".to_string(),
+            url: url.clone(),
+            runtime: None,
+            engine: None,
+        },
+        PostgresStrategy::Setup { runtime } => PostgresManifest {
+            strategy: "setup".to_string(),
+            url: crate::steps::postgres::setup_url(*runtime),
+            runtime: Some(runtime.as_str().to_string()),
+            engine: None,
+        },
     };
 
     Manifest {
@@ -58,10 +73,7 @@ pub fn build_initial_manifest(
             path: PathBuf::from(frontend_path),
             prev_path: None,
         },
-        postgres: PostgresManifest {
-            strategy: postgres_strategy.to_string(),
-            url: postgres_url,
-        },
+        postgres,
         systemd: SystemdManifest {
             enabled: config.systemd,
             unit: if config.systemd {
@@ -73,7 +85,73 @@ pub fn build_initial_manifest(
         cli: CliManifest {
             path: PathBuf::from(malbox_path),
         },
+        search: search_manifest(&config.search),
+        storage: storage_manifest(&config.storage),
         last_completed_step: None,
+    }
+}
+
+pub(crate) fn search_manifest(strategy: &SearchStrategy) -> SearchManifest {
+    match strategy {
+        SearchStrategy::Postgres => SearchManifest::default(),
+        SearchStrategy::Existing {
+            url,
+            username,
+            password_file,
+            ca_cert,
+        } => SearchManifest {
+            strategy: "existing".to_string(),
+            url: Some(url.clone()),
+            username: username.clone(),
+            password_file: password_file.clone(),
+            ca_cert: ca_cert.clone(),
+            ..SearchManifest::default()
+        },
+        SearchStrategy::Setup { runtime } => SearchManifest {
+            strategy: "setup".to_string(),
+            url: Some(crate::steps::opensearch::OPENSEARCH_LOCAL_URL.to_string()),
+            runtime: Some(runtime.as_str().to_string()),
+            ..SearchManifest::default()
+        },
+    }
+}
+
+fn storage_manifest(strategy: &StorageStrategy) -> StorageManifest {
+    match strategy {
+        StorageStrategy::Local => StorageManifest::default(),
+        StorageStrategy::S3 {
+            bucket,
+            endpoint,
+            region,
+            access_key_id,
+            secret_access_key_file,
+            allow_http,
+        } => StorageManifest {
+            backend: "s3".to_string(),
+            bucket: Some(bucket.clone()),
+            endpoint: endpoint.clone(),
+            region: Some(region.clone()),
+            access_key_id: access_key_id.clone(),
+            secret_access_key_file: secret_access_key_file.clone(),
+            allow_http: *allow_http,
+        },
+    }
+}
+
+/// Reconstructs the search choice recorded in a manifest.
+#[must_use]
+pub fn search_strategy_from(m: &SearchManifest) -> SearchStrategy {
+    if let Some(runtime) = m.managed_runtime() {
+        return SearchStrategy::Setup { runtime };
+    }
+    match m.strategy.as_str() {
+        "existing" => SearchStrategy::Existing {
+            url: m.url.clone().unwrap_or_default(),
+            username: m.username.clone(),
+            password_file: m.password_file.clone(),
+            ca_cert: m.ca_cert.clone(),
+        },
+        _ => SearchStrategy::Postgres,
     }
 }
 
@@ -98,7 +176,7 @@ pub async fn run(
     let data_dir = crate::xdg_dir(dirs::data_local_dir(), ".local/share")?.join("malbox");
     tokio::fs::create_dir_all(&data_dir).await?;
 
-    let config_dir = crate::xdg_dir(dirs::config_dir(), ".config")?.join("malbox");
+    let config_dir = crate::install_config_dir()?;
 
     let manifest = build_initial_manifest(
         config,
@@ -218,19 +296,17 @@ async fn run_steps(
         manifest.save(manifest_path)?;
     }
 
-    let pgdata = if should_run(Step::Postgres) {
-        let pg = observe(
-            Step::Postgres,
-            observer,
-            crate::steps::postgres::execute(&config.postgres, &data_dir, observer).await,
-        )?;
-        manifest.postgres.url = pg.url;
-        manifest.mark_step_completed(Step::Postgres);
-        manifest.save(manifest_path)?;
-        pg.pgdata
-    } else {
-        (manifest.postgres.strategy == "setup").then(|| data_dir.join("pgdata"))
-    };
+    let services: UnitInstall = config.systemd.into();
+    run_service_steps(
+        config,
+        &mut manifest,
+        manifest_path,
+        &data_dir,
+        services,
+        &should_run,
+        observer,
+    )
+    .await?;
 
     let config_path = config_dir.join("malbox.toml");
     if should_run(Step::Config) {
@@ -242,6 +318,8 @@ async fn run_steps(
                 &config.providers,
                 &manifest.postgres.url,
                 &manifest.frontend.path,
+                &crate::steps::config::search_config_from(&manifest.search),
+                &crate::steps::config::storage_config_from(&manifest.storage),
                 observer,
             )
             .await,
@@ -253,13 +331,25 @@ async fn run_steps(
     let unit = observe(
         Step::Systemd,
         observer,
-        crate::steps::systemd::execute(
-            config.systemd.into(),
-            &manifest.daemon.path,
-            &config_path,
-            pgdata.as_deref(),
-            observer,
-        )
+        async {
+            let (postgres_unit, opensearch_unit) = if services == UnitInstall::Install {
+                (
+                    crate::steps::postgres::managed_unit(&manifest.postgres, &data_dir)?,
+                    crate::steps::opensearch::managed_unit(&manifest.search, &data_dir)?,
+                )
+            } else {
+                (None, None)
+            };
+            crate::steps::systemd::execute(
+                services,
+                &manifest.daemon.path,
+                &config_path,
+                postgres_unit.as_ref(),
+                opensearch_unit.as_ref(),
+                observer,
+            )
+            .await
+        }
         .await,
     )?;
     manifest.systemd.unit = unit;
@@ -269,6 +359,43 @@ async fn run_steps(
     manifest.save(manifest_path)?;
 
     Ok(manifest)
+}
+
+/// The managed-service steps (`PostgreSQL`, search backend), recording their
+/// outcome in the manifest after each one.
+async fn run_service_steps(
+    config: &InstallConfig,
+    manifest: &mut Manifest,
+    manifest_path: &Path,
+    data_dir: &Path,
+    services: UnitInstall,
+    should_run: &(dyn Fn(Step) -> bool + Sync),
+    observer: &dyn ProgressObserver,
+) -> crate::Result<()> {
+    if should_run(Step::Postgres) {
+        let pg = observe(
+            Step::Postgres,
+            observer,
+            crate::steps::postgres::execute(&config.postgres, data_dir, services, observer).await,
+        )?;
+        manifest.postgres.url = pg.url;
+        manifest.postgres.engine = pg.engine;
+        manifest.mark_step_completed(Step::Postgres);
+        manifest.save(manifest_path)?;
+    }
+
+    if should_run(Step::OpenSearch) {
+        let os = observe(
+            Step::OpenSearch,
+            observer,
+            crate::steps::opensearch::execute(&config.search, data_dir, services, observer).await,
+        )?;
+        manifest.search.engine = os.engine;
+        manifest.search.allow_mmap = os.allow_mmap;
+        manifest.mark_step_completed(Step::OpenSearch);
+        manifest.save(manifest_path)?;
+    }
+    Ok(())
 }
 
 /// Reconstruct the installation choices recorded in an interrupted install's
@@ -297,11 +424,11 @@ fn config_from_manifest(manifest: &Manifest, release: &Release) -> InstallConfig
         None => FrontendSource::Compile,
     };
 
-    let postgres = match manifest.postgres.strategy.as_str() {
-        "existing" => PostgresStrategy::Existing {
+    let postgres = match manifest.postgres.managed_runtime() {
+        Some(runtime) => PostgresStrategy::Setup { runtime },
+        None => PostgresStrategy::Existing {
             url: manifest.postgres.url.clone(),
         },
-        _ => PostgresStrategy::Setup,
     };
 
     let features = if manifest.daemon.features.is_empty() {
@@ -319,6 +446,8 @@ fn config_from_manifest(manifest: &Manifest, release: &Release) -> InstallConfig
         frontend,
         postgres,
         systemd: manifest.systemd.enabled,
+        search: search_strategy_from(&manifest.search),
+        storage: storage_strategy_from(&manifest.storage),
     }
 }
 

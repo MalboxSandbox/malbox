@@ -1,5 +1,5 @@
-use crate::config::InstallConfig;
 use crate::config::{DaemonSource, FrontendSource, UpgradeConfig};
+use crate::config::{InstallConfig, SearchStrategy};
 use crate::error::{InstallError, Step};
 use crate::github::GitHubClient;
 use crate::manifest::Manifest;
@@ -104,14 +104,7 @@ pub async fn run(
     observe(
         Step::Postgres,
         observer,
-        crate::steps::postgres::execute(
-            &crate::config::PostgresStrategy::Existing {
-                url: manifest.postgres.url.clone(),
-            },
-            &data_dir,
-            observer,
-        )
-        .await,
+        crate::steps::postgres::verify(&manifest.postgres, observer).await,
     )?;
 
     // Record upgrade
@@ -123,6 +116,20 @@ pub async fn run(
     manifest.daemon.features = features.clone();
     if let Some(reconfig) = &upgrade_config.reconfigure {
         apply_reconfigure(&mut manifest, reconfig, &daemon_source, &frontend_source);
+        observer.step_started(SEARCH_LABEL);
+        let change =
+            match reconfigure_search(&mut manifest, &reconfig.search, &data_dir, observer).await {
+                Ok(change) => change,
+                Err(e) => {
+                    observer.step_failed(SEARCH_LABEL, &e.to_string());
+                    return Err(e);
+                }
+            };
+        // Written before the restart so the daemon starts on the new backend.
+        if change == SearchChange::Switched {
+            write_search_config(&manifest, observer);
+        }
+        observer.step_completed(SEARCH_LABEL, change.detail());
     }
 
     // Restart daemon if systemd is configured
@@ -136,6 +143,140 @@ pub async fn run(
 
     manifest.save(manifest_path)?;
     Ok(manifest)
+}
+
+const SEARCH_LABEL: &str = "Configuring search backend";
+
+/// Outcome of [`reconfigure_search`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SearchChange {
+    /// Same backend, nothing to do.
+    Unchanged,
+    /// Same backend; the managed instance was reconfigured and restarted.
+    InstanceUpdated,
+    /// A different backend was provisioned; `[search]` must follow.
+    Switched,
+}
+
+impl SearchChange {
+    fn detail(self) -> &'static str {
+        match self {
+            Self::Unchanged => "unchanged",
+            Self::InstanceUpdated => "managed OpenSearch updated",
+            Self::Switched => "updated",
+        }
+    }
+}
+
+/// Point the daemon config's `[search]` at the manifest's choice. A failure
+/// only warns: the user can fix the section by hand.
+fn write_search_config(manifest: &Manifest, observer: &dyn ProgressObserver) {
+    let Some(path) = malbox_config::config_file_path() else {
+        observer
+            .build_output("no daemon configuration found - set [search] in malbox.toml manually");
+        return;
+    };
+    if let Err(e) = crate::steps::config::write_search_section(&path, &manifest.search) {
+        observer.build_output(&format!(
+            "could not update [search] in {}: {e} - set it manually",
+            path.display()
+        ));
+    }
+}
+
+/// Switch the search backend to `new`, tearing down the old managed
+/// instance and provisioning the new one (unit or session, following the
+/// manifest's systemd choice), and record the choice in `manifest`.
+async fn reconfigure_search(
+    manifest: &mut Manifest,
+    new: &SearchStrategy,
+    data_dir: &Path,
+    observer: &dyn ProgressObserver,
+) -> crate::Result<SearchChange> {
+    use crate::steps::opensearch::{self, NativeOpenSearch, OpenSearchContainer};
+    use crate::steps::systemd::{self, OpenSearchUnit, UnitInstall};
+
+    let services: UnitInstall = manifest.systemd.enabled.into();
+    let current = crate::install::search_strategy_from(&manifest.search);
+    if current == *new {
+        // A changed vm.max_map_count only takes effect once the instance is
+        // reconfigured and restarted.
+        let allow_mmap = opensearch::mmap_ok();
+        if manifest.search.managed_runtime().is_none() || allow_mmap == manifest.search.allow_mmap {
+            return Ok(SearchChange::Unchanged);
+        }
+        manifest.search.allow_mmap = allow_mmap;
+        match opensearch::managed_unit(&manifest.search, data_dir)? {
+            Some(OpenSearchUnit::Native(os)) => {
+                os.write_config(allow_mmap.into()).await?;
+                if services == UnitInstall::Install {
+                    systemd::restart_opensearch_unit(&OpenSearchUnit::Native(os)).await?;
+                } else {
+                    os.stop_session().await?;
+                    os.start_session().await?;
+                }
+            }
+            Some(OpenSearchUnit::Container(os)) => {
+                if services == UnitInstall::Install {
+                    systemd::install_opensearch_unit(&OpenSearchUnit::Container(os.clone()))
+                        .await?;
+                } else {
+                    os.start_session().await?;
+                }
+                manifest.search.engine = Some(os.engine);
+            }
+            None => {}
+        }
+        return Ok(SearchChange::InstanceUpdated);
+    }
+
+    opensearch::teardown(&manifest.search, data_dir, services).await?;
+
+    let mut engine = None;
+    let mut allow_mmap = false;
+    match new {
+        SearchStrategy::Setup { runtime } => {
+            let os = opensearch::provision(*runtime, data_dir, services, observer).await?;
+            if services == UnitInstall::Install {
+                let unit = match &os.engine {
+                    Some(engine) => OpenSearchUnit::Container(OpenSearchContainer::managed(
+                        engine,
+                        os.allow_mmap.into(),
+                    )),
+                    None => OpenSearchUnit::Native(NativeOpenSearch::managed(data_dir)),
+                };
+                systemd::install_opensearch_unit(&unit).await?;
+            }
+            engine = os.engine;
+            allow_mmap = os.allow_mmap;
+        }
+        SearchStrategy::Existing {
+            url,
+            username,
+            password_file,
+            ca_cert,
+        } => {
+            if let Err(e) = opensearch::test_connection(
+                url,
+                username.as_deref(),
+                password_file.as_deref(),
+                ca_cert.as_deref(),
+            )
+            .await
+            {
+                observer.build_output(&format!(
+                    "OpenSearch not reachable yet ({e}); the daemon retries in the background"
+                ));
+            }
+        }
+        SearchStrategy::Postgres => {}
+    }
+
+    let mut record = crate::install::search_manifest(new);
+    record.engine = engine;
+    record.allow_mmap = allow_mmap;
+    manifest.search = record;
+    Ok(SearchChange::Switched)
 }
 
 /// Determine sources - reconfigure wins, otherwise replay from the manifest.

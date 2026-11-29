@@ -1,3 +1,4 @@
+use crate::config::ManagedRuntime;
 use crate::error::{InstallError, Step};
 use crate::github::Channel;
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,12 @@ pub struct Manifest {
     pub systemd: SystemdManifest,
     /// Installed CLI binary.
     pub cli: CliManifest,
+    /// Search backend choice.
+    #[serde(default)]
+    pub search: SearchManifest,
+    /// Blob storage choice.
+    #[serde(default)]
+    pub storage: StorageManifest,
     #[serde(skip_serializing_if = "Option::is_none")]
     /// Last finished step of an interrupted install; `None` once complete.
     pub last_completed_step: Option<Step>,
@@ -83,6 +90,27 @@ pub struct PostgresManifest {
     pub strategy: String,
     /// Connection URL of the database server.
     pub url: String,
+    /// Runtime of a managed server (`native` or `container`); read it through
+    /// [`PostgresManifest::managed_runtime`].
+    #[serde(default)]
+    pub runtime: Option<String>,
+    /// Container engine running a containerized managed server.
+    #[serde(default)]
+    pub engine: Option<String>,
+}
+
+impl PostgresManifest {
+    /// Runtime of the managed server, `None` for an existing one. Manifests
+    /// written before runtimes existed only knew native setups.
+    #[must_use]
+    pub fn managed_runtime(&self) -> Option<ManagedRuntime> {
+        (self.strategy == "setup").then(|| {
+            self.runtime
+                .as_deref()
+                .and_then(ManagedRuntime::parse)
+                .unwrap_or(ManagedRuntime::Native)
+        })
+    }
 }
 
 /// systemd user service installation state.
@@ -93,6 +121,111 @@ pub struct SystemdManifest {
     #[serde(skip_serializing_if = "Option::is_none")]
     /// Name of the installed unit file.
     pub unit: Option<String>,
+}
+
+/// Search backend recorded at install or reconfigure time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchManifest {
+    /// `postgres`, `existing`, or `setup`.
+    #[serde(default = "default_search_strategy")]
+    pub strategy: String,
+    /// `OpenSearch` URL (`existing` and `setup`).
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Basic-auth user name.
+    #[serde(default)]
+    pub username: Option<String>,
+    /// File holding the basic-auth password.
+    #[serde(default)]
+    pub password_file: Option<PathBuf>,
+    /// PEM CA certificate path.
+    #[serde(default)]
+    pub ca_cert: Option<PathBuf>,
+    /// Runtime of the managed instance (`native` or `container`); read it
+    /// through [`SearchManifest::managed_runtime`].
+    #[serde(default)]
+    pub runtime: Option<String>,
+    /// Container engine running a containerized managed instance.
+    #[serde(default)]
+    pub engine: Option<String>,
+    /// Whether the host allows `OpenSearch` mmap (`vm.max_map_count` high enough).
+    #[serde(default)]
+    pub allow_mmap: bool,
+}
+
+fn default_search_strategy() -> String {
+    "postgres".to_string()
+}
+
+impl SearchManifest {
+    /// Runtime of the managed instance, `None` unless the strategy is `setup`
+    /// and a known runtime is recorded (a missing runtime means unmanaged).
+    #[must_use]
+    pub fn managed_runtime(&self) -> Option<ManagedRuntime> {
+        if self.strategy != "setup" {
+            return None;
+        }
+        self.runtime.as_deref().and_then(ManagedRuntime::parse)
+    }
+}
+
+impl Default for SearchManifest {
+    fn default() -> Self {
+        Self {
+            strategy: default_search_strategy(),
+            url: None,
+            username: None,
+            password_file: None,
+            ca_cert: None,
+            runtime: None,
+            engine: None,
+            allow_mmap: false,
+        }
+    }
+}
+
+/// Blob storage recorded at install time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageManifest {
+    /// `local` or `s3`.
+    #[serde(default = "default_storage_backend")]
+    pub backend: String,
+    /// S3 bucket.
+    #[serde(default)]
+    pub bucket: Option<String>,
+    /// S3 endpoint URL.
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    /// S3 region.
+    #[serde(default)]
+    pub region: Option<String>,
+    /// S3 access key id.
+    #[serde(default)]
+    pub access_key_id: Option<String>,
+    /// File holding the S3 secret access key.
+    #[serde(default)]
+    pub secret_access_key_file: Option<PathBuf>,
+    /// Permit a plain-HTTP endpoint.
+    #[serde(default)]
+    pub allow_http: bool,
+}
+
+fn default_storage_backend() -> String {
+    "local".to_string()
+}
+
+impl Default for StorageManifest {
+    fn default() -> Self {
+        Self {
+            backend: default_storage_backend(),
+            bucket: None,
+            endpoint: None,
+            region: None,
+            access_key_id: None,
+            secret_access_key_file: None,
+            allow_http: false,
+        }
+    }
 }
 
 /// Installed `malbox` CLI binary.

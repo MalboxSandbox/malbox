@@ -13,6 +13,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 toml = { workspace = true }
+toml_edit = { workspace = true }
 reqwest = { workspace = true }
 semver = { workspace = true }
 chrono = { workspace = true }

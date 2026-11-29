@@ -36,6 +36,7 @@ pub fn step_label(step: Step) -> &'static str {
         Step::Daemon => "Installing malbox binaries",
         Step::Frontend => "Installing front-end assets",
         Step::Postgres => "Setting up PostgreSQL",
+        Step::OpenSearch => "Setting up search backend",
         Step::Config => "Generating default configuration",
         Step::Systemd => "Configuring systemd user services",
     }

@@ -7,7 +7,9 @@ use malbox_cli_common::context::Context;
 use malbox_cli_common::error::{CliError, Result};
 use malbox_cli_common::utils::format::{self, Brand};
 use malbox_cli_common::utils::progress::Spinner;
-use malbox_installer::config::{InstallConfig, PostgresStrategy, UpgradeConfig};
+use malbox_installer::config::{
+    InstallConfig, PostgresStrategy, UpgradeConfig, storage_strategy_from,
+};
 use malbox_installer::error::InstallError;
 use malbox_installer::features::{default_features, split_features};
 use malbox_installer::github::GitHubClient;
@@ -136,6 +138,7 @@ fn upgrade_renderer(header: &str) -> InstallRenderer {
         "Installing malbox binaries",
         "Installing front-end assets",
         "Setting up PostgreSQL",
+        "Configuring search backend",
         "Starting upgraded daemon",
     ]);
     renderer.add_recovery_hints(
@@ -180,6 +183,12 @@ async fn prompt_reconfigure(
     let (providers, provisioners) = split_features(&daemon_choice.features);
     let frontend = wizard::resolve_frontend_source(&release);
 
+    let search = wizard::select_search(Some(&manifest.search)).await?;
+    println!(
+        "  {}",
+        Brand::dim().apply_to("Blob storage unchanged (set at install time only)")
+    );
+
     Ok(InstallConfig {
         providers,
         provisioners,
@@ -191,6 +200,8 @@ async fn prompt_reconfigure(
             url: manifest.postgres.url.clone(),
         },
         systemd: manifest.systemd.enabled,
+        search,
+        storage: storage_strategy_from(&manifest.storage),
     })
 }
 

@@ -1,7 +1,9 @@
 //! Tests for manifest persistence and resume bookkeeping.
 
+use malbox_installer::config::ManagedRuntime;
 use malbox_installer::manifest::{
-    CliManifest, DaemonManifest, FrontendManifest, Manifest, PostgresManifest, SystemdManifest,
+    CliManifest, DaemonManifest, FrontendManifest, Manifest, PostgresManifest, SearchManifest,
+    StorageManifest, SystemdManifest,
 };
 use malbox_installer::{Channel, Step};
 use tempfile::TempDir;
@@ -36,6 +38,8 @@ fn sample_manifest() -> Manifest {
         postgres: PostgresManifest {
             strategy: "existing".to_string(),
             url: "postgres://postgres@localhost:5433".to_string(),
+            runtime: None,
+            engine: None,
         },
         systemd: SystemdManifest {
             enabled: false,
@@ -44,6 +48,8 @@ fn sample_manifest() -> Manifest {
         cli: CliManifest {
             path: "/home/user/.local/bin/malbox".into(),
         },
+        search: SearchManifest::default(),
+        storage: StorageManifest::default(),
         last_completed_step: None,
     }
 }
@@ -99,6 +105,58 @@ fn manifest_pre_channel_schema_loads() {
     assert_eq!(loaded.channel, Channel::Nightly);
     assert!(loaded.daemon.provisioners.is_empty());
     assert!(loaded.daemon.features.is_empty());
+}
+
+/// Manifests written before search/storage choices existed load with the
+/// `postgres`/`local` defaults.
+#[test]
+fn manifest_pre_search_storage_schema_loads() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("manifest.json");
+
+    sample_manifest().save(&path).unwrap();
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let object = value.as_object_mut().unwrap();
+    object.remove("search");
+    object.remove("storage");
+    std::fs::write(&path, serde_json::to_string(&value).unwrap()).unwrap();
+
+    let loaded = Manifest::load(&path).unwrap();
+    assert_eq!(loaded.search.strategy, "postgres");
+    assert!(loaded.search.url.is_none());
+    assert!(!loaded.search.allow_mmap);
+    assert_eq!(loaded.storage.backend, "local");
+    assert!(loaded.storage.bucket.is_none());
+}
+
+/// Manifests written before managed runtimes existed keep their meaning: a
+/// managed `PostgreSQL` was native, a managed `OpenSearch` was a container.
+#[test]
+fn manifest_pre_runtime_schema_loads() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("manifest.json");
+
+    let mut manifest = sample_manifest();
+    manifest.postgres.strategy = "setup".to_string();
+    manifest.save(&path).unwrap();
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let object = value["postgres"].as_object_mut().unwrap();
+    object.remove("runtime");
+    object.remove("engine");
+    std::fs::write(&path, serde_json::to_string(&value).unwrap()).unwrap();
+
+    let loaded = Manifest::load(&path).unwrap();
+    assert_eq!(
+        loaded.postgres.managed_runtime(),
+        Some(ManagedRuntime::Native)
+    );
+    assert!(loaded.postgres.engine.is_none());
+
+    // Unmanaged choices have no runtime.
+    assert_eq!(sample_manifest().postgres.managed_runtime(), None);
+    assert_eq!(sample_manifest().search.managed_runtime(), None);
 }
 
 #[test]

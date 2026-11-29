@@ -1,4 +1,5 @@
 use crate::commands::Command;
+use crate::utils::config_sections::{sync_search_section, sync_storage_section};
 use crate::utils::install_renderer::InstallRenderer;
 use crate::utils::wizard;
 use clap::Parser;
@@ -8,20 +9,24 @@ use malbox_cli_common::context::Context;
 use malbox_cli_common::error::{CliError, Result};
 use malbox_cli_common::utils::format::{self, Brand};
 use malbox_cli_common::utils::progress::Spinner;
-use malbox_installer::config::{InstallConfig, PostgresStrategy};
+use malbox_installer::config::{
+    InstallConfig, ManagedRuntime, PostgresStrategy, RuntimeAvailability, SearchStrategy,
+    StorageStrategy,
+};
 use malbox_installer::features::split_features;
 use malbox_installer::github::{Channel, GitHubClient};
 use malbox_installer::manifest::Manifest;
-use malbox_installer::steps::postgres::{
-    detect_postgres_tools, detect_setup_tools, test_connection,
-};
+use malbox_installer::steps::container::detect_container_engine;
+use malbox_installer::steps::opensearch::{NativeOpenSearch, OPENSEARCH_CONTAINER};
+use malbox_installer::steps::postgres::{self, POSTGRES_CONTAINER, test_connection};
 use malbox_installer::{GITHUB_OWNER, GITHUB_REPO};
 
 #[derive(Parser)]
 #[command(about = "Install and set up Malbox")]
 pub(crate) struct InstallCommand {
     /// Skip prompts and install with defaults (nightly channel, default
-    /// features, prebuilt binaries when available, managed `PostgreSQL`,
+    /// features, prebuilt binaries when available, managed `PostgreSQL` -
+    /// native when its server packages are installed, else in a container -
     /// systemd unit)
     #[arg(long)]
     yes: bool,
@@ -69,9 +74,18 @@ impl Command for InstallCommand {
         let theme = format::malbox_theme();
         let systemd = self.yes
             || Confirm::with_theme(&theme)
-                .with_prompt("Enable systemd user service?")
+                .with_prompt("Enable systemd user services?")
                 .default(true)
                 .interact()?;
+
+        let (search, storage) = if self.yes {
+            (SearchStrategy::Postgres, StorageStrategy::Local)
+        } else {
+            (
+                wizard::select_search(None).await?,
+                wizard::select_storage()?,
+            )
+        };
 
         let install_config = InstallConfig {
             providers,
@@ -82,6 +96,8 @@ impl Command for InstallCommand {
             frontend: frontend_source,
             postgres,
             systemd,
+            search,
+            storage,
         };
 
         // Run installation
@@ -100,6 +116,7 @@ impl Command for InstallCommand {
         .map_err(|e| CliError::CommandFailed(e.to_string()))?;
 
         renderer.finish_line(&format!("Malbox v{} installed", manifest.version));
+        sync_config_sections(&manifest_path);
         print_summary(&manifest, &manifest_path);
         Ok(())
     }
@@ -126,8 +143,8 @@ impl InstallCommand {
             );
             let resume = self.yes
                 || Select::with_theme(&theme)
-                    .with_prompt("Resume or start fresh?")
-                    .items(["Resume installation", "Start fresh"])
+                    .with_prompt("Previous installation incomplete")
+                    .items(["Resume", "Start over"])
                     .default(0)
                     .interact()?
                     == 0;
@@ -149,57 +166,52 @@ impl InstallCommand {
     }
 
     async fn select_postgres(&self) -> Result<PostgresStrategy> {
+        let available = RuntimeAvailability::postgres();
         if self.yes {
-            // Fail here, before the download steps, when the managed
-            // instance cannot possibly be set up.
-            if !detect_setup_tools() {
-                return Err(CliError::CommandFailed(
-                    "--yes sets up a managed PostgreSQL instance, but PostgreSQL is not installed \
-                     (initdb/psql not found) - install PostgreSQL first, or run interactively to \
-                     supply an existing connection URL"
-                        .to_string(),
-                ));
-            }
-            return Ok(PostgresStrategy::Setup);
+            // Fail here, before the download steps, when no managed instance
+            // can possibly be set up.
+            return available
+                .default_runtime()
+                .map(|runtime| PostgresStrategy::Setup { runtime })
+                .ok_or_else(|| {
+                    CliError::CommandFailed(
+                        "--yes needs a managed PostgreSQL: install PostgreSQL server packages \
+                         (initdb) or podman/docker, or run interactively to use an existing server"
+                            .to_string(),
+                    )
+                });
         }
 
-        let theme = format::malbox_theme();
-        let strategy = if detect_postgres_tools() {
-            let choice = Select::with_theme(&theme)
-                .with_prompt("PostgreSQL setup")
-                .items(["Use existing server", "Set up new instance"])
-                .default(0)
-                .interact()?;
-            if choice == 0 {
-                PostgresStrategy::Existing {
-                    url: prompt_postgres_url(Some("postgres://postgres@localhost:5432")).await?,
-                }
-            } else {
-                ensure_setup_tools()?;
-                PostgresStrategy::Setup
-            }
+        let mut choices = vec![(None, "Use existing server")];
+        if available.native {
+            choices.push((Some(ManagedRuntime::Native), "Install natively"));
         } else {
-            println!(
-                "  {} PostgreSQL client tools not found",
-                Brand::warning().apply_to("!")
-            );
-            let choice = Select::with_theme(&theme)
-                .with_prompt("PostgreSQL setup")
-                .items(["Set up new instance", "Enter connection URL"])
-                .default(0)
-                .interact()?;
-            match choice {
-                0 => {
-                    ensure_setup_tools()?;
-                    PostgresStrategy::Setup
-                }
-                _ => PostgresStrategy::Existing {
-                    url: prompt_postgres_url(None).await?,
-                },
-            }
-        };
+            wizard::note_unavailable("Native install", "PostgreSQL server packages not found");
+        }
+        if available.container_engine.is_some() {
+            choices.push((Some(ManagedRuntime::Container), "Install in container"));
+        } else {
+            wizard::note_unavailable("Container install", "podman or docker not found");
+        }
+        let default_idx = available
+            .default_runtime()
+            .and_then(|r| choices.iter().position(|(c, _)| *c == Some(r)))
+            .unwrap_or(0);
 
-        Ok(strategy)
+        let items: Vec<&str> = choices.iter().map(|(_, label)| *label).collect();
+        let theme = format::malbox_theme();
+        let choice = Select::with_theme(&theme)
+            .with_prompt("PostgreSQL")
+            .items(&items)
+            .default(default_idx)
+            .interact()?;
+
+        Ok(match choices[choice].0 {
+            Some(runtime) => PostgresStrategy::Setup { runtime },
+            None => PostgresStrategy::Existing {
+                url: prompt_postgres_url(Some("postgres://postgres@localhost:5432")).await?,
+            },
+        })
     }
 }
 
@@ -225,6 +237,7 @@ fn install_renderer() -> InstallRenderer {
         "Installing malbox binaries",
         "Installing front-end assets",
         "Setting up PostgreSQL",
+        "Setting up search backend",
         "Generating default configuration",
         "Configuring systemd user services",
     ]);
@@ -233,7 +246,8 @@ fn install_renderer() -> InstallRenderer {
     renderer.add_recovery_hints(
         "Setting up PostgreSQL",
         &[
-            "Ensure PostgreSQL tools are installed: psql --version",
+            "Native: ensure PostgreSQL server packages are installed: initdb --version",
+            "Container: inspect the server with `podman logs malbox-postgres` (or docker)",
             RESUME_HINT,
         ],
     );
@@ -248,6 +262,32 @@ fn install_renderer() -> InstallRenderer {
     renderer
 }
 
+/// Apply the manifest's search and storage choices to the daemon config,
+/// which the Config step leaves untouched when it already existed.
+fn sync_config_sections(manifest_path: &std::path::Path) {
+    let manifest = match Manifest::load(manifest_path) {
+        Ok(manifest) => manifest,
+        Err(e) => {
+            println!(
+                "  {} could not reload the manifest: {e}",
+                Brand::warning().apply_to("!")
+            );
+            return;
+        }
+    };
+    for (section, result) in [
+        ("search", sync_search_section(&manifest)),
+        ("storage", sync_storage_section(&manifest)),
+    ] {
+        if let Err(e) = result {
+            println!(
+                "  {} could not update [{section}] in the daemon config: {e}",
+                Brand::warning().apply_to("!")
+            );
+        }
+    }
+}
+
 /// Complete an interrupted installation from where it stopped.
 async fn resume_install(manifest_path: &std::path::Path) -> Result<()> {
     let github = GitHubClient::new(GITHUB_OWNER, GITHUB_REPO)
@@ -258,6 +298,7 @@ async fn resume_install(manifest_path: &std::path::Path) -> Result<()> {
         "Installing malbox binaries",
         "Installing front-end assets",
         "Setting up PostgreSQL",
+        "Setting up search backend",
         "Generating default configuration",
         "Configuring systemd user services",
     ]);
@@ -272,7 +313,8 @@ async fn resume_install(manifest_path: &std::path::Path) -> Result<()> {
     renderer.add_recovery_hints(
         "Setting up PostgreSQL",
         &[
-            "Ensure PostgreSQL tools are installed: psql --version",
+            "Native: ensure PostgreSQL server packages are installed: initdb --version",
+            "Container: inspect the server with `podman logs malbox-postgres` (or docker)",
             "Re-run `malbox daemon install` to retry from this step",
         ],
     );
@@ -293,22 +335,9 @@ async fn resume_install(manifest_path: &std::path::Path) -> Result<()> {
         .map_err(|e| CliError::CommandFailed(e.to_string()))?;
 
     renderer.finish_line(&format!("Malbox v{} installed", manifest.version));
+    sync_config_sections(manifest_path);
     print_summary(&manifest, manifest_path);
     Ok(())
-}
-
-/// Fail at prompt time when the managed-instance tools are missing, instead
-/// of after the download steps.
-fn ensure_setup_tools() -> Result<()> {
-    if detect_setup_tools() {
-        Ok(())
-    } else {
-        Err(CliError::CommandFailed(
-            "setting up a managed PostgreSQL instance requires initdb and psql - install \
-             PostgreSQL via your system package manager first, then re-run `malbox daemon install`"
-                .to_string(),
-        ))
-    }
 }
 
 /// Prompt for a `PostgreSQL` URL and validate it immediately, so a typo
@@ -334,7 +363,7 @@ async fn prompt_postgres_url(default: Option<&str>) -> Result<String> {
                 println!("  {} {e}", Brand::warning().apply_to("!"));
                 let theme = format::malbox_theme();
                 if Confirm::with_theme(&theme)
-                    .with_prompt("Use this URL anyway?")
+                    .with_prompt("Continue anyway?")
                     .default(false)
                     .interact()?
                 {
@@ -365,6 +394,8 @@ fn print_summary(manifest: &Manifest, manifest_path: &std::path::Path) {
         );
     }
 
+    print_services(manifest);
+
     println!();
     let start_cmd = if manifest.systemd.enabled {
         "systemctl --user start malbox"
@@ -382,6 +413,10 @@ fn print_summary(manifest: &Manifest, manifest_path: &std::path::Path) {
         dim.apply_to("Documentation: https://docs.malbox.app"),
     );
 
+    if !manifest.systemd.enabled {
+        print_session_restarts(manifest);
+    }
+
     if manifest.systemd.enabled && linger_enabled() == Some(false) {
         println!(
             "  {} {}",
@@ -392,13 +427,108 @@ fn print_summary(manifest: &Manifest, manifest_path: &std::path::Path) {
             )),
         );
     }
-    if !manifest.systemd.enabled && manifest.postgres.strategy == "setup" {
+}
+
+/// Without systemd, managed services were started for this session only:
+/// print the command that restarts each one after a reboot.
+fn print_session_restarts(manifest: &Manifest) {
+    let data_dir = manifest
+        .frontend
+        .path
+        .parent()
+        .unwrap_or(std::path::Path::new("."));
+    let mut commands = Vec::new();
+    match manifest.postgres.managed_runtime() {
+        Some(ManagedRuntime::Container) => {
+            let engine = session_engine(manifest.postgres.engine.as_deref());
+            commands.push(format!("{engine} start {POSTGRES_CONTAINER}"));
+        }
+        Some(_) => {
+            commands.push(postgres::session_start_command(&data_dir.join("pgdata")));
+        }
+        None => {}
+    }
+    match manifest.search.managed_runtime() {
+        Some(ManagedRuntime::Container) => {
+            let engine = session_engine(manifest.search.engine.as_deref());
+            commands.push(format!("{engine} start {OPENSEARCH_CONTAINER}"));
+        }
+        Some(_) => {
+            commands.push(NativeOpenSearch::managed(data_dir).session_start_command());
+        }
+        None => {}
+    }
+    if commands.is_empty() {
+        return;
+    }
+    println!(
+        "  {} {}",
+        Brand::warning().apply_to("!"),
+        Brand::dim().apply_to("Services were started for this session only - after a reboot run:"),
+    );
+    for command in commands {
+        println!("    {}", style(command).bold());
+    }
+}
+
+/// The engine recorded at install time, else the one this host offers.
+fn session_engine(recorded: Option<&str>) -> &str {
+    match recorded {
+        Some(engine) => engine,
+        None => detect_container_engine().unwrap_or("podman"),
+    }
+}
+
+/// Database, search, and storage choices, plus the mmap advice.
+fn print_services(manifest: &Manifest) {
+    let dim = Brand::dim();
+    let engine = |e: Option<&str>| e.unwrap_or("unknown engine").to_string();
+    let postgres = match manifest.postgres.managed_runtime() {
+        Some(ManagedRuntime::Container) => {
+            format!(
+                "container ({})",
+                engine(manifest.postgres.engine.as_deref())
+            )
+        }
+        Some(_) => "native".to_string(),
+        None => format!("existing ({})", manifest.postgres.url),
+    };
+    let search = match manifest.search.managed_runtime() {
+        Some(ManagedRuntime::Container) => {
+            format!(
+                "OpenSearch, container ({})",
+                engine(manifest.search.engine.as_deref())
+            )
+        }
+        Some(_) => "OpenSearch, native".to_string(),
+        None if manifest.search.strategy == "existing" => format!(
+            "OpenSearch, existing ({})",
+            manifest.search.url.as_deref().unwrap_or_default()
+        ),
+        None => "PostgreSQL (built-in)".to_string(),
+    };
+    let storage = match manifest.storage.backend.as_str() {
+        "s3" => format!(
+            "S3 ({})",
+            manifest.storage.bucket.as_deref().unwrap_or_default()
+        ),
+        _ => "local disk".to_string(),
+    };
+    println!();
+    for (label, value) in [
+        ("PostgreSQL", postgres),
+        ("Search", search),
+        ("Storage", storage),
+    ] {
+        println!("  {}  {value}", dim.apply_to(format!("{label:<10}")));
+    }
+    if manifest.search.managed_runtime().is_some() && !manifest.search.allow_mmap {
         println!(
             "  {} {}",
             Brand::warning().apply_to("!"),
             dim.apply_to(format!(
-                "Managed PostgreSQL started for this session only - after reboot: {}",
-                style("pg_ctl -D ~/.local/share/malbox/pgdata start").bold()
+                "OpenSearch runs without mmap: raise vm.max_map_count to 262144, then run {}",
+                style("malbox daemon upgrade --reconfigure").bold()
             )),
         );
     }

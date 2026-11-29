@@ -22,7 +22,10 @@ pub mod steps;
 /// Upgrading to a newer release and rolling back.
 pub mod upgrade;
 
-pub use config::{DaemonSource, FrontendSource, InstallConfig, PostgresStrategy, UpgradeConfig};
+pub use config::{
+    DaemonSource, FrontendSource, InstallConfig, ManagedRuntime, PostgresStrategy,
+    RuntimeAvailability, SearchStrategy, StorageStrategy, UpgradeConfig,
+};
 pub use error::{InstallError, Result, Step};
 pub use features::{DAEMON_FEATURES, FeatureKind, default_features};
 pub use github::Channel;
@@ -43,4 +46,13 @@ pub(crate) fn xdg_dir(
     primary
         .or_else(|| dirs::home_dir().map(|home| home.join(home_suffix)))
         .ok_or_else(|| InstallError::Environment("could not determine home directory".to_string()))
+}
+
+/// Installer config directory: `$XDG_CONFIG_HOME/malbox`.
+///
+/// # Errors
+///
+/// Returns [`InstallError::Environment`] when the home directory is unknown.
+pub fn install_config_dir() -> Result<std::path::PathBuf> {
+    Ok(xdg_dir(dirs::config_dir(), ".config")?.join("malbox"))
 }

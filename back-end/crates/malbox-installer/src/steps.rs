@@ -4,10 +4,14 @@ use crate::progress::ProgressObserver;
 
 /// Writes the default daemon configuration.
 pub mod config;
+/// Container engine detection and shared podman/docker helpers.
+pub mod container;
 /// Installs the daemon and CLI binaries, prebuilt or from source.
 pub mod daemon;
 /// Installs the front-end bundle, prebuilt or from source.
 pub mod frontend;
+/// Checks or provisions the `OpenSearch` search backend.
+pub mod opensearch;
 /// Connects to or provisions the `PostgreSQL` database.
 pub mod postgres;
 /// Installs and enables systemd user services.

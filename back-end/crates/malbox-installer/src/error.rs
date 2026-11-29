@@ -11,6 +11,8 @@ pub enum Step {
     Frontend,
     /// Connect to or set up `PostgreSQL`.
     Postgres,
+    /// Check or set up the search backend.
+    OpenSearch,
     /// Generate the default daemon configuration.
     Config,
     /// Install systemd user services.
@@ -19,10 +21,11 @@ pub enum Step {
 
 impl Step {
     /// Install steps in execution order.
-    pub const ORDER: [Step; 5] = [
+    pub const ORDER: [Step; 6] = [
         Step::Daemon,
         Step::Frontend,
         Step::Postgres,
+        Step::OpenSearch,
         Step::Config,
         Step::Systemd,
     ];
@@ -47,6 +50,7 @@ impl std::fmt::Display for Step {
             Step::Daemon => write!(f, "daemon"),
             Step::Frontend => write!(f, "frontend"),
             Step::Postgres => write!(f, "postgres"),
+            Step::OpenSearch => write!(f, "opensearch"),
             Step::Config => write!(f, "config"),
             Step::Systemd => write!(f, "systemd"),
         }
