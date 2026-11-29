@@ -4,7 +4,8 @@ use malbox_database::PgPool;
 use malbox_plugin_internal::registry::PluginRegistry;
 use malbox_resources::MachinePool;
 use malbox_scheduler::OrchestratorHandle;
-use malbox_utils::SampleStore;
+use malbox_search::SearchService;
+use malbox_utils::BlobStore;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::net::TcpListener;
@@ -33,7 +34,7 @@ struct AppState {
     config: MalboxConfig,
     pool: PgPool,
     orchestrator: OrchestratorHandle,
-    sample_store: Arc<SampleStore>,
+    blobs: Arc<BlobStore>,
     machine_pool: Arc<MachinePool>,
     plugin_registry: Arc<PluginRegistry>,
 }
@@ -50,7 +51,7 @@ pub async fn serve(
     conf: MalboxConfig,
     db: PgPool,
     orchestrator: OrchestratorHandle,
-    sample_store: Arc<SampleStore>,
+    blobs: Arc<BlobStore>,
     machine_pool: Arc<MachinePool>,
     plugin_registry: Arc<PluginRegistry>,
     shutdown_token: CancellationToken,
@@ -59,7 +60,7 @@ pub async fn serve(
         config: conf,
         pool: db,
         orchestrator,
-        sample_store,
+        blobs,
         machine_pool,
         plugin_registry,
     };

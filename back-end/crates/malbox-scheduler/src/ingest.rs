@@ -1,6 +1,7 @@
 //! The only writer of job outputs: reports, shared data, drop requests and
 //! artifacts.
 
+use bytes::Bytes;
 use malbox_database::repositories::artifacts::{self, NewArtifact, TaskArtifact};
 use malbox_database::repositories::jobs::{self, Job};
 use malbox_database::repositories::plugin_reports::{
@@ -17,7 +18,6 @@ use tracing::warn;
 
 use crate::OrchestratorCore;
 use crate::error::{Result, SchedulerError};
-use crate::submission::relative_storage_path;
 
 pub(crate) struct IngestContext {
     pub(crate) task: Task,
@@ -231,8 +231,13 @@ async fn ingest_report(
         }
     };
     let report_path = core
-        .result_store
-        .store_report(ctx.task.id, ctx.artifact.id, plugin_name, data)
+        .blobs
+        .put_report(
+            ctx.task.id,
+            ctx.artifact.id,
+            plugin_name,
+            Bytes::copy_from_slice(data),
+        )
         .await?;
 
     let labels: Vec<String> = report
@@ -341,8 +346,7 @@ async fn ingest_artifact(
     let storage_path = if over_budget {
         None
     } else {
-        let path = core.sample_store.store(&sha256, &data).await?;
-        Some(relative_storage_path(&core.data_dir, &path))
+        Some(core.blobs.put_sample(&sha256, Bytes::from(data)).await?)
     };
     let (state, drop_reason) = if over_budget {
         summary.budget_limited = true;

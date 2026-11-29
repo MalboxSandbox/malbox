@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use malbox_database::repositories::jobs::{self, Job};
 use malbox_plugin_transport::job_config;
+use malbox_utils::blob::StorageError;
 use tokio::task::JoinSet;
 use tracing::{debug, warn};
 
@@ -101,10 +102,16 @@ async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
         .get(job_config::MAX_ARTIFACTS)
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0);
-    let sample_path = match shared.core.sample_store.path(&artifact.sha256) {
+    let sample_path = match shared.core.blobs.local_sample_path(&artifact.sha256).await {
         Ok(p) => p,
         Err(e) => {
-            fail_job(shared, &job, ErrorClass::Nonrecoverable, e.to_string()).await;
+            let class = match e {
+                StorageError::NotFound(_) | StorageError::InvalidHash(_) => {
+                    ErrorClass::Nonrecoverable
+                }
+                _ => ErrorClass::Recoverable,
+            };
+            fail_job(shared, &job, class, e.to_string()).await;
             return;
         }
     };

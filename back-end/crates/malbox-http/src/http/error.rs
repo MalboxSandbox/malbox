@@ -43,6 +43,10 @@ pub enum Error {
     #[error("Not implemented: {0}")]
     NotImplemented(String),
 
+    /// 503: a dependency (such as the search backend) is unreachable; holds the reason.
+    #[error("{0}")]
+    ServiceUnavailable(String),
+
     /// 500: unexpected server failure; the details are logged, not returned.
     #[error("An internal server error occurred: {0}")]
     Internal(String),
@@ -73,6 +77,7 @@ impl Error {
             Self::UnprocessableEntity { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::NotImplemented(_) => StatusCode::NOT_IMPLEMENTED,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 }

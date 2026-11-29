@@ -113,13 +113,12 @@ async fn get_plugin_report(
 
     let view = single_plugin_view(
         &state.pool,
-        &state.config.paths.data_dir,
+        &state.blobs,
         task_id,
         artifact.id,
         &plugin_name,
     )
-    .await
-    .map_err(|e| Error::Internal(e.to_string()))?
+    .await?
     .ok_or(Error::NotFound)?;
 
     Ok(Json(SinglePluginReportResponse {

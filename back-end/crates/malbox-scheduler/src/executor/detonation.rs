@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use malbox_database::repositories::jobs::{self, Job};
+use malbox_utils::blob::StorageError;
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
 use tracing::{info, warn};
@@ -146,7 +147,11 @@ async fn execute(
     let prepared = async {
         let (task, artifact) = load_job_inputs(shared, &job).await?;
         let base_config = build_job_config(&shared.core, &task, &job, &artifact, None).await?;
-        let sample_path = shared.core.sample_store.path(&artifact.sha256)?;
+        let sample_path = shared
+            .core
+            .blobs
+            .local_sample_path(&artifact.sha256)
+            .await?;
         Ok::<_, crate::SchedulerError>((task, artifact, base_config, sample_path))
     }
     .await;
@@ -154,7 +159,13 @@ async fn execute(
         Ok(v) => v,
         Err(e) => {
             runner.abandon(lease).await;
-            fail_job(shared, &job, ErrorClass::Recoverable, e.to_string()).await;
+            let class = match e {
+                crate::SchedulerError::Storage(
+                    StorageError::NotFound(_) | StorageError::InvalidHash(_),
+                ) => ErrorClass::Nonrecoverable,
+                _ => ErrorClass::Recoverable,
+            };
+            fail_job(shared, &job, class, e.to_string()).await;
             return;
         }
     };

@@ -15,6 +15,7 @@ malbox-plugin-transport = { path = "../malbox-plugin-transport" }
 malbox-utils = { path = "../malbox-utils" }
 async-trait.workspace = true
 futures.workspace = true
+bytes = "1"
 hex.workspace = true
 regex.workspace = true
 serde.workspace = true

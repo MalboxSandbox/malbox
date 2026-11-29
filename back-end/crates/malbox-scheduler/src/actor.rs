@@ -809,9 +809,7 @@ impl TaskActor {
             .await?
             .filter(|r| r.job_id == Some(source.id));
         if let Some(r) = &report
-            && !tokio::fs::try_exists(core.data_dir.join(&r.report_path))
-                .await
-                .unwrap_or(false)
+            && !Self::replay_report_exists(&core, job.id, &r.report_path).await
         {
             return Ok(false);
         }
@@ -893,6 +891,15 @@ impl TaskActor {
         Ok(true)
     }
 
+    /// Whether the cached report blob at `key` exists; a backend failure is
+    /// logged and treated as missing so the job runs instead of replaying.
+    async fn replay_report_exists(core: &OrchestratorCore, job_id: i64, key: &str) -> bool {
+        core.blobs.report_exists(key).await.unwrap_or_else(|e| {
+            warn!(job_id, key, error = %e, "cannot check cached report blob; skipping cache replay");
+            false
+        })
+    }
+
     /// Bytes a cache replay would add to this task, or `None` when a child blob is missing
     /// (the source run was cut short, so its result does not apply).
     async fn replay_new_bytes(
@@ -904,7 +911,17 @@ impl TaskActor {
         for (_, child) in children {
             // A blobless child means the source run was cut short by its
             // task's byte budget; its result does not apply to this task.
-            if child.storage_path.is_none() || !core.sample_store.exists(&child.sha256).await? {
+            if child.storage_path.is_none()
+                || !core
+                    .blobs
+                    .sample_exists(&child.sha256)
+                    .await
+                    .unwrap_or_else(|e| {
+                        warn!(sha256 = %child.sha256, error = %e,
+                            "cannot check cached child blob; skipping cache replay");
+                        false
+                    })
+            {
                 return Ok(None);
             }
             if !self.artifacts.values().any(|a| a.sha256 == child.sha256) {

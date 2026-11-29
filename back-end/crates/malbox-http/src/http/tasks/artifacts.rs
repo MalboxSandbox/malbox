@@ -2,7 +2,7 @@
 
 use axum::{
     Json, Router,
-    body::{Body, Bytes},
+    body::Body,
     extract::{Path, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
@@ -21,11 +21,11 @@ use malbox_scheduler::{
     CacheUse, DescendantPolicy, PriorityScope, ensure_sample_for_artifact,
     package::sanitize_file_name,
 };
+use malbox_utils::blob::StorageError;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use tokio_util::io::ReaderStream;
 
 use super::super::AppState;
 use super::control_error;
@@ -316,29 +316,15 @@ async fn get_artifact_content(
         .map_err(|e| Error::Internal(e.to_string()))?;
     let (name, _) = artifact_label(&task, &artifact, &edges);
 
-    let unavailable = || Error::Internal("artifact file unavailable".to_string());
-    let abs_path = state
-        .sample_store
-        .path(&artifact.sha256)
-        .map_err(|_| unavailable())?;
-    let canonical = tokio::fs::canonicalize(&abs_path)
+    let stream = state
+        .blobs
+        .sample_stream(&artifact.sha256)
         .await
-        .map_err(|_| unavailable())?;
-    let data_dir = tokio::fs::canonicalize(&state.config.paths.data_dir)
-        .await
-        .map_err(|_| unavailable())?;
-    if !canonical.starts_with(&data_dir) {
-        tracing::warn!(
-            artifact_id,
-            path = %canonical.display(),
-            "path traversal blocked: artifact path escapes data directory"
-        );
-        return Err(Error::Forbidden);
-    }
-    let file = tokio::fs::File::open(&canonical)
-        .await
-        .map_err(|_| unavailable())?;
-    let body = Body::from_stream(ReaderStream::new(file));
+        .map_err(|e| match e {
+            StorageError::NotFound(_) => Error::NotFound,
+            e => Error::Internal(format!("artifact file unavailable: {e}")),
+        })?;
+    let body = Body::from_stream(stream);
 
     let mut file_name = sanitize_file_name(&name);
     if file_name.is_empty() {
@@ -498,14 +484,17 @@ async fn promote_artifact(
     let (name, _) = artifact_label(&task, &artifact, &edges);
     let target = options.target_filename.clone().unwrap_or(name);
 
-    let path = state
-        .sample_store
-        .path(&artifact.sha256)
-        .map_err(|e| Error::Internal(format!("Failed to resolve artifact path: {e}")))?;
-    let data = tokio::fs::read(&path)
+    let data = state
+        .blobs
+        .get_sample(&artifact.sha256)
         .await
-        .map_err(|_| Error::Conflict("artifact has no stored content".to_string()))?;
-    let identification = identify_blocking(Bytes::from(data), Some(target.clone())).await?;
+        .map_err(|e| match e {
+            StorageError::NotFound(_) => {
+                Error::Conflict("artifact has no stored content".to_string())
+            }
+            e => Error::Internal(format!("Failed to read artifact content: {e}")),
+        })?;
+    let identification = identify_blocking(data, Some(target.clone())).await?;
 
     let (new_task, root) = submit(
         &state,

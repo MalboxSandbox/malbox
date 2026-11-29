@@ -1,11 +1,11 @@
 //! Task creation and sample rows for artifacts.
 
-use std::path::Path;
-
 use malbox_database::repositories::artifacts::{self, NewArtifact, TaskArtifact};
 use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_database::repositories::samples::{self, Sample, SampleEntity};
 use malbox_database::repositories::tasks::{self, NewTask, Task};
+use malbox_utils::BlobStore;
+use malbox_utils::blob::StorageError;
 use malbox_utils::hashing;
 use malbox_utils::identify::Identification;
 use serde_json::json;
@@ -51,15 +51,6 @@ pub struct NewSubmission {
     pub parent_task_id: Option<i32>,
 }
 
-/// Path of a blob relative to the data directory, as stored in
-/// `task_artifacts.storage_path`.
-pub(crate) fn relative_storage_path(data_dir: &Path, path: &Path) -> String {
-    path.strip_prefix(data_dir)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .into_owned()
-}
-
 /// Insert the task and its root artifact in one transaction.
 ///
 /// # Errors
@@ -79,8 +70,7 @@ pub async fn create_task(
     };
     let params = serde_json::to_value(&sub.params)
         .map_err(|e| SchedulerError::Internal(format!("failed to encode params: {e}")))?;
-    let blob = core.sample_store.path(&sub.sample.sha256)?;
-    let storage_path = relative_storage_path(&core.data_dir, &blob);
+    let storage_path = BlobStore::sample_key(&sub.sample.sha256)?;
 
     let mut tx = core.db.begin().await?;
     let task = tasks::insert_task(
@@ -142,13 +132,12 @@ pub async fn ensure_sample_for_artifact(
     core: &OrchestratorCore,
     artifact: &TaskArtifact,
 ) -> Result<SampleEntity> {
-    let path = core.sample_store.path(&artifact.sha256)?;
-    let data = match tokio::fs::read(&path).await {
+    let data = match core.blobs.get_sample(&artifact.sha256).await {
         Ok(d) => d,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(StorageError::NotFound(_)) => {
             return Err(SchedulerError::Internal("artifact blob missing".into()));
         }
-        Err(e) => return Err(SchedulerError::Storage(e.into())),
+        Err(e) => return Err(SchedulerError::Storage(e)),
     };
     let identify = core.identify;
     let sha256 = artifact.sha256.clone();

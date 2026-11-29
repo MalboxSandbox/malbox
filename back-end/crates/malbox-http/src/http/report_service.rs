@@ -1,5 +1,4 @@
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use malbox_database::PgPool;
 use malbox_database::repositories::{
@@ -12,9 +11,11 @@ use malbox_database::repositories::{
 use malbox_plugin_sdk::report::{
     ArtifactRef, Block, Indicator, IndicatorKind, PluginInfo, Report, SCHEMA_VERSION, Section, Ttp,
 };
+use malbox_utils::BlobStore;
 use serde::Serialize;
 
 use crate::http::dto::{Aggregate, PluginReportView};
+use crate::http::error::Error;
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -138,16 +139,36 @@ pub(crate) fn build_plugin_report_envelope(report: &PluginReport) -> serde_json:
 // Report loading / synthesis
 // ---------------------------------------------------------------------------
 
-/// Read a plugin's full report JSON. `report_path` is relative to the data dir.
-pub(crate) async fn load_full_report(data_dir: &Path, report_path: &str) -> Option<Report> {
-    let stored = Path::new(report_path);
-    let path = if stored.is_absolute() {
-        stored.to_path_buf()
-    } else {
-        data_dir.join(stored)
+/// Read a plugin's full report JSON from the blob store key `report_path`.
+///
+/// `Ok(None)` when the blob is missing or not a valid report, so the caller
+/// can synthesize one.
+///
+/// # Errors
+///
+/// Returns [`Error::ServiceUnavailable`] when the blob backend fails, so
+/// clients do not cache a synthesized stand-in for a report that exists.
+pub(crate) async fn load_full_report(
+    blobs: &BlobStore,
+    report_path: &str,
+) -> Result<Option<Report>, Error> {
+    let bytes = match blobs.get_report(report_path).await {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(None),
+        Err(e) => {
+            tracing::warn!(key = report_path, error = %e, "failed to read plugin report blob");
+            return Err(Error::ServiceUnavailable(
+                "blob storage is unavailable".to_string(),
+            ));
+        }
     };
-    let bytes = tokio::fs::read(&path).await.ok()?;
-    serde_json::from_slice::<Report>(&bytes).ok()
+    match serde_json::from_slice::<Report>(&bytes) {
+        Ok(report) => Ok(Some(report)),
+        Err(e) => {
+            tracing::warn!(key = report_path, error = %e, "stored plugin report is not valid JSON; synthesizing");
+            Ok(None)
+        }
+    }
 }
 
 fn edge_display_name(edge: &ArtifactEdge, child: &TaskArtifact) -> String {
@@ -312,13 +333,15 @@ pub(crate) async fn plugin_views_for_artifact(
 /// plus the plugin's emitted artifacts. `None` when the plugin never ran on it.
 pub(crate) async fn single_plugin_view(
     pool: &PgPool,
-    data_dir: &Path,
+    blobs: &BlobStore,
     task_id: i32,
     artifact_id: i64,
     plugin_name: &str,
-) -> Result<Option<SinglePluginView>, malbox_database::error::DatabaseError> {
+) -> Result<Option<SinglePluginView>, Error> {
+    let db_err = |e: malbox_database::error::DatabaseError| Error::Internal(e.to_string());
     let jobs: Vec<Job> = fetch_task_jobs(pool, task_id)
-        .await?
+        .await
+        .map_err(db_err)?
         .into_iter()
         .filter(|j| {
             j.artifact_id == artifact_id
@@ -327,7 +350,9 @@ pub(crate) async fn single_plugin_view(
                         && j.guest_plugins.iter().flatten().any(|p| p == plugin_name)))
         })
         .collect();
-    let row = fetch_plugin_report(pool, artifact_id, plugin_name).await?;
+    let row = fetch_plugin_report(pool, artifact_id, plugin_name)
+        .await
+        .map_err(db_err)?;
     if jobs.is_empty() && row.is_none() {
         return Ok(None);
     }
@@ -335,7 +360,7 @@ pub(crate) async fn single_plugin_view(
     let mut edges = Vec::new();
     for job in &jobs {
         edges.extend(plugin_edges(
-            &fetch_edges_from_job(pool, job.id).await?,
+            &fetch_edges_from_job(pool, job.id).await.map_err(db_err)?,
             plugin_name,
         ));
     }
@@ -343,7 +368,7 @@ pub(crate) async fn single_plugin_view(
 
     let view = match row {
         Some(r) => {
-            let (report, synthesized) = match load_full_report(data_dir, &r.report_path).await {
+            let (report, synthesized) = match load_full_report(blobs, &r.report_path).await? {
                 Some(rep) => (rep, false),
                 None => (synthesize_report(plugin_name, &edges), true),
             };

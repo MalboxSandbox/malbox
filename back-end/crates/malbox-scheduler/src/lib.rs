@@ -6,7 +6,6 @@
 //! Postgres and are released stage by stage; one actor per active task owns
 //! every artifact and task state change, while executors claim and run jobs.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use malbox_config::OrchestrationConfig;
@@ -14,8 +13,8 @@ use malbox_database::PgPool;
 use malbox_plugin_internal::manager::PluginManager;
 use malbox_plugin_transport::TransportEmitter;
 use malbox_resources::{MachinePool, ResolvedTransport};
+use malbox_utils::BlobStore;
 use malbox_utils::identify::Identification;
-use malbox_utils::{ResultStore, SampleStore};
 use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -63,14 +62,10 @@ use running::RunningJobs;
 pub struct OrchestratorCore {
     /// Postgres pool holding tasks, artifacts and jobs.
     pub db: PgPool,
-    /// Content-addressed store for samples and extracted artifacts.
-    pub sample_store: Arc<SampleStore>,
-    /// Store for plugin reports and other job outputs.
-    pub result_store: Arc<ResultStore>,
+    /// Blob store for samples, extracted artifacts and plugin reports.
+    pub blobs: Arc<BlobStore>,
     /// Orchestration limits, timeouts and detonation profiles.
     pub settings: Arc<OrchestrationConfig>,
-    /// Root data directory; stored report paths are relative to it.
-    pub data_dir: PathBuf,
     /// `malbox_utils::identify::identify` in production.
     pub identify: fn(&[u8], Option<&str>) -> Identification,
     /// `PluginManager::emitter()` in production, `()` in tests.
@@ -80,7 +75,7 @@ pub struct OrchestratorCore {
 impl std::fmt::Debug for OrchestratorCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OrchestratorCore")
-            .field("data_dir", &self.data_dir)
+            .field("blobs", &self.blobs)
             .finish_non_exhaustive()
     }
 }

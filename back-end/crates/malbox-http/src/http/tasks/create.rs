@@ -14,6 +14,7 @@ use malbox_database::repositories::{
     tasks::Task,
 };
 use malbox_scheduler::{NewSubmission, SubmissionParams, create_task as orchestrator_create_task};
+use malbox_utils::blob::StorageError;
 use malbox_utils::hashing::{get_crc32, get_md5, get_sha1, get_sha256, get_sha512};
 use malbox_utils::identify::{Identification, identify};
 use serde::Deserialize;
@@ -345,8 +346,8 @@ async fn create_from_upload(state: &AppState, request: UploadFields) -> Result<R
     .map_err(|e| Error::Internal(format!("hashing task failed: {e}")))?;
 
     state
-        .sample_store
-        .store(&sample.sha256, &request.file.contents)
+        .blobs
+        .put_sample(&sample.sha256, request.file.contents.clone())
         .await
         .map_err(|e| Error::Internal(format!("Failed to store sample file: {e}")))?;
 
@@ -393,24 +394,27 @@ async fn create_from_sample(
     let missing =
         || Error::unprocessable_entity([("sample", "Sample file no longer exists on disk")]);
     if !state
-        .sample_store
-        .exists(&sample.sha256)
+        .blobs
+        .sample_exists(&sample.sha256)
         .await
         .map_err(|e| Error::Internal(format!("Failed to check sample store: {e}")))?
     {
         return Err(missing());
     }
-    let path = state
-        .sample_store
-        .path(&sample.sha256)
-        .map_err(|e| Error::Internal(format!("Failed to resolve sample path: {e}")))?;
-    let data = tokio::fs::read(&path).await.map_err(|_| missing())?;
+    let data = state
+        .blobs
+        .get_sample(&sample.sha256)
+        .await
+        .map_err(|e| match e {
+            StorageError::NotFound(_) => missing(),
+            e => Error::Internal(format!("Failed to read sample: {e}")),
+        })?;
 
     let target = options
         .target_filename
         .clone()
         .unwrap_or_else(|| sample.sha256.clone());
-    let identification = identify_blocking(Bytes::from(data), Some(target.clone())).await?;
+    let identification = identify_blocking(data, Some(target.clone())).await?;
 
     let (task, root) = submit(
         state,

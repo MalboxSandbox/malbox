@@ -33,7 +33,7 @@ use malbox_scheduler::{
     SubmissionParams, create_task, start_with_runners,
 };
 use malbox_utils::identify::Identification;
-use malbox_utils::{ResultStore, SampleStore, hashing};
+use malbox_utils::{BlobStore, hashing};
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 use tokio::task::JoinHandle;
@@ -275,7 +275,7 @@ fn artifact(name: &str, data: &[u8], relation: ArtifactRelation) -> PluginOutput
 
 fn report(plugin: &str, labels: &[&str]) -> PluginOutput {
     let body = json!({
-        "schema_version": 1,
+        "schema_version": malbox_plugin_sdk::report::SCHEMA_VERSION,
         "plugin": {"id": plugin, "version": "1.0.0"},
         "verdict": {"classification": "unknown", "labels": labels},
     });
@@ -364,10 +364,8 @@ impl Env {
         adjust(&mut settings);
         let core = OrchestratorCore {
             db: db.pool.clone(),
-            sample_store: Arc::new(SampleStore::new(dir.path())),
-            result_store: Arc::new(ResultStore::new(dir.path())),
+            blobs: Arc::new(BlobStore::local(dir.path()).expect("blob store")),
             settings: Arc::new(settings),
-            data_dir: dir.path().to_path_buf(),
             identify: fake_identify,
             events: Arc::new(()),
         };
@@ -414,8 +412,8 @@ impl Env {
     ) -> (Task, TaskArtifact) {
         let sha256 = hashing::get_sha256(data);
         self.core
-            .sample_store
-            .store(&sha256, data)
+            .blobs
+            .put_sample(&sha256, bytes::Bytes::copy_from_slice(data))
             .await
             .expect("store sample");
         let sample = samples::insert_sample(

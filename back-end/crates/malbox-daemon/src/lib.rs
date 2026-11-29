@@ -11,7 +11,7 @@ use malbox_plugin_internal::manager::ipc_reactor::IpcReactor;
 use malbox_plugin_internal::registry::PluginRegistry;
 use malbox_resources::{MachinePool, NetworkMode, ResolvedTransport, resolve_transport};
 use malbox_scheduler::OrchestratorCore;
-use malbox_utils::{ResultStore, SampleStore};
+use malbox_utils::BlobStore;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, info_span, instrument, warn};
@@ -79,18 +79,14 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
 
     warn_missing_soft_deps(config);
 
-    // Initialize sample and result stores for uploads and job outputs
-    let sample_store = Arc::new(SampleStore::new(&config.paths.data_dir));
-    let result_store = Arc::new(ResultStore::new(&config.paths.data_dir));
+    let blobs = init_blob_store(config).await?;
 
     let (orchestrator, orchestrator_join) = {
         let _span = info_span!("init.orchestrator").entered();
         let core = OrchestratorCore {
             db: db.clone(),
-            sample_store: Arc::clone(&sample_store),
-            result_store: Arc::clone(&result_store),
+            blobs: Arc::clone(&blobs),
             settings: Arc::new(config.orchestration.clone()),
-            data_dir: config.paths.data_dir.clone(),
             identify: malbox_utils::identify::identify,
             events: Arc::new(plugin_manager.emitter().clone()),
         };
@@ -111,7 +107,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
         config.clone(),
         db.clone(),
         orchestrator,
-        sample_store,
+        blobs,
         machine_pool,
         registry,
         shutdown_token.child_token(),
@@ -148,6 +144,17 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
     }
 
     Ok(())
+}
+
+/// Build the configured blob store for uploads and job outputs and check it is reachable.
+async fn init_blob_store(config: &Config) -> error::Result<Arc<BlobStore>> {
+    let blobs = BlobStore::from_config(&config.storage, &config.paths)
+        .map_err(|e| DaemonError::Configuration(format!("Invalid storage config: {e}")))?;
+    blobs
+        .probe()
+        .await
+        .map_err(|e| DaemonError::Configuration(format!("blob storage unreachable: {e}")))?;
+    Ok(Arc::new(blobs))
 }
 
 /// Start the image store watcher when `[images]` is configured and its path exists.
@@ -188,6 +195,12 @@ fn validate_config(config: &Config) -> error::Result<()> {
 
     malbox_config::validate_orchestration(&config.orchestration)
         .map_err(|e| DaemonError::Configuration(format!("Invalid orchestration config: {e}")))?;
+
+    malbox_config::validate_storage(&config.storage)
+        .map_err(|e| DaemonError::Configuration(format!("Invalid storage config: {e}")))?;
+
+    malbox_config::validate_search(&config.search)
+        .map_err(|e| DaemonError::Configuration(format!("Invalid search config: {e}")))?;
     Ok(())
 }
 
