@@ -283,8 +283,8 @@ You can steer a running task one artifact at a time from the web UI (right-click
 
 | Method | Endpoint | Body | Effect |
 |--------|----------|------|--------|
-| `GET` | `/v1/tasks/{id}/tree` | - | The task's artifacts, edges, and jobs. |
-| `GET` | `/v1/tasks/{id}/jobs` | - | The task's jobs. |
+| `GET` | `/v1/tasks/{id}/tree` | - | The task's artifacts, edges, and jobs. Each job has a `progress` list with one `{plugin, progress, message}` entry per plugin that reported progress while the job is running (`progress` from `0.0` to `1.0`), sorted by plugin name; it is empty otherwise. |
+| `GET` | `/v1/tasks/{id}/jobs` | - | The task's jobs, with the same `progress` fields. |
 | `GET` | `/v1/tasks/{id}/artifacts/{artifact_id}/content` | - | Download a stored artifact. |
 | `POST` | `/v1/tasks/{id}/cancel` | - | Cancel the whole task. |
 | `POST` | `/v1/tasks/{id}/artifacts/{artifact_id}/cancel` | `{"descendants": "cancel"}` or `"keep"` (optional, default `cancel`) | Cancel an artifact's unfinished jobs. With `cancel`, children whose parents are all canceled are canceled too. |
@@ -297,6 +297,48 @@ Control endpoints return `404` for an unknown task, artifact, or job, and `409` 
 
 `GET /v1/tasks/{id}/report` and `GET /v1/tasks/{id}/report/plugins/{plugin}` accept an optional `artifact_id` query parameter. Without it, plugin views show the submitted sample and the aggregate verdict covers the whole tree.
 
+Report responses list each plugin's report as a summary without its sections. To get every plugin's full report, with sections, in one request, add `include=sections` to `GET /v1/tasks/{id}/report` (it combines with `artifact_id`) or to `GET /v1/samples/{sha256}/report`, the sample's latest report from each plugin. On a task report, each plugin's `report` and `artifacts` are then what its `/report/plugins/{plugin}` endpoint returns. On a sample report, each plugin's view comes from its latest finished run and equals `GET /v1/tasks/{source_task_id}/report/plugins/{plugin}?artifact_id=...` for that run, so it can differ from `GET /v1/samples/{sha256}/report/plugins/{plugin}` while a rescan is running. When a plugin's stored report is missing or invalid, or it hasn't reported yet, Malbox builds a report from the plugin's output artifacts and sets `synthesized` to `true`. The request returns `503` when blob storage is unreachable, and `422` for any other `include` value.
+
 <Note>
 The `/v1/tasks/{id}/results` endpoints were removed. Plugin outputs are now artifacts: list them with `/v1/tasks/{id}/tree` and download them with `/v1/tasks/{id}/artifacts/{artifact_id}/content`.
 </Note>
+
+## Live updates
+
+The web UI updates the dashboard, sample pages, run pages, and the **Artifacts** tree as analysis progresses, without polling. Running jobs in the tree show the progress their plugins report with `ctx.progress()`, one bar per plugin, with the plugins' messages as a tooltip.
+
+The same updates are available to your own tools as a [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html) stream:
+
+```bash
+# Every event of task 42
+curl -N http://localhost:8080/v1/events?task_id=42
+
+# Status changes of all tasks
+curl -N http://localhost:8080/v1/events
+```
+
+| Query parameter | Effect |
+|-----------------|--------|
+| `task_id` (optional) | Stream every event of this task: `task`, `artifact`, `job`, and `progress`. Without it, the stream carries only `task` events, for all tasks. |
+
+Each event's name is its kind, and its data is a JSON object that repeats the kind in a `kind` field:
+
+| Event | Sent when | Data fields |
+|-------|-----------|-------------|
+| `task` | A task's status changes (started, finished, reopened by a rescan) | `task_id`, `status` |
+| `artifact` | An artifact's [state](#artifact-states) changes | `task_id`, `artifact_id`, `state`, `drop_reason`, `canceled_by` |
+| `job` | A job's [state](#job-states) changes, including a retry moving it back to `ready` | `task_id`, `job_id`, `artifact_id`, `plugin`, `state`, `attempt`, `error_class` (set when the job failed or is retrying after a failure) |
+| `progress` | A running job's plugin reports progress | `task_id`, `job_id`, `plugin`, `progress` (`0.0` to `1.0`), `message` |
+| `resync` | The stream fell behind and dropped events | `{}` |
+
+```text
+event: job
+data: {"kind":"job","task_id":42,"job_id":311,"artifact_id":97,"plugin":"pe-analyzer","state":"completed","attempt":1,"error_class":null}
+
+event: progress
+data: {"kind":"progress","task_id":42,"job_id":312,"plugin":"yara","progress":0.5,"message":"scanning signatures"}
+```
+
+Events are sent after the change is saved, so a request made in response to an event sees the new state. Progress events are limited to four per second per job and plugin; the latest update is still delivered, and a plugin's final `1.0` is always sent at once. For detonations, `plugin` names the guest plugin that reported the progress. Values outside `0.0` to `1.0` are clamped, non-numeric values are dropped, and messages are cut to 512 bytes. Progress reported after a job stops running is discarded.
+
+Events are not replayed. When you connect, and whenever you receive `resync` or reconnect after the connection dropped, fetch the current state (for example `GET /v1/tasks/{id}/tree`) and apply events from there. Idle streams carry a keep-alive comment every 15 seconds. When the daemon shuts down, streams end; `EventSource` clients reconnect on their own.

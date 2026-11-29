@@ -105,6 +105,10 @@ malbox image register \
 
 Then reference the image from a machine in `malbox.toml`, start the machine, and use [provisioning](/machinery/provisioners) to deploy guest plugins and take the analysis snapshot.
 
+<Warning>
+Do not bake guest plugins into the image (the Windows template's `guest_plugin_path` and `guest_plugin_toml` variables). Guest plugins only serve mutual TLS with credentials the daemon issues per machine at provisioning time, and an image carries none. Deploy guest plugins with `malbox machine provision --plugins` instead; see [Guest plugin authentication](/machinery/provisioners#guest-plugin-authentication).
+</Warning>
+
 ## Next steps
 
 - [Providers](/machinery/providers): configure libvirt machines that use the image

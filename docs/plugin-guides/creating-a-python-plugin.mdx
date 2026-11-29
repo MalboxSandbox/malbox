@@ -211,7 +211,7 @@ The indicator `kind` must be a typed dotted kind such as `hash.sha256`, `network
 ## Context methods
 
 ```python
-ctx.progress(0.5, "scanning signatures")     # progress 0.0-1.0
+ctx.progress(0.5, "scanning signatures")     # progress 0.0-1.0, shown live in the web UI
 ctx.results().push(result)                    # push analysis result
 ctx.emit_event(event)                         # emit system event
 ctx.warn("suspicious file detected")          # attach warning to task

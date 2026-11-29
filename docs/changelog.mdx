@@ -5,10 +5,13 @@ description: "Release notes for Malbox covering new features, plugin SDK updates
 
 <Update label="November 29, 2026" tags={["release"]}>
 
-This release fixes a batch of long-standing bugs: the `[http]` settings now take effect, plugins reload without a daemon restart, samples get ssdeep digests again, and Windows provisioning no longer uses built-in credentials. Read the breaking changes below before upgrading.
+This release fixes a batch of long-standing bugs and closes three gaps. Guest plugins now talk to the daemon over mutual TLS, the web UI updates live instead of polling, and report pages load in two requests. The `[http]` settings now take effect, plugins reload without a daemon restart, samples get ssdeep digests again, and Windows provisioning no longer uses built-in credentials. Read the breaking changes below before upgrading: existing guest plugin snapshots must be re-provisioned.
 
 ## New features
 
+- **Mutual TLS for guest plugins.** The daemon and guest plugins authenticate each other with certificates. The daemon creates a CA under `<data_dir>/pki/` on first start, and provisioning with `--plugins` installs a certificate for that machine next to each guest plugin. Guest plugins no longer accept plaintext or unauthenticated connections. See [Guest plugin authentication](/machinery/provisioners#guest-plugin-authentication).
+- **Live updates.** Task, artifact, and job changes stream to the web UI over server-sent events from the new `GET /v1/events` endpoint, replacing polling. Running jobs in the artifact tree show the progress each plugin reports with `ctx.progress()`, one bar per plugin. Job objects from `/v1/tasks/{id}/tree` and `/v1/tasks/{id}/jobs` include a `progress` list of `{plugin, progress, message}` for running jobs. Progress messages are cut to 512 bytes. See [Live updates](/task-management/orchestration#live-updates).
+- **Full reports in one request.** `GET /v1/tasks/{id}/report` and `GET /v1/samples/{sha256}/report` accept `include=sections` to embed every plugin's full report.
 - **ssdeep fuzzy hashes.** New samples get a real ssdeep digest instead of `not-available`. It is shown with the other hashes and is searchable as `ssdeep:"<digest>"`; quote the value because digests contain `:`.
 - **Plugin hot reload.** With `[plugins] watch = true` (the default), adding, updating, or removing a plugin directory takes effect without restarting the daemon. New plugins are routed right away. Persistent plugins restart once idle, and running jobs are never interrupted. See [`[plugins]`](/reference/cli/malbox-daemon).
 - **HTTPS, CORS, and upload limit.** `tls_enabled`, `cert_path`, `key_path`, `cors_origins`, and `max_upload_size` under `[http]` now take effect. See the new [`[http]` reference](/reference/configuration/http).
@@ -19,7 +22,7 @@ This release fixes a batch of long-standing bugs: the `[http]` settings now take
 ## Updates
 
 - **Submission filters work.** Status, platform, owner, tag, and date range filters are sent to the server and kept in the URL. The score filter and the Type and File type pickers were removed, because the API cannot filter on them.
-- **Faster sample page.** The sample page loads only the run you are viewing. Other runs load when you open their tab.
+- **Faster sample page.** The sample page loads with two requests: the sample overview and the shown run's report with every plugin's sections.
 - **Search reindex.** The search index mapping changed, so the daemon rebuilds the index in the background on first start. `malbox daemon search status` shows `reindexing` until it finishes.
 - **Image delete removes the file.** `DELETE /v1/images/{name}` and `malbox image delete` also delete the image file. Deleting an image that a machine still uses returns `409 Conflict`.
 - **Plugin lockfile checksums.** Prebuilt plugin installs record the `sha256:` digest of the downloaded archive in the lockfile.
@@ -37,6 +40,8 @@ This release fixes a batch of long-standing bugs: the `[http]` settings now take
 - **Uploads are limited to `max_upload_size`.** The default is 100 MiB (previously unlimited). Larger uploads get `413 Payload Too Large`. Raise `[http] max_upload_size` if you submit bigger files. An explicit `0` rejects every upload.
 - **CORS follows `cors_origins`.** An empty list allows only same-origin requests. Add the UI origin, such as `http://localhost:5173` for the Vite dev server, or `"*"` to allow any origin.
 - **Windows provisioning needs `winrm.password_file`.** The Ansible provisioner no longer uses the built-in `Administrator` / `packer` credentials. Provisioning a Windows machine with the dynamic inventory fails until you set `winrm.password_file` in the provisioner config. The Ansible provisioner config now also rejects unknown fields.
+- **Re-provision guest plugin snapshots.** Guest plugins refuse to start without TLS credentials, so snapshots provisioned by earlier releases can no longer be used for detonation. For each one, delete the snapshot and provision it again with the same plugins: `malbox machine snapshot delete <machine> <snapshot>`, then `malbox machine provision <machine> --provisioner ansible --revert-to <base> --config '<config>' --plugins <plugins> --snapshot <snapshot>`. Guest plugins baked into images or copied by hand get no credentials; deploy them with `--plugins`. Custom deploy playbooks must install the `guest_tls` variable into `tls/` next to each plugin.
+- **Rust plugin-host APIs changed.** `GrpcClient::connect` takes a `GuestEndpoint` and `GuestClientTls`, `PluginManager::register_guest` takes a `GuestEndpoint`, and `PluginHandle::execute_task` takes `TaskObservers`. This only affects code that embeds the daemon crates; plugins built with the SDKs are unaffected apart from the TLS requirement above.
 </Warning>
 
 </Update>

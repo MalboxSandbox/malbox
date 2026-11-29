@@ -152,7 +152,7 @@ malbox machine provision [machine] --provisioner <type> [options]
 | `--snapshot` | `string` | No | - | Snapshot name to create after provisioning |
 | `--revert-to` | `string` | No | `base` | Snapshot to revert to before provisioning |
 | `--config` | `string` | No | - | Provisioner config as JSON (for example, `'{"playbook": "setup.yml"}'`) |
-| `--plugins` | `string[]` | No | - | Guest plugin names to deploy (resolved from the daemon's plugin registry) |
+| `--plugins` | `string[]` | No | - | Guest plugin names to deploy (resolved from the daemon's plugin registry). The daemon issues the machine's guest plugin TLS credentials, which the provisioner installs with the plugins; see [Guest plugin authentication](/machinery/provisioners#guest-plugin-authentication) |
 
 ### machine provision-history
 

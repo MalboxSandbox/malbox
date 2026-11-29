@@ -201,7 +201,7 @@ ResultSink results() const;
 
 ### `progress()`
 
-Reports task progress to the runtime.
+Reports task progress to the runtime. The web UI shows it live on the job in the run's **Artifacts** tree (a progress bar with `message` as tooltip), and it is streamed to [`GET /v1/events`](/task-management/orchestration#live-updates). Updates are limited to four per second per job; the latest one is still shown, and `1.0` is always delivered immediately.
 
 ```cpp
 void progress(double pct, const char* message) const;
@@ -668,6 +668,8 @@ malbox::test_run_plugin(
 ```
 
 All functions block until the runtime shuts down. They throw `malbox::Error` on failure.
+
+The guest runtime serves gRPC over mutual TLS only. At startup it loads `ca.pem`, `server.pem` and `server.key` from `tls/` next to the plugin executable, or from the directory in the `MALBOX_GUEST_TLS_DIR` environment variable, and accepts only clients whose certificate the CA issued. Provisioning installs these files (see [Guest plugin authentication](/machinery/provisioners#guest-plugin-authentication)). If a file is missing or invalid, `run_guest_plugin` throws an error naming the expected paths and the plugin does not start.
 
 ## Logging
 

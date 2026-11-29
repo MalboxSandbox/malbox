@@ -27,7 +27,7 @@ malbox machine provision win10-dev \
 | `--snapshot` | No | Snapshot name to create after successful provisioning. |
 | `--revert-to` | No | Snapshot to revert to before provisioning (defaults to `"base"`). |
 | `--config` | No | Provisioner-specific config as JSON. |
-| `--plugins` | No | Guest plugin names to deploy (resolved from the daemon's plugin registry). |
+| `--plugins` | No | Guest plugin names to deploy (resolved from the daemon's plugin registry). The daemon also issues the machine's guest plugin TLS credentials; see [Guest plugin authentication](#guest-plugin-authentication). |
 
 Machines can be referenced by name or numeric ID. If omitted, Malbox shows an interactive fuzzy selector.
 
@@ -41,11 +41,12 @@ malbox machine provision-history win10-dev
 
 1. The machine transitions to `provisioning` state (prevents concurrent provisioning)
 2. The VM is reverted to the `--revert-to` snapshot (defaults to `"base"`) for a clean starting state
-3. The VM is started and the daemon waits for the management service (WinRM on port 5986 for Windows, SSH on port 22 for Linux) to become reachable
-4. The provisioner runs (e.g. Ansible executes the playbook)
-5. The VM is stopped
-6. If `--snapshot` was specified, a provider-level snapshot is taken and recorded in the database
-7. The machine transitions back to `ready`
+3. If the step deploys guest plugins, the daemon issues a TLS server certificate for the machine from its guest CA
+4. The VM is started and the daemon waits for the management service (WinRM on port 5986 for Windows, SSH on port 22 for Linux) to become reachable
+5. The provisioner runs (e.g. Ansible executes the playbook and installs the plugins with their credentials)
+6. The VM is stopped
+7. If `--snapshot` was specified, a provider-level snapshot is taken and recorded in the database
+8. The machine transitions back to `ready`
 
 ### Multi-step provisioning
 
@@ -74,7 +75,7 @@ The provisioner system follows the same pattern as [providers](/machinery/provid
 
 - **`Provisioner` trait** - defines the contract all provisioners must implement: an async `provision(context)` method and a `name()` method.
 - **`ProvisionerMetadata`** - registered at compile time via the `inventory` crate. Contains the provisioner name and a factory function.
-- **`ProvisionContext`** - passed to the provisioner with the machine's network endpoint (IP, platform) and the step's TOML config.
+- **`ProvisionContext`** - passed to the provisioner with the machine's network endpoint (IP, platform), the step's TOML config, how to reach the machine, and, when the step deploys guest plugins, the TLS credentials the provisioner must install next to each plugin.
 - **`ProvisionResult`** - returned by the provisioner with a status (`Success` or `Failed`) and optional output text.
 
 Provisioners are looked up by name at runtime using `create_provisioner(name, config)`.
@@ -91,7 +92,7 @@ The built-in Ansible provisioner runs Ansible playbooks against allocated machin
 |-------|------|---------|-------------|
 | `playbook` | `string` | (required) | Path to the Ansible playbook to execute. Must exist on disk. |
 | `inventory` | `string` | `"dynamic"` | Inventory source. Set to `"dynamic"` to auto-generate a temporary inventory with the machine IP, or provide a path to a static inventory file. |
-| `extra_vars` | `table` | `{}` | Extra variables passed to `ansible-playbook --extra-vars`. |
+| `extra_vars` | `table` | `{}` | Extra variables for the playbook. All extra variables reach `ansible-playbook` through a temporary vars file readable only by the daemon's user (`--extra-vars @file`), never on the command line. |
 | `plugins` | `table` | `{}` | Plugin entries resolved by the daemon. Each key is a plugin name with `binary`, `manifest`, and `port` fields. |
 | `timeout` | `integer` | `600` | Timeout in seconds for the `ansible-playbook` process. |
 | `ansible_bin` | `string` | `"ansible-playbook"` | Path to the `ansible-playbook` binary. |
@@ -159,12 +160,24 @@ When plugins are specified (either via `--plugins` on the CLI or `guest_plugins`
 
 The `paths` are resolved from the plugin's `[runtime.paths]` in `plugin.toml`, so playbooks can create the correct directories on the guest without hardcoding paths.
 
+Alongside `guest_plugins`, the provisioner injects a `guest_tls` variable with the machine's credentials as PEM strings:
+
+```json
+{
+  "ca": "-----BEGIN CERTIFICATE-----...",
+  "cert": "-----BEGIN CERTIFICATE-----...",
+  "key": "-----BEGIN PRIVATE KEY-----..."
+}
+```
+
+A playbook must write them to `tls/ca.pem`, `tls/server.pem` and `tls/server.key` next to each plugin executable, readable only by administrators and the account the plugin runs as. Mark those tasks `no_log: true` so the key never reaches Ansible's output. The bundled deploy playbooks do this, and fail when `guest_plugins` is set but `guest_tls` is missing.
+
 #### Bundled playbooks
 
 Malbox ships a modular `provision.yml` playbook for Windows that composes two steps:
 
 1. **Auto-login configuration** - configures the sandbox user for interactive sample execution
-2. **Guest plugin deployment** - copies plugin binaries and manifests, creates runtime directories, sets up scheduled tasks to start plugins on login
+2. **Guest plugin deployment** - copies plugin binaries, manifests and TLS credentials, creates runtime directories, sets up scheduled tasks to start plugins on login
 
 Each sub-step can be skipped via extra variables (`skip_plugins`, `skip_autologin`):
 
@@ -176,6 +189,50 @@ malbox machine provision win10-dev \
   --plugins guest-windows-agent \
   --snapshot with-plugins
 ```
+
+## Guest plugin authentication
+
+The daemon and guest plugins talk gRPC over mutual TLS. A guest plugin accepts only a client presenting the daemon's certificate, and the daemon accepts only a guest presenting a certificate issued for the machine it is connecting to. Another host on the analysis network can neither drive a guest plugin (run commands, push or pull files) nor pose as one to feed the daemon fake results.
+
+### The guest CA
+
+On first start the daemon creates a private certificate authority and its own client certificate in `<data_dir>/pki/` (`[paths] data_dir`, by default `~/.local/share/malbox`):
+
+| File | Contents |
+|------|----------|
+| `ca.pem` | CA certificate, installed on every guest |
+| `ca.key` | CA private key |
+| `daemon.pem`, `daemon.key` | The daemon's client certificate and key |
+
+The directory is created with mode `0700` and the files with `0600`. Back it up with the daemon's data: snapshots provisioned with guest plugins only work with the CA that issued their certificates.
+
+On every start the daemon checks that `ca.key` matches `ca.pem` and refuses to start if it does not. A daemon certificate that is missing, unreadable as a certificate, not issued by the CA, or not matching `daemon.key` is reissued from the CA. If only one of `ca.pem` and `ca.key` exists and `daemon.pem` does not, the first start was interrupted before anything was issued, so the daemon creates a new CA. If only one of them exists alongside `daemon.pem`, the daemon refuses to start: delete the directory to create a new CA, then re-provision every guest plugin snapshot.
+
+### Per-machine credentials
+
+Each provisioning step that deploys guest plugins issues a fresh server certificate for the machine, valid for the name `<machine-name>.guest.malbox`. A machine name that is not already a lowercase DNS label (letters, digits and `-`) is lowercased, other characters become `-`, and a short hash of the original name is appended, so `Win 10` becomes `win-10-<hash>.guest.malbox`. The provisioner installs the CA certificate and the machine's certificate and key next to each plugin, and the snapshot taken after the step carries them.
+
+A guest plugin without valid credentials refuses to start and logs which files it expected. It reads them from `tls/` next to its executable; set `MALBOX_GUEST_TLS_DIR` in its environment to read another directory. There is no plaintext mode.
+
+### Upgrading existing snapshots
+
+Snapshots provisioned before guest plugins required TLS hold plugins without credentials, and detonations on them fail to connect. Delete each such snapshot and re-run the provisioning step that deployed the plugins, with the same `--plugins` and `--snapshot`:
+
+```bash
+malbox machine snapshot delete win10-dev ready
+malbox machine provision win10-dev \
+  --provisioner ansible \
+  --revert-to configured \
+  --config '{"playbook": "playbooks/windows/provision.yml", "winrm": {"password_file": "/etc/malbox/winrm-password"}, "extra_vars": {"skip_autologin": "true"}}' \
+  --plugins guest-windows-agent \
+  --snapshot ready
+```
+
+### Rotating the CA
+
+Stop the daemon, delete `<data_dir>/pki/`, and start the daemon again: it creates a new CA and client certificate. Every snapshot with guest plugins then holds certificates from the old CA, so delete and re-provision each of them with `--plugins` as above.
+
+Certificates are valid for ten years; rotate before the CA expires.
 
 ## Next steps
 
