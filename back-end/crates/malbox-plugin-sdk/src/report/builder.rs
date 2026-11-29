@@ -7,17 +7,18 @@
 
 use super::{
     ArtifactRef, Block, CalloutLevel, Classification, Column, Confidence, GraphEdge, GraphNode,
-    Indicator, KvPair, PluginInfo, Report, SCHEMA_VERSION, Section, TimelineEvent, TreeNode, Ttp,
-    Verdict,
+    Indicator, IndicatorKind, KvPair, PluginInfo, Report, SCHEMA_VERSION, Section, TimelineEvent,
+    TreeNode, Ttp, Verdict,
 };
 
 // ---------- Small constructors on the leaf types ----------
 
 impl Indicator {
-    /// Create an indicator with a type and value (e.g. `"sha256"`, `"abcd1234..."`).
-    pub fn new(kind: impl Into<String>, value: impl Into<String>) -> Self {
+    /// Create an indicator with a typed kind and value
+    /// (e.g. `IndicatorKind::HashSha256`, `"abcd1234..."`).
+    pub fn new(kind: IndicatorKind, value: impl Into<String>) -> Self {
         Self {
-            kind: kind.into(),
+            kind,
             value: value.into(),
             context: None,
             first_seen: None,
@@ -448,8 +449,8 @@ mod tests {
     #[test]
     fn indicator_and_ttp_helpers_work() {
         let r = ReportBuilder::new("p", "0")
-            .indicator(Indicator::new("sha256", "abc").context("sample"))
-            .indicator(Indicator::new("ipv4", "1.2.3.4"))
+            .indicator(Indicator::new(IndicatorKind::HashSha256, "abc").context("sample"))
+            .indicator(Indicator::new(IndicatorKind::NetworkIpv4, "1.2.3.4"))
             .ttp(Ttp::new("T1055", "Process Injection").evidence("memdump"))
             .artifact(ArtifactRef::new("cap.pcap", "pcap").description("Full capture"))
             .build();

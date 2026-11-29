@@ -210,10 +210,10 @@ fn build_report(
     }
 
     // IOCs: the sample hash + one `yara_rule` IOC per match.
-    b = b.indicator(Indicator::new("sha256", sample_sha256).context("sample"));
+    b = b.indicator(Indicator::new(IndicatorKind::HashSha256, sample_sha256).context("sample"));
     for m in matches {
         b = b.indicator(
-            Indicator::new("yara_rule", m.rule.clone())
+            Indicator::new(IndicatorKind::DetectionYaraRule, m.rule.clone())
                 .context(m.description.clone().unwrap_or_else(|| "match".into())),
         );
     }

@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -31,7 +32,7 @@ namespace malbox::report {
 
 // Keep in sync with `SCHEMA_VERSION` in
 // `crates/malbox-plugin-sdk/src/types/report/mod.rs`.
-constexpr uint32_t SCHEMA_VERSION = 1;
+constexpr uint32_t SCHEMA_VERSION = 2;
 constexpr const char* REPORT_RESULT_NAME = "report";
 
 // --------------------------------------------------------------------------
@@ -82,15 +83,123 @@ struct Verdict {
     std::vector<std::string> labels;
 };
 
+enum class IndicatorKind {
+    HashMd5,
+    HashSha1,
+    HashSha256,
+    HashSha512,
+    HashSsdeep,
+    HashTlsh,
+    NetworkIpv4,
+    NetworkIpv6,
+    NetworkDomain,
+    NetworkUrl,
+    NetworkEmail,
+    NetworkPort,
+    NetworkUserAgent,
+    NetworkJa3,
+    HostMutex,
+    HostRegistryKey,
+    HostFilePath,
+    HostProcessName,
+    HostCommandLine,
+    HostServiceName,
+    HostPipeName,
+    FileName,
+    FilePeImphash,
+    FilePePdbPath,
+    FilePeExport,
+    FilePeImport,
+    FileCertThumbprint,
+    FileCertSubject,
+    FileString,
+    DetectionYaraRule,
+    DetectionAvLabel,
+    DetectionSignature,
+    AttributionFamily,
+    AttributionActor,
+    AttributionCampaign,
+    CryptoWallet,
+};
+
+inline const char* to_dotted(IndicatorKind k) {
+    switch (k) {
+        case IndicatorKind::HashMd5: return "hash.md5";
+        case IndicatorKind::HashSha1: return "hash.sha1";
+        case IndicatorKind::HashSha256: return "hash.sha256";
+        case IndicatorKind::HashSha512: return "hash.sha512";
+        case IndicatorKind::HashSsdeep: return "hash.ssdeep";
+        case IndicatorKind::HashTlsh: return "hash.tlsh";
+        case IndicatorKind::NetworkIpv4: return "network.ipv4";
+        case IndicatorKind::NetworkIpv6: return "network.ipv6";
+        case IndicatorKind::NetworkDomain: return "network.domain";
+        case IndicatorKind::NetworkUrl: return "network.url";
+        case IndicatorKind::NetworkEmail: return "network.email";
+        case IndicatorKind::NetworkPort: return "network.port";
+        case IndicatorKind::NetworkUserAgent: return "network.user_agent";
+        case IndicatorKind::NetworkJa3: return "network.ja3";
+        case IndicatorKind::HostMutex: return "host.mutex";
+        case IndicatorKind::HostRegistryKey: return "host.registry_key";
+        case IndicatorKind::HostFilePath: return "host.file_path";
+        case IndicatorKind::HostProcessName: return "host.process_name";
+        case IndicatorKind::HostCommandLine: return "host.command_line";
+        case IndicatorKind::HostServiceName: return "host.service_name";
+        case IndicatorKind::HostPipeName: return "host.pipe_name";
+        case IndicatorKind::FileName: return "file.name";
+        case IndicatorKind::FilePeImphash: return "file.pe.imphash";
+        case IndicatorKind::FilePePdbPath: return "file.pe.pdb_path";
+        case IndicatorKind::FilePeExport: return "file.pe.export";
+        case IndicatorKind::FilePeImport: return "file.pe.import";
+        case IndicatorKind::FileCertThumbprint: return "file.cert.thumbprint";
+        case IndicatorKind::FileCertSubject: return "file.cert.subject";
+        case IndicatorKind::FileString: return "file.string";
+        case IndicatorKind::DetectionYaraRule: return "detection.yara_rule";
+        case IndicatorKind::DetectionAvLabel: return "detection.av_label";
+        case IndicatorKind::DetectionSignature: return "detection.signature";
+        case IndicatorKind::AttributionFamily: return "attribution.family";
+        case IndicatorKind::AttributionActor: return "attribution.actor";
+        case IndicatorKind::AttributionCampaign: return "attribution.campaign";
+        case IndicatorKind::CryptoWallet: return "crypto.wallet";
+    }
+    throw std::invalid_argument("invalid IndicatorKind value");
+}
+
 struct Indicator {
+    /// Dotted wire kind (e.g. "hash.sha256" or "custom.<name>").
     std::string kind;
     std::string value;
     std::optional<std::string> context;
     std::optional<std::string> first_seen;
 
-    Indicator(std::string k, std::string v) : kind(std::move(k)), value(std::move(v)) {}
+    Indicator(IndicatorKind k, std::string v) : kind(to_dotted(k)), value(std::move(v)) {}
+
+    /// Custom kind `custom.<name>`; `name` must match
+    /// `^[a-z0-9_]+(\.[a-z0-9_]+)*$` and be at most 64 bytes.
+    static Indicator custom(const std::string& name, std::string v) {
+        bool ok = !name.empty() && name.size() <= 64;
+        bool seg_empty = true;
+        for (char c : name) {
+            if (c == '.') {
+                if (seg_empty) { ok = false; break; }
+                seg_empty = true;
+            } else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+                seg_empty = false;
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok || seg_empty) {
+            throw std::invalid_argument("invalid custom indicator name: " + name);
+        }
+        return Indicator("custom." + name, std::move(v));
+    }
+
     Indicator& with_context(std::string c) { context = std::move(c); return *this; }
     Indicator& with_first_seen(std::string ts) { first_seen = std::move(ts); return *this; }
+
+private:
+    Indicator(std::string k, std::string v) : kind(std::move(k)), value(std::move(v)) {}
 };
 
 struct Ttp {

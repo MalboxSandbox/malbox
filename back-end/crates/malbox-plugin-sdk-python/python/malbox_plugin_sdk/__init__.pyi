@@ -125,7 +125,12 @@ class Indicator:
         value: str,
         context: str | None = None,
         first_seen: str | None = None,
-    ) -> None: ...
+    ) -> None:
+        """Create an indicator.
+
+        ``kind`` is a typed dotted kind such as ``hash.sha256``,
+        ``network.ipv4``, or ``custom.<name>``; raises ValueError otherwise.
+        """
     @property
     def kind(self) -> str: ...
     @property

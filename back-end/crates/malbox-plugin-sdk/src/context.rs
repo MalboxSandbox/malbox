@@ -345,8 +345,18 @@ impl TaskInfo<'_> {
     }
 
     /// Indicators reported earlier for this artifact and its ancestors.
+    ///
+    /// Entries this SDK version cannot parse (e.g. a kind added in a newer
+    /// version) are skipped individually with a warning.
     pub fn indicators(&self) -> Vec<crate::report::Indicator> {
-        self.json_value(job_config::INDICATORS)
+        let raw: Vec<serde_json::Value> = self.json_value(job_config::INDICATORS);
+        raw.into_iter()
+            .filter_map(|v| {
+                serde_json::from_value(v)
+                    .inspect_err(|e| warn!(error = %e, "skipping unparseable upstream indicator"))
+                    .ok()
+            })
+            .collect()
     }
 
     /// Resolved plugin parameters (manifest defaults plus submission overrides).
@@ -450,5 +460,31 @@ mod tests {
         assert_eq!(ctx.task().config().get("k"), Some(&"v".to_string()));
         assert_eq!(ctx.task().config_value("k"), Some("v"));
         assert_eq!(ctx.task().config_value("missing"), None);
+    }
+
+    #[test]
+    fn indicators_skip_only_unparseable_entries() {
+        let mut config = HashMap::new();
+        config.insert(
+            job_config::INDICATORS.to_string(),
+            r#"[{"kind":"hash.sha256","value":"abc"},{"kind":"future.kind","value":"x"}]"#
+                .to_string(),
+        );
+        let ctx = Context::new(
+            1,
+            PathBuf::from("/tmp/s.bin"),
+            config,
+            noop_emitter(),
+            None,
+            #[cfg(feature = "guest")]
+            None,
+        );
+        assert_eq!(
+            ctx.task().indicators(),
+            vec![crate::report::Indicator::new(
+                crate::report::IndicatorKind::HashSha256,
+                "abc"
+            )]
+        );
     }
 }

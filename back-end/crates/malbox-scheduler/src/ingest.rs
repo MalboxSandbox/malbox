@@ -8,7 +8,7 @@ use malbox_database::repositories::plugin_reports::{
 };
 use malbox_database::repositories::tasks::Task;
 use malbox_plugin_internal::manager::handle::{OutputFormat, PluginOutput};
-use malbox_plugin_sdk::report::{Classification, Confidence, Report};
+use malbox_plugin_sdk::report::{Classification, Confidence, Report, SCHEMA_VERSION};
 use malbox_plugin_transport::artifact::{ArtifactMeta, ArtifactRelation};
 use malbox_plugin_transport::{DROP_RESULT_NAME, REPORT_RESULT_NAME, SHARED_RESULT_NAME};
 use malbox_utils::hashing;
@@ -188,6 +188,14 @@ pub(crate) async fn ingest_outputs(
     Ok(summary)
 }
 
+/// Just the envelope version, read before the full [`Report`] so a report
+/// from another schema version is rejected as such rather than by whatever
+/// field fails to parse first.
+#[derive(serde::Deserialize)]
+struct SchemaVersionProbe {
+    schema_version: u32,
+}
+
 async fn ingest_report(
     core: &OrchestratorCore,
     ctx: &IngestContext,
@@ -196,6 +204,24 @@ async fn ingest_report(
     artifact_count: usize,
     summary: &mut IngestSummary,
 ) -> Result<()> {
+    let schema_version = match serde_json::from_slice::<SchemaVersionProbe>(data) {
+        Ok(p) => p.schema_version,
+        Err(e) => {
+            warn!(task_id = ctx.task.id, plugin_name, error = %e, "invalid report");
+            summary.invalid_report = Some(e.to_string());
+            return Ok(());
+        }
+    };
+    if schema_version != SCHEMA_VERSION {
+        warn!(
+            task_id = ctx.task.id,
+            plugin_name, schema_version, "unsupported report schema version"
+        );
+        summary.invalid_report = Some(format!(
+            "unsupported report schema_version {schema_version} (expected {SCHEMA_VERSION})"
+        ));
+        return Ok(());
+    }
     let report = match serde_json::from_slice::<Report>(data) {
         Ok(r) => r,
         Err(e) => {

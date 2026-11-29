@@ -10,6 +10,7 @@
 #include <malbox/report.hpp>
 #include <cassert>
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 
 using namespace malbox::report;
@@ -18,10 +19,10 @@ using namespace malbox::report;
 // `crates/malbox-plugin-sdk/src/types/report/mod.rs::parity_golden`.
 static constexpr const char* GOLDEN_JSON =
     "{"
-    "\"schema_version\":1,"
+    "\"schema_version\":2,"
     "\"plugin\":{\"id\":\"yara\",\"version\":\"1.0.0\",\"display_name\":\"YARA Scanner\"},"
     "\"verdict\":{\"classification\":\"malicious\",\"score\":87,\"confidence\":\"high\",\"labels\":[\"trojan\"]},"
-    "\"indicators\":[{\"kind\":\"sha256\",\"value\":\"abc\",\"context\":\"sample\"}],"
+    "\"indicators\":[{\"kind\":\"hash.sha256\",\"value\":\"abc\",\"context\":\"sample\"}],"
     "\"ttps\":[{\"id\":\"T1055\",\"name\":\"Process Injection\"}],"
     "\"artifacts\":[{\"result_name\":\"details.json\",\"kind\":\"other\"}],"
     "\"summary\":\"Matched 1 rule\","
@@ -38,7 +39,7 @@ int main() {
         .summary("Matched 1 rule")
         .verdict(Classification::Malicious, 87, Confidence::High)
         .labels({"trojan"})
-        .indicator(Indicator("sha256", "abc").with_context("sample"))
+        .indicator(Indicator(IndicatorKind::HashSha256, "abc").with_context("sample"))
         .ttp(Ttp("T1055", "Process Injection"))
         .artifact(ArtifactRef("details.json", "other"))
         .section("overview", "Overview", [](SectionBuilder& s) {
@@ -61,6 +62,32 @@ int main() {
     assert(pr.name() == "report");
     // Data size matches the serialized JSON length.
     assert(pr.data().size() == json.size());
+
+    bool threw = false;
+    try {
+        (void)Indicator::custom("Bad", "x");
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    if (!threw) {
+        std::fprintf(stderr, "Indicator::custom(\"Bad\") did not throw.\n");
+        return 1;
+    }
+    if (Indicator::custom("my_tag", "x").kind != "custom.my_tag") {
+        std::fprintf(stderr, "Indicator::custom kind mismatch.\n");
+        return 1;
+    }
+
+    bool kind_threw = false;
+    try {
+        (void)Indicator(static_cast<IndicatorKind>(9999), "x");
+    } catch (const std::invalid_argument&) {
+        kind_threw = true;
+    }
+    if (!kind_threw) {
+        std::fprintf(stderr, "Out-of-range IndicatorKind did not throw.\n");
+        return 1;
+    }
 
     std::printf("test_report: parity with Rust golden OK\n");
     return 0;

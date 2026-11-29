@@ -10,7 +10,7 @@ use malbox_database::repositories::{
     },
 };
 use malbox_plugin_sdk::report::{
-    ArtifactRef, Block, Indicator, PluginInfo, Report, SCHEMA_VERSION, Section, Ttp,
+    ArtifactRef, Block, Indicator, IndicatorKind, PluginInfo, Report, SCHEMA_VERSION, Section, Ttp,
 };
 use serde::Serialize;
 
@@ -46,7 +46,7 @@ pub(crate) fn aggregate_plugin_reports(reports: Vec<PluginReport>, plugin_count:
 
     let mut worst: Option<DbClassification> = None;
     let mut max_score: Option<u8> = None;
-    let mut seen_iocs: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut seen_iocs: BTreeSet<(IndicatorKind, String)> = BTreeSet::new();
     let mut seen_ttps: BTreeSet<String> = BTreeSet::new();
 
     for mut r in reports {
@@ -439,8 +439,8 @@ mod tests {
                 None,
                 None,
                 &[
-                    Indicator::new("sha256", "deadbeef"),
-                    Indicator::new("ipv4", "1.2.3.4"),
+                    Indicator::new(IndicatorKind::HashSha256, "deadbeef"),
+                    Indicator::new(IndicatorKind::NetworkIpv4, "1.2.3.4"),
                 ],
                 &[Ttp::new("T1055", "Process Injection")],
             ),
@@ -449,8 +449,8 @@ mod tests {
                 None,
                 None,
                 &[
-                    Indicator::new("sha256", "deadbeef"), // dup
-                    Indicator::new("domain", "evil.tld"),
+                    Indicator::new(IndicatorKind::HashSha256, "deadbeef"), // dup
+                    Indicator::new(IndicatorKind::NetworkDomain, "evil.tld"),
                 ],
                 &[
                     Ttp::new("T1055", "Process Injection (dup)"), // dup by id

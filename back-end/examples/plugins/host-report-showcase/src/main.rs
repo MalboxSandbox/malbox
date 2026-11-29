@@ -113,24 +113,31 @@ impl ReportShowcase {
 fn build_indicators() -> Vec<Indicator> {
     vec![
         Indicator::new(
-            "sha256",
+            IndicatorKind::HashSha256,
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         )
         .context("submitted sample")
         .first_seen("2026-05-08T09:14:22Z"),
-        Indicator::new("md5", "d41d8cd98f00b204e9800998ecf8427e").context("submitted sample"),
-        Indicator::new("domain", "update-service.evil.example")
+        Indicator::new(IndicatorKind::HashMd5, "d41d8cd98f00b204e9800998ecf8427e")
+            .context("submitted sample"),
+        Indicator::new(IndicatorKind::NetworkDomain, "update-service.evil.example")
             .context("C2 beacon resolved via DNS TXT query")
             .first_seen("2026-05-08T09:14:35Z"),
-        Indicator::new("ipv4", "198.51.100.47")
+        Indicator::new(IndicatorKind::NetworkIpv4, "198.51.100.47")
             .context("C2 server, HTTPS on port 8443")
             .first_seen("2026-05-08T09:14:36Z"),
-        Indicator::new("url", "https://198.51.100.47:8443/gate.php")
-            .context("exfiltration endpoint receiving stolen credentials"),
-        Indicator::new("mutex", "Global\\{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}")
-            .context("single-instance mutex created at startup"),
         Indicator::new(
-            "registry",
+            IndicatorKind::NetworkUrl,
+            "https://198.51.100.47:8443/gate.php",
+        )
+        .context("exfiltration endpoint receiving stolen credentials"),
+        Indicator::new(
+            IndicatorKind::HostMutex,
+            "Global\\{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}",
+        )
+        .context("single-instance mutex created at startup"),
+        Indicator::new(
+            IndicatorKind::HostRegistryKey,
             "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\SvcHost",
         )
         .context("persistence via Run key, value points to dropped binary"),

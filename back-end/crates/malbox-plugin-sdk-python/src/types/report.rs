@@ -2,7 +2,7 @@ use pyo3::prelude::*;
 
 use malbox_plugin_sdk::report::{
     ArtifactRef, Block, CalloutLevel, Classification, Column, Confidence, GraphEdge, GraphNode,
-    Indicator, KvPair, TimelineEvent, TreeNode, Ttp,
+    Indicator, IndicatorKind, KvPair, TimelineEvent, TreeNode, Ttp,
 };
 
 // ─── Enums ───────────────────────────────────────────────────────────────────
@@ -70,24 +70,27 @@ impl PyIndicator {
     #[new]
     #[pyo3(signature = (kind, value, context=None, first_seen=None))]
     fn new(
-        kind: String,
+        kind: &str,
         value: String,
         context: Option<String>,
         first_seen: Option<String>,
-    ) -> Self {
-        Self {
+    ) -> PyResult<Self> {
+        let kind = kind
+            .parse::<IndicatorKind>()
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+        Ok(Self {
             inner: Indicator {
                 kind,
                 value,
                 context,
                 first_seen,
             },
-        }
+        })
     }
 
     #[getter]
-    fn kind(&self) -> &str {
-        &self.inner.kind
+    fn kind(&self) -> String {
+        self.inner.kind.to_string()
     }
 
     #[getter]

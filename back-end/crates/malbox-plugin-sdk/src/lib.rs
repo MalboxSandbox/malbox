@@ -70,8 +70,9 @@ pub mod prelude {
     pub use crate::plugin::{GuestPlugin, HostPlugin, LaunchResult, Plugin};
     pub use crate::report::{
         ArtifactRef, Block, CalloutLevel, Classification, Column, Confidence, GraphEdge, GraphNode,
-        Indicator, KvPair, PluginInfo, REPORT_RESULT_NAME, Report, ReportBuilder, SCHEMA_VERSION,
-        Section, SectionBuilder, TimelineEvent, TreeNode, Ttp, Verdict,
+        Indicator, IndicatorKind, IndicatorKindError, KvPair, PluginInfo, REPORT_RESULT_NAME,
+        Report, ReportBuilder, SCHEMA_VERSION, Section, SectionBuilder, TimelineEvent, TreeNode,
+        Ttp, Verdict,
     };
     pub use crate::result::PluginResult;
 
@@ -90,6 +91,7 @@ pub use health::HealthStatus;
 pub use meta::{ExecutionContext, PluginMeta, PluginState};
 pub use plugin::{GuestPlugin, HostPlugin, LaunchResult, Plugin};
 pub use report::{
-    REPORT_RESULT_NAME, Report, ReportBuilder, SCHEMA_VERSION, SectionBuilder, Verdict,
+    CustomKind, IndicatorKind, IndicatorKindError, REPORT_RESULT_NAME, Report, ReportBuilder,
+    SCHEMA_VERSION, SectionBuilder, Verdict,
 };
 pub use result::PluginResult;

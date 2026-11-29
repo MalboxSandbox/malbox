@@ -19,11 +19,13 @@ use crate::result::PluginResult;
 use serde::{Deserialize, Serialize};
 
 pub mod builder;
+mod indicator_kind;
 
 pub use builder::{ReportBuilder, SectionBuilder};
+pub use indicator_kind::{CustomKind, IndicatorKind, IndicatorKindError};
 
 /// Current schema version of the report envelope.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// The well-known `result_name` the scheduler and API use to identify a
 /// report envelope among a task's outputs. Defined in `malbox-plugin-transport`
@@ -162,14 +164,13 @@ pub enum Confidence {
     High,
 }
 
-/// An indicator of compromise. `kind` is an open vocabulary so plugins can
-/// emit kinds the SDK doesn't know about yet; the frontend renders any kind.
-/// Common values: `sha256`, `md5`, `sha1`, `ipv4`, `ipv6`, `domain`, `url`,
-/// `email`, `mutex`, `registry`, `filepath`, `yara_rule`.
+/// An indicator of compromise. `kind` is a typed [`IndicatorKind`]
+/// serialized as its dotted wire name (e.g. `hash.sha256`,
+/// `network.domain`); plugin-specific kinds use `custom.<name>`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Indicator {
-    /// IOC type (e.g. `"sha256"`, `"ipv4"`, `"domain"`, `"mutex"`).
-    pub kind: String,
+    /// IOC type (e.g. `hash.sha256`, `network.ipv4`, `host.mutex`).
+    pub kind: IndicatorKind,
     /// The indicator value itself (a hash, IP, URL, etc.).
     pub value: String,
     /// Optional context describing where or how this IOC was observed.
@@ -453,7 +454,7 @@ mod tests {
     #[test]
     fn minimal_report_omits_optional_fields() {
         let v = serde_json::to_value(minimal_report()).unwrap();
-        assert_eq!(v["schema_version"], 1);
+        assert_eq!(v["schema_version"], 2);
         assert_eq!(v["plugin"]["id"], "yara");
         // Nones and empty vecs must not appear in the output.
         assert!(v.get("verdict").is_none());
@@ -513,7 +514,7 @@ mod tests {
                 labels: vec!["trojan".into()],
             }),
             indicators: vec![Indicator {
-                kind: "sha256".into(),
+                kind: IndicatorKind::HashSha256,
                 value: "deadbeef".into(),
                 context: Some("sample".into()),
                 first_seen: None,
@@ -569,10 +570,10 @@ mod tests {
     /// SDK's serializer drifts, one of these two tests will fail.
     const PARITY_GOLDEN: &str = concat!(
         "{",
-        "\"schema_version\":1,",
+        "\"schema_version\":2,",
         "\"plugin\":{\"id\":\"yara\",\"version\":\"1.0.0\",\"display_name\":\"YARA Scanner\"},",
         "\"verdict\":{\"classification\":\"malicious\",\"score\":87,\"confidence\":\"high\",\"labels\":[\"trojan\"]},",
-        "\"indicators\":[{\"kind\":\"sha256\",\"value\":\"abc\",\"context\":\"sample\"}],",
+        "\"indicators\":[{\"kind\":\"hash.sha256\",\"value\":\"abc\",\"context\":\"sample\"}],",
         "\"ttps\":[{\"id\":\"T1055\",\"name\":\"Process Injection\"}],",
         "\"artifacts\":[{\"result_name\":\"details.json\",\"kind\":\"other\"}],",
         "\"summary\":\"Matched 1 rule\",",
@@ -592,7 +593,7 @@ mod tests {
             .summary("Matched 1 rule")
             .verdict(Classification::Malicious, Some(87), Some(Confidence::High))
             .labels(["trojan"])
-            .indicator(Indicator::new("sha256", "abc").context("sample"))
+            .indicator(Indicator::new(IndicatorKind::HashSha256, "abc").context("sample"))
             .ttp(Ttp::new("T1055", "Process Injection"))
             .artifact(ArtifactRef::new("details.json", "other"))
             .section("overview", "Overview", |s| {
@@ -618,7 +619,7 @@ mod tests {
             PluginResult::Json { name, data } => {
                 assert_eq!(name, REPORT_RESULT_NAME);
                 let parsed: serde_json::Value = serde_json::from_slice(&data).unwrap();
-                assert_eq!(parsed["schema_version"], 1);
+                assert_eq!(parsed["schema_version"], 2);
             }
             _ => panic!("expected Json variant"),
         }

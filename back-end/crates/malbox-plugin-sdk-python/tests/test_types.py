@@ -65,18 +65,25 @@ def test_plugin_result_file():
 
 
 def test_indicator():
-    ind = malbox.Indicator("ip", "1.2.3.4", context="C2 callback")
-    assert ind.kind == "ip"
+    ind = malbox.Indicator("network.ipv4", "1.2.3.4", context="C2 callback")
+    assert ind.kind == "network.ipv4"
     assert ind.value == "1.2.3.4"
     assert ind.context == "C2 callback"
     assert ind.first_seen is None
 
 
 def test_indicator_minimal():
-    ind = malbox.Indicator("hash", "abc123")
-    assert ind.kind == "hash"
+    ind = malbox.Indicator("hash.sha256", "abc123")
+    assert ind.kind == "hash.sha256"
     assert ind.value == "abc123"
     assert ind.context is None
+
+
+def test_indicator_rejects_unknown_kind():
+    import pytest
+
+    with pytest.raises(ValueError):
+        malbox.Indicator("ip", "1.2.3.4")
 
 
 def test_ttp():
@@ -158,7 +165,7 @@ def test_report_builder():
     report.display_name("Test Plugin")
     report.summary("A test summary")
     report.verdict(malbox.Classification.Malicious, score=85, confidence=malbox.Confidence.High)
-    report.indicator(malbox.Indicator("hash", "abc123"))
+    report.indicator(malbox.Indicator("hash.sha256", "abc123"))
     report.ttp(malbox.Ttp("T1059", "Scripting"))
     report.artifact(malbox.ArtifactRef("strings", "json"))
     report.section("overview", "Overview", [malbox.Block.markdown("test content")])
