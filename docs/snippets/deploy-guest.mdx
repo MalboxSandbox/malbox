@@ -19,4 +19,4 @@ cargo run -p malbox-cli machine provision <machine_id> \
 
 `winrm.password_file` points to a file holding the VM's WinRM password; see [WinRM credentials](/machinery/provisioners#winrm-credentials).
 
-Provisioning also installs the plugin's TLS credentials, issued by the daemon for that machine, in a `tls/` directory next to the plugin executable. The plugin serves only mutual TLS and refuses to start without them, so always deploy guest plugins through provisioning with `--plugins`; a plugin binary copied into the VM by hand or baked into the image has no credentials. See [Guest plugin authentication](/machinery/provisioners#guest-plugin-authentication).
+Provisioning also installs the plugin's TLS credentials, issued by the daemon for that machine, in a `tls/` directory next to the plugin executable. The plugin serves only mutual TLS and refuses to start without them. Always deploy guest plugins through provisioning with `--plugins`, because a plugin binary copied into the VM by hand or baked into the image has no credentials. See [Guest plugin authentication](/machinery/provisioners#guest-plugin-authentication).

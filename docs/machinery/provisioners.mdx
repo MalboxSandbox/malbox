@@ -210,7 +210,7 @@ On every start the daemon checks that `ca.key` matches `ca.pem` and refuses to s
 
 ### Per-machine credentials
 
-Each provisioning step that deploys guest plugins issues a fresh server certificate for the machine, valid for the name `<machine-name>.guest.malbox`. A machine name that is not already a lowercase DNS label (letters, digits and `-`) is lowercased, other characters become `-`, and a short hash of the original name is appended, so `Win 10` becomes `win-10-<hash>.guest.malbox`. The provisioner installs the CA certificate and the machine's certificate and key next to each plugin, and the snapshot taken after the step carries them.
+Each provisioning step that deploys guest plugins issues a fresh server certificate for the machine, valid for the name `<machine-name>.guest.malbox`. If a machine name is not already a lowercase DNS label (letters, digits and `-`), the daemon lowercases it, replaces other characters with `-`, and appends a short hash of the original name. For example, `Win 10` becomes `win-10-<hash>.guest.malbox`. The provisioner installs the CA certificate and the machine's certificate and key next to each plugin, and the snapshot taken after the step carries them.
 
 A guest plugin without valid credentials refuses to start and logs which files it expected. It reads them from `tls/` next to its executable; set `MALBOX_GUEST_TLS_DIR` in its environment to read another directory. There is no plaintext mode.
 
