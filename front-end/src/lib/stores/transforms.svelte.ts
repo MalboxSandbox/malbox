@@ -1,27 +1,46 @@
-import { browser } from '$app/env';
 import {
 	TransformRegistry,
 	AutoDetect,
 	Pipeline,
 	registerBuiltins,
-	loadYamlTransform,
-	loadJsTransform,
-	loadWasmTransform
+	loadYamlTransform
 } from '#lib/transforms/index.ts';
 import { runInSandbox } from '#lib/transforms/engines/sandbox.ts';
 import { listCustomTransforms } from '#lib/api/transforms.ts';
-import type { TransformDefinition, TransformProvenance } from '#lib/transforms/index.ts';
+import type { TransformDefinition } from '#lib/transforms/index.ts';
 import type { CustomTransform } from '#lib/api/types.ts';
 
+function createRegistry(): TransformRegistry {
+	const registry = new TransformRegistry();
+	registerBuiltins(registry);
+	return registry;
+}
+
+/**
+ * Wraps a custom JS or WASM-wrapper transform so that its code is evaluated and
+ * executed only inside the sandbox worker, never on the main thread.
+ */
+function sandboxedTransform(
+	ct: CustomTransform & { kind: 'js' | 'wasm' },
+	provenance: TransformDefinition['provenance']
+): TransformDefinition {
+	const { kind, content } = ct;
+	return {
+		id: ct.transform_id,
+		name: ct.name,
+		category: ct.category as TransformDefinition['category'],
+		provenance,
+		apply(input, params) {
+			return runInSandbox(kind, content, input, params);
+		}
+	};
+}
+
 class TransformRegistryStore {
-	registry = $state(new TransformRegistry());
+	registry = $state(createRegistry());
 	autoDetect = $derived(new AutoDetect(this.registry));
 	pipeline = $derived(new Pipeline(this.registry));
 	loaded = $state(false);
-
-	constructor() {
-		registerBuiltins(this.registry);
-	}
 
 	get transforms(): TransformDefinition[] {
 		return this.registry.list();
@@ -33,12 +52,8 @@ class TransformRegistryStore {
 	}
 
 	async loadCustomTransforms(fetchFn: typeof fetch): Promise<void> {
-		if (!browser) return;
 		try {
-			const customs = await listCustomTransforms(fetchFn);
-			for (const ct of customs) {
-				this.loadCustomTransform(ct);
-			}
+			this.syncCustomTransforms(await listCustomTransforms(fetchFn));
 		} catch {
 			// API may not be available yet
 		} finally {
@@ -46,49 +61,26 @@ class TransformRegistryStore {
 		}
 	}
 
-	private sandboxJsTransform(
-		content: string,
-		id: string,
-		name: string,
-		category: string,
-		provenance: TransformProvenance
-	): TransformDefinition {
-		const functionBody = `
-			const mod = (${content});
-			const result = await mod.apply(input, params);
-			return result;
-		`;
-		return {
-			id,
-			name,
-			category: category as TransformDefinition['category'],
-			provenance,
-			async apply(input, params) {
-				return runInSandbox(functionBody, input, params);
-			}
-		};
+	/**
+	 * Rebuilds the registry from the builtins plus the enabled entries of
+	 * `customs`, so disabled, edited, or deleted custom transforms take effect
+	 * immediately.
+	 */
+	syncCustomTransforms(customs: CustomTransform[]): void {
+		const registry = createRegistry();
+		for (const ct of customs) {
+			if (ct.enabled) this.registerCustomTransform(registry, ct);
+		}
+		this.registry = registry;
 	}
 
-	private async loadCustomTransform(ct: CustomTransform): Promise<void> {
+	private registerCustomTransform(registry: TransformRegistry, ct: CustomTransform): void {
 		const provenance = ct.git_synced ? ('git-synced' as const) : ('ui-managed' as const);
 		try {
 			if (ct.kind === 'yaml') {
-				const transform = loadYamlTransform(ct.content, this.registry, provenance);
-				this.registry.register(transform);
-			} else if (ct.kind === 'js') {
-				if (browser) {
-					this.registry.register(
-						this.sandboxJsTransform(ct.content, ct.transform_id, ct.name, ct.category, provenance)
-					);
-				} else {
-					const module = new Function(`return (${ct.content})`)();
-					const transform = loadJsTransform(module, provenance);
-					this.registry.register(transform);
-				}
-			} else if (ct.kind === 'wasm') {
-				const wrapper = new Function(`return (${ct.content})`)();
-				const transform = await loadWasmTransform(wrapper, provenance);
-				this.registry.register(transform);
+				registry.register(loadYamlTransform(ct.content, registry, provenance));
+			} else {
+				registry.register(sandboxedTransform({ ...ct, kind: ct.kind }, provenance));
 			}
 		} catch (e) {
 			console.warn(`Failed to load custom transform "${ct.transform_id}":`, e);

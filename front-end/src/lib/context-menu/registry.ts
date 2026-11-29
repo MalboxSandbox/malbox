@@ -16,6 +16,7 @@ import {
 } from '#lib/api/tasks.ts';
 import { isApiError } from '#lib/api/errors.ts';
 import { relatedSamplesHref } from '#lib/search/query.ts';
+import { workbenchHref } from '#lib/utils/workbench.ts';
 import type { TaskStatus } from '#lib/api/types.ts';
 
 function defang(value: string): string {
@@ -130,8 +131,7 @@ function sendToWorkbench(): MenuItem {
 		label: 'Send to Workbench',
 		icon: 'workbench',
 		handler(ctx) {
-			const url = `/workbench?input=${encodeURIComponent(ctx.value)}`;
-			window.open(url, '_blank');
+			window.open(workbenchHref(ctx.value), '_blank');
 		}
 	};
 }
@@ -211,14 +211,10 @@ function customActionItems(contextType: ContextType): MenuItem[] {
 					}
 					break;
 				case 'send-to-workbench': {
-					let url = `/workbench?input=${encodeURIComponent(ctx.value)}`;
-					if (a.transformId) {
-						const steps = JSON.stringify([
-							{ transformId: a.transformId, params: {}, source: 'manual' }
-						]);
-						url += `&steps=${encodeURIComponent(steps)}`;
-					}
-					window.open(url, '_blank');
+					const steps = a.transformId
+						? [{ transformId: a.transformId, params: {}, source: 'manual' as const }]
+						: undefined;
+					window.open(workbenchHref(ctx.value, steps), '_blank');
 					break;
 				}
 			}

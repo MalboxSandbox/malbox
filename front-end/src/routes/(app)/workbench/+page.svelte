@@ -14,6 +14,7 @@
 	import { page } from '$app/state';
 	import { invalidate } from '$app/navigation';
 	import { detectFileExtension } from '#lib/transforms/file-type.ts';
+	import { decodeWorkbenchData } from '#lib/utils/workbench.ts';
 
 	interface Props {
 		data: PageData;
@@ -74,10 +75,7 @@
 		const stepsParam = url.searchParams.get('steps');
 		if (dataParam) {
 			try {
-				const binary = atob(dataParam);
-				const bytes = new Uint8Array(binary.length);
-				for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-				inputBytes = bytes;
+				inputBytes = decodeWorkbenchData(dataParam);
 				try {
 					inputText = new TextDecoder().decode(inputBytes);
 				} catch {
@@ -89,7 +87,7 @@
 		}
 		if (stepsParam) {
 			try {
-				steps = JSON.parse(decodeURIComponent(stepsParam));
+				steps = JSON.parse(stepsParam);
 				runPipeline();
 			} catch {
 				/* ignore */

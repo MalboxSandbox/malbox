@@ -3,7 +3,7 @@ export { Pipeline } from './pipeline';
 export { AutoDetect } from './auto-detect';
 export type { AutoDetectResult } from './auto-detect';
 export { registerBuiltins } from './builtin';
-export { loadYamlTransform, loadJsTransform, loadWasmTransform } from './loader';
+export { loadYamlTransform } from './loader';
 
 export type {
 	TransformDefinition,

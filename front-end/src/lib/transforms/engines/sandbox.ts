@@ -1,10 +1,5 @@
 import { TransformError, LIMITS } from '../types';
-
-interface WorkerResponse {
-	id: number;
-	output?: ArrayBuffer;
-	error?: string;
-}
+import type { SandboxKind, SandboxRequest, SandboxResponse } from './sandbox-runtime';
 
 let workerInstance: Worker | null = null;
 let nextId = 0;
@@ -18,7 +13,7 @@ function getWorker(): Worker {
 		workerInstance = new Worker(new URL('./sandbox-worker.ts', import.meta.url), {
 			type: 'module'
 		});
-		workerInstance.onmessage = (e: MessageEvent<WorkerResponse>) => {
+		workerInstance.onmessage = (e: MessageEvent<SandboxResponse>) => {
 			const { id, output, error } = e.data;
 			const handler = pending.get(id);
 			if (!handler) return;
@@ -43,8 +38,14 @@ function getWorker(): Worker {
 	return workerInstance;
 }
 
+/**
+ * Runs a custom JS or WASM-wrapper transform in the shared sandbox Web Worker.
+ * The source is evaluated and executed only inside the worker; input and output
+ * bytes cross the boundary by message passing.
+ */
 export function runInSandbox(
-	functionBody: string,
+	kind: SandboxKind,
+	source: string,
 	input: Uint8Array,
 	params: Record<string, string | number | boolean>
 ): Promise<Uint8Array> {
@@ -79,6 +80,7 @@ export function runInSandbox(
 			}
 		});
 
-		worker.postMessage({ id, functionBody, input: inputBuffer, params }, [inputBuffer]);
+		const request: SandboxRequest = { id, kind, source, input: inputBuffer, params };
+		worker.postMessage(request, [inputBuffer]);
 	});
 }

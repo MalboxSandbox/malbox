@@ -1,12 +1,11 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { invalidate } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import { startPolling } from '#lib/api/polling.ts';
 	import { formatBytes } from '#lib/api/format.ts';
 	import { rescanSample } from '#lib/api/tasks.ts';
 	import { isApiError } from '#lib/api/errors.ts';
 	import { reportStore } from '#lib/stores/report.svelte.ts';
-	import { SvelteMap } from 'svelte/reactivity';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import { icons } from '#lib/icons/index.ts';
 	import SubmissionConfigModal from '#lib/components/SubmissionConfigModal.svelte';
@@ -42,7 +41,6 @@
 	let { data }: Props = $props();
 	const sample = $derived(data.sample);
 	const tasks = $derived(data.tasks);
-	const taskReports = $derived(data.taskReports);
 	const appearances = $derived(data.appearances);
 
 	const sortedTasks = $derived(
@@ -54,22 +52,18 @@
 		return completed.length > 0 ? String(completed[0].id) : null;
 	});
 
-	const initialRunId = $derived.by(() => {
-		const fromUrl = page.url.searchParams.get('run');
-		if (fromUrl && tasks.some((t) => String(t.id) === fromUrl)) return fromUrl;
-		if (latestTaskId) return latestTaskId;
-		if (sortedTasks.length > 0) return String(sortedTasks[0].id);
-		return 'combined';
-	});
-	let activeRunId = $state<string | null>(null);
-	const effectiveRunId = $derived(activeRunId ?? initialRunId);
+	const effectiveRunId = $derived(data.activeRunId);
 	let activePluginView = $state<PluginReportView | null>(null);
 
-	const activeRun = $derived<TaskReport | null>(
-		effectiveRunId !== 'combined'
-			? (taskReports.find((r) => String(r.task.id) === effectiveRunId) ?? null)
-			: null
-	);
+	const activeRun = $derived<TaskReport | null>(data.activeRun);
+
+	/** Shows run `id` (`null`: the default run); its report loads on navigation. */
+	function selectRun(id: string | null) {
+		const url = new URL(page.url.href);
+		if (id === null) url.searchParams.delete('run');
+		else url.searchParams.set('run', id);
+		return goto(url, { replace: true, reset: false });
+	}
 
 	const aggregate = $derived(activeRun ? activeRun.aggregate : data.sampleReport.aggregate);
 
@@ -80,22 +74,7 @@
 			activeRun.task.status !== 'running'
 	);
 
-	const combinedPlugins = $derived.by((): PluginReportView[] => {
-		const map = new SvelteMap<string, PluginReportView>();
-		const sorted = [...taskReports].sort(
-			(a, b) => new Date(a.task.created_on).getTime() - new Date(b.task.created_on).getTime()
-		);
-		for (const report of sorted) {
-			for (const p of report.plugins) {
-				if (!p.failed) map.set(p.plugin_name, p);
-			}
-		}
-		return [...map.values()];
-	});
-
-	const currentPlugins = $derived(
-		activeRun ? activeRun.plugins.filter((p) => !p.failed) : combinedPlugins
-	);
+	const currentPlugins = $derived(data.plugins.filter((p) => !p.failed));
 
 	const worstClassification = $derived((aggregate.verdict as Classification | null) ?? 'unknown');
 	const worstScore = $derived(aggregate.score ?? 0);
@@ -135,12 +114,8 @@
 
 	const uniquePlatforms = $derived([...new Set(tasks.map((t) => t.platform))]);
 	const activePlatforms = $derived(activeRun ? [activeRun.task.platform] : uniquePlatforms);
-	const totalPlugins = $derived(activeRun ? activeRun.plugins.length : currentPlugins.length);
-	const pluginsWithReports = $derived(
-		activeRun
-			? activeRun.plugins.filter((p) => p.report && !p.failed).length
-			: currentPlugins.filter((p) => p.report).length
-	);
+	const totalPlugins = $derived(data.plugins.length);
+	const pluginsWithReports = $derived(currentPlugins.filter((p) => p.report).length);
 
 	let rescanConfig = $state<{
 		timeout: number | null;
@@ -193,8 +168,7 @@
 			});
 			toasts.push({ kind: 'success', message: `Re-analysis task #${task_id} submitted.` });
 			await invalidate('malbox:sample');
-			await invalidate('malbox:sample-report');
-			activeRunId = String(task_id);
+			await selectRun(String(task_id));
 		} catch (err) {
 			const msg = isApiError(err) ? err.message : 'Re-analysis failed.';
 			toasts.push({ kind: 'error', message: msg });
@@ -208,8 +182,7 @@
 			sha256: sample.sha256,
 			sample,
 			tasks,
-			taskReports,
-			activeRunId: effectiveRunId
+			plugins: currentPlugins
 		});
 		return () => reportStore.setSamplePage(null);
 	});
@@ -261,9 +234,7 @@
 					clip-rule="evenodd"
 				></path>
 			</svg>
-			<span class="text-[var(--color-text-primary)]"
-				>{data.sampleReport.sample.sha256.slice(0, 12)}...</span
-			>
+			<span class="text-[var(--color-text-primary)]">{sample.sha256.slice(0, 12)}...</span>
 		</div>
 
 		{#if isViewingHistorical && activeRun}
@@ -278,7 +249,7 @@
 				</span>
 				<button
 					class="ml-auto text-xs font-medium text-[var(--color-accent)] transition-colors hover:text-[var(--color-accent)]/80"
-					onclick={() => (activeRunId = null)}>View latest</button
+					onclick={() => selectRun(null)}>View latest</button
 				>
 			</div>
 		{/if}
@@ -311,7 +282,7 @@
 							tasks={sortedTasks}
 							activeRunId={effectiveRunId}
 							{latestTaskId}
-							onselect={(id) => (activeRunId = id)}
+							onselect={(id) => selectRun(id)}
 						/>
 						{#snippet rescanIcon()}
 							<RefreshCwIcon size={12} class={rescanning ? 'animate-spin' : ''} />

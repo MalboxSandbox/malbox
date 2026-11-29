@@ -631,6 +631,7 @@ export interface SampleHit {
 	sha1: string;
 	md5: string;
 	sha512: string;
+	ssdeep: string;
 	size: number;
 	magic: string;
 	type: string | null;

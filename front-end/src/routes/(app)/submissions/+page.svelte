@@ -3,8 +3,14 @@
 	import FiltersModal from '#lib/components/FiltersModal.svelte';
 	import { goto } from '$app/navigation';
 	import { listTasks } from '#lib/api/tasks.ts';
+	import {
+		activeFilterCount,
+		submissionFiltersQuery,
+		toListTasksParams,
+		type SubmissionFilters
+	} from '#lib/submissions/filters.ts';
 	import type { PageData } from './$types';
-	import type { Task } from '#lib/api/types.ts';
+	import type { Platform, Task, TaskStatus } from '#lib/api/types.ts';
 
 	interface Props {
 		data: PageData;
@@ -25,22 +31,18 @@
 		hasMore = data.tasks.has_more;
 	});
 
-	const activeFilter = $derived(data.filter as 'all' | 'finished' | 'pending');
+	const tabs: { label: string; statuses: TaskStatus[] }[] = [
+		{ label: 'All', statuses: [] },
+		{ label: 'Finished', statuses: ['completed'] },
+		{ label: 'Pending', statuses: ['pending', 'running'] }
+	];
 
-	function setFilter(filter: 'all' | 'finished' | 'pending') {
-		const qs = filter !== 'all' ? `?filter=${filter}` : '';
-		goto(`/submissions${qs}`, { reset: false });
-	}
+	const activeTab = $derived(
+		tabs.find((t) => t.statuses.join(',') === data.filters.statuses.join(','))?.label ?? null
+	);
 
-	function filterToStatus(filter: string): string | undefined {
-		switch (filter) {
-			case 'finished':
-				return 'completed';
-			case 'pending':
-				return 'pending,running';
-			default:
-				return undefined;
-		}
+	function applyFilters(filters: SubmissionFilters) {
+		goto(`/submissions${submissionFiltersQuery(filters)}`, { reset: false });
 	}
 
 	async function loadMore() {
@@ -48,7 +50,7 @@
 		loadingMore = true;
 		try {
 			const page = await listTasks(globalThis.fetch, {
-				status: filterToStatus(activeFilter),
+				...toListTasksParams(data.filters),
 				cursor: nextCursor,
 				limit: 50
 			});
@@ -61,6 +63,23 @@
 	}
 
 	const allTasks = $derived([...data.tasks.items, ...extraTasks]);
+
+	// Filter options come from the configured machines and the loaded tasks; the
+	// currently applied values are always offered so they stay selectable.
+	const platformOptions = $derived(
+		[
+			...new Set<Platform>([
+				...data.platforms,
+				...(data.filters.platform ? [data.filters.platform] : [])
+			])
+		].sort()
+	);
+	const ownerOptions = $derived(
+		[...new Set(allTasks.flatMap((t) => (t.owner ? [t.owner] : [])))].sort()
+	);
+	const tagOptions = $derived([...new Set(allTasks.flatMap((t) => t.tags ?? []))].sort());
+
+	const filterCount = $derived(activeFilterCount(data.filters));
 
 	const filtered = $derived(() => {
 		const q = searchQuery.trim().toLowerCase();
@@ -87,40 +106,24 @@
 
 		<div class="flex items-center gap-6">
 			<div class="flex items-center rounded-xl bg-[var(--color-bg-tertiary)] p-1.5">
-				<button
-					onclick={() => setFilter('all')}
-					class="rounded-lg px-4 py-2.5 text-sm font-medium transition-colors {activeFilter ===
-					'all'
-						? 'bg-[var(--color-tab-active)] text-[var(--color-text-primary)]'
-						: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
-				>
-					All
-				</button>
-				<button
-					onclick={() => setFilter('finished')}
-					class="rounded px-4 py-1.5 text-sm font-medium transition-colors {activeFilter ===
-					'finished'
-						? 'bg-[var(--color-tab-active)] text-[var(--color-text-primary)]'
-						: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
-				>
-					Finished
-				</button>
-				<button
-					onclick={() => setFilter('pending')}
-					class="rounded px-4 py-1.5 text-sm font-medium transition-colors {activeFilter ===
-					'pending'
-						? 'bg-[var(--color-tab-active)] text-[var(--color-text-primary)]'
-						: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
-				>
-					Pending
-				</button>
+				{#each tabs as tab (tab.label)}
+					<button
+						onclick={() => applyFilters({ ...data.filters, statuses: tab.statuses })}
+						class="rounded-lg px-4 py-2.5 text-sm font-medium transition-colors {activeTab ===
+						tab.label
+							? 'bg-[var(--color-tab-active)] text-[var(--color-text-primary)]'
+							: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
+					>
+						{tab.label}
+					</button>
+				{/each}
 			</div>
 
 			<button
 				onclick={() => (showFilters = true)}
 				class="rounded-lg bg-[var(--color-accent)] px-6 py-3.5 text-sm font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent-hover)]"
 			>
-				Filters
+				Filters{filterCount > 0 ? ` (${filterCount})` : ''}
 			</button>
 		</div>
 	</div>
@@ -144,4 +147,12 @@
 	{/if}
 </div>
 
-<FiltersModal isOpen={showFilters} onClose={() => (showFilters = false)} onApply={() => {}} />
+<FiltersModal
+	isOpen={showFilters}
+	filters={data.filters}
+	platforms={platformOptions}
+	owners={ownerOptions}
+	tags={tagOptions}
+	onClose={() => (showFilters = false)}
+	onApply={applyFilters}
+/>

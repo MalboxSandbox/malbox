@@ -8,12 +8,18 @@
 	import { deleteRecipe } from '#lib/api/recipes.ts';
 	import type { TransformKind, CustomTransform, Recipe, RecipeScope } from '#lib/api/types.ts';
 	import type { PageData } from './$types';
+	import { transformStore } from '#lib/stores/transforms.svelte.ts';
 
 	interface Props {
 		data: PageData;
 	}
 
 	let { data }: Props = $props();
+
+	// Keep the live registry in step with create/edit/enable/delete here.
+	$effect(() => {
+		transformStore.syncCustomTransforms(data.transforms);
+	});
 
 	// ── Tab state ──────────────────────────────────────────────
 	let activeTab = $state<'transforms' | 'recipes'>('transforms');
