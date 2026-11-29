@@ -669,7 +669,7 @@ malbox::test_run_plugin(
 
 All functions block until the runtime shuts down. They throw `malbox::Error` on failure.
 
-The guest runtime serves gRPC over mutual TLS only. At startup it loads `ca.pem`, `server.pem` and `server.key` from `tls/` next to the plugin executable, or from the directory in the `MALBOX_GUEST_TLS_DIR` environment variable, and accepts only clients whose certificate the CA issued. Provisioning installs these files (see [Guest plugin authentication](/machinery/provisioners#guest-plugin-authentication)). If a file is missing or invalid, `run_guest_plugin` throws an error naming the expected paths and the plugin does not start.
+The guest runtime serves gRPC over mutual TLS only. At startup it loads `ca.pem`, `server.pem` and `server.key` from `tls/` next to the plugin executable, or from the directory in the `MALBOX_GUEST_TLS_DIR` environment variable. It accepts only clients whose certificate the CA issued. Provisioning installs these files (see [Guest plugin authentication](/machinery/provisioners#guest-plugin-authentication)). If a file is missing or invalid, `run_guest_plugin` throws an error naming the expected paths and the plugin does not start.
 
 ## Logging
 
