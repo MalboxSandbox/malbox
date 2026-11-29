@@ -76,7 +76,6 @@
 
 	const hasScore = $derived(report?.aggregate.score != null);
 
-	const successfulPlugins = $derived(report?.plugins.filter((p) => !p.failed) ?? []);
 	const failedPlugins = $derived(report?.plugins.filter((p) => p.failed) ?? []);
 	const failedNames = $derived(
 		failedPlugins.map((p) => p.report?.plugin.display_name ?? p.report?.plugin.id ?? p.plugin_name)
@@ -297,13 +296,11 @@
 						</span>
 					{/if}
 				</div>
-				{#if successfulPlugins.length > 0}
-					<div class="grid gap-4 md:grid-cols-2">
-						{#each successfulPlugins as v (v.plugin_name)}
-							<PluginTile view={v} taskId={task.id} sha256={task.sample?.sha256} />
-						{/each}
-					</div>
-				{/if}
+				<div class="grid gap-4 md:grid-cols-2">
+					{#each report.plugins as v (`${v.plugin_name}:${v.failed}`)}
+						<PluginTile view={v} taskId={task.id} sha256={task.sample?.sha256} />
+					{/each}
+				</div>
 			</div>
 		{:else}
 			<div
