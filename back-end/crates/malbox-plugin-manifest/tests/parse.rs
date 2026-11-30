@@ -102,6 +102,93 @@ fn write_toml(contents: &str) -> tempfile::NamedTempFile {
     f
 }
 
+fn manifest_with_plugin_lines(lines: &str) -> String {
+    format!(
+        r#"
+[plugin]
+name = "pe-parser"
+version = "1.0.0"
+type = "host"
+{lines}
+
+[runtime]
+state = "persistent"
+execution = "parallel"
+"#
+    )
+}
+
+#[test]
+fn parse_accepts_supported_api() {
+    let f = write_toml(&manifest_with_plugin_lines(r#"api = "1.0""#));
+    let m = parse_manifest(f.path()).unwrap();
+    assert_eq!(m.plugin.api, Some(malbox_plugin_manifest::api::PLUGIN_API));
+}
+
+#[test]
+fn parse_rejects_unknown_keys() {
+    for toml_str in [
+        manifest_with_plugin_lines("homepage = \"https://example.com\""),
+        format!("{}\n[extras]\nkey = 1\n", manifest_with_plugin_lines("")),
+        format!(
+            "{}\n[results.x]\ndescription = \"x\"\nrenderer = \"json\"\n",
+            manifest_with_plugin_lines("")
+        ),
+    ] {
+        let f = write_toml(&toml_str);
+        let err = parse_manifest(f.path()).unwrap_err();
+        assert!(
+            matches!(&err, ManifestError::Parse(e) if e.to_string().contains("unknown field")),
+            "got {err:?}"
+        );
+    }
+}
+
+#[test]
+fn parse_reports_unsupported_api_before_unknown_keys() {
+    let f = write_toml(&manifest_with_plugin_lines(
+        "api = \"2.0\"\nfuture_key = true",
+    ));
+    let err = parse_manifest(f.path()).unwrap_err();
+    match err {
+        ManifestError::UnsupportedApi(incompatible) => {
+            assert_eq!(
+                incompatible.plugin,
+                malbox_plugin_manifest::api::ApiVersion::new(2, 0)
+            );
+            assert!(incompatible.to_string().contains("upgrade malbox"));
+        }
+        other => panic!("expected UnsupportedApi, got {other:?}"),
+    }
+}
+
+#[test]
+fn parse_rejects_malformed_api_with_format_hint() {
+    let f = write_toml(&manifest_with_plugin_lines(r#"api = "one""#));
+    let err = parse_manifest(f.path()).unwrap_err();
+    assert!(
+        matches!(&err, ManifestError::Parse(e) if e.to_string().contains("expected MAJOR.MINOR")),
+        "got {err:?}"
+    );
+}
+
+#[test]
+fn shipped_manifests_parse() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(root.join("examples/plugins"))
+        .unwrap()
+        .map(|e| e.unwrap().path().join("plugin.toml"))
+        .filter(|p| p.is_file())
+        .collect();
+    paths.push(root.join("scripts/container-dev/guest-exec-checker.plugin.toml"));
+    assert!(paths.len() > 1);
+    for path in paths {
+        if let Err(e) = parse_manifest(&path) {
+            panic!("{}: {e}", path.display());
+        }
+    }
+}
+
 #[test]
 fn parses_manifest_with_runtime_section() {
     let f = write_toml(

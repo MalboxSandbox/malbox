@@ -2,13 +2,15 @@
 
 use crate::error::ManifestError;
 use crate::runtime::RuntimeConfig;
+use malbox_plugin_transport::api::{ApiVersion, check_compatible};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Top-level manifest structure parsed from `plugin.toml`.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PluginManifest {
     /// Core identity and type metadata from the `[plugin]` table.
     pub plugin: PluginInfo,
@@ -30,6 +32,7 @@ pub struct PluginManifest {
 
 /// Core plugin metadata.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PluginInfo {
     /// Unique plugin name; alphanumeric, `-` and `_` only.
     pub name: String,
@@ -47,6 +50,52 @@ pub struct PluginInfo {
     /// Optional explicit binary name (defaults to directory name).
     #[serde(default)]
     pub binary: Option<String>,
+    /// Plugin API the plugin targets, as `"MAJOR.MINOR"`.
+    ///
+    /// Required for interpreted plugins (Python), whose entry point carries no
+    /// plugin info record. Compiled plugins may omit it: the SDK embeds the API
+    /// in the binary, and a declared value must match that record.
+    #[serde(default)]
+    pub api: Option<ApiVersion>,
+}
+
+impl PluginManifest {
+    /// Path of the plugin's entry point inside `plugin_dir`.
+    ///
+    /// Uses `[plugin] binary`, else the directory name, else the plugin name;
+    /// tries the bare name first, then with `.exe`. When neither exists the
+    /// bare path is returned so errors name the expected file.
+    #[must_use]
+    pub fn entry_point(&self, plugin_dir: &Path) -> PathBuf {
+        let dir_name = plugin_dir.file_name().map(|n| n.to_string_lossy());
+        entry_point_in(
+            plugin_dir,
+            self.plugin.binary.as_deref(),
+            dir_name.as_deref().unwrap_or(&self.plugin.name),
+        )
+    }
+
+    /// Path of the entry point once the plugin is installed, i.e. inside a
+    /// directory named after the plugin, whatever `plugin_dir` is called.
+    ///
+    /// Uses `[plugin] binary`, else the plugin name, with the same `.exe`
+    /// fallback as [`entry_point`](Self::entry_point).
+    #[must_use]
+    pub fn installed_entry_point(&self, plugin_dir: &Path) -> PathBuf {
+        entry_point_in(plugin_dir, self.plugin.binary.as_deref(), &self.plugin.name)
+    }
+}
+
+/// Entry point named `binary`, else `fallback`, inside `dir`: the bare name if
+/// it exists, else with `.exe`, else the bare path.
+pub(crate) fn entry_point_in(dir: &Path, binary: Option<&str>, fallback: &str) -> PathBuf {
+    let name = binary.unwrap_or(fallback);
+    let bare = dir.join(name);
+    if bare.exists() {
+        return bare;
+    }
+    let with_exe = dir.join(format!("{name}.exe"));
+    if with_exe.exists() { with_exe } else { bare }
 }
 
 /// Where a plugin executes.
@@ -99,6 +148,7 @@ pub enum ExecutionContextConfig {
 
 /// Restricts which plugins and task types a scoped plugin is bound to.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScopeConfig {
     /// Plugin names sharing this plugin's scope.
     #[serde(default)]
@@ -110,6 +160,7 @@ pub struct ScopeConfig {
 
 /// Presentation metadata for one result key a plugin emits.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ResultConfig {
     /// Human-readable explanation of the result.
     #[serde(default)]
@@ -369,18 +420,65 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), ManifestError>
     Ok(())
 }
 
+/// The `[plugin] api` field alone, read leniently so a manifest written for an
+/// unsupported plugin API reports that instead of an unknown-field error.
+#[derive(Deserialize)]
+struct ApiProbe {
+    plugin: ApiProbeInfo,
+}
+
+#[derive(Deserialize)]
+struct ApiProbeInfo {
+    api: Option<ApiVersion>,
+}
+
+fn read_manifest_text(path: &Path) -> Result<String, ManifestError> {
+    std::fs::read_to_string(path).map_err(|source| ManifestError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
 /// Parse a `plugin.toml` file into a `PluginManifest`.
+///
+/// A declared `[plugin] api` outside the supported range is reported as
+/// [`ManifestError::UnsupportedApi`] even when the rest of the manifest uses
+/// keys this build does not know.
 ///
 /// # Errors
 ///
-/// Returns [`ManifestError::Io`] if the file cannot be read, [`ManifestError::Parse`]
-/// on invalid TOML, and [`ManifestError::Invalid`] if validation fails.
+/// Returns [`ManifestError::Io`] if the file cannot be read,
+/// [`ManifestError::UnsupportedApi`] if `[plugin] api` names a plugin API this
+/// build does not support, [`ManifestError::Parse`] on invalid TOML or unknown
+/// keys, and [`ManifestError::Invalid`] if validation fails.
 pub fn parse_manifest(path: &Path) -> Result<PluginManifest, ManifestError> {
-    let contents = std::fs::read_to_string(path).map_err(|source| ManifestError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let manifest: PluginManifest = toml::from_str(&contents)?;
+    let contents = read_manifest_text(path)?;
+    if let Ok(ApiProbe {
+        plugin: ApiProbeInfo { api: Some(api) },
+    }) = toml::from_str(&contents)
+    {
+        check_compatible(api)?;
+    }
+    parse_manifest_str(&contents)
+}
+
+/// Parse a `plugin.toml` file without judging its declared `[plugin] api`.
+///
+/// For tools that report or deliberately bypass API compatibility (registry
+/// verification, `--ignore-api` installs); everything else uses
+/// [`parse_manifest`].
+///
+/// # Errors
+///
+/// Returns [`ManifestError::Io`] if the file cannot be read,
+/// [`ManifestError::Parse`] on invalid TOML or unknown keys, and
+/// [`ManifestError::Invalid`] if validation fails.
+pub fn parse_manifest_unchecked(path: &Path) -> Result<PluginManifest, ManifestError> {
+    parse_manifest_str(&read_manifest_text(path)?)
+}
+
+fn parse_manifest_str(contents: &str) -> Result<PluginManifest, ManifestError> {
+    let manifest: PluginManifest = toml::from_str(contents)?;
     validate_manifest(&manifest)?;
     Ok(manifest)
 }

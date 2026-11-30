@@ -1,7 +1,11 @@
 [package]
 name = "malbox-plugin-manifest"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
+
+[features]
+# Read the plugin info record from compiled plugin binaries.
+binary = ["dep:object"]
 
 [dependencies]
 semver = { workspace = true }
@@ -10,6 +14,7 @@ toml = { workspace = true }
 thiserror = { workspace = true }
 regex = { workspace = true }
 globset = { workspace = true }
+object = { version = "0.37", default-features = false, features = ["read", "std"], optional = true }
 malbox-plugin-transport = { path = "../malbox-plugin-transport", default-features = false }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

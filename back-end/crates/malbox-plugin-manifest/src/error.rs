@@ -1,5 +1,6 @@
 //! Error type for manifest loading and validation.
 
+use malbox_plugin_transport::api::IncompatibleApi;
 use std::io;
 use std::path::PathBuf;
 
@@ -22,4 +23,7 @@ pub enum ManifestError {
     #[error("invalid manifest: {0}")]
     /// The manifest parsed but violates a semantic rule; message explains which.
     Invalid(String),
+    #[error("unsupported manifest: {0}")]
+    /// `[plugin] api` names a plugin API this build of malbox does not support.
+    UnsupportedApi(#[from] IncompatibleApi),
 }
