@@ -40,3 +40,17 @@ export function formatBytes(bytes: number): string {
 	if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 	return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
+
+/** A short human duration (`2m 14s`, `1h 5m`); null for non-positive spans. */
+export function formatDuration(ms: number): string | null {
+	if (!Number.isFinite(ms) || ms <= 0) return null;
+	const sec = Math.floor(ms / 1000);
+	const days = Math.floor(sec / 86400);
+	const hours = Math.floor((sec % 86400) / 3600);
+	const mins = Math.floor((sec % 3600) / 60);
+	const secs = sec % 60;
+	if (days > 0) return `${days}d ${hours}h`;
+	if (hours > 0) return `${hours}h ${mins}m`;
+	if (mins > 0) return `${mins}m ${secs}s`;
+	return `${secs}s`;
+}
