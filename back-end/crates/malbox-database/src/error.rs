@@ -36,7 +36,7 @@ pub enum DatabaseError {
     /// A result cache repository operation failed.
     #[error("{0}")]
     ResultCache(#[from] ResultCacheError),
-    /// Database was migrated by an incompatible, pre-rewrite release.
+    /// Database has an applied migration whose checksum differs from this build's.
     #[error(
         "database schema was created by an incompatible malbox version (migration {version} \
          differs); drop and recreate the \"malbox\" database"

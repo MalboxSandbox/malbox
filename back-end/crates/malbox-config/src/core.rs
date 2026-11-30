@@ -213,19 +213,9 @@ port = 8080
     }
 
     #[test]
-    fn rejects_legacy_analysis_section() {
+    fn rejects_unknown_keys() {
         let src = format!("{BASE}\n[analysis]\ntimeout = 300\n");
         let err = toml::from_str::<Config>(&src).unwrap_err().to_string();
         assert!(err.contains("unknown field `analysis`"), "{err}");
-    }
-
-    #[test]
-    fn rejects_legacy_worker_fields() {
-        let src = BASE.replace(
-            "environment = \"development\"",
-            "environment = \"development\"\nmax_workers = 4",
-        );
-        let err = toml::from_str::<Config>(&src).unwrap_err().to_string();
-        assert!(err.contains("unknown field `max_workers`"), "{err}");
     }
 }

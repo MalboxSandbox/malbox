@@ -13,8 +13,8 @@ pub enum DaemonError {
     #[error("Configuration error: {0}")]
     Configuration(String),
 
-    /// The database schema does not match this binary (incompatible older
-    /// release, or a newer one); the message is printed verbatim so
+    /// The database schema does not match this binary (migrations that differ
+    /// from the embedded ones, or a newer release); the message is printed verbatim so
     /// operators see the recovery step.
     #[error("{0}")]
     IncompatibleSchema(#[source] DatabaseError),

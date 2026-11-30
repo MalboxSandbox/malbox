@@ -18,27 +18,12 @@ pub mod repositories;
 ///
 /// # Errors
 ///
-/// Returns a configuration error when `host` holds a legacy connection URL
-/// or the database does not exist, a driver error when connecting fails,
+/// Returns a configuration error when the database does not exist, a driver
+/// error when connecting fails,
 /// and [`error::DatabaseError::IncompatibleSchema`],
 /// [`error::DatabaseError::NewerSchema`] or [`error::DatabaseError::Migrate`]
 /// when the migrations cannot be applied.
 pub async fn init_database(config: &DatabaseConfig) -> error::Result<sqlx::Pool<sqlx::Postgres>> {
-    // Configs from before the [database] section was split into discrete
-    // fields put a full connection URL here; fail with directions instead
-    // of trying to resolve the URL as a hostname.
-    if config.host.contains("://") {
-        return Err(sqlx::Error::Configuration(
-            format!(
-                "database.host holds a connection URL ('{}'); newer configs \
-                 use discrete host/port/user/password fields",
-                config.host
-            )
-            .into(),
-        )
-        .into());
-    }
-
     let db = PgPoolOptions::new()
         .max_connections(10)
         .connect_with(connect_options(config))
@@ -81,8 +66,8 @@ pub async fn connect_and_migrate(url: &str) -> error::Result<PgPool> {
     Ok(pool)
 }
 
-/// Apply the embedded migrations. A database migrated by an incompatible
-/// (pre-rewrite) release maps to [`error::DatabaseError::IncompatibleSchema`];
+/// Apply the embedded migrations. A database whose applied migrations differ
+/// from the embedded ones maps to [`error::DatabaseError::IncompatibleSchema`];
 /// one migrated by a newer release to [`error::DatabaseError::NewerSchema`].
 async fn run_migrations(pool: &PgPool) -> error::Result<()> {
     use sqlx::migrate::MigrateError;
