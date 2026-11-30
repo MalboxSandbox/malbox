@@ -279,7 +279,7 @@ Invalid values are rejected with HTTP 422 and a per-field message, for example `
 
 ## Per-artifact control
 
-You can steer a running task one artifact at a time from the web UI (right-click an artifact in the **Artifacts** tree), the [CLI](/reference/cli/malbox#task), or the HTTP API.
+You can steer a running task one artifact at a time from the [CLI](/reference/cli/malbox#task) or the HTTP API.
 
 | Method | Endpoint | Body | Effect |
 |--------|----------|------|--------|
@@ -305,7 +305,7 @@ The `/v1/tasks/{id}/results` endpoints were removed. Plugin outputs are now arti
 
 ## Live updates
 
-The web UI updates the dashboard, sample pages, run pages, and the **Artifacts** tree as analysis progresses, without polling. Running jobs in the tree show the progress their plugins report with `ctx.progress()`, one bar per plugin, with the plugins' messages as a tooltip.
+The web UI updates the dashboard and sample pages as analysis progresses, without polling. On a sample page's **Artifacts** tab, a file under analysis shows **Analysing** with a percentage, taken from the least advanced plugin that reports progress with `ctx.progress()`.
 
 The same updates are available to your own tools as a [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html) stream:
 
