@@ -26,6 +26,7 @@ This release fixes a batch of long-standing bugs and closes three gaps. Guest pl
 - **Search reindex.** The search index mapping changed, so the daemon rebuilds the index in the background on first start. `malbox daemon search status` shows `reindexing` until it finishes.
 - **Image delete removes the file.** `DELETE /v1/images/{name}` and `malbox image delete` also delete the image file. Deleting an image that a machine still uses returns `409 Conflict`.
 - **Plugin lockfile checksums.** Prebuilt plugin installs record the `sha256:` digest of the downloaded archive in the lockfile.
+- **Every guest plugin in the report.** A detonation's report lists every guest plugin the snapshot runs, so a guest plugin that ends without a report shows as failed instead of being left out. Failed plugins also appear as tiles in the task summary.
 
 ## Bug fixes
 
@@ -104,6 +105,7 @@ This release replaces the flat task runner with a recursive analysis orchestrato
 - **Artifact tree in the web UI.** Sample and run pages show the task's artifact tree with job chips. Right-click an artifact to cancel, rescan, analyse it separately, or raise its priority. Sample pages show where a sample was also found inside other tasks, and the submission dialog gained deep-scan, ignore-cache, child-detonation, and max-detonation options.
 - **Machine tags.** `[[machines]]` entries accept `tags`, which detonation profiles can require.
 - **Example archive extractor.** A new `host-archive-extractor` example plugin extracts zip archives (including password-protected ones) as child artifacts.
+- **Container provider.** Run Linux machines as Docker or Podman containers, with snapshots as committed images and reverts that take well under a second. The provider needs rootful Docker or Podman and the daemon's `provider-container` feature flag. See [Providers](/machinery/providers#container).
 
 ## Updates
 
@@ -113,6 +115,8 @@ This release replaces the flat task runner with a recursive analysis orchestrato
 - **Guest command execution and stop.** The guest `ExecuteCommand` RPC now runs commands, and a new `StopTask` RPC ends observation early.
 - **Stricter submissions.** An unknown `platform` or an invalid `snapshot_id` is now rejected with HTTP 422 instead of silently falling back.
 - **Task list and details.** `malbox task list` and `malbox task get` show artifact and error counts and mark partial tasks.
+- **Full snapshot IDs.** `malbox machine snapshot list` shows each snapshot's full ID, the value `malbox task submit --snapshot-id` takes.
+- **`guest-exec-checker` report.** The example plugin emits a report that shows whether the sample was still running at the end of the analysis.
 
 ## Breaking changes
 
@@ -133,6 +137,10 @@ This release replaces the flat task runner with a recursive analysis orchestrato
 - Fixed stashed and file results reaching the daemon without a name.
 - Fixed plugin report storage failing with `RowNotFound` when a report for the same plugin already existed.
 - Fixed `malbox task list` failing because it expected a different response shape from the paginated API.
+- Fixed `malbox task submit`, which posted to an endpoint the daemon does not serve. It now submits to `/v1/tasks`, and the unsupported `--package`, `--module`, `--memory`, `--unique`, and `--enforce-timeout` flags were removed.
+- Fixed Windows guest plugins starting from their plugin directory. They now start from the sample directory (`C:\malbox\samples` unless the plugin sets `paths.sample_dir`), so the samples they launch run from there too.
+- Fixed re-provisioning on revert dropping a machine's `provider_config`.
+- Fixed `malbox machine provision` not reporting success when the daemon returned the status in a different letter case.
 
 </Update>
 
