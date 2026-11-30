@@ -4,6 +4,7 @@
 //! guest plugins running in VMs, and the shared event, artifact, and job-config
 //! types both sides agree on.
 
+pub mod api;
 pub mod artifact;
 #[cfg(feature = "grpc")]
 pub mod daemon;

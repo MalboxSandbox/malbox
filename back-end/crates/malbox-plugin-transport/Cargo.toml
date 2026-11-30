@@ -1,17 +1,17 @@
 [package]
 name = "malbox-plugin-transport"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 
 [features]
 default = []
 grpc = ["dep:tonic", "dep:prost", "dep:tonic-prost", "dep:tokio", "dep:tokio-stream", "dep:tonic-prost-build"]
-ipc = ["dep:iceoryx2", "dep:postcard", "dep:serde", "iceoryx2/tracing"]
+ipc = ["dep:iceoryx2", "dep:postcard", "iceoryx2/tracing"]
 
 [dependencies]
 iceoryx2 = { workspace = true, optional = true }
 postcard = { version = "1", features = ["alloc"], optional = true }
-serde = { workspace = true, optional = true }
+serde = { workspace = true }
 
 tonic = { version = "0.14.6", optional = true, features = ["tls-aws-lc"] }
 prost = { version = "0.14.3", optional = true }
