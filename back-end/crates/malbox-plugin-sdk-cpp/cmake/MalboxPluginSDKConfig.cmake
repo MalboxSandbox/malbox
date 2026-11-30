@@ -21,6 +21,8 @@ if(NOT MALBOX_CODEGEN_EXECUTABLE)
 endif()
 
 # Generate <malbox_runtime_config.hpp> from plugin.toml at configure/build time.
+# It defines `malbox::generated::plugin_meta` (name, version, description,
+# authors, state, execution) and `malbox::generated::runtime_config`.
 #
 # Usage:
 #   malbox_generate_runtime_config(

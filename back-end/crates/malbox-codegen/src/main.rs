@@ -1,13 +1,17 @@
-//! `malbox-codegen`: emits compile-time runtime-config headers for native plugins from `plugin.toml`.
+//! `malbox-codegen`: emits compile-time plugin metadata and runtime-config headers for native
+//! plugins from `plugin.toml`.
 #![expect(
     clippy::print_stderr,
     reason = "CLI reports fatal errors to the user on stderr"
 )]
 
 use clap::{Parser, ValueEnum};
-use malbox_plugin_manifest::{ResolvedAutoCollectRule, ResolvedRuntimeConfig, parse_manifest};
+use malbox_plugin_manifest::{
+    ExecutionContextConfig, PluginInfo, PluginManifest, PluginStateConfig, ResolvedAutoCollectRule,
+    ResolvedRuntimeConfig, api::PLUGIN_API, parse_manifest_unchecked,
+};
 use malbox_plugin_transport::artifact::ArtifactRelation;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Debug, Clone, ValueEnum)]
@@ -18,7 +22,7 @@ enum Lang {
 #[derive(Parser)]
 #[command(
     version,
-    about = "Emit compile-time runtime-config headers from plugin.toml"
+    about = "Emit compile-time plugin metadata and runtime-config headers from plugin.toml"
 )]
 struct Cli {
     #[arg(long)]
@@ -41,14 +45,15 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli) -> Result<(), String> {
-    let manifest = parse_manifest(&cli.manifest).map_err(|e| e.to_string())?;
+    let manifest = parse_manifest_unchecked(&cli.manifest).map_err(|e| e.to_string())?;
+    check_declared_api(&manifest, &cli.manifest)?;
     let resolved = ResolvedRuntimeConfig::from_raw(&manifest.runtime);
     resolved
         .validate(manifest.plugin.plugin_type)
         .map_err(|e| format!("invalid [runtime] in {}: {e}", cli.manifest.display()))?;
 
     let output = match cli.lang {
-        Lang::Cpp => emit_cpp(&resolved),
+        Lang::Cpp => emit_cpp(&manifest, &resolved),
     };
     if let Some(parent) = cli.output.parent() {
         std::fs::create_dir_all(parent)
@@ -59,7 +64,61 @@ fn run(cli: &Cli) -> Result<(), String> {
     Ok(())
 }
 
-fn emit_cpp(r: &ResolvedRuntimeConfig) -> String {
+/// Reject a `[plugin] api` that differs from the API this SDK implements,
+/// matching the Rust `#[host_plugin]`/`#[guest_plugin]` macros. This also
+/// covers the manifest-level supported-range check, since a C++ build only
+/// links the SDK version it was generated for.
+fn check_declared_api(manifest: &PluginManifest, path: &Path) -> Result<(), String> {
+    match manifest.plugin.api {
+        Some(declared) if declared != PLUGIN_API => Err(format!(
+            "{} declares api = \"{declared}\" but this malbox SDK implements plugin API \
+             {PLUGIN_API}; set `api = \"{PLUGIN_API}\"` or remove the line",
+            path.display()
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// `malbox::generated::plugin_meta`: the plugin's identity (`[plugin]`) and
+/// lifecycle (`[runtime]`), so plugin.toml is its single source.
+fn emit_cpp_meta(manifest: &PluginManifest) -> String {
+    let PluginInfo {
+        name,
+        version,
+        description,
+        authors,
+        ..
+    } = &manifest.plugin;
+    let state = match manifest.runtime.state {
+        PluginStateConfig::Persistent => "Persistent",
+        PluginStateConfig::Ephemeral => "Ephemeral",
+        PluginStateConfig::Scoped => "Scoped",
+    };
+    let execution = match manifest.runtime.execution {
+        ExecutionContextConfig::Exclusive => "Exclusive",
+        ExecutionContextConfig::Sequential => "Sequential",
+        ExecutionContextConfig::Parallel => "Parallel",
+        ExecutionContextConfig::Unrestricted => "Unrestricted",
+    };
+
+    format!(
+        "inline const ::malbox::PluginMeta plugin_meta{{\n\
+         \x20   .name        = {name:?},\n\
+         \x20   .version     = {version:?},\n\
+         \x20   .description = {description:?},\n\
+         \x20   .authors     = {authors:?},\n\
+         \x20   .state       = ::malbox::PluginState::{state},\n\
+         \x20   .execution   = ::malbox::ExecutionContext::{execution},\n\
+         }};\n",
+        description = description.as_deref().unwrap_or_default(),
+        authors = authors.join(", "),
+    )
+}
+
+/// The C++ header: `malbox::generated::plugin_meta` and
+/// `malbox::generated::runtime_config`.
+fn emit_cpp(manifest: &PluginManifest, r: &ResolvedRuntimeConfig) -> String {
+    let plugin_meta = emit_cpp_meta(manifest);
     let ac_art_include = format_cpp_vector(&r.auto_collect_artifacts.include);
     let ac_art_exclude = format_cpp_vector(&r.auto_collect_artifacts.exclude);
     let ac_ext_include = format_cpp_vector(&r.auto_collect_external_logs.include);
@@ -75,6 +134,8 @@ fn emit_cpp(r: &ResolvedRuntimeConfig) -> String {
          #include <malbox/runtime.hpp>\n\
          \n\
          namespace malbox::generated {{\n\
+         \n\
+         {plugin_meta}\
          \n\
          inline const ::malbox::RuntimeConfig runtime_config{{\n\
          \x20   .port                   = {port},\n\

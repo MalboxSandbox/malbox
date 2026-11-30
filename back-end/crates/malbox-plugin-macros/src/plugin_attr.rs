@@ -6,14 +6,20 @@ use syn::{self, ItemStruct};
 
 /// Expand `#[host_plugin]` or `#[guest_plugin]` on a struct.
 ///
-/// Reads `plugin.toml` at macro expansion time for `state` and `execution`
-/// from `[runtime]`. Generates a `__MALBOX_META` constant, a `Default` impl
-/// (for non-unit structs), and a `fn main()` that bootstraps the appropriate
-/// runtime.
+/// Parses and validates `plugin.toml` at macro expansion time; it is the
+/// single source of plugin identity (`name`, `version`, `description`,
+/// `authors`) and of `state` / `execution` from `[runtime]`. A declared
+/// `[plugin] api` must equal the SDK's plugin API. Generates a
+/// `__malbox_meta()` fn, a `Default` impl (for non-unit structs), and a
+/// `fn main()` that bootstraps the appropriate runtime.
 pub(crate) fn expand_plugin(item: TokenStream, kind: PluginKind) -> syn::Result<TokenStream> {
     let input: ItemStruct = syn::parse2(item)?;
 
-    let manifest = read_manifest(&input)?;
+    let (manifest, toml_path) = read_manifest(&input)?;
+    // rustc does not track files a proc macro reads; `include_bytes!` makes
+    // edits to plugin.toml rebuild the crate.
+    let toml_path_lit = toml_path.to_string_lossy().into_owned();
+    check_declared_api(&manifest, &input)?;
 
     let struct_name = &input.ident;
 
@@ -53,6 +59,16 @@ pub(crate) fn expand_plugin(item: TokenStream, kind: PluginKind) -> syn::Result<
         PluginKind::Host => proc_macro2::TokenStream::new(),
     };
 
+    let info = &manifest.plugin;
+    let name = &info.name;
+    let version = &info.version;
+    let authors = info.authors.join(", ");
+    let description = info
+        .description
+        .as_deref()
+        .filter(|d| !d.is_empty())
+        .map(|d| quote! { .with_description(#d) });
+
     Ok(quote! {
         #input
 
@@ -61,42 +77,67 @@ pub(crate) fn expand_plugin(item: TokenStream, kind: PluginKind) -> syn::Result<
         impl #struct_name {
             #[doc(hidden)]
             pub fn __malbox_meta() -> malbox_plugin_sdk::meta::PluginMeta {
-                let desc = env!("CARGO_PKG_DESCRIPTION");
-                let meta = malbox_plugin_sdk::meta::PluginMeta::new(
-                    env!("CARGO_PKG_NAME"),
-                    env!("CARGO_PKG_VERSION"),
-                )
-                .with_authors(env!("CARGO_PKG_AUTHORS"))
-                .with_state(#state)
-                .with_execution(#execution);
-                if desc.is_empty() { meta } else { meta.with_description(desc) }
+                malbox_plugin_sdk::meta::PluginMeta::new(#name, #version)
+                    .with_authors(#authors)
+                    .with_state(#state)
+                    .with_execution(#execution)
+                    #description
             }
 
             #runtime_const
         }
 
+        const _: &[u8] = include_bytes!(#toml_path_lit);
+
         #main_fn
     })
 }
 
-/// Read `plugin.toml` at macro expansion time.
-fn read_manifest(input: &syn::ItemStruct) -> syn::Result<malbox_plugin_manifest::PluginManifest> {
+/// Parse and validate `plugin.toml` at macro expansion time.
+///
+/// Returns the manifest and the path it was read from.
+fn read_manifest(
+    input: &syn::ItemStruct,
+) -> syn::Result<(malbox_plugin_manifest::PluginManifest, std::path::PathBuf)> {
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").map_err(|_| {
         syn::Error::new_spanned(input, "CARGO_MANIFEST_DIR not set during macro expansion")
     })?;
     let toml_path = std::path::Path::new(&manifest_dir).join("plugin.toml");
-    let contents = std::fs::read_to_string(&toml_path).map_err(|e| {
-        syn::Error::new_spanned(
+    // Unchecked: `check_declared_api` reports a declared API with a message
+    // naming the SDK's API, which the strict parser would pre-empt.
+    let manifest = malbox_plugin_manifest::parse_manifest_unchecked(&toml_path).map_err(|e| {
+        let msg = match e {
+            // The Io message already names the path.
+            malbox_plugin_manifest::ManifestError::Io { .. } => {
+                format!("{e} (plugin.toml must exist at the crate root)")
+            }
+            _ => format!("{}: {e}", toml_path.display()),
+        };
+        syn::Error::new_spanned(input, msg)
+    })?;
+    Ok((manifest, toml_path))
+}
+
+/// Reject a `[plugin] api` that differs from the API this SDK implements.
+///
+/// Compiled plugins may omit it: the SDK embeds the authoritative record in
+/// the binary. A declared value that disagrees would make the daemon reject
+/// the plugin, so fail the build instead.
+fn check_declared_api(
+    manifest: &malbox_plugin_manifest::PluginManifest,
+    input: &syn::ItemStruct,
+) -> syn::Result<()> {
+    use malbox_plugin_manifest::api::PLUGIN_API;
+    match manifest.plugin.api {
+        Some(declared) if declared != PLUGIN_API => Err(syn::Error::new_spanned(
             input,
             format!(
-                "failed to read {}: {} - plugin.toml must exist at the crate root",
-                toml_path.display(),
-                e
+                "plugin.toml declares api = \"{declared}\" but this malbox-plugin-sdk implements \
+                 plugin API {PLUGIN_API}; set `api = \"{PLUGIN_API}\"` or remove the line"
             ),
-        )
-    })?;
-    toml::from_str(&contents)
-        .map_err(|e| syn::Error::new_spanned(input, format!("failed to parse plugin.toml: {e}")))
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Emit a `__MALBOX_RUNTIME` associated const containing the resolved runtime

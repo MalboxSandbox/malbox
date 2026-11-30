@@ -1,6 +1,6 @@
 [package]
 name = "malbox-plugin-macros"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 
 [lib]
@@ -11,7 +11,6 @@ syn = { version = "2.0.117", features = ["full", "extra-traits"] }
 quote = "1.0.45"
 proc-macro2 = "1.0.106"
 malbox-plugin-manifest = { path = "../malbox-plugin-manifest" }
-toml = { workspace = true }
 
 [lints]
 workspace = true

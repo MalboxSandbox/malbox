@@ -32,17 +32,10 @@ public:
 };
 
 int main() {
-    malbox::PluginMeta meta{};
-    meta.name        = "guest-cpp-hello";
-    meta.version     = "0.1.0";
-    meta.description = "Example guest plugin written in C++";
-    meta.authors     = "Malbox Team";
-    meta.state       = malbox::PluginState::Ephemeral;
-    meta.execution   = malbox::ExecutionContext::Exclusive;
-
+    // plugin_meta and runtime_config are generated from plugin.toml.
     malbox::run_guest_plugin(
         std::make_unique<HelloPlugin>(),
-        meta,
+        malbox::generated::plugin_meta,
         malbox::generated::runtime_config);
     return 0;
 }

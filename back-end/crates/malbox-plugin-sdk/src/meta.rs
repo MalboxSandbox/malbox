@@ -8,9 +8,9 @@
 /// Metadata about a plugin.
 ///
 /// Constructed via the builder pattern: [`PluginMeta::new`] followed by
-/// optional chained setters. Generic fields (`name`, `version`, `description`,
-/// `authors`) are sourced automatically from `Cargo.toml` via `env!()` macros
-/// so that plugin authors don't have to duplicate them.
+/// optional chained setters. The plugin macros fill the identity fields
+/// (`name`, `version`, `description`, `authors`) from `plugin.toml`, the single
+/// source of plugin identity, so plugin authors don't duplicate them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginMeta {
     name: String,
@@ -42,7 +42,7 @@ impl PluginMeta {
         self
     }
 
-    /// Set the plugin author(s), typically sourced from `Cargo.toml`.
+    /// Set the plugin author(s), typically from `plugin.toml`.
     #[must_use]
     pub fn with_authors(mut self, a: impl Into<String>) -> Self {
         self.authors = a.into();
@@ -63,12 +63,12 @@ impl PluginMeta {
         self
     }
 
-    /// The plugin's unique identifier (typically the crate name).
+    /// The plugin's unique identifier (`[plugin] name` in `plugin.toml`).
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// The plugin's version string (typically from `Cargo.toml`).
+    /// The plugin's version string (`[plugin] version` in `plugin.toml`).
     pub fn version(&self) -> &str {
         &self.version
     }
