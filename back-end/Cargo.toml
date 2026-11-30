@@ -10,6 +10,7 @@ exclude = [
     "examples/plugins/guest-exec-checker",
     "examples/plugins/host-event-reactor",
     "examples/plugins/host-report-showcase",
+    "examples/plugins/host-report-demo",
     "examples/plugins/host-archive-extractor",
     "xtask",
 ]

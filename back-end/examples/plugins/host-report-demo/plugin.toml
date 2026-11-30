@@ -1,0 +1,27 @@
+[plugin]
+name = "host-report-demo"
+version = "0.1.0"
+description = "Reproduces the sample report design: every report block type, findings and artifacts"
+authors = ["Malbox Team"]
+type = "host"
+
+[runtime]
+state = "ephemeral"
+execution = "parallel"
+
+[routing]
+# Runs on any submission: the report is fixed demo data and does not depend on
+# the submitted file. Like every host plugin, it is skipped when a task selects
+# other host plugins only.
+accepts = ".*"
+# Never run again on the files it pushes (or anything below them).
+category = "demo"
+recursion_prevention = ["demo"]
+# Fixed output: always rerun so manifest or code changes show up on resubmit.
+cacheable = false
+
+[results.report]
+description = "Sample report reproducing the report page design"
+user_visible = true
+display_name = "Report Demo"
+render = "report"
