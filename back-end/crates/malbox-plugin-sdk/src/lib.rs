@@ -46,6 +46,7 @@ pub mod error;
 pub mod health;
 pub mod meta;
 pub mod plugin;
+pub mod plugin_info;
 pub mod report;
 pub mod result;
 pub mod runtime;

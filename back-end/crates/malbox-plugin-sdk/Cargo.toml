@@ -1,11 +1,11 @@
 [package]
 name = "malbox-plugin-sdk"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 description = "SDK for building Malbox analysis plugins"
 
 [features]
-host = ["malbox-plugin-transport/ipc", "dep:postcard"]
+host = ["malbox-plugin-transport/ipc"]
 guest = ["malbox-plugin-transport/grpc", "dep:tonic", "dep:prost", "dep:async-stream", "dep:tokio-stream", "dep:uuid", "dep:globset"]
 testkit = []
 
@@ -13,7 +13,6 @@ testkit = []
 malbox-plugin-transport = { path = "../malbox-plugin-transport" }
 malbox-plugin-macros = { path = "../malbox-plugin-macros" }
 
-postcard = { version = "1", features = ["alloc"], optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror.workspace = true
@@ -32,6 +31,10 @@ globset = { version = "0.4", optional = true }
 malbox-tracing = { path = "../malbox-tracing" }
 tempfile = "3.27"
 futures = { workspace = true }
+malbox-plugin-manifest = { path = "../malbox-plugin-manifest", features = ["binary"] }
+malbox-plugin-transport = { path = "../malbox-plugin-transport", features = ["ipc", "grpc"] }
+syn = { version = "2.0.117", features = ["full"] }
+quote = "1.0.45"
 
 [lints]
 workspace = true
