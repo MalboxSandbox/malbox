@@ -45,3 +45,60 @@ We chose the IPC approach over more traditional approaches for several reasons:
 - **Process isolation**: a dedicated process architecture provides better control and guarantees over system behavior, resulting in more robust and reliable operation
 - **Future flexibility**: this architecture enables experimentation with new features such as decentralized analysis
 - **Performance**: iceoryx2 is highly efficient and provides excellent support for Linux, the primary platform for Malbox
+
+## Compatibility
+
+Plugins and malbox agree on a **plugin API version** (`MAJOR.MINOR`). It covers everything a plugin binary depends on: the IPC and gRPC protocols, the `plugin.toml` schema, the report schema and the C ABI. Additive changes bump the minor version; breaking changes bump the major. A malbox build accepts plugins with the same major version, from its oldest supported minor up to its own.
+
+You don't write the version yourself for compiled plugins. The Rust and C++ SDKs embed the API they were built against in a `.malbox` section of the plugin binary, and malbox reads it from there without running the plugin (guest plugins are Windows executables a Linux host can't run). Python plugins have no compiled binary, so they declare it in `plugin.toml` as `api = "1.0"`; the SDK exposes the current value as `malbox_plugin_sdk.PLUGIN_API`.
+
+An incompatible plugin is rejected as early as possible:
+
+| Stage | Check |
+|---|---|
+| Build | The Rust plugin macros reject an invalid `plugin.toml` or a declared `api` that differs from the SDK's. |
+| Publish | Registry CI runs `malbox daemon plugin verify` on each release asset (see below). |
+| Install | `malbox daemon plugin install` picks the newest compatible release and verifies the downloaded or built plugin before it replaces anything. |
+| Daemon scan | The daemon skips an incompatible plugin with a warning, so it is never registered, listed, selectable or run. |
+| Startup | The plugin announces its API when it starts; the daemon fails the task immediately on a mismatch. |
+
+Rebuild a plugin against a newer SDK when malbox no longer supports its API; upgrade malbox when the plugin targets a newer one.
+
+## Publishing to the registry
+
+The [plugin registry](/reference/cli/malbox-daemon#plugin-registry-configuration) lists each plugin in `plugins/<name>.json`. For every release, it also records the plugin API the release targets, so `malbox daemon plugin install` can pick the newest release a given malbox can run:
+
+```json
+{
+  "schema_version": 2,
+  "name": "yara-scanner",
+  "releases": [
+    { "version": "1.2.0", "api": "1.0" },
+    { "version": "1.1.0", "api": "1.0" }
+  ]
+}
+```
+
+Registry CI fills in `releases` itself. It runs [`malbox --format json daemon plugin verify`](/reference/cli/malbox-daemon#plugin-verify) on each release asset, rejects the release if any asset reports a problem, and records the reported `api`. Name release assets `<plugin>-<tag>-<arch>-<os>.tar.gz`, and make the tag match the `version` in `plugin.toml`. Run `verify` on your assets before you publish to catch problems early.
+
+A minimal GitHub Actions step:
+
+```yaml
+- name: Verify release assets
+  env:
+    GH_TOKEN: ${{ github.token }}
+    PLUGIN: yara-scanner
+    REPO: malbox-plugins/yara-scanner
+    TAG: v1.2.0
+  run: |
+    gh release download "$TAG" --repo "$REPO" --pattern '*.tar.gz' --dir assets
+    for asset in assets/*.tar.gz; do
+      malbox --format json daemon plugin verify "$asset" > "$asset.json"
+    done
+    api=$(jq -r .api "$(ls assets/*.json | head -n 1)")
+    jq --arg version "${TAG#v}" --arg api "$api" \
+      '.releases += [{version: $version, api: $api}]' \
+      "plugins/$PLUGIN.json" > tmp.json && mv tmp.json "plugins/$PLUGIN.json"
+```
+
+`verify` exits with a non-zero status on any problem, which fails the step before anything is recorded.

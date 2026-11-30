@@ -294,6 +294,8 @@ malbox daemon plugin install <plugin> [options]
 | `--source` | - | No | `false` | Force build from source (skip prebuilt asset search) |
 | `--prebuilt` | - | No | `false` | Only use prebuilt assets; error if none available |
 | `--force` | - | No | `false` | Reinstall over an existing installation without prompting |
+| `--pre` | - | No | `false` | Let the latest release be a pre-release (for example, `1.3.0-rc.1`). By default, only stable releases are picked. |
+| `--ignore-api` | - | No | `false` | Install even if the plugin targets a plugin API this malbox doesn't support |
 
 Flag rules:
 
@@ -323,13 +325,32 @@ malbox daemon plugin install acme-corp/custom-plugin
 malbox daemon plugin install ./my-plugin
 ```
 
+#### Release selection and plugin API compatibility
+
+Without a version, `install` picks the newest stable release. Releases whose version has a pre-release suffix (`1.3.0-rc.1`) are skipped unless you pass `--pre`.
+
+Each plugin is built against a plugin API version (`MAJOR.MINOR`), and malbox only runs plugins whose API it supports. Malbox checks this at two points:
+
+- **Before downloading**: the registry lists the plugin API of each release, and `install` picks the newest release this malbox supports, skipping newer ones that need a newer malbox. If no release fits, or the release you asked for with `name@version` doesn't fit, `install` fails and names the newest release and the API it needs.
+- **After fetching**: before the plugin replaces anything in the plugins directory, malbox reads the plugin API from the binary (or from `[plugin] api` in `plugin.toml` for Python plugins) and checks it. Malbox also checks that a release's tag matches the `version` in its `plugin.toml`. If a check fails, any existing installation stays as it was.
+
+These checks apply to every install source: the registry, GitHub repositories, local directories, prebuilt assets, and source builds. Pass `--ignore-api` to skip the API checks (the release tag check still applies). The daemon still won't load an incompatible plugin.
+
+```bash
+# Allow a pre-release
+malbox daemon plugin install yara-scanner --pre
+
+# Install a plugin built for another plugin API anyway
+malbox daemon plugin install yara-scanner@2.0.0 --ignore-api
+```
+
 #### Install from a local directory
 
 Use a local path to install a plugin you're developing or one you've already built. Malbox treats the argument as a local path when it starts with `/`, `./`, `../`, or `~`.
 
 - The directory must contain a `plugin.toml`. Malbox reads the plugin's canonical name from that manifest, not from the directory name.
 - If Malbox detects a build system in the directory, it builds the plugin in place and installs the result. Otherwise, Malbox copies the directory as an already-built plugin.
-- `--release`, `--branch`, `--rev`, `--source`, and `--prebuilt` don't apply to local paths. Malbox rejects the command if you pass any of them.
+- `--release`, `--branch`, `--rev`, `--source`, `--prebuilt`, and `--pre` don't apply to local paths. Malbox rejects the command if you pass any of them.
 
 #### Reinstalling
 
@@ -346,7 +367,7 @@ Update an installed plugin, or update everything. What counts as an update depen
 
 | Installed from | Update behavior |
 | --- | --- |
-| A release (default, `name@version`, or `--release`) | Installs the latest published release if it's newer |
+| A release (default, `name@version`, or `--release`) | Installs the newest stable release this malbox supports, if it's newer. With `--pre`, pre-releases count too. |
 | `--branch` | Rebuilds if the branch has new commits since the last install |
 | `--rev` | Stays on the pinned commit. Only `--force` (or confirming the reinstall prompt) rebuilds it. |
 | A local path | Skipped. Run `malbox daemon plugin install <path>` again to pick up changes. |
@@ -359,6 +380,10 @@ malbox daemon plugin update [name] [options]
 | --- | --- | --- | --- | --- |
 | `name` | `string` | No | - | Plugin to update. If omitted, all installed plugins are updated. |
 | `--force` | - | No | `false` | Reinstall even if already up to date, without prompting |
+| `--pre` | - | No | `false` | Let release-pinned plugins move to a pre-release |
+| `--ignore-api` | - | No | `false` | Update even to a release that targets a plugin API this malbox doesn't support |
+
+Updates run the same plugin API and release checks as [`install`](#release-selection-and-plugin-api-compatibility). A failed check leaves the installed version in place.
 
 When you update a single plugin that's already up to date, `update` offers to reinstall it. For a plugin pinned with `--rev`, the prompt offers to rebuild the same commit. The prompt defaults to No, and non-interactive runs skip the reinstall unless you pass `--force` or `-y`. When you update all plugins, Malbox doesn't prompt and reports up-to-date plugins as such.
 
@@ -384,7 +409,7 @@ malbox daemon plugin remove <name>
 
 ### plugin list
 
-List plugins installed on this host. The version column shows what each plugin is pinned to: a release (`v1.2.3`), a branch (`branch main`), a commit (`commit 1a2b3c4d5e6f`), or `local`. The source column shows where the plugin came from, including `local` for plugins installed from a local directory.
+List plugins installed on this host. The version column shows what each plugin is pinned to: a release (`v1.2.3`), a branch (`branch main`), a commit (`commit 1a2b3c4d5e6f`), or `local`. The API column shows the plugin API recorded at install time, marked `(incompatible)` when this malbox can't load the plugin, or `unknown` when it was installed with `--ignore-api` and its API couldn't be read. The source column shows where the plugin came from, including `local` for plugins installed from a local directory.
 
 ```bash
 malbox daemon plugin list
@@ -404,7 +429,7 @@ malbox daemon plugin search <query>
 
 ### plugin info
 
-Show detailed information about a plugin (version, description, categories, dependencies). For installed plugins, the `Installed` line shows the pin (release, branch, commit, or `local`). A `Commit` line shows the exact commit when Malbox built the plugin from source.
+Show detailed information about a plugin (version, description, categories, dependencies). Dependencies that aren't installed, or whose installed version doesn't satisfy the requirement, are marked with the reason. When the registry lists releases, `info` shows each release with the plugin API it targets. For installed plugins, the `Installed` line shows the pin (release, branch, commit, or `local`), and `Plugin API` shows the API recorded at install time. A `Commit` line shows the exact commit when Malbox built the plugin from source.
 
 ```bash
 malbox daemon plugin info <name>
@@ -413,6 +438,40 @@ malbox daemon plugin info <name>
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `name` | `string` | Yes | Plugin name |
+
+### plugin verify
+
+Check a plugin directory or a release tarball against this malbox without installing it. Plugin authors run it before publishing, and the plugin registry's CI runs it on every release asset.
+
+```bash
+malbox daemon plugin verify <path>
+```
+
+| Argument / Flag | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `path` | `path` | Yes | - | A plugin directory, or a release tarball named `<plugin>-<tag>-<arch>-<os>.tar.gz` |
+
+`verify` checks that:
+
+- `plugin.toml` is valid.
+- The plugin API can be determined, from the binary built with the plugin SDK or from `[plugin] api` for Python plugins, and this malbox supports it.
+- For a tarball, the file name matches the `name` and `version` in `plugin.toml`.
+
+The command exits with a non-zero status if it finds any problem. With the global `--format json` flag, it prints:
+
+```json
+{
+  "name": "yara-scanner",
+  "version": "1.2.0",
+  "type": "guest",
+  "api": "1.0",
+  "api_source": "binary",
+  "compatible": true,
+  "problems": []
+}
+```
+
+`api_source` is `binary` when the API came from the plugin binary and `manifest` when it came from `plugin.toml`. Fields that couldn't be determined are `null`.
 
 ## Plugin registry configuration
 

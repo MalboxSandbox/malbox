@@ -15,6 +15,7 @@ description = "My analysis plugin"
 authors = ["Your Name"]
 type = "guest"                        # or "host"
 binary = "my-plugin.exe"              # optional, defaults to directory name
+api = "1.0"                           # plugin API; required for Python plugins
 
 [runtime]
 state = "ephemeral"                   # or "persistent", "scoped"
@@ -85,6 +86,20 @@ Core plugin identity. This section is required.
 | `authors` | `string[]` | No | List of author names. |
 | `type` | `string` | Yes | Plugin type: `"host"` or `"guest"`. |
 | `binary` | `string` | No | Executable filename. Defaults to the plugin directory name. Relevant for Python plugins (`"main.py"`). |
+| `api` | `string` | Python plugins | Plugin API the plugin targets, as `"MAJOR.MINOR"` (e.g. `"1.0"`). See [Plugin API](#plugin-api). |
+
+### Plugin API
+
+The plugin API is the compatibility contract between malbox and its plugins. The daemon only runs plugins whose API it supports: the same major version, and no newer than its own API.
+
+- **Compiled plugins** (Rust, C++) get the API from the SDK they were built with, which embeds it in the binary. `api` is optional. If you set it, it must match the API in the binary.
+- **Python and other interpreted plugins** must set `api`, because a script carries no embedded API.
+
+A plugin that declares, or whose binary was built against, an unsupported API is never registered: the daemon logs a warning that says whether to upgrade malbox or rebuild the plugin, and the plugin doesn't appear in plugin lists or plugin selection.
+
+### Unknown keys
+
+The daemon rejects manifests that contain keys it does not recognize, in any section, so typos fail loudly instead of being ignored.
 
 ## `[runtime]`
 
@@ -216,7 +231,7 @@ Host plugins only. Each `[parameters.<name>]` table declares a parameter that su
 | `description` | `string` | No | Human-readable description. |
 
 <Note>
-The `[events]` section from earlier releases has been removed. Manifests that still contain it load, and the section is ignored.
+The `[events]` section from earlier releases has been removed. Manifests that still contain it are rejected.
 </Note>
 
 ## `[scope]`
@@ -241,7 +256,15 @@ Declares result entries that this plugin may produce. Each key under `[results]`
 
 ## Validation
 
-The daemon validates the manifest when scanning plugin directories. It marks plugins with invalid manifests as `Invalid` in the registry and does not start them. The daemon enforces the following constraints:
+The daemon validates each plugin directory when scanning. Only plugins that pass every check are registered; every other directory is skipped with a warning in the daemon log that names the reason, and never appears in `malbox plugin list`, `GET /v1/plugins` or plugin selection in the web UI. A plugin is skipped when:
+
+- its manifest is not valid TOML, contains unknown keys, or breaks a name, version, scope, routing, or parameter rule below;
+- its runtime settings are invalid;
+- its entry point is missing, or (for host plugins) not executable;
+- a compiled binary has no embedded plugin API (not built with the malbox SDK), its `api` differs from the binary's, or a Python plugin has no `api`;
+- its plugin API is one this malbox does not support.
+
+The daemon enforces the following constraints:
 
 | Constraint | Rule |
 |------------|------|

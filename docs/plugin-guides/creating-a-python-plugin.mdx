@@ -44,6 +44,7 @@ description = "My Python analysis plugin"
 authors = ["Your Name"]
 type = "host"
 binary = "main.py"
+api = "1.0"
 
 [runtime]
 state = "persistent"
@@ -51,6 +52,8 @@ execution = "parallel"
 ```
 
 The `binary` field tells the daemon which file to execute. For Python plugins this points to your entry script (which must be executable with a `#!/usr/bin/env python3` shebang).
+
+The `api` field is required for Python plugins: it declares the plugin API (`"MAJOR.MINOR"`) your plugin targets, and the daemon refuses to load a plugin whose API it does not support. Set it to the value of `malbox_plugin_sdk.PLUGIN_API` for the SDK version you develop against.
 
 <Warning>
 Python plugins are always host plugins - they run on the daemon machine and communicate via shared-memory IPC.
