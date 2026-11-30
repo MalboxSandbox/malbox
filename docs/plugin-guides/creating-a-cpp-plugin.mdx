@@ -36,7 +36,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(MalboxPluginSDK REQUIRED)
 
-add_executable(my-plugin src/main.cpp)
+# Generate the compile-time header (plugin metadata + runtime config) from plugin.toml.
+malbox_generate_runtime_config(
+    MANIFEST ${CMAKE_CURRENT_SOURCE_DIR}/plugin.toml
+    OUTPUT   ${CMAKE_CURRENT_BINARY_DIR}/generated/malbox_runtime_config.hpp
+)
+
+add_executable(my-plugin src/main.cpp ${MALBOX_GENERATED_HEADERS})
+target_include_directories(my-plugin PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(my-plugin PRIVATE MalboxPluginSDK::MalboxPluginSDK)
 ```
 
@@ -48,6 +55,7 @@ target_link_libraries(my-plugin PRIVATE MalboxPluginSDK::MalboxPluginSDK)
 
 ```cpp
 #include <malbox/plugin.hpp>
+#include "malbox_runtime_config.hpp"   // generated from plugin.toml
 
 class MyPlugin final : public malbox::HostPlugin {
 public:
@@ -75,15 +83,8 @@ public:
 };
 
 int main() {
-    malbox::PluginMeta meta{};
-    meta.name        = "my-plugin";
-    meta.version     = "0.1.0";
-    meta.description = "My analysis plugin";
-    meta.authors     = "Your Name";
-    meta.state       = malbox::PluginState::Ephemeral;
-    meta.execution   = malbox::ExecutionContext::Exclusive;
-
-    malbox::run_host_plugin(std::make_unique<MyPlugin>(), meta);
+    // Name, version, description, authors, state and execution come from plugin.toml.
+    malbox::run_host_plugin(std::make_unique<MyPlugin>(), malbox::generated::plugin_meta);
 }
 ```
 
@@ -268,7 +269,7 @@ target_link_libraries(my-plugin PRIVATE MalboxPluginSDK::MalboxPluginSDK)
 ```
 
 <Info>
-The `malbox_generate_runtime_config` function invokes the `malbox-codegen` CLI (shipped with the SDK) to read your `plugin.toml` and emit a `malbox_runtime_config.hpp` header with `constexpr` values. The header is regenerated whenever `plugin.toml` changes.
+The `malbox_generate_runtime_config` function invokes the `malbox-codegen` CLI (shipped with the SDK) to read your `plugin.toml` and emit a `malbox_runtime_config.hpp` header with `malbox::generated::plugin_meta` (name, version, description, authors, state, execution from `[plugin]` and `[runtime]`) and `malbox::generated::runtime_config`. The header is regenerated whenever `plugin.toml` changes, so `plugin.toml` is the single source of your plugin's identity.
 </Info>
 
 ### `plugin.toml`
@@ -303,17 +304,9 @@ public:
 };
 
 int main() {
-    malbox::PluginMeta meta{};
-    meta.name        = "my-plugin";
-    meta.version     = "0.1.0";
-    meta.description = "My analysis plugin";
-    meta.authors     = "Your Name";
-    meta.state       = malbox::PluginState::Ephemeral;
-    meta.execution   = malbox::ExecutionContext::Exclusive;
-
     malbox::run_guest_plugin(
         std::make_unique<MyPlugin>(),
-        meta,
+        malbox::generated::plugin_meta,
         malbox::generated::runtime_config);
 }
 ```

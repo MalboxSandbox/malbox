@@ -16,7 +16,7 @@ import BuildWindows from "/snippets/build-windows.mdx"
 
 Create a new repository from the [Rust plugin template](https://github.com/MalboxSandbox/malbox-plugin-template-rust) by clicking **Use this template** on GitHub. Clone your new repository and rename the project in `Cargo.toml` and `plugin.toml` to match your plugin name.
 
-The template gives you a working plugin with Cargo configuration, a `plugin.toml` manifest, a `build.rs`, example source code, and CI already set up.
+The template gives you a working plugin with Cargo configuration, a `plugin.toml` manifest, example source code, and CI already set up.
 
 ## Prerequisites
 
@@ -41,15 +41,7 @@ serde = { version = "1", features = ["derive"] }
 
 <PluginToml />
 
-### `build.rs`
-
-The `build.rs` ensures cargo re-runs the proc-macro when `plugin.toml` changes:
-
-```rust
-fn main() {
-    println!("cargo:rerun-if-changed=plugin.toml");
-}
-```
+`plugin.toml` is the single source of your plugin's identity: the macro reads `name`, `version`, `description` and `authors` from it (not from `Cargo.toml`) and fails the build if the manifest is invalid. You don't need an `api` line - the SDK embeds its plugin API in the binary. Cargo rebuilds the plugin whenever `plugin.toml` changes; no `build.rs` is needed.
 
 ### `src/main.rs`
 
@@ -277,7 +269,7 @@ See the [example plugins on GitHub](https://github.com/MalboxSandbox/malbox/tree
 
 Create a new repository from the [Rust plugin template](https://github.com/MalboxSandbox/malbox-plugin-template-rust) by clicking **Use this template** on GitHub. Clone your new repository and rename the project in `Cargo.toml` and `plugin.toml` to match your plugin name.
 
-The template gives you a working plugin with Cargo configuration, a `plugin.toml` manifest, a `build.rs`, example source code, and CI already set up.
+The template gives you a working plugin with Cargo configuration, a `plugin.toml` manifest, example source code, and CI already set up.
 
 ## Prerequisites
 
@@ -303,15 +295,7 @@ serde = { version = "1", features = ["derive"] }
 
 <PluginToml />
 
-### `build.rs`
-
-The `build.rs` ensures cargo re-runs the proc-macro when `plugin.toml` changes:
-
-```rust
-fn main() {
-    println!("cargo:rerun-if-changed=plugin.toml");
-}
-```
+`plugin.toml` is the single source of your plugin's identity: the macro reads `name`, `version`, `description` and `authors` from it (not from `Cargo.toml`) and fails the build if the manifest is invalid. You don't need an `api` line - the SDK embeds its plugin API in the binary. Cargo rebuilds the plugin whenever `plugin.toml` changes; no `build.rs` is needed.
 
 ### `src/main.rs`
 
