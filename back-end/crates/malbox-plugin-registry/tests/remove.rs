@@ -30,12 +30,10 @@ fn remove_tracked_plugin() {
             pin: PinKind::Release,
             commit: None,
             path: None,
+            api: None,
         },
     );
-    let lockfile = Lockfile {
-        schema_version: 1,
-        plugins,
-    };
+    let lockfile = Lockfile { plugins };
     lockfile.write(&lockfile_path).unwrap();
 
     remove_plugin("test-plugin", &plugins_dir).unwrap();

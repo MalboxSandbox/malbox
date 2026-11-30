@@ -1,10 +1,12 @@
-//! Tests for soft-dependency checks and extracted plugin validation.
+//! Tests for extracted plugin validation and pre-install checks.
 
-use malbox_plugin_registry::index::Dependency;
-use malbox_plugin_registry::install::{check_soft_deps, validate_extracted_plugin};
-use malbox_plugin_registry::lockfile::Lockfile;
-use std::collections::HashMap;
+use malbox_installer::progress::NullObserver;
+use malbox_plugin_registry::RegistryError;
+use malbox_plugin_registry::install::{StageChecks, validate_extracted_plugin};
+use malbox_plugin_registry::resolve::ApiCheck;
+use malbox_plugin_registry::source::install_from_local;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use tempfile::TempDir;
 
 #[test]
@@ -46,55 +48,128 @@ fn validate_missing_manifest() {
     assert!(err.contains("plugin.toml"), "error was: {err}");
 }
 
-#[test]
-fn soft_deps_all_present() {
-    let requires = vec![Dependency {
-        name: "file-info".into(),
-        version: ">=0.1.0".into(),
-    }];
-
-    let mut plugins = HashMap::new();
-    plugins.insert(
-        "file-info".into(),
-        malbox_plugin_registry::lockfile::LockedPlugin {
-            version: "0.1.0".into(),
-            repository: "malbox-plugins/file-info".into(),
-            source: malbox_plugin_registry::lockfile::InstallSource::Registry,
-            install_method: malbox_plugin_registry::lockfile::InstallMethod::Prebuilt,
-            asset: None,
-            checksum: None,
-            installed_at: "2026-06-07T12:00:00Z".into(),
-            pin: malbox_plugin_registry::lockfile::PinKind::Release,
-            commit: None,
-            path: None,
-        },
-    );
-    let lockfile = Lockfile {
-        schema_version: 1,
-        plugins,
-    };
-
-    let missing = check_soft_deps(&requires, &lockfile);
-    assert!(missing.is_empty());
+/// Write a prebuilt Python plugin (no build system) declaring `api`, if any.
+fn write_script_plugin(dir: &Path, version: &str, api: Option<&str>) {
+    std::fs::create_dir_all(dir).expect("create plugin dir");
+    let api_line = api
+        .map(|api| format!("api = \"{api}\"\n"))
+        .unwrap_or_default();
+    std::fs::write(
+        dir.join("plugin.toml"),
+        format!(
+            "[plugin]\nname = \"py-plugin\"\nversion = \"{version}\"\ntype = \"host\"\nbinary = \"main.py\"\n{api_line}\n[runtime]\nstate = \"persistent\"\nexecution = \"parallel\"\n"
+        ),
+    )
+    .expect("write plugin.toml");
+    std::fs::write(dir.join("main.py"), "#!/usr/bin/env python3\n").expect("write main.py");
 }
 
-#[test]
-fn soft_deps_some_missing() {
-    let requires = vec![
-        Dependency {
-            name: "file-info".into(),
-            version: ">=0.1.0".into(),
-        },
-        Dependency {
-            name: "hash-extractor".into(),
-            version: ">=0.2.0".into(),
-        },
-    ];
+/// Install a compatible `py-plugin` 1.0.0 and return the plugins directory.
+async fn installed_plugins_dir(tmp: &TempDir) -> std::path::PathBuf {
+    let plugins_dir = tmp.path().join("plugins");
+    let good = tmp.path().join("good");
+    write_script_plugin(&good, "1.0.0", Some("1.0"));
+    let installed = install_from_local(
+        &good,
+        "py-plugin",
+        &plugins_dir,
+        &StageChecks::default(),
+        &NullObserver,
+    )
+    .await
+    .expect("compatible plugin installs");
+    assert_eq!(
+        installed.api.map(|a| a.to_string()).as_deref(),
+        Some("1.0"),
+        "recorded API"
+    );
+    plugins_dir
+}
 
-    let lockfile = Lockfile::empty();
-    let missing = check_soft_deps(&requires, &lockfile);
+#[tokio::test]
+async fn failed_api_check_leaves_existing_install() {
+    let tmp = TempDir::new().unwrap();
+    let plugins_dir = installed_plugins_dir(&tmp).await;
 
-    assert_eq!(missing.len(), 2);
-    assert!(missing.iter().any(|d| d.name == "file-info"));
-    assert!(missing.iter().any(|d| d.name == "hash-extractor"));
+    // No declaration and a script entry point: the API cannot be determined.
+    let undeclared = tmp.path().join("undeclared");
+    write_script_plugin(&undeclared, "2.0.0", None);
+    let err = install_from_local(
+        &undeclared,
+        "py-plugin",
+        &plugins_dir,
+        &StageChecks::default(),
+        &NullObserver,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, RegistryError::PluginApi { .. }), "{err}");
+
+    let manifest = std::fs::read_to_string(plugins_dir.join("py-plugin/plugin.toml")).unwrap();
+    assert!(manifest.contains("version = \"1.0.0\""), "{manifest}");
+    let leftovers: Vec<_> = std::fs::read_dir(&plugins_dir).unwrap().collect();
+    assert_eq!(
+        leftovers.len(),
+        1,
+        "staging directories were not cleaned up"
+    );
+}
+
+#[tokio::test]
+async fn ignore_api_installs_incompatible_plugin() {
+    let tmp = TempDir::new().unwrap();
+    let plugins_dir = installed_plugins_dir(&tmp).await;
+
+    let future = tmp.path().join("future");
+    write_script_plugin(&future, "2.0.0", Some("99.0"));
+    let checks = StageChecks {
+        expected_version: None,
+        api_check: ApiCheck::Enforce,
+    };
+    let err = install_from_local(&future, "py-plugin", &plugins_dir, &checks, &NullObserver)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, RegistryError::IncompatibleApi { .. }),
+        "{err}"
+    );
+    assert!(err.to_string().contains("99.0"), "{err}");
+
+    let checks = StageChecks {
+        expected_version: None,
+        api_check: ApiCheck::Ignore,
+    };
+    let installed = install_from_local(&future, "py-plugin", &plugins_dir, &checks, &NullObserver)
+        .await
+        .unwrap();
+    assert_eq!(
+        installed.api.map(|a| a.to_string()).as_deref(),
+        Some("99.0")
+    );
+}
+
+#[tokio::test]
+async fn release_version_must_match_manifest() {
+    let tmp = TempDir::new().unwrap();
+    let plugins_dir = installed_plugins_dir(&tmp).await;
+
+    let mislabeled = tmp.path().join("mislabeled");
+    write_script_plugin(&mislabeled, "1.1.0", Some("1.0"));
+    let checks = StageChecks {
+        expected_version: Some("1.2.0".into()),
+        api_check: ApiCheck::Ignore,
+    };
+    let err = install_from_local(
+        &mislabeled,
+        "py-plugin",
+        &plugins_dir,
+        &checks,
+        &NullObserver,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(err, RegistryError::VersionMismatch { .. }),
+        "{err}"
+    );
 }

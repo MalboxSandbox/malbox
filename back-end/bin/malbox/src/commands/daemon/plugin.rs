@@ -4,12 +4,16 @@ mod list;
 mod remove;
 mod search;
 mod update;
+mod verify;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use malbox_cli_common::command::Command;
 use malbox_cli_common::context::Context;
 use malbox_cli_common::error::Result;
 use malbox_config::{PluginsConfig, RegistryConfig};
+use malbox_installer::Channel;
+use malbox_plugin_manifest::api::{ApiVersion, check_compatible};
+use malbox_plugin_registry::resolve::ApiCheck;
 
 #[derive(Parser)]
 #[command(about = "Manage installed plugins on this host")]
@@ -32,6 +36,8 @@ enum PluginCommands {
     Info(info::InfoCommand),
     /// Update installed plugins to their latest versions
     Update(update::UpdateCommand),
+    /// Check a plugin directory or release tarball against this malbox's plugin API
+    Verify(verify::VerifyCommand),
 }
 
 impl Command for PluginCommand {
@@ -43,7 +49,50 @@ impl Command for PluginCommand {
             PluginCommands::Search(cmd) => cmd.execute(ctx).await,
             PluginCommands::Info(cmd) => cmd.execute(ctx).await,
             PluginCommands::Update(cmd) => cmd.execute(ctx).await,
+            PluginCommands::Verify(cmd) => cmd.execute(ctx).await,
         }
+    }
+}
+
+/// Release selection flags shared by `install` and `update`.
+#[derive(Args)]
+pub(crate) struct ReleaseFlags {
+    /// Consider pre-releases when picking the latest release
+    #[arg(long)]
+    pre: bool,
+
+    /// Install even if the plugin targets a plugin API this malbox does not support
+    #[arg(long)]
+    ignore_api: bool,
+}
+
+impl ReleaseFlags {
+    /// Release channel the latest release is picked from.
+    pub(crate) fn channel(&self) -> Channel {
+        if self.pre {
+            Channel::Nightly
+        } else {
+            Channel::Stable
+        }
+    }
+
+    /// Whether plugin API compatibility is enforced.
+    pub(crate) fn api_check(&self) -> ApiCheck {
+        if self.ignore_api {
+            ApiCheck::Ignore
+        } else {
+            ApiCheck::Enforce
+        }
+    }
+}
+
+/// Display label for a recorded plugin API: the version, flagged when this
+/// malbox cannot load it, or `unknown` when none was recorded.
+pub(crate) fn api_label(api: Option<ApiVersion>) -> String {
+    match api {
+        None => "unknown".to_string(),
+        Some(api) if check_compatible(api).is_ok() => api.to_string(),
+        Some(api) => format!("{api} (incompatible)"),
     }
 }
 

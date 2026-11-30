@@ -1,8 +1,10 @@
-use super::load_plugin_config;
+use super::{api_label, load_plugin_config};
 use clap::Parser;
 use malbox_cli_common::command::Command;
 use malbox_cli_common::context::Context;
 use malbox_cli_common::error::Result;
+use malbox_cli_common::utils::format::Brand;
+use malbox_plugin_manifest::api::{PLUGIN_API, PLUGIN_API_MIN_SUPPORTED, check_compatible};
 use malbox_plugin_manifest::parse_manifest;
 use malbox_plugin_registry::lockfile::Lockfile;
 
@@ -27,11 +29,15 @@ impl Command for ListCommand {
         }
 
         println!(
-            "  {:<20} {:<22} {:<8} {:<12} SOURCE",
-            "NAME", "VERSION", "TYPE", "STATUS"
+            "  {:<20} {:<22} {:<8} {:<18} {:<12} SOURCE",
+            "NAME", "VERSION", "TYPE", "API", "STATUS"
         );
 
-        for (name, plugin) in &lockfile.plugins {
+        let mut tracked: Vec<_> = lockfile.plugins.iter().collect();
+        tracked.sort_by_key(|(name, _)| name.as_str());
+
+        let mut incompatible = Vec::new();
+        for (name, plugin) in tracked {
             let manifest_path = plugins_dir.join(name).join("plugin.toml");
             let plugin_type = if manifest_path.exists() {
                 parse_manifest(&manifest_path).map_or_else(
@@ -48,11 +54,16 @@ impl Command for ListCommand {
                 malbox_plugin_registry::lockfile::InstallSource::Local => "local",
             };
 
+            if plugin.api.is_some_and(|api| check_compatible(api).is_err()) {
+                incompatible.push(name.as_str());
+            }
+
             println!(
-                "  {:<20} {:<22} {:<8} {:<12} {}",
+                "  {:<20} {:<22} {:<8} {:<18} {:<12} {}",
                 name,
                 plugin.pin.label(&plugin.version),
                 plugin_type,
+                api_label(plugin.api),
                 "tracked",
                 source
             );
@@ -69,13 +80,23 @@ impl Command for ListCommand {
                 .map_or_else(|_| "?".into(), |m| m.plugin.version);
 
             println!(
-                "  {:<20} {:<22} {:<8} {:<12} \u{2014}",
-                name, version, plugin_type, "untracked"
+                "  {:<20} {:<22} {:<8} {:<18} {:<12} \u{2014}",
+                name, version, plugin_type, "?", "untracked"
             );
         }
 
         let total = lockfile.plugins.len() + untracked.len();
         println!("\n  {total} plugin(s) installed");
+
+        if !incompatible.is_empty() {
+            println!(
+                "\n  {} {} target a plugin API outside {PLUGIN_API_MIN_SUPPORTED}..={PLUGIN_API} and will not load: {}",
+                Brand::warning().apply_to("\u{26a0}"),
+                incompatible.len(),
+                incompatible.join(", ")
+            );
+            println!("    Update them with `malbox daemon plugin update <name>`.");
+        }
 
         Ok(())
     }

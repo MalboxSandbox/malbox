@@ -1,6 +1,7 @@
 use crate::error::{RegistryError, Result};
 use crate::index::PluginMetadata;
 use crate::lockfile::InstallSource;
+use malbox_installer::Channel;
 use malbox_installer::github::{Release, ReleaseAsset};
 use std::path::PathBuf;
 
@@ -141,6 +142,41 @@ pub enum RequestedStrategy {
     /// Use a prebuilt asset when available, else build from source.
     #[default]
     PrebuiltWithFallback,
+}
+
+/// Whether installs and updates enforce plugin API compatibility.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ApiCheck {
+    /// Only pick and install releases whose plugin API this host supports.
+    #[default]
+    Enforce,
+    /// Skip the compatibility check (`--ignore-api`). The API is still
+    /// recorded when it can be read, and the release/manifest version check
+    /// still applies.
+    Ignore,
+}
+
+/// How [`resolve_plugin`](crate::install::resolve_plugin) picks a release.
+#[derive(Debug, Clone, Copy)]
+pub struct ResolveOptions {
+    /// Prebuilt vs source preference.
+    pub strategy: RequestedStrategy,
+    /// Whether the latest release may be a pre-release ([`Channel::Nightly`],
+    /// `--pre`) or must be stable ([`Channel::Stable`], the default).
+    pub channel: Channel,
+    /// Whether incompatible plugin APIs are rejected.
+    pub api_check: ApiCheck,
+}
+
+impl Default for ResolveOptions {
+    fn default() -> Self {
+        Self {
+            strategy: RequestedStrategy::default(),
+            channel: Channel::Stable,
+            api_check: ApiCheck::default(),
+        }
+    }
 }
 
 /// Parse `name`, `name@version`, `owner/repo`, `owner/repo@version`, or a local

@@ -307,21 +307,11 @@ fn init_registry(config: &Config) -> error::Result<Arc<PluginRegistry>> {
         DaemonError::Internal(format!("Failed to initialize plugin registry: {e}"))
     })?);
 
-    let initial_snapshot = registry.snapshot();
     info!(
-        plugins = initial_snapshot.len(),
         dir = %plugin_dir.display(),
         watch = config.plugins.watch,
         "Plugin registry initialized"
     );
-
-    for entry in initial_snapshot.list() {
-        info!(
-            name = entry.id.as_str(),
-            status = %entry.status,
-            "Discovered plugin"
-        );
-    }
 
     Ok(registry)
 }
@@ -444,20 +434,16 @@ async fn reconcile_machines(machine_pool: &MachinePool, config: &Config) -> erro
     Ok(())
 }
 
-/// Logs a warning for each missing optional plugin dependency (read-only, no network calls).
+/// Logs a warning for each unmet optional plugin dependency and each unreadable
+/// lockfile or cached metadata file (read-only, no network calls).
 fn warn_missing_soft_deps(config: &Config) {
     let cache_dir = config.plugins.registry.as_ref().map_or_else(
         || malbox_config::RegistryConfig::default().cache_dir,
         |r| r.cache_dir.clone(),
     );
-    let missing =
+    let issues =
         malbox_plugin_registry::deps::check_startup_deps(&config.plugins.directory, &cache_dir);
-    for dep in &missing {
-        tracing::warn!(
-            plugin = %dep.plugin,
-            dependency = %dep.dep_name,
-            version = %dep.dep_version,
-            "missing optional plugin dependency"
-        );
+    for issue in &issues {
+        tracing::warn!("{issue}");
     }
 }

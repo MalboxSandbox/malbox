@@ -1,9 +1,10 @@
-use super::load_plugin_config;
+use super::{api_label, load_plugin_config};
 use clap::Parser;
 use malbox_cli_common::command::Command;
 use malbox_cli_common::context::Context;
 use malbox_cli_common::error::{CliError, Result};
 use malbox_plugin_registry::client::RegistryClient;
+use malbox_plugin_registry::deps::unmet_reason;
 use malbox_plugin_registry::lockfile::Lockfile;
 
 #[derive(Parser)]
@@ -47,16 +48,28 @@ impl Command for InfoCommand {
             if !meta.keywords.is_empty() {
                 println!("  Keywords:      {}", meta.keywords.join(", "));
             }
-            if let Some(ref ver) = meta.min_malbox_version {
-                println!("  Min malbox:    {ver}");
-            }
-            if let Some(ref url) = meta.homepage {
+            if let Some(url) = &meta.homepage {
                 println!("  Homepage:      {url}");
             }
             if !meta.requires.is_empty() {
                 println!("  Dependencies:");
                 for dep in &meta.requires {
-                    println!("    - {} {}", dep.name, dep.version);
+                    match unmet_reason(dep, &lockfile) {
+                        Some(reason) => println!("    - {} {} ({reason})", dep.name, dep.version),
+                        None => println!("    - {} {}", dep.name, dep.version),
+                    }
+                }
+            }
+            if !meta.releases.is_empty() {
+                let mut releases: Vec<_> = meta.releases.iter().collect();
+                releases.sort_by(|a, b| b.version.cmp(&a.version));
+                println!("  Releases:");
+                for release in releases {
+                    println!(
+                        "    - {:<16} plugin API {}",
+                        release.version,
+                        api_label(Some(release.api))
+                    );
                 }
             }
         } else {
@@ -89,6 +102,7 @@ impl Command for InfoCommand {
                 println!("  Commit:        {commit}");
             }
             println!("  Install date:  {}", installed.installed_at);
+            println!("  Plugin API:    {}", api_label(installed.api));
 
             let source = match installed.source {
                 malbox_plugin_registry::lockfile::InstallSource::Registry => "registry",

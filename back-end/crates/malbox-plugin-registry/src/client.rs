@@ -105,11 +105,12 @@ impl RegistryClient {
     /// # Errors
     ///
     /// Returns an error if the request fails, the file is missing or returns a
-    /// non-success status, the cache cannot be accessed, or the JSON is invalid.
+    /// non-success status, or the cache cannot be accessed;
+    /// [`RegistryError::UnsupportedSchema`] if the index was published for a
+    /// newer malbox, and [`RegistryError::InvalidMetadata`] for invalid JSON.
     pub async fn fetch_index(&self) -> Result<RegistryIndex> {
         let bytes = self.fetch_cached("index.json").await?;
-        serde_json::from_slice(&bytes)
-            .map_err(|e| RegistryError::GitHub(format!("failed to parse registry index: {e}")))
+        RegistryIndex::from_json(&bytes)
     }
 
     /// Fetch and parse metadata for plugin `name`, revalidating the cached copy.
@@ -122,9 +123,7 @@ impl RegistryClient {
         crate::error::validate_plugin_name(name)?;
         let key = format!("plugins/{name}.json");
         let bytes = self.fetch_cached(&key).await?;
-        serde_json::from_slice(&bytes).map_err(|e| {
-            RegistryError::GitHub(format!("failed to parse plugin metadata for '{name}': {e}"))
-        })
+        PluginMetadata::from_json(&bytes, name)
     }
 
     async fn fetch_cached(&self, path: &str) -> Result<Vec<u8>> {

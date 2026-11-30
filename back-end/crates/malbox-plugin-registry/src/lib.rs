@@ -3,7 +3,7 @@
 
 /// HTTP client and on-disk cache for registry index files.
 pub mod client;
-/// Detection of registry dependencies missing from the lockfile.
+/// Detection of registry dependencies that installed plugins do not satisfy.
 pub mod deps;
 /// Registry error type and plugin name validation.
 pub mod error;
@@ -21,5 +21,8 @@ pub mod resolve;
 pub mod source;
 /// Checks for newer versions of installed plugins.
 pub mod update;
+/// Offline verification of plugin directories and release assets for
+/// registry CI.
+pub mod verify;
 
 pub use error::{RegistryError, Result};

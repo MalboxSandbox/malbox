@@ -1,15 +1,37 @@
 use crate::error::{RegistryError, Result};
+use malbox_plugin_manifest::api::ApiVersion;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 
 /// Contents of `plugins.lock`: every plugin installed through the registry tooling.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// The on-disk `schema_version` is checked by [`Lockfile::load`] and always
+/// written as [`Lockfile::SCHEMA_VERSION`] by [`Lockfile::write`].
+#[derive(Debug, Clone, Default)]
 pub struct Lockfile {
-    /// Lockfile format version.
-    pub schema_version: u32,
     /// Installed plugins keyed by plugin name.
     pub plugins: HashMap<String, LockedPlugin>,
+}
+
+/// The lockfile's `schema_version` alone, read before the full parse so a
+/// lockfile with another layout is reported as such rather than as a parse error.
+#[derive(Deserialize)]
+struct SchemaProbe {
+    schema_version: u32,
+}
+
+/// On-disk lockfile layout, as read once the schema version matches.
+#[derive(Deserialize)]
+struct StoredLockfile {
+    plugins: HashMap<String, LockedPlugin>,
+}
+
+/// On-disk lockfile layout, as written.
+#[derive(Serialize)]
+struct StoredLockfileRef<'a> {
+    schema_version: u32,
+    plugins: &'a HashMap<String, LockedPlugin>,
 }
 
 /// Lockfile record describing how and from where one plugin was installed.
@@ -32,14 +54,14 @@ pub struct LockedPlugin {
     /// RFC 3339 timestamp of the installation.
     pub installed_at: String,
     /// Ref the install tracks; drives update behaviour.
-    #[serde(default)]
     pub pin: PinKind,
     /// Commit SHA built for source installs.
-    #[serde(default)]
     pub commit: Option<String>,
     /// Source directory for local installs.
-    #[serde(default)]
     pub path: Option<String>,
+    /// Plugin API the installed plugin targets; `None` only when it was
+    /// installed with `--ignore-api` and its API could not be read.
+    pub api: Option<ApiVersion>,
 }
 
 /// Where an installed plugin came from.
@@ -72,12 +94,11 @@ pub enum InstallMethod {
 /// What the install tracks. Orthogonal to `InstallMethod` (prebuilt vs
 /// source): a `Release` pin can be either, a `Branch` or `Commit` pin is
 /// always source. Drives update behaviour.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum PinKind {
     /// Tracks the latest release.
-    #[default]
     Release,
     /// Tracks the head of a branch.
     Branch {
@@ -111,28 +132,43 @@ fn short_commit(sha: &str) -> &str {
 }
 
 impl Lockfile {
-    /// Lockfile with the current schema version and no plugins.
+    /// The only lockfile schema version this build reads and writes.
+    pub const SCHEMA_VERSION: u32 = 3;
+
+    /// Lockfile with no plugins.
     #[must_use]
     pub fn empty() -> Self {
-        Self {
-            schema_version: 2,
-            plugins: HashMap::new(),
-        }
+        Self::default()
     }
 
     /// Load the lockfile at `path`, or an empty one if the file does not exist.
     ///
     /// # Errors
     ///
-    /// Returns [`RegistryError::Io`] if the file cannot be read, or
+    /// Returns [`RegistryError::Io`] if the file cannot be read,
+    /// [`RegistryError::UnsupportedSchema`] if it has another schema version, or
     /// [`RegistryError::Lockfile`] if it is not valid lockfile JSON.
     pub fn load(path: &Path) -> Result<Self> {
         if !path.exists() {
             return Ok(Self::empty());
         }
         let contents = std::fs::read_to_string(path)?;
-        serde_json::from_str(&contents).map_err(|e| {
+        let parse_error = |e: serde_json::Error| {
             RegistryError::Lockfile(format!("failed to parse {}: {e}", path.display()))
+        };
+
+        let probe: SchemaProbe = serde_json::from_str(&contents).map_err(parse_error)?;
+        if probe.schema_version != Self::SCHEMA_VERSION {
+            return Err(RegistryError::UnsupportedSchema {
+                what: path.display().to_string(),
+                found: probe.schema_version,
+                supported: Self::SCHEMA_VERSION,
+            });
+        }
+
+        let stored: StoredLockfile = serde_json::from_str(&contents).map_err(parse_error)?;
+        Ok(Self {
+            plugins: stored.plugins,
         })
     }
 
@@ -144,7 +180,10 @@ impl Lockfile {
     /// if the directory or temp file cannot be written, or [`RegistryError::Lockfile`]
     /// if the temp file cannot be persisted over `path`.
     pub fn write(&self, path: &Path) -> Result<()> {
-        let contents = serde_json::to_string_pretty(self)?;
+        let contents = serde_json::to_string_pretty(&StoredLockfileRef {
+            schema_version: Self::SCHEMA_VERSION,
+            plugins: &self.plugins,
+        })?;
 
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;

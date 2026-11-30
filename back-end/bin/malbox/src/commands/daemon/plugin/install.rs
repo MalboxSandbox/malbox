@@ -1,15 +1,17 @@
-use super::{confirm_reinstall, load_plugin_config};
+use super::{ReleaseFlags, api_label, confirm_reinstall, load_plugin_config};
 use crate::utils::install_renderer::InstallRenderer;
 use clap::Parser;
 use malbox_cli_common::command::Command;
 use malbox_cli_common::context::Context;
 use malbox_cli_common::error::{CliError, Result};
 use malbox_cli_common::utils::format::Brand;
+use malbox_installer::Channel;
 use malbox_plugin_registry::client::RegistryClient;
+use malbox_plugin_registry::deps::{UnmetDependency, UnmetReason};
 use malbox_plugin_registry::install::{ExistingInstall, install_resolved_plugin, resolve_plugin};
 use malbox_plugin_registry::resolve::{
-    InstallStrategy, Platform, RefSelector, RequestedStrategy, SpecifierSource, parse_specifier,
-    resolve_selector,
+    InstallStrategy, Platform, RefSelector, RequestedStrategy, ResolveOptions, SpecifierSource,
+    parse_specifier, resolve_selector,
 };
 
 #[derive(Parser)]
@@ -40,6 +42,9 @@ pub(crate) struct InstallCommand {
     /// Overwrite existing installation
     #[arg(long)]
     force: bool,
+
+    #[command(flatten)]
+    release_flags: ReleaseFlags,
 }
 
 /// Where the plugin artifact comes from; drives step list, header and summary.
@@ -101,10 +106,12 @@ impl InstallCommand {
                 || self.branch.is_some()
                 || self.rev.is_some()
                 || self.source
-                || self.prebuilt)
+                || self.prebuilt
+                || self.release_flags.channel() == Channel::Nightly)
         {
             return Err(CliError::CommandFailed(
-                "--release/--branch/--rev/--source/--prebuilt do not apply to a local path".into(),
+                "--release/--branch/--rev/--source/--prebuilt/--pre do not apply to a local path"
+                    .into(),
             ));
         }
 
@@ -155,7 +162,12 @@ impl Command for InstallCommand {
             println!("  \u{25b8} Fetching plugin metadata...");
         }
 
-        let resolved = resolve_plugin(&specifier, &client, &platform, strategy)
+        let options = ResolveOptions {
+            strategy,
+            channel: self.release_flags.channel(),
+            api_check: self.release_flags.api_check(),
+        };
+        let resolved = resolve_plugin(&specifier, &client, &platform, options)
             .await
             .map_err(|e| CliError::CommandFailed(e.to_string()))?;
 
@@ -203,41 +215,54 @@ impl Command for InstallCommand {
         } else {
             ExistingInstall::Reject
         };
-        let outcome = install_resolved_plugin(resolved, plugins_dir, existing, &renderer)
-            .await
-            .map_err(|e| CliError::CommandFailed(e.to_string()))?;
+        let outcome = install_resolved_plugin(
+            resolved,
+            plugins_dir,
+            existing,
+            options.api_check,
+            &renderer,
+        )
+        .await
+        .map_err(|e| CliError::CommandFailed(e.to_string()))?;
 
         let method = method.summary();
         renderer.finish_line(&format!(
-            "{} {} installed ({} plugin, {method})",
+            "{} {} installed ({} plugin, {method}, plugin API {})",
             outcome.name,
             pin.label(&outcome.version),
             outcome.plugin_type,
+            api_label(outcome.api),
         ));
 
-        if !outcome.missing_deps.is_empty() {
-            let warn = Brand::warning();
-            let dim = Brand::dim();
-            println!();
-            for dep in &outcome.missing_deps {
-                println!(
-                    "  {} {} {} {}",
-                    warn.apply_to("\u{26a0}"),
-                    warn.apply_to("Missing optional dependency:"),
-                    dep.name,
-                    dim.apply_to(&dep.version),
-                );
-                println!(
-                    "    {}",
-                    dim.apply_to(format!(
-                        "Install with: malbox daemon plugin install {}",
-                        dep.name
-                    ))
-                );
-            }
-        }
+        print_unmet_deps(&outcome.unmet_deps);
 
         Ok(())
+    }
+}
+
+/// Warns about each unmet optional dependency, with why and how to fix it.
+fn print_unmet_deps(unmet_deps: &[UnmetDependency]) {
+    if unmet_deps.is_empty() {
+        return;
+    }
+    let warn = Brand::warning();
+    let dim = Brand::dim();
+    println!();
+    for unmet in unmet_deps {
+        let dep = &unmet.dependency;
+        println!(
+            "  {} {} {} {} {}",
+            warn.apply_to("\u{26a0}"),
+            warn.apply_to("Unmet optional dependency:"),
+            dep.name,
+            dim.apply_to(&dep.version),
+            dim.apply_to(format!("({})", unmet.reason)),
+        );
+        let hint = match unmet.reason {
+            UnmetReason::Missing => "Install with: malbox daemon plugin install",
+            _ => "Update with: malbox daemon plugin update",
+        };
+        println!("    {}", dim.apply_to(format!("{hint} {}", dep.name)));
     }
 }
 

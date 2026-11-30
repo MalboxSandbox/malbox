@@ -1,5 +1,6 @@
 //! Tests for registry index lookup, search and metadata parsing.
 
+use malbox_plugin_registry::RegistryError;
 use malbox_plugin_registry::index::{PluginMetadata, RegistryIndex};
 
 fn sample_index() -> RegistryIndex {
@@ -35,7 +36,7 @@ const SAMPLE_INDEX_JSON: &str = r#"{
 }"#;
 
 const SAMPLE_PLUGIN_JSON: &str = r#"{
-    "schema_version": 1,
+    "schema_version": 2,
     "name": "yara-scanner",
     "description": "Scans samples inside the guest VM using signature-based YARA rules",
     "repository": "malbox-plugins/yara-scanner",
@@ -44,11 +45,11 @@ const SAMPLE_PLUGIN_JSON: &str = r#"{
     "type": "guest",
     "categories": ["analysis", "signatures"],
     "keywords": ["yara", "signatures", "detection", "rules"],
-    "min_malbox_version": "0.1.0",
     "homepage": "https://github.com/malbox-plugins/yara-scanner",
     "requires": [
         { "name": "file-info", "version": ">=0.1.0" }
-    ]
+    ],
+    "releases": [{ "version": "1.2.0", "api": "1.0" }]
 }"#;
 
 #[test]
@@ -106,28 +107,82 @@ fn find_by_name_missing() {
 
 #[test]
 fn parse_plugin_metadata() {
-    let meta: PluginMetadata = serde_json::from_str(SAMPLE_PLUGIN_JSON).unwrap();
+    let meta = PluginMetadata::from_json(SAMPLE_PLUGIN_JSON.as_bytes(), "yara-scanner").unwrap();
     assert_eq!(meta.name, "yara-scanner");
     assert_eq!(meta.authors, vec!["Malbox Team"]);
     assert_eq!(meta.license, Some("MIT".to_string()));
     assert_eq!(meta.requires.len(), 1);
     assert_eq!(meta.requires[0].name, "file-info");
-    assert_eq!(meta.requires[0].version, ">=0.1.0");
+    assert!(
+        meta.requires[0]
+            .version
+            .matches(&semver::Version::new(0, 1, 0))
+    );
+    assert_eq!(meta.releases.len(), 1);
 }
 
 #[test]
 fn parse_plugin_metadata_minimal() {
     let json = r#"{
-        "schema_version": 1,
+        "schema_version": 2,
         "name": "simple-plugin",
         "description": "A simple plugin",
         "repository": "user/simple-plugin",
         "type": "host",
-        "categories": []
+        "categories": [],
+        "releases": []
     }"#;
-    let meta: PluginMetadata = serde_json::from_str(json).unwrap();
+    let meta = PluginMetadata::from_json(json.as_bytes(), "simple-plugin").unwrap();
     assert_eq!(meta.name, "simple-plugin");
     assert!(meta.authors.is_empty());
     assert!(meta.license.is_none());
     assert!(meta.requires.is_empty());
+}
+
+#[test]
+fn other_schemas_are_rejected() {
+    let index = r#"{ "schema_version": 2, "generated_at": "", "plugins": [] }"#;
+    let err = RegistryIndex::from_json(index.as_bytes()).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            RegistryError::UnsupportedSchema {
+                found: 2,
+                supported: 1,
+                ..
+            }
+        ),
+        "{err}"
+    );
+
+    // Older and newer layouts alike are reported as a schema problem, not a
+    // parse error.
+    for found in [1, 3] {
+        let meta = format!(r#"{{ "schema_version": {found}, "name": 42 }}"#);
+        let err = PluginMetadata::from_json(meta.as_bytes(), "p").unwrap_err();
+        assert!(
+            matches!(
+                err,
+                RegistryError::UnsupportedSchema { found: f, supported: 2, .. } if f == found
+            ),
+            "{err}"
+        );
+        assert!(err.to_string().contains("plugin metadata for 'p'"), "{err}");
+    }
+}
+
+#[test]
+fn v2_metadata_lists_releases() {
+    let json = r#"{
+        "schema_version": 2,
+        "name": "p",
+        "description": "",
+        "repository": "o/p",
+        "type": "host",
+        "releases": [{ "version": "1.2.0", "api": "1.0" }]
+    }"#;
+    let meta = PluginMetadata::from_json(json.as_bytes(), "p").unwrap();
+    assert_eq!(meta.releases.len(), 1);
+    assert_eq!(meta.releases[0].version, semver::Version::new(1, 2, 0));
+    assert_eq!(meta.releases[0].api.to_string(), "1.0");
 }

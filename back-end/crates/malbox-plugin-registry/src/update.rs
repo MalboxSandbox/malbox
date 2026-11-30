@@ -1,8 +1,13 @@
 use crate::client::RegistryClient;
 use crate::error::{RegistryError, Result};
+use crate::index::PluginMetadata;
 use crate::install::{ExistingInstall, install_resolved_plugin};
 use crate::lockfile::{InstallMethod, InstallSource, LockedPlugin, Lockfile, PinKind};
-use crate::resolve::{Platform, PluginSpecifier, RefSelector, RequestedStrategy, SpecifierSource};
+use crate::resolve::{
+    ApiCheck, Platform, PluginSpecifier, RefSelector, RequestedStrategy, ResolveOptions,
+    SpecifierSource,
+};
+use malbox_installer::Channel;
 use malbox_installer::github::GitHubClient;
 use malbox_installer::progress::NullObserver;
 
@@ -14,6 +19,29 @@ pub enum UpdateMode {
     IfNewer,
     /// Reinstall even when already up to date (never applies to local installs).
     Force,
+}
+
+/// How [`update_plugin`] and [`check_for_update`] pick the target release.
+#[derive(Debug, Clone, Copy)]
+pub struct UpdateOptions {
+    /// Whether to reinstall when already up to date.
+    pub mode: UpdateMode,
+    /// Whether release-pinned plugins may move to a pre-release
+    /// ([`Channel::Nightly`], `--pre`) or only to stable releases
+    /// ([`Channel::Stable`], the default).
+    pub channel: Channel,
+    /// Whether incompatible plugin APIs are rejected.
+    pub api_check: ApiCheck,
+}
+
+impl Default for UpdateOptions {
+    fn default() -> Self {
+        Self {
+            mode: UpdateMode::IfNewer,
+            channel: Channel::Stable,
+            api_check: ApiCheck::default(),
+        }
+    }
 }
 
 /// Result of [`update_plugin`] for one plugin.
@@ -56,12 +84,22 @@ pub struct UpdateCheck {
 /// Determine whether a tracked plugin has an available update, keyed on its
 /// recorded pin. Does not install anything.
 ///
+/// For release pins, `metadata` (registry plugins only) narrows the latest
+/// release to the newest one on `options.channel` with a compatible plugin
+/// API, unless the API check is ignored.
+///
 /// # Errors
 ///
-/// Returns [`RegistryError::GitHub`] for a malformed repository, and network or
-/// GitHub errors from the release or branch-head lookup.
-pub async fn check_for_update(locked: &LockedPlugin, mode: UpdateMode) -> Result<UpdateCheck> {
-    let force = mode == UpdateMode::Force;
+/// Returns [`RegistryError::GitHub`] for a malformed repository,
+/// [`RegistryError::NoCompatibleRelease`] when the registry lists releases but
+/// none is compatible, and network or GitHub errors from the release or
+/// branch-head lookup.
+pub async fn check_for_update(
+    locked: &LockedPlugin,
+    metadata: Option<&PluginMetadata>,
+    options: UpdateOptions,
+) -> Result<UpdateCheck> {
+    let force = options.mode == UpdateMode::Force;
 
     let (owner, repo) = locked.repository.split_once('/').ok_or_else(|| {
         RegistryError::GitHub(format!("invalid repository: {}", locked.repository))
@@ -70,14 +108,20 @@ pub async fn check_for_update(locked: &LockedPlugin, mode: UpdateMode) -> Result
 
     match &locked.pin {
         PinKind::Release => {
-            let gh = GitHubClient::new(owner, repo)?;
-            let release = gh
-                .latest_release(malbox_installer::Channel::Nightly)
-                .await?;
-            let latest = release.version().to_string();
+            let latest = match (options.api_check, metadata) {
+                (ApiCheck::Enforce, Some(meta)) => meta
+                    .compatible_release(options.channel)?
+                    .version
+                    .to_string(),
+                _ => GitHubClient::new(owner, repo)?
+                    .latest_release(options.channel)
+                    .await?
+                    .version()
+                    .to_string(),
+            };
             let should_update = force || needs_update(&locked.version, &latest);
             Ok(UpdateCheck {
-                selector: RefSelector::LatestRelease,
+                selector: release_selector(&locked.version, &latest),
                 should_update,
                 latest,
             })
@@ -111,21 +155,35 @@ pub async fn check_for_update(locked: &LockedPlugin, mode: UpdateMode) -> Result
     }
 }
 
+/// Which release to install for a release-pinned plugin at `installed` when
+/// the newest eligible release is `latest`: the latest release only when it is
+/// newer, otherwise the installed version again, so a forced reinstall of a
+/// pre-release does not switch to an older stable release.
+#[must_use]
+pub fn release_selector(installed: &str, latest: &str) -> RefSelector {
+    if needs_update(installed, latest) {
+        RefSelector::LatestRelease
+    } else {
+        RefSelector::Release(installed.to_string())
+    }
+}
+
 /// Check plugin `name` for an update and reinstall it from the same source and
-/// install method when one is available or `mode` forces it.
+/// install method when one is available or `options.mode` forces it.
 ///
 /// # Errors
 ///
 /// Returns [`RegistryError::NotInstalled`] if `name` is not in the lockfile,
 /// [`RegistryError::InvalidPlugin`] for local installs that need reinstalling,
-/// and any error from [`check_for_update`], resolution or installation.
+/// and any error from fetching registry metadata, [`check_for_update`],
+/// resolution or installation (including API compatibility failures).
 pub async fn update_plugin(
     name: &str,
     lockfile: &Lockfile,
     registry_client: &RegistryClient,
     plugins_dir: &std::path::Path,
     platform: &Platform,
-    mode: UpdateMode,
+    options: UpdateOptions,
 ) -> Result<UpdateOutcome> {
     let locked = lockfile
         .plugins
@@ -136,7 +194,14 @@ pub async fn update_plugin(
         RegistryError::GitHub(format!("invalid repository: {}", locked.repository))
     })?;
 
-    let check = check_for_update(locked, mode).await?;
+    let metadata = match (&locked.source, &locked.pin) {
+        (InstallSource::Registry, PinKind::Release) => {
+            Some(registry_client.fetch_plugin_metadata(name).await?)
+        }
+        _ => None,
+    };
+
+    let check = check_for_update(locked, metadata.as_ref(), options).await?;
     if !check.should_update {
         return Ok(UpdateOutcome {
             name: name.to_string(),
@@ -171,8 +236,14 @@ pub async fn update_plugin(
         },
     };
 
+    let resolve_options = ResolveOptions {
+        strategy,
+        channel: options.channel,
+        api_check: options.api_check,
+    };
     let resolved =
-        crate::install::resolve_plugin(&specifier, registry_client, platform, strategy).await?;
+        crate::install::resolve_plugin(&specifier, registry_client, platform, resolve_options)
+            .await?;
     let old_version = locked.version.clone();
     let new_version = resolved.version.clone();
 
@@ -180,6 +251,7 @@ pub async fn update_plugin(
         resolved,
         plugins_dir,
         ExistingInstall::Replace,
+        options.api_check,
         &NullObserver,
     )
     .await?;

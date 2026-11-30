@@ -1,5 +1,7 @@
 use crate::error::{RegistryError, Result};
-use crate::install::validate_extracted_plugin;
+use crate::install::{
+    InstalledPlugin, StageChecks, load_manifest, replace_installed, verify_staged_plugin,
+};
 use crate::resolve::SourceRef;
 use malbox_installer::progress::ProgressObserver;
 use std::path::{Path, PathBuf};
@@ -67,27 +69,27 @@ fn validate_toolchain(build_system: BuildSystem) -> Result<()> {
 /// Result of building and installing a plugin from a git source.
 #[derive(Debug)]
 pub struct SourceBuildOutcome {
-    /// Directory the plugin was installed into.
-    pub plugin_dir: PathBuf,
-    /// Plugin type label from the manifest (`host` or `guest`).
-    pub plugin_type: String,
+    /// The installed plugin directory.
+    pub installed: InstalledPlugin,
     /// Commit SHA that was built; empty if it could not be determined.
     pub commit: String,
 }
 
-/// Clone `clone_url` at `source_ref`, build it, and install it into
-/// `plugins_dir/<plugin_name>`.
+/// Clone `clone_url` at `source_ref`, build it, check the result against
+/// `checks`, and install it into `plugins_dir/<plugin_name>`.
 ///
 /// # Errors
 ///
 /// Returns [`RegistryError::BuildFailed`] if a git step or the build fails or no
 /// build system is detected, [`RegistryError::ToolNotFound`] for a missing
-/// toolchain, and I/O or manifest errors while staging the result.
+/// toolchain, check failures (version mismatch, incompatible or unreadable
+/// plugin API), and I/O or manifest errors while staging the result.
 pub async fn build_from_source(
     clone_url: &str,
     source_ref: &SourceRef,
     plugin_name: &str,
     plugins_dir: &Path,
+    checks: &StageChecks,
     observer: &dyn ProgressObserver,
 ) -> Result<SourceBuildOutcome> {
     let clone_dir = tempfile::tempdir()?;
@@ -137,12 +139,13 @@ pub async fn build_from_source(
     observer.step_completed("Detecting build system", &format!("{build_system:?}"));
 
     // git source builds use the plugin name as the binary name (unchanged).
-    let (plugin_type, installed_dir) = build_and_stage(
+    let installed = build_and_stage(
         clone_dir.path(),
         build_system,
         plugin_name,
         plugin_name,
         plugins_dir,
+        checks,
         observer,
     )
     .await?;
@@ -151,25 +154,23 @@ pub async fn build_from_source(
         .await
         .unwrap_or_default();
 
-    Ok(SourceBuildOutcome {
-        plugin_dir: installed_dir,
-        plugin_type,
-        commit,
-    })
+    Ok(SourceBuildOutcome { installed, commit })
 }
 
-/// Build a prepared source directory and install it into `plugins_dir/<name>`.
-/// The caller has already detected and validated the toolchain. `binary` is the
-/// expected artifact name (the plugin name for git builds, or the manifest's
-/// `binary` override for local builds). Returns `(plugin_type, plugin_dir)`.
+/// Build a prepared source directory, check the staged result against
+/// `checks`, and install it into `plugins_dir/<name>`; a failed check leaves
+/// any existing installation untouched. The caller has already detected and
+/// validated the toolchain. `binary` is the expected artifact name (the plugin
+/// name for git builds, or the manifest's `binary` override for local builds).
 async fn build_and_stage(
     source_dir: &Path,
     build_system: BuildSystem,
     plugin_name: &str,
     binary: &str,
     plugins_dir: &Path,
+    checks: &StageChecks,
     observer: &dyn ProgressObserver,
-) -> Result<(String, PathBuf)> {
+) -> Result<InstalledPlugin> {
     match build_system {
         BuildSystem::Cargo => {
             observer.step_started("Building release binary");
@@ -247,23 +248,17 @@ async fn build_and_stage(
     }
 
     observer.step_started("Validating plugin manifest");
-    let manifest = validate_extracted_plugin(&staging_plugin)
+    let verified = verify_staged_plugin(&staging_plugin, checks)
         .inspect_err(|e| observer.step_failed("Validating plugin manifest", &e.to_string()))?;
     observer.step_completed("Validating plugin manifest", "");
 
     observer.step_started("Installing to plugins directory");
     let dest = plugins_dir.join(plugin_name);
-    if dest.exists() {
-        std::fs::remove_dir_all(&dest)?;
-    }
-    std::fs::rename(&staging_plugin, &dest)
+    replace_installed(&staging_plugin, &dest, staging.path())
         .inspect_err(|e| observer.step_failed("Installing to plugins directory", &e.to_string()))?;
     observer.step_completed("Installing to plugins directory", "");
 
-    Ok((
-        format!("{:?}", manifest.plugin.plugin_type).to_lowercase(),
-        dest,
-    ))
+    Ok(verified.into_installed(dest))
 }
 
 // Task 2: Streaming command execution
@@ -616,34 +611,29 @@ pub async fn remote_branch_head(clone_url: &str, branch: &str) -> Result<String>
 
 /// Install a plugin from a local directory. If a build system is present, build
 /// in place (reusing the caller's build cache) and stage the artifact; otherwise
-/// treat the directory as an already-built plugin and copy it. Returns
-/// `(plugin_type, plugin_dir)`.
+/// treat the directory as an already-built plugin and copy it. The staged copy
+/// is checked against `checks` before it replaces any existing installation.
 ///
 /// # Errors
 ///
 /// Returns [`RegistryError::InvalidPlugin`] if `path` is not a directory or lacks
-/// `plugin.toml`, manifest errors, toolchain and build failures, and I/O errors
-/// while copying or staging.
+/// `plugin.toml`, manifest errors, toolchain and build failures, check failures
+/// (incompatible or unreadable plugin API), and I/O errors while copying or
+/// staging.
 pub async fn install_from_local(
     path: &Path,
     plugin_name: &str,
     plugins_dir: &Path,
+    checks: &StageChecks,
     observer: &dyn ProgressObserver,
-) -> Result<(String, PathBuf)> {
+) -> Result<InstalledPlugin> {
     if !path.is_dir() {
         return Err(RegistryError::InvalidPlugin {
             path: path.to_path_buf(),
             reason: "not a directory".into(),
         });
     }
-    let manifest_path = path.join("plugin.toml");
-    if !manifest_path.exists() {
-        return Err(RegistryError::InvalidPlugin {
-            path: path.to_path_buf(),
-            reason: "plugin.toml not found".into(),
-        });
-    }
-    let manifest = malbox_plugin_manifest::parse_manifest(&manifest_path)?;
+    let manifest = load_manifest(path, checks.api_check)?;
     let binary = manifest
         .plugin
         .binary
@@ -661,46 +651,42 @@ pub async fn install_from_local(
             plugin_name,
             &binary,
             plugins_dir,
+            checks,
             observer,
         )
         .await
     } else {
         observer.step_completed("Detecting build system", "prebuilt");
-        copy_prebuilt_local(path, plugin_name, plugins_dir, observer)
+        copy_prebuilt_local(path, plugin_name, plugins_dir, checks, observer)
     }
 }
 
 /// Install an already-built plugin directory by copying it wholesale. Used when a
 /// local directory has no recognized build system (a shipped or air-gapped
-/// plugin). Validates the manifest, then copies.
+/// plugin). Copies into a staging directory, checks it, then installs it.
 fn copy_prebuilt_local(
     path: &Path,
     plugin_name: &str,
     plugins_dir: &Path,
+    checks: &StageChecks,
     observer: &dyn ProgressObserver,
-) -> Result<(String, PathBuf)> {
-    observer.step_started("Validating plugin manifest");
-    let manifest = validate_extracted_plugin(path)
-        .inspect_err(|e| observer.step_failed("Validating plugin manifest", &e.to_string()))?;
-    observer.step_completed("Validating plugin manifest", "");
-
-    observer.step_started("Installing to plugins directory");
+) -> Result<InstalledPlugin> {
     std::fs::create_dir_all(plugins_dir)?;
     let staging = tempfile::tempdir_in(plugins_dir)?;
     let staging_plugin = staging.path().join(plugin_name);
     std::fs::create_dir_all(&staging_plugin)?;
     copy_dir_contents(path, &staging_plugin)?;
 
+    observer.step_started("Validating plugin manifest");
+    let verified = verify_staged_plugin(&staging_plugin, checks)
+        .inspect_err(|e| observer.step_failed("Validating plugin manifest", &e.to_string()))?;
+    observer.step_completed("Validating plugin manifest", "");
+
+    observer.step_started("Installing to plugins directory");
     let dest = plugins_dir.join(plugin_name);
-    if dest.exists() {
-        std::fs::remove_dir_all(&dest)?;
-    }
-    std::fs::rename(&staging_plugin, &dest)
+    replace_installed(&staging_plugin, &dest, staging.path())
         .inspect_err(|e| observer.step_failed("Installing to plugins directory", &e.to_string()))?;
     observer.step_completed("Installing to plugins directory", "");
 
-    Ok((
-        format!("{:?}", manifest.plugin.plugin_type).to_lowercase(),
-        dest,
-    ))
+    Ok(verified.into_installed(dest))
 }

@@ -1,5 +1,9 @@
 //! Registry error type and plugin name validation.
 
+use crate::index::ReleaseInfo;
+use malbox_plugin_manifest::api::{ApiVersion, IncompatibleApi, PLUGIN_API};
+use malbox_plugin_manifest::binary::PluginApiError;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use thiserror::Error;
 
@@ -35,6 +39,22 @@ pub enum RegistryError {
         path: PathBuf,
         /// Human-readable cause.
         reason: String,
+    },
+
+    /// Moving a new install into place failed, and so did restoring the
+    /// previous install.
+    #[error(
+        "could not install to {dest}: {install}; restoring the previous install also failed: {restore}; the previous install was {kept}"
+    )]
+    ReplaceFailed {
+        /// Plugin directory being replaced.
+        dest: PathBuf,
+        /// Why the new install could not be moved into place.
+        install: std::io::Error,
+        /// Why the previous install could not be moved back.
+        restore: std::io::Error,
+        /// Where the previous install was left.
+        kept: String,
     },
 
     /// The install specifier or plugin name could not be parsed.
@@ -91,10 +111,104 @@ pub enum RegistryError {
     /// Shared installer helpers (download, extract, checksum) failed.
     #[error("installer error: {0}")]
     Installer(#[from] malbox_installer::InstallError),
+
+    /// A registry file or lockfile uses a schema version this build does not read.
+    #[error("{what} has schema version {found}, but this malbox reads only version {supported}")]
+    UnsupportedSchema {
+        /// File that was rejected, e.g. `registry index`.
+        what: String,
+        /// Schema version found in the file.
+        found: u32,
+        /// The schema version this build reads.
+        supported: u32,
+    },
+
+    /// The registry metadata lists no releases for the plugin.
+    #[error("the registry lists no releases for plugin '{0}'")]
+    NoReleases(String),
+
+    /// A registry index or plugin metadata file is malformed.
+    #[error("invalid {what}: {reason}")]
+    InvalidMetadata {
+        /// File that failed to parse, e.g. `plugin metadata for 'foo'`.
+        what: String,
+        /// Parser error or violated rule.
+        reason: String,
+    },
+
+    /// The registry lists releases of the plugin, but none of the eligible
+    /// ones targets a plugin API this host supports.
+    #[error(
+        "no release of plugin '{plugin}' supports this malbox's plugin API {}..={}{}",
+        .supported.start(),
+        .supported.end(),
+        no_compatible_hint(.newest.as_ref())
+    )]
+    NoCompatibleRelease {
+        /// Plugin whose releases were searched.
+        plugin: String,
+        /// Plugin API range this host accepts.
+        supported: RangeInclusive<ApiVersion>,
+        /// Newest release eligible on the requested channel, if any.
+        newest: Option<ReleaseInfo>,
+    },
+
+    /// The plugin (as listed by the registry or as fetched) targets a plugin
+    /// API this host does not support.
+    #[error(
+        "plugin '{plugin}' {version} cannot run on this malbox: {source}; pass --ignore-api to install it anyway"
+    )]
+    IncompatibleApi {
+        /// Incompatible plugin.
+        plugin: String,
+        /// Plugin version.
+        version: String,
+        /// The API mismatch.
+        #[source]
+        source: IncompatibleApi,
+    },
+
+    /// The plugin API of a fetched plugin could not be determined.
+    #[error("cannot determine the plugin API of '{plugin}': {source}")]
+    PluginApi {
+        /// Plugin being checked.
+        plugin: String,
+        /// Why the API could not be read.
+        #[source]
+        source: PluginApiError,
+    },
+
+    /// A release's tag and the version in its `plugin.toml` disagree.
+    #[error(
+        "release {tag_version} of plugin '{plugin}' contains plugin.toml version {manifest_version}; the release tag and the manifest version must match"
+    )]
+    VersionMismatch {
+        /// Plugin being installed.
+        plugin: String,
+        /// Version derived from the release tag.
+        tag_version: String,
+        /// `[plugin] version` from the fetched manifest.
+        manifest_version: String,
+    },
 }
 
 /// Result alias using [`RegistryError`].
 pub type Result<T> = std::result::Result<T, RegistryError>;
+
+/// Actionable tail of the [`RegistryError::NoCompatibleRelease`] message.
+fn no_compatible_hint(newest: Option<&ReleaseInfo>) -> String {
+    match newest {
+        Some(release) if release.api > PLUGIN_API => format!(
+            "; the newest release, {} (plugin API {}), needs a newer malbox: upgrade malbox, or pass --ignore-api to install it anyway",
+            release.version, release.api
+        ),
+        Some(release) => format!(
+            "; the newest release, {} (plugin API {}), was built against an older SDK: ask the plugin maintainer for a rebuild, or pass --ignore-api to install it anyway",
+            release.version, release.api
+        ),
+        None => "; only pre-releases are published: pass --pre to consider them".to_string(),
+    }
+}
 
 /// Reject plugin names that are empty, contain path components, or use characters
 /// outside alphanumerics, `-` and `_`.

@@ -1,4 +1,4 @@
-use super::{confirm_reinstall, load_plugin_config};
+use super::{ReleaseFlags, confirm_reinstall, load_plugin_config};
 use clap::Parser;
 use malbox_cli_common::command::Command;
 use malbox_cli_common::context::Context;
@@ -6,7 +6,7 @@ use malbox_cli_common::error::{CliError, Result};
 use malbox_plugin_registry::client::RegistryClient;
 use malbox_plugin_registry::lockfile::{Lockfile, PinKind};
 use malbox_plugin_registry::resolve::Platform;
-use malbox_plugin_registry::update::{UpdateMode, update_plugin};
+use malbox_plugin_registry::update::{UpdateMode, UpdateOptions, update_plugin};
 
 #[derive(Parser)]
 pub(crate) struct UpdateCommand {
@@ -16,6 +16,9 @@ pub(crate) struct UpdateCommand {
     /// Re-install even if already at latest version
     #[arg(long)]
     force: bool,
+
+    #[command(flatten)]
+    release_flags: ReleaseFlags,
 }
 
 impl Command for UpdateCommand {
@@ -54,12 +57,16 @@ impl Command for UpdateCommand {
                 );
                 continue;
             }
-            let mode = if self.force {
-                UpdateMode::Force
-            } else {
-                UpdateMode::IfNewer
+            let options = UpdateOptions {
+                mode: if self.force {
+                    UpdateMode::Force
+                } else {
+                    UpdateMode::IfNewer
+                },
+                channel: self.release_flags.channel(),
+                api_check: self.release_flags.api_check(),
             };
-            match update_plugin(name, &lockfile, &client, plugins_dir, &platform, mode).await {
+            match update_plugin(name, &lockfile, &client, plugins_dir, &platform, options).await {
                 Ok(outcome) if outcome.updated => {
                     println!(
                         "  {:<20} {} \u{2192} {}   updated",
@@ -90,7 +97,10 @@ impl Command for UpdateCommand {
                             &client,
                             plugins_dir,
                             &platform,
-                            UpdateMode::Force,
+                            UpdateOptions {
+                                mode: UpdateMode::Force,
+                                ..options
+                            },
                         )
                         .await
                         {

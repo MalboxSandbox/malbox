@@ -1,5 +1,7 @@
 //! Tests for lockfile serialization, loading and pin labels.
 
+use malbox_plugin_manifest::api::ApiVersion;
+use malbox_plugin_registry::RegistryError;
 use malbox_plugin_registry::lockfile::{
     InstallMethod, InstallSource, LockedPlugin, Lockfile, PinKind,
 };
@@ -21,12 +23,10 @@ fn sample_lockfile() -> Lockfile {
             pin: PinKind::Release,
             commit: None,
             path: None,
+            api: Some(ApiVersion::new(1, 0)),
         },
     );
-    Lockfile {
-        schema_version: 1,
-        plugins,
-    }
+    Lockfile { plugins }
 }
 
 #[test]
@@ -38,10 +38,16 @@ fn round_trip() {
     original.write(&lockfile_path).unwrap();
     let loaded = Lockfile::load(&lockfile_path).unwrap();
 
-    assert_eq!(loaded.schema_version, 1);
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&lockfile_path).unwrap()).unwrap();
+    assert_eq!(
+        written["schema_version"], 3,
+        "lockfiles are always written as schema 3"
+    );
     assert_eq!(loaded.plugins.len(), 1);
 
     let plugin = &loaded.plugins["yara-scanner"];
+    assert_eq!(plugin.api, Some(ApiVersion::new(1, 0)));
     assert_eq!(plugin.version, "0.1.0");
     assert_eq!(plugin.repository, "malbox-plugins/yara-scanner");
     assert!(matches!(plugin.source, InstallSource::Registry));
@@ -96,6 +102,7 @@ fn insert_and_remove() {
             pin: PinKind::Release,
             commit: None,
             path: None,
+            api: None,
         },
     );
     assert_eq!(lockfile.plugins.len(), 1);
@@ -111,33 +118,6 @@ fn source_serialization() {
 
     let json = serde_json::to_string(&InstallSource::Direct).unwrap();
     assert_eq!(json, "\"direct\"");
-}
-
-#[test]
-fn v1_lockfile_without_pin_loads_with_defaults() {
-    // A schema v1 lockfile has no `pin`/`commit` keys; they must default.
-    let json = r#"{
-        "schema_version": 1,
-        "plugins": {
-            "yara-scanner": {
-                "version": "0.1.0",
-                "repository": "malbox-plugins/yara-scanner",
-                "source": "registry",
-                "install_method": "prebuilt",
-                "asset": null,
-                "checksum": null,
-                "installed_at": "2026-06-07T12:00:00Z"
-            }
-        }
-    }"#;
-    let tmp = TempDir::new().unwrap();
-    let path = tmp.path().join("plugins.lock");
-    std::fs::write(&path, json).unwrap();
-
-    let loaded = Lockfile::load(&path).unwrap();
-    let plugin = &loaded.plugins["yara-scanner"];
-    assert!(matches!(plugin.pin, PinKind::Release));
-    assert!(plugin.commit.is_none());
 }
 
 #[test]
@@ -161,14 +141,10 @@ fn branch_pin_round_trips() {
             },
             commit: Some("a1b2c3d4e5f6".to_string()),
             path: None,
+            api: None,
         },
     );
-    Lockfile {
-        schema_version: 2,
-        plugins,
-    }
-    .write(&path)
-    .unwrap();
+    Lockfile { plugins }.write(&path).unwrap();
 
     let loaded = Lockfile::load(&path).unwrap();
     let plugin = &loaded.plugins["dev-plugin"];
@@ -177,6 +153,24 @@ fn branch_pin_round_trips() {
 }
 
 #[test]
-fn empty_lockfile_is_schema_v2() {
-    assert_eq!(Lockfile::empty().schema_version, 2);
+fn other_schema_versions_are_rejected() {
+    // The entry layout may differ too; the schema check must win over the
+    // parse error.
+    for found in [2, 4] {
+        let json = format!(
+            r#"{{ "schema_version": {found}, "plugins": {{ "x": {{ "other_layout": true }} }} }}"#
+        );
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("plugins.lock");
+        std::fs::write(&path, json).unwrap();
+
+        let err = Lockfile::load(&path).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                RegistryError::UnsupportedSchema { found: f, supported: 3, .. } if f == found
+            ),
+            "{err}"
+        );
+    }
 }
