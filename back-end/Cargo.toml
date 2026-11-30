@@ -14,6 +14,9 @@ exclude = [
     "xtask",
 ]
 
+[workspace.package]
+version = "0.1.0"
+
 # BeautifulRust lints (https://github.com/morganlinton/BeautifulRust, lints/lints.toml).
 # Members opt in with `[lints] workspace = true`. Everything is "warn"; CI makes
 # it strict via `cargo clippy -- -D warnings`. Silence a lint locally with

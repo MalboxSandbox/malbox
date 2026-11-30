@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "malbox-plugin-sdk"
-version = "0.1.0"
+dynamic = ["version"]
 requires-python = ">=3.10"
 description = "Malbox plugin SDK for Python - write host plugins in Python"
 

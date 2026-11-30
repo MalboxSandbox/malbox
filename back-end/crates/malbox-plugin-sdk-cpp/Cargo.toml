@@ -1,6 +1,6 @@
 [package]
 name = "malbox-plugin-sdk-cpp"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 description = "C++ bindings for the malbox plugin SDK"
 publish = false

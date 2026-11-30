@@ -2901,7 +2901,6 @@ dependencies = [
  "malbox-plugin-manifest",
  "malbox-plugin-transport",
  "notify",
- "postcard",
  "prost",
  "serde",
  "serde_json",
@@ -2923,7 +2922,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
- "toml 1.1.2+spec-1.1.0",
 ]
 
 [[package]]
@@ -2932,6 +2930,7 @@ version = "0.1.0"
 dependencies = [
  "globset",
  "malbox-plugin-transport",
+ "object",
  "regex",
  "semver",
  "serde",
@@ -2969,12 +2968,14 @@ dependencies = [
  "futures",
  "globset",
  "malbox-plugin-macros",
+ "malbox-plugin-manifest",
  "malbox-plugin-transport",
  "malbox-tracing",
- "postcard",
  "prost",
+ "quote",
  "serde",
  "serde_json",
+ "syn 2.0.117",
  "tempfile",
  "thiserror",
  "tokio",
