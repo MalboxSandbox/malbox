@@ -139,6 +139,7 @@ pub fn run() {
     // dist/cmake/*.cmake
     let cmake_dst = dist.join("cmake");
     copy_dir_glob(&sdk_crate.join("cmake"), "cmake", &cmake_dst);
+    stamp_package_version(&root, &cmake_dst.join("MalboxPluginSDKConfigVersion.cmake"));
 
     // For Windows, also copy the MinGW toolchain file
     if target == Target::Windows {
@@ -200,6 +201,46 @@ fn run_cmd(cmd: &mut Command) {
         eprintln!("command `{cmd:?}` failed with status {status}");
         std::process::exit(status.code().unwrap_or(1));
     }
+}
+
+/// Rewrite `set(PACKAGE_VERSION "...")` in the shipped CMake version file with
+/// the workspace version of `malbox-plugin-sdk-cpp`, so `find_package`
+/// compatibility follows the single product version.
+fn stamp_package_version(root: &Path, version_file: &Path) {
+    let output = Command::new("cargo")
+        .args(["pkgid", "-p", "malbox-plugin-sdk-cpp"])
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|e| panic!("failed to run `cargo pkgid`: {e}"));
+    if !output.status.success() {
+        eprintln!(
+            "`cargo pkgid -p malbox-plugin-sdk-cpp` failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        std::process::exit(output.status.code().unwrap_or(1));
+    }
+    // e.g. `path+file:///…/crates/malbox-plugin-sdk-cpp#0.1.0` or `…#name@0.1.0`.
+    let pkgid = String::from_utf8_lossy(&output.stdout);
+    let version = pkgid
+        .trim()
+        .rsplit(['#', '@'])
+        .next()
+        .expect("rsplit yields at least one item");
+
+    let contents = fs::read_to_string(version_file)
+        .unwrap_or_else(|e| panic!("failed to read `{}`: {e}", version_file.display()));
+    let stamped: String = contents
+        .lines()
+        .map(|line| {
+            if line.starts_with("set(PACKAGE_VERSION ") {
+                format!("set(PACKAGE_VERSION \"{version}\")\n")
+            } else {
+                format!("{line}\n")
+            }
+        })
+        .collect();
+    fs::write(version_file, stamped)
+        .unwrap_or_else(|e| panic!("failed to write `{}`: {e}", version_file.display()));
 }
 
 fn copy_file(src: &Path, dst: &Path) {
