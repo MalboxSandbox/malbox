@@ -23,8 +23,8 @@ pub struct PluginInfo {
     pub binary_path: String,
     /// Directory the plugin is installed in.
     pub plugin_dir: String,
-    /// Current runtime status summary.
-    pub status: String,
+    /// Plugin API the plugin targets (`MAJOR.MINOR`).
+    pub api: String,
 }
 
 impl ApiClient {

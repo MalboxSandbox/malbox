@@ -20,6 +20,7 @@ fn create_plugin(parent: &Path, name: &str) {
 name = "{name}"
 version = "1.0.0"
 type = "host"
+api = "1.0"
 
 [runtime]
 state = "ephemeral"

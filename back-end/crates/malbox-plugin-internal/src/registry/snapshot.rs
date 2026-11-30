@@ -113,9 +113,20 @@ mod tests {
         plugin_type: PluginTypeConfig,
         execution: ExecutionContextConfig,
     ) -> PluginEntry {
-        use malbox_plugin_manifest::{PathsConfig, StashConfig};
+        use malbox_plugin_manifest::{PathsConfig, ResolvedRuntimeConfig, StashConfig};
+        let runtime = RuntimeConfig {
+            state: PluginStateConfig::Ephemeral,
+            execution,
+            port: None,
+            log_filter: None,
+            analysis_timeout: None,
+            paths: PathsConfig::default(),
+            stash: StashConfig::default(),
+            auto_collect: malbox_plugin_manifest::AutoCollectConfig::default(),
+        };
         PluginEntry {
             id: PluginId::new(name),
+            runtime_config: ResolvedRuntimeConfig::from_raw(&runtime),
             manifest: PluginManifest {
                 plugin: PluginInfo {
                     name: name.to_string(),
@@ -124,27 +135,18 @@ mod tests {
                     authors: vec![],
                     plugin_type,
                     binary: None,
+                    api: None,
                 },
                 scope: None,
                 results: HashMap::new(),
                 routing: malbox_plugin_manifest::RoutingConfig::default(),
                 parameters: std::collections::BTreeMap::default(),
-                runtime: RuntimeConfig {
-                    state: PluginStateConfig::Ephemeral,
-                    execution,
-                    port: None,
-                    log_filter: None,
-                    analysis_timeout: None,
-                    paths: PathsConfig::default(),
-                    stash: StashConfig::default(),
-                    auto_collect: malbox_plugin_manifest::AutoCollectConfig::default(),
-                },
+                runtime,
             },
             binary_path: PathBuf::from(format!("/plugins/{name}/{name}")),
             plugin_dir: PathBuf::from(format!("/plugins/{name}")),
             registered_at: SystemTime::now(),
-            status: crate::registry::types::PluginStatus::Registered,
-            runtime_config: None,
+            api: malbox_plugin_manifest::api::PLUGIN_API,
         }
     }
 

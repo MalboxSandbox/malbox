@@ -8,15 +8,10 @@ use malbox_config::DetonationProfileConfig;
 use malbox_database::repositories::machinery::{MachineArch, MachinePlatform};
 use malbox_plugin_internal::registry::manifest::PluginTypeConfig;
 use malbox_plugin_internal::registry::snapshot::PluginSnapshot;
-use malbox_plugin_internal::registry::types::PluginStatus;
 use malbox_plugin_manifest::{ParameterConfig, Stage};
 use regex::Regex;
 
 use crate::error::SchedulerError;
-
-/// Default host-plugin timeout when neither the routing nor the runtime
-/// section sets one.
-const DEFAULT_ANALYZER_TIMEOUT_SECS: u64 = 300;
 
 /// A host plugin as the orchestrator sees it.
 #[derive(Debug, Clone)]
@@ -128,9 +123,6 @@ impl RoutingTable {
         let mut guest_plugins = BTreeSet::new();
 
         for entry in snap.list() {
-            if !matches!(entry.status, PluginStatus::Registered) {
-                continue;
-            }
             let manifest = &entry.manifest;
             let name = manifest.plugin.name.clone();
             match manifest.plugin.plugin_type {
@@ -155,8 +147,7 @@ impl RoutingTable {
                     };
                     let timeout_secs = routing
                         .timeout
-                        .or(entry.runtime_config.as_ref().map(|r| r.analysis_timeout))
-                        .unwrap_or(DEFAULT_ANALYZER_TIMEOUT_SECS);
+                        .unwrap_or(entry.runtime_config.analysis_timeout);
                     analyzers.push(AnalyzerSpec {
                         version: manifest.plugin.version.clone(),
                         stage: routing.stage,

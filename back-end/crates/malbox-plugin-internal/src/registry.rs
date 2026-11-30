@@ -6,14 +6,12 @@ pub mod types;
 mod watcher;
 
 use arc_swap::ArcSwap;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
-use tracing::info;
-
 use error::{RegistryError, ScanError};
 use scanner::Scanner;
 use snapshot::{PluginSnapshot, PluginSnapshotInner};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 use types::PluginId;
 use watcher::Watcher;
 
@@ -101,14 +99,7 @@ impl PluginRegistry {
 
     fn scan(plugin_dir: PathBuf, watcher: Option<Watcher>) -> Result<Self, RegistryError> {
         let scanner = Scanner::new(plugin_dir);
-        let plugin_dir = scanner.plugin_dir();
         let entries = scanner.scan_all()?;
-
-        info!(
-            count = entries.len(),
-            dir = %plugin_dir.display(),
-            "Plugin scan complete"
-        );
 
         let plugins = entries
             .into_iter()
@@ -147,9 +138,11 @@ impl PluginRegistry {
     ///
     /// A directory whose `plugin.toml` is gone removes the plugin it held. A
     /// directory without a manifest that held no plugin is ignored until its
-    /// manifest appears. A manifest that fails to parse, or that reuses the
-    /// name of a plugin from another directory, is reported in
-    /// [`RegistryDiff::errors`] and leaves the previous entry in place.
+    /// manifest appears. A directory now holding a plugin that cannot run
+    /// (invalid, or targeting an unsupported plugin API) removes the plugin it
+    /// held. A manifest that fails to parse, or that reuses the name of a
+    /// plugin from another directory, leaves the previous entry in place. Both
+    /// are reported in [`RegistryDiff::errors`].
     pub fn apply_pending(&self) -> RegistryDiff {
         let Some(watcher) = &self.watcher else {
             return RegistryDiff::default();
@@ -179,6 +172,14 @@ impl PluginRegistry {
             let entry = match Scanner::scan_one(&dir) {
                 Ok(entry) => entry,
                 Err(e) => {
+                    // A complete plugin that cannot run must not stay
+                    // registered; a half-written manifest keeps the old entry.
+                    if e.is_unusable_plugin()
+                        && let Some(id) = previous
+                    {
+                        plugins.remove(&id);
+                        diff.removed.push(id);
+                    }
                     diff.errors.push((dir, e.to_string()));
                     continue;
                 }
@@ -231,6 +232,7 @@ mod tests {
 name = "{name}"
 version = "1.0.0"
 type = "host"
+api = "1.0"
 
 [runtime]
 state = "ephemeral"
@@ -320,6 +322,24 @@ execution = "parallel"
         thread::sleep(Duration::from_millis(800));
         let diff = registry.apply_pending();
         assert_eq!(diff.removed, vec![PluginId::new("plugin-dir")]);
+        assert!(registry.snapshot().is_empty());
+    }
+
+    #[test]
+    fn apply_pending_removes_plugin_rebuilt_for_unsupported_api() {
+        let tmp = TempDir::new().unwrap();
+        create_plugin(tmp.path(), "plugin-dir");
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+        assert_eq!(registry.snapshot().len(), 1);
+
+        let manifest = tmp.path().join("plugin-dir/plugin.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, text.replace(r#"api = "1.0""#, r#"api = "99.0""#)).unwrap();
+        thread::sleep(Duration::from_millis(800));
+
+        let diff = registry.apply_pending();
+        assert_eq!(diff.removed, vec![PluginId::new("plugin-dir")]);
+        assert_eq!(diff.errors.len(), 1);
         assert!(registry.snapshot().is_empty());
     }
 

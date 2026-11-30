@@ -1,5 +1,7 @@
 //! Error types raised while discovering and watching plugins on disk.
 
+use malbox_plugin_manifest::ManifestError;
+use malbox_plugin_manifest::api::IncompatibleApi;
 use std::path::PathBuf;
 use thiserror::Error;
 
@@ -35,8 +37,43 @@ pub enum ScanError {
         path: PathBuf,
         /// Parser or validation error for the manifest.
         #[source]
-        source: malbox_plugin_manifest::ManifestError,
+        source: ManifestError,
     },
+
+    /// The plugin's manifest parsed but the plugin cannot run; the string says why.
+    #[error("plugin '{plugin}' is invalid: {reason}")]
+    Invalid {
+        /// Name from the plugin's manifest.
+        plugin: String,
+        /// Why the plugin cannot run.
+        reason: String,
+    },
+
+    /// The plugin targets a plugin API this build of malbox does not support.
+    #[error("plugin '{plugin}' is incompatible: {source}")]
+    Incompatible {
+        /// Name from the plugin's manifest.
+        plugin: String,
+        /// The unsupported plugin API.
+        #[source]
+        source: IncompatibleApi,
+    },
+}
+
+impl ScanError {
+    /// Whether the directory holds a complete plugin that cannot run, as
+    /// opposed to a manifest that may still be half-written.
+    pub(crate) fn is_unusable_plugin(&self) -> bool {
+        matches!(
+            self,
+            Self::Invalid { .. }
+                | Self::Incompatible { .. }
+                | Self::Manifest {
+                    source: ManifestError::UnsupportedApi(_),
+                    ..
+                }
+        )
+    }
 }
 
 /// Failure in the filesystem watcher backing plugin hot-reload.

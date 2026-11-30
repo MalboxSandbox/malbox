@@ -4,6 +4,7 @@ use thiserror::Error;
 
 use crate::registry::types::PluginId;
 use crate::transport::error::TransportError;
+use malbox_plugin_transport::api::IncompatibleApi;
 
 /// Failure while spawning, acquiring, or running a plugin instance.
 #[derive(Debug, Error)]
@@ -60,6 +61,10 @@ pub enum ManagerError {
     /// The IPC reactor thread is unavailable or rejected the command.
     #[error("IPC reactor error: {0}")]
     Reactor(String),
+
+    /// The plugin announced a plugin API this host does not support.
+    #[error("plugin '{0}' is incompatible: {1}")]
+    IncompatibleApi(PluginId, #[source] IncompatibleApi),
 }
 
 /// Result alias whose error is [`ManagerError`].

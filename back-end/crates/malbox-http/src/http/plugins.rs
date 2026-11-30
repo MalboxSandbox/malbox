@@ -10,6 +10,7 @@ use malbox_database::PgPool;
 use malbox_plugin_internal::registry::manifest::{
     ExecutionContextConfig, PluginStateConfig, PluginTypeConfig,
 };
+use malbox_plugin_transport::api::ApiVersion;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -35,7 +36,8 @@ struct PluginInfo {
     execution: ExecutionContextConfig,
     binary_path: String,
     plugin_dir: String,
-    status: String,
+    /// Plugin API the plugin targets.
+    api: ApiVersion,
 }
 
 #[derive(Deserialize)]
@@ -95,7 +97,7 @@ async fn list_plugins(
             execution: e.manifest.runtime.execution,
             binary_path: e.binary_path.to_string_lossy().to_string(),
             plugin_dir: e.plugin_dir.to_string_lossy().to_string(),
-            status: e.status.to_string(),
+            api: e.api,
         })
         .collect();
 

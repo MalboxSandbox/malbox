@@ -204,7 +204,7 @@ impl HostJobRunner for PluginManagerHostRunner {
                         () = cancel.cancelled() => return Err(JobRunError::Canceled),
                     }
                 }
-                Err(e @ ManagerError::PluginNotFound(_)) => {
+                Err(e @ (ManagerError::PluginNotFound(_) | ManagerError::IncompatibleApi(..))) => {
                     return Err(JobRunError::Nonrecoverable(e.to_string()));
                 }
                 Err(e) => return Err(JobRunError::Recoverable(e.to_string())),
@@ -237,7 +237,11 @@ impl HostJobRunner for PluginManagerHostRunner {
                 self.kill(handle).await;
                 Err(JobRunError::Recoverable(e.to_string()))
             }
-            Some(Err(e @ (ManagerError::Reported(..) | ManagerError::PluginNotFound(_)))) => {
+            Some(Err(
+                e @ (ManagerError::Reported(..)
+                | ManagerError::PluginNotFound(_)
+                | ManagerError::IncompatibleApi(..)),
+            )) => {
                 handle.release().await;
                 Err(JobRunError::Nonrecoverable(e.to_string()))
             }
@@ -350,6 +354,17 @@ fn machine_lost(what: &str, e: impl std::fmt::Display) -> JobRunError {
     JobRunError::MachineLost(format!("{what}: {e}"))
 }
 
+/// Retry class of a failed guest plugin registration: problems with the plugin
+/// itself never go away by retrying on a fresh VM; anything else loses the machine.
+fn register_guest_error(name: &str, e: ManagerError) -> JobRunError {
+    match e {
+        ManagerError::IncompatibleApi(..) | ManagerError::PluginNotFound(_) => {
+            JobRunError::Nonrecoverable(e.to_string())
+        }
+        _ => machine_lost(&format!("failed to register guest plugin {name}"), e),
+    }
+}
+
 fn runtime_machine(machine: &DbMachine) -> RuntimeMachine {
     let platform = match machine.platform {
         MachinePlatform::Windows => Platform::Windows,
@@ -454,7 +469,9 @@ fn guest_outputs(
             result: r.map_err(|e| match &e {
                 _ if canceled => JobRunError::Canceled,
                 ManagerError::Timeout(_) => JobRunError::Timeout(e.to_string()),
-                ManagerError::Reported(..) => JobRunError::Nonrecoverable(e.to_string()),
+                ManagerError::Reported(..)
+                | ManagerError::PluginNotFound(_)
+                | ManagerError::IncompatibleApi(..) => JobRunError::Nonrecoverable(e.to_string()),
                 ManagerError::Transport(_) | ManagerError::Crashed(_) => {
                     JobRunError::MachineLost(e.to_string())
                 }
@@ -525,10 +542,7 @@ impl MachineDetonationRunner {
                     for (_, h) in handles {
                         h.release().await;
                     }
-                    return Err(machine_lost(
-                        &format!("failed to register guest plugin {name}"),
-                        e,
-                    ));
+                    return Err(register_guest_error(name, e));
                 }
             }
         }
@@ -775,5 +789,41 @@ impl DetonationRunner for MachineDetonationRunner {
         }
         drop(guard);
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id() -> PluginId {
+        PluginId::new("p")
+    }
+
+    #[test]
+    fn plugin_problems_at_registration_are_nonrecoverable() {
+        for e in [
+            ManagerError::PluginNotFound(id()),
+            ManagerError::IncompatibleApi(
+                id(),
+                malbox_plugin_transport::api::IncompatibleApi {
+                    plugin: malbox_plugin_transport::api::ApiVersion::new(2, 0),
+                },
+            ),
+        ] {
+            assert!(matches!(
+                register_guest_error("p", e),
+                JobRunError::Nonrecoverable(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn transport_failure_at_registration_loses_the_machine() {
+        let e = ManagerError::Reactor("down".into());
+        assert!(matches!(
+            register_guest_error("p", e),
+            JobRunError::MachineLost(_)
+        ));
     }
 }

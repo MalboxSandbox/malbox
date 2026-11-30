@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
+use malbox_plugin_transport::api::check_compatible;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -31,6 +32,7 @@ use crate::manager::ipc_reactor::IpcReactorHandle;
 use crate::manager::runtime::{GuestRuntime, HostRuntime, PluginRuntime};
 use crate::registry::PluginRegistry;
 use crate::registry::manifest::{PluginStateConfig, PluginTypeConfig};
+use crate::registry::snapshot::PluginSnapshot;
 use crate::registry::types::{PluginEntry, PluginId};
 use crate::transport::daemon::{GrpcClient, GuestClientTls, GuestEndpoint, LogReplay};
 
@@ -93,7 +95,7 @@ impl PluginManager {
         for entry in snapshot.list() {
             if is_persistent_host(entry) {
                 info!(plugin = %entry.id, "spawning persistent host plugin");
-                match spawn_host_plugin(entry, ipc.clone()) {
+                match spawn_host_plugin(entry, ipc.clone()).await {
                     Ok(instance) => {
                         instances.insert(entry.id.clone(), Arc::new(Mutex::new(instance)));
                     }
@@ -147,13 +149,12 @@ impl PluginManager {
     /// - [`ManagerError::PluginBusy`] if the instance is not ready or was just
     ///   restarted.
     /// - [`ManagerError::SpawnFailed`] if an ephemeral or restarted process
-    ///   cannot be spawned.
+    ///   cannot be spawned, or [`ManagerError::Transport`] /
+    ///   [`ManagerError::ExecutionFailed`] if its IPC channels cannot be opened.
     /// - [`ManagerError::ScopedNotImplemented`] for scoped plugins.
     pub async fn acquire(&self, plugin_id: &PluginId, task_id: i32) -> Result<PluginHandle> {
         let snapshot = self.registry.snapshot();
-        let entry = snapshot
-            .get(plugin_id)
-            .ok_or_else(|| ManagerError::PluginNotFound(plugin_id.clone()))?;
+        let entry = registered_entry(&snapshot, plugin_id)?;
 
         match entry.manifest.runtime.state {
             PluginStateConfig::Persistent => {
@@ -200,7 +201,7 @@ impl PluginManager {
                 // ExceedsMaxSupportedServers.
                 self.ipc.cleanup_dead_nodes().await;
 
-                let mut instance = spawn_host_plugin(entry, self.ipc.clone())?;
+                let mut instance = spawn_host_plugin(entry, self.ipc.clone()).await?;
                 instance.lifecycle = PluginLifecycle::Ready;
                 instance.lifecycle = PluginLifecycle::Busy { task_id };
 
@@ -250,16 +251,16 @@ impl PluginManager {
     /// # Errors
     ///
     /// Returns [`ManagerError::PluginNotFound`] if the plugin is not registered,
-    /// or [`ManagerError::SpawnFailed`] if the process cannot be spawned.
+    /// [`ManagerError::SpawnFailed`] if the process cannot be spawned, or
+    /// [`ManagerError::Transport`] / [`ManagerError::ExecutionFailed`] if its
+    /// IPC channels cannot be opened.
     pub async fn restart_persistent(&self, plugin_id: &PluginId) -> Result<()> {
         let snapshot = self.registry.snapshot();
-        let entry = snapshot
-            .get(plugin_id)
-            .ok_or_else(|| ManagerError::PluginNotFound(plugin_id.clone()))?;
+        let entry = registered_entry(&snapshot, plugin_id)?;
 
         self.ipc.remove_channels(plugin_id.clone());
         self.ipc.cleanup_dead_nodes().await;
-        let instance = spawn_host_plugin(entry, self.ipc.clone())?;
+        let instance = spawn_host_plugin(entry, self.ipc.clone()).await?;
         self.instances
             .insert(plugin_id.clone(), Arc::new(Mutex::new(instance)));
         info!(plugin = %plugin_id, "persistent plugin restarted");
@@ -283,6 +284,7 @@ impl PluginManager {
     /// - [`ManagerError::PluginNotFound`] if the plugin is not registered.
     /// - [`ManagerError::Transport`] if connecting (including the TLS
     ///   handshake) or the `Initialize` RPC fails.
+    /// - [`ManagerError::IncompatibleApi`] if the guest announces an unsupported plugin API.
     /// - [`ManagerError::ExecutionFailed`] if the guest reports initialization failure.
     #[instrument(skip_all, fields(plugin = %plugin_id, addr = %endpoint.addr, server_name = %endpoint.server_name), err)]
     pub async fn register_guest(
@@ -291,9 +293,7 @@ impl PluginManager {
         endpoint: &GuestEndpoint,
     ) -> Result<PluginHandle> {
         let snapshot = self.registry.snapshot();
-        let entry = snapshot
-            .get(plugin_id)
-            .ok_or_else(|| ManagerError::PluginNotFound(plugin_id.clone()))?;
+        let entry = registered_entry(&snapshot, plugin_id)?;
 
         let mut grpc_client = GrpcClient::connect(endpoint, &self.guest_tls)
             .await
@@ -309,6 +309,9 @@ impl PluginManager {
             .initialize(0, std::collections::HashMap::new())
             .await
             .map_err(ManagerError::Transport)?;
+
+        check_compatible(init_resp.plugin_api())
+            .map_err(|err| ManagerError::IncompatibleApi(plugin_id.clone(), err))?;
 
         if !init_resp.success {
             return Err(ManagerError::ExecutionFailed(
@@ -445,7 +448,7 @@ impl PluginManager {
         for entry in snapshot.list() {
             if is_persistent_host(entry) && !self.instances.contains_key(&entry.id) {
                 info!(plugin = %entry.id, "spawning newly discovered persistent host plugin");
-                match spawn_host_plugin(entry, self.ipc.clone()) {
+                match spawn_host_plugin(entry, self.ipc.clone()).await {
                     Ok(instance) => {
                         self.instances
                             .insert(entry.id.clone(), Arc::new(Mutex::new(instance)));
@@ -500,6 +503,16 @@ impl PluginManager {
     }
 }
 
+/// Look up a registered plugin; the registry holds only plugins that can run.
+fn registered_entry<'a>(
+    snapshot: &'a PluginSnapshot,
+    plugin_id: &PluginId,
+) -> Result<&'a Arc<PluginEntry>> {
+    snapshot
+        .get(plugin_id)
+        .ok_or_else(|| ManagerError::PluginNotFound(plugin_id.clone()))
+}
+
 /// Whether the registry entry describes a plugin the manager keeps running:
 /// a persistent host plugin.
 fn is_persistent_host(entry: &PluginEntry) -> bool {
@@ -520,10 +533,16 @@ async fn stop_instance(instance: &mut PluginInstance) {
 
 /// Spawn a host plugin as a child process.
 ///
+/// The plugin's IPC channels are opened first, so the daemon is subscribed
+/// before the plugin can announce its API in the `PluginStarted` handshake.
 /// The returned instance is in the [`Starting`](PluginLifecycle::Starting)
 /// state with the process handle attached and keeps `entry` to tell whether
 /// the registry has reloaded the plugin since.
-fn spawn_host_plugin(entry: &Arc<PluginEntry>, ipc: IpcReactorHandle) -> Result<PluginInstance> {
+async fn spawn_host_plugin(
+    entry: &Arc<PluginEntry>,
+    ipc: IpcReactorHandle,
+) -> Result<PluginInstance> {
+    ipc.open_channels(&entry.id).await?;
     let child = tokio::process::Command::new(&entry.binary_path)
         .env("MALBOX_PLUGIN_ID", entry.id.as_str())
         .kill_on_drop(true)

@@ -1,14 +1,18 @@
 //! Discovers plugins by reading each subdirectory's `plugin.toml` and
-//! validating its binary and runtime configuration.
+//! validating its binary, runtime configuration and plugin API. Only plugins
+//! that pass every check become [`PluginEntry`] values.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-use tracing::warn;
+use tracing::{info, warn};
+
+use malbox_plugin_manifest::api::check_compatible;
+use malbox_plugin_manifest::binary::{parse_plugin_manifest, resolve_plugin_api};
 
 use super::error::ScanError;
-use super::manifest::{PluginTypeConfig, parse_manifest};
-use super::types::{PluginEntry, PluginId, PluginStatus};
+use super::manifest::PluginTypeConfig;
+use super::types::{PluginEntry, PluginId};
 
 /// Reads plugin subdirectories of one root directory into [`PluginEntry`] values.
 pub(crate) struct Scanner {
@@ -25,101 +29,94 @@ impl Scanner {
         &self.plugin_dir
     }
 
-    /// Scan the entire plugin directory. Invalid manifests are logged and skipped.
+    /// Scan the entire plugin directory. Only usable plugins are returned;
+    /// every other plugin directory is logged at warn with the reason.
     pub(crate) fn scan_all(&self) -> Result<Vec<PluginEntry>, ScanError> {
         if !self.plugin_dir.exists() {
             return Err(ScanError::DirectoryNotFound(self.plugin_dir.clone()));
         }
 
         let mut entries = Vec::new();
+        let mut invalid = 0_usize;
 
         for dir_entry in std::fs::read_dir(&self.plugin_dir)? {
             let dir_entry = dir_entry?;
             let path = dir_entry.path();
 
-            if !path.is_dir() {
+            // Hidden directories are never plugins (plugin names cannot start
+            // with '.'): install staging and kept backups live there. The
+            // watcher ignores them for the same reason.
+            let hidden = dir_entry.file_name().to_string_lossy().starts_with('.');
+            if hidden || !path.is_dir() {
                 continue;
             }
 
             match Self::scan_one(&path) {
                 Ok(entry) => entries.push(entry),
                 Err(e) => {
-                    warn!(
-                        path = %path.display(),
-                        error = %e,
-                        "Skipping plugin directory"
-                    );
+                    invalid += 1;
+                    warn!(dir = %path.display(), reason = %e, "Invalid plugin");
                 }
             }
         }
 
+        let registered = entries.len();
+        if invalid == 0 {
+            info!(registered, invalid, "Plugin scan complete");
+        } else {
+            warn!(registered, invalid, "Plugin scan complete");
+        }
         Ok(entries)
     }
 
-    /// Scan a single plugin subdirectory.
+    /// Scan a single plugin subdirectory, returning it only if it can run.
+    ///
+    /// # Errors
+    ///
+    /// [`ScanError::Manifest`] for a manifest that fails to parse or names an
+    /// unsupported plugin API, [`ScanError::Invalid`] for invalid runtime
+    /// settings, a missing or non-executable entry point or an undeterminable
+    /// plugin API, and [`ScanError::Incompatible`] for an unsupported plugin API.
     pub(crate) fn scan_one(dir: &Path) -> Result<PluginEntry, ScanError> {
-        let manifest_path = dir.join("plugin.toml");
+        // Diagnoses a newer-API compiled plugin whose manifest uses keys this
+        // build does not know as unsupported rather than malformed.
+        let manifest = parse_plugin_manifest(dir).map_err(|source| ScanError::Manifest {
+            path: dir.join("plugin.toml"),
+            source,
+        })?;
+        let name = &manifest.plugin.name;
+        let invalid = |reason: String| ScanError::Invalid {
+            plugin: name.clone(),
+            reason,
+        };
 
-        let manifest = parse_manifest(&manifest_path).map_err(|source| ScanError::Manifest {
-            path: manifest_path.clone(),
+        let binary_path = manifest.entry_point(dir);
+        let plugin_type = manifest.plugin.plugin_type;
+        let runtime_config =
+            malbox_plugin_manifest::ResolvedRuntimeConfig::from_raw(&manifest.runtime);
+        runtime_config
+            .validate(plugin_type)
+            .map_err(|e| invalid(format!("invalid runtime config: {e}")))?;
+        check_binary(&binary_path, plugin_type).map_err(invalid)?;
+        let api = resolve_plugin_api(manifest.plugin.api, &binary_path)
+            .map_err(|e| invalid(e.to_string()))?
+            .api;
+        check_compatible(api).map_err(|source| ScanError::Incompatible {
+            plugin: name.clone(),
             source,
         })?;
 
-        let id = PluginId::new(&manifest.plugin.name);
-
-        // Resolve binary path: explicit `binary` field or directory name
-        let binary_name = manifest
-            .plugin
-            .binary
-            .clone()
-            .or_else(|| dir.file_name().map(|n| n.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| manifest.plugin.name.clone());
-
-        let binary_path = resolve_binary_path(dir, &binary_name);
-
-        let plugin_type = manifest.plugin.plugin_type;
-
-        // Resolve the runtime section (filling defaults) and validate.
-        let resolved_runtime =
-            malbox_plugin_manifest::ResolvedRuntimeConfig::from_raw(&manifest.runtime);
-
-        let (status, runtime_config) = match resolved_runtime.validate(plugin_type) {
-            Ok(()) => match check_binary(&binary_path, plugin_type) {
-                Ok(()) => (PluginStatus::Registered, Some(resolved_runtime)),
-                Err(reason) => (PluginStatus::Invalid(reason), Some(resolved_runtime)),
-            },
-            Err(e) => (
-                PluginStatus::Invalid(format!("invalid runtime config: {e}")),
-                None,
-            ),
-        };
-
+        info!(plugin = %name, %api, dir = %dir.display(), "Plugin registered");
         Ok(PluginEntry {
-            id,
-            manifest,
+            id: PluginId::new(name),
             binary_path,
             plugin_dir: dir.to_path_buf(),
             registered_at: SystemTime::now(),
-            status,
+            api,
             runtime_config,
+            manifest,
         })
     }
-}
-
-/// Resolve the binary path, trying the bare name first, then with `.exe` extension.
-fn resolve_binary_path(dir: &Path, binary_name: &str) -> PathBuf {
-    let bare = dir.join(binary_name);
-    if bare.exists() {
-        return bare;
-    }
-
-    let with_exe = dir.join(format!("{binary_name}.exe"));
-    if with_exe.exists() {
-        return with_exe;
-    }
-
-    // Return the bare path so the error message references the expected name.
-    bare
 }
 
 /// Check that a binary exists and is executable.
@@ -173,6 +170,7 @@ mod tests {
 name = "{name}"
 version = "1.0.0"
 type = "host"
+api = "1.0"
 
 [runtime]
 state = "ephemeral"
@@ -216,6 +214,22 @@ execution = "parallel"
     }
 
     #[test]
+    fn scan_all_skips_hidden_directories() {
+        let tmp = TempDir::new().unwrap();
+        create_plugin_dir(tmp.path(), "real-plugin", &valid_manifest("real-plugin"));
+        // A kept backup of a failed reinstall: a full plugin under a hidden name.
+        create_plugin_dir(
+            tmp.path(),
+            ".real-plugin.previous",
+            &valid_manifest("real-plugin"),
+        );
+
+        let entries = Scanner::new(tmp.path().to_path_buf()).scan_all().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].plugin_dir.ends_with("real-plugin"));
+    }
+
+    #[test]
     fn scan_one_valid_plugin() {
         let tmp = TempDir::new().unwrap();
         let dir = create_plugin_dir(tmp.path(), "pe-parser", &valid_manifest("pe-parser"));
@@ -223,7 +237,7 @@ execution = "parallel"
         let entry = Scanner::scan_one(&dir).unwrap();
 
         assert_eq!(entry.id.as_str(), "pe-parser");
-        assert!(matches!(entry.status, PluginStatus::Registered));
+        assert_eq!(entry.api, malbox_plugin_manifest::api::PLUGIN_API);
         assert!(entry.binary_path.exists());
     }
 
@@ -238,18 +252,20 @@ execution = "parallel"
     }
 
     #[test]
-    fn scan_one_missing_binary_returns_invalid() {
+    fn scan_one_missing_binary_is_invalid() {
         let tmp = TempDir::new().unwrap();
         let dir = tmp.path().join("no-binary");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("plugin.toml"), valid_manifest("no-binary")).unwrap();
 
-        let entry = Scanner::scan_one(&dir).unwrap();
-        assert!(matches!(entry.status, PluginStatus::Invalid(_)));
+        assert!(matches!(
+            Scanner::scan_one(&dir),
+            Err(ScanError::Invalid { reason, .. }) if reason.contains("binary not found")
+        ));
     }
 
     #[test]
-    fn scan_one_non_executable_binary_returns_invalid() {
+    fn scan_one_non_executable_binary_is_invalid() {
         let tmp = TempDir::new().unwrap();
         let dir = tmp.path().join("no-exec");
         std::fs::create_dir_all(&dir).unwrap();
@@ -258,8 +274,10 @@ execution = "parallel"
         let binary_path = dir.join("no-exec");
         std::fs::write(&binary_path, "not executable").unwrap();
 
-        let entry = Scanner::scan_one(&dir).unwrap();
-        assert!(matches!(entry.status, PluginStatus::Invalid(_)));
+        assert!(matches!(
+            Scanner::scan_one(&dir),
+            Err(ScanError::Invalid { reason, .. }) if reason.contains("not executable")
+        ));
     }
 
     #[test]
@@ -274,6 +292,7 @@ name = "custom-bin"
 version = "1.0.0"
 type = "host"
 binary = "my-custom-binary"
+api = "1.0"
 
 [runtime]
 state = "ephemeral"
@@ -286,7 +305,6 @@ execution = "parallel"
         std::fs::set_permissions(&binary_path, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let entry = Scanner::scan_one(&dir).unwrap();
-        assert!(matches!(entry.status, PluginStatus::Registered));
         assert!(entry.binary_path.ends_with("my-custom-binary"));
     }
 
@@ -297,6 +315,7 @@ execution = "parallel"
 name = "{name}"
 version = "1.0.0"
 type = "guest"
+api = "1.0"
 
 [runtime]
 state = "ephemeral"
@@ -318,10 +337,10 @@ execution = "exclusive"
 
         // Only an .exe binary exists (no bare name)
         let binary_path = dir.join("guest-yara-scanner.exe");
+        // Too short to parse as PE, so `[plugin] api` supplies the API.
         std::fs::write(&binary_path, b"MZ\x00").unwrap();
 
         let entry = Scanner::scan_one(&dir).unwrap();
-        assert!(matches!(entry.status, PluginStatus::Registered));
         assert!(entry.binary_path.ends_with("guest-yara-scanner.exe"));
     }
 
@@ -337,8 +356,7 @@ execution = "exclusive"
         // Explicitly non-executable
         std::fs::set_permissions(&binary_path, std::fs::Permissions::from_mode(0o644)).unwrap();
 
-        let entry = Scanner::scan_one(&dir).unwrap();
-        assert!(matches!(entry.status, PluginStatus::Registered));
+        assert!(Scanner::scan_one(&dir).is_ok());
     }
 
     #[test]
@@ -359,6 +377,61 @@ execution = "exclusive"
         let entries = scanner.scan_all().unwrap();
         assert!(entries.is_empty());
     }
+
+    #[test]
+    fn scan_all_returns_only_usable_plugins() {
+        let tmp = TempDir::new().unwrap();
+        create_plugin_dir(tmp.path(), "good", &valid_manifest("good"));
+        let no_api = valid_manifest("no-api").replace("api = \"1.0\"\n", "");
+        create_plugin_dir(tmp.path(), "no-api", &no_api);
+
+        let entries = Scanner::new(tmp.path().to_path_buf()).scan_all().unwrap();
+        let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["good"]);
+    }
+
+    #[test]
+    fn scan_one_script_without_api_is_invalid() {
+        let tmp = TempDir::new().unwrap();
+        let manifest = valid_manifest("no-api").replace("api = \"1.0\"\n", "");
+        let dir = create_plugin_dir(tmp.path(), "no-api", &manifest);
+
+        match Scanner::scan_one(&dir) {
+            Err(ScanError::Invalid { plugin, reason }) => {
+                assert_eq!(plugin, "no-api");
+                assert!(reason.contains("api = \"MAJOR.MINOR\""), "{reason}");
+            }
+            other => panic!("expected Invalid, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scan_one_binary_without_record_is_invalid() {
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path().join("no-record");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("plugin.toml"), valid_manifest("no-record")).unwrap();
+        // This test executable is a real object file that links no malbox SDK.
+        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), dir.join("no-record"))
+            .unwrap();
+
+        assert!(matches!(
+            Scanner::scan_one(&dir),
+            Err(ScanError::Invalid { reason, .. }) if reason.contains("no plugin info record")
+        ));
+    }
+
+    #[test]
+    fn unsupported_declared_api_is_skipped() {
+        let tmp = TempDir::new().unwrap();
+        let manifest = valid_manifest("future").replace("api = \"1.0\"", "api = \"2.0\"");
+        let dir = create_plugin_dir(tmp.path(), "future", &manifest);
+
+        let err = Scanner::scan_one(&dir).unwrap_err();
+        assert!(err.is_unusable_plugin(), "{err}");
+        let entries = Scanner::new(tmp.path().to_path_buf()).scan_all().unwrap();
+        assert!(entries.is_empty());
+    }
 }
 
 #[cfg(test)]
@@ -371,13 +444,13 @@ mod runtime_validation_tests {
         let plugin_dir = dir.path().join(name);
         std::fs::create_dir_all(&plugin_dir).unwrap();
         std::fs::write(plugin_dir.join("plugin.toml"), manifest).unwrap();
-        // Bare "binary" file so resolve_binary_path succeeds.
+        // Empty entry point: not an object file, so `[plugin] api` supplies the API.
         std::fs::write(plugin_dir.join(name), b"").unwrap();
         dir
     }
 
     #[test]
-    fn scanner_marks_plugin_invalid_when_runtime_port_out_of_range() {
+    fn scanner_skips_plugin_with_runtime_port_out_of_range() {
         let dir = write_plugin_dir(
             "bad-port-plugin",
             r#"
@@ -385,6 +458,7 @@ mod runtime_validation_tests {
 name = "bad-port-plugin"
 version = "0.1.0"
 type = "guest"
+api = "1.0"
 
 [runtime]
 state = "ephemeral"
@@ -392,13 +466,17 @@ execution = "exclusive"
 port = 80
 "#,
         );
-        let scanner = Scanner::new(dir.path().to_path_buf());
-        let entries = scanner.scan_all().unwrap();
-        assert_eq!(entries.len(), 1);
-        match &entries[0].status {
-            PluginStatus::Invalid(reason) => assert!(reason.contains("port")),
-            PluginStatus::Registered => panic!("expected Invalid, got Registered"),
-        }
+        let plugin_dir = dir.path().join("bad-port-plugin");
+        assert!(matches!(
+            Scanner::scan_one(&plugin_dir),
+            Err(ScanError::Invalid { reason, .. }) if reason.contains("port")
+        ));
+        assert!(
+            Scanner::new(dir.path().to_path_buf())
+                .scan_all()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -410,6 +488,7 @@ port = 80
 name = "good-plugin"
 version = "0.1.0"
 type = "guest"
+api = "1.0"
 
 [runtime]
 state = "ephemeral"
@@ -419,7 +498,7 @@ port = 50100
         );
         let scanner = Scanner::new(dir.path().to_path_buf());
         let entries = scanner.scan_all().unwrap();
-        let runtime = entries[0].runtime_config.as_ref().expect("runtime_config");
+        let runtime = &entries[0].runtime_config;
         assert_eq!(runtime.port, 50100);
         assert_eq!(
             runtime.sample_dir,

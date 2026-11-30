@@ -44,15 +44,15 @@ async fn list(api: &ApiClient, args: ListArgs) -> Result<()> {
         return Ok(());
     }
 
-    let mut table = Table::new(&["NAME", "VERSION", "TYPE", "STATE", "STATUS", "DESCRIPTION"]);
+    let mut table = Table::new(&["NAME", "VERSION", "TYPE", "API", "STATE", "DESCRIPTION"]);
 
     for p in &plugins {
         table.add_row(vec![
             p.name.clone(),
             p.version.clone(),
             p.plugin_type.clone(),
+            p.api.clone(),
             styled_status(&p.state),
-            styled_status(&p.status),
             p.description.as_deref().unwrap_or("-").to_string(),
         ]);
     }
