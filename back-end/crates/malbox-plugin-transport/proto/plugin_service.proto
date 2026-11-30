@@ -33,12 +33,19 @@ service GuestPluginService {
 message InitializeRequest {
   int32 plugin_id = 1;
   map<string, string> config = 2;
+  // Plugin API the daemon implements.
+  uint32 host_api_major = 3;
+  uint32 host_api_minor = 4;
 }
 
 message InitializeResponse {
   bool success = 1;
   string error_message = 2;
-  repeated string capabilities = 3;
+  reserved 3;
+  reserved "capabilities";
+  // Plugin API the guest plugin was built against.
+  uint32 plugin_api_major = 4;
+  uint32 plugin_api_minor = 5;
 }
 
 message HealthCheckRequest {}

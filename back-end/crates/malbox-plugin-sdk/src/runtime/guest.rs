@@ -23,8 +23,10 @@ pub use tls::GUEST_TLS_DIR_ENV;
 use crate::error::{Result, SdkError};
 use crate::log::LogBus;
 use crate::plugin::guest::GuestPlugin;
+use crate::plugin_info::embedded_api;
 use crate::stash::{ResultStash, StashConfig};
 
+use malbox_plugin_transport::api::ApiVersion;
 use malbox_plugin_transport::grpc::proto;
 use malbox_plugin_transport::plugin::{
     FileChunkStream, GuestPluginService, GuestPluginServiceServer, LogEntryStream,
@@ -224,6 +226,22 @@ fn run_foreground(
     })
 }
 
+/// Check that the host's announced plugin API can serve this plugin: same
+/// major, and at least the plugin's minor.
+///
+/// # Errors
+///
+/// Returns a message naming both versions when the host cannot serve the plugin.
+fn check_host_api(host: ApiVersion, plugin: ApiVersion) -> std::result::Result<(), String> {
+    if host.major == plugin.major && host.minor >= plugin.minor {
+        Ok(())
+    } else {
+        Err(format!(
+            "plugin targets plugin API {plugin}, but the host announced plugin API {host}"
+        ))
+    }
+}
+
 #[tonic::async_trait]
 impl<P: GuestPlugin> GuestPluginService for GuestService<P> {
     type ExecuteTaskStream = TaskResultStream;
@@ -235,12 +253,17 @@ impl<P: GuestPlugin> GuestPluginService for GuestService<P> {
 
     async fn initialize(
         &self,
-        _request: Request<proto::InitializeRequest>,
+        request: Request<proto::InitializeRequest>,
     ) -> std::result::Result<Response<proto::InitializeResponse>, Status> {
+        let plugin_api = embedded_api();
+        let error_message = check_host_api(request.get_ref().host_api(), plugin_api)
+            .err()
+            .unwrap_or_default();
         Ok(Response::new(proto::InitializeResponse {
-            success: true,
-            error_message: String::new(),
-            capabilities: vec![],
+            success: error_message.is_empty(),
+            error_message,
+            plugin_api_major: u32::from(plugin_api.major),
+            plugin_api_minor: u32::from(plugin_api.minor),
         }))
     }
 
@@ -780,5 +803,22 @@ mod guest_runtime_config_tests {
     fn guest_runtime_config_is_const_constructible() {
         // Compilation of STATIC_SANITY above is the actual check.
         assert_eq!(STATIC_SANITY.listen_addr.port(), 50100);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_host_api;
+    use malbox_plugin_transport::api::ApiVersion;
+
+    #[test]
+    fn host_api_must_share_major_and_not_be_older() {
+        let plugin = ApiVersion::new(1, 2);
+        assert!(check_host_api(ApiVersion::new(1, 2), plugin).is_ok());
+        assert!(check_host_api(ApiVersion::new(1, 3), plugin).is_ok());
+        let err = check_host_api(ApiVersion::new(1, 1), plugin).unwrap_err();
+        assert!(err.contains("1.2") && err.contains("1.1"), "{err}");
+        assert!(check_host_api(ApiVersion::new(2, 2), plugin).is_err());
+        assert!(check_host_api(ApiVersion::new(0, 0), plugin).is_err());
     }
 }

@@ -5,6 +5,7 @@
 //! and accepts only a server certificate issued by the guest CA for the
 //! machine it is connecting to. All methods are async.
 
+use crate::api::PLUGIN_API;
 use crate::error::{Result, TransportError};
 use crate::grpc::proto;
 use crate::grpc::proto::guest_plugin_service_client::GuestPluginServiceClient;
@@ -112,7 +113,7 @@ impl GrpcClient {
         })
     }
 
-    /// Send an `InitializeRequest` and return the response.
+    /// Send an `InitializeRequest` announcing [`PLUGIN_API`] and return the response.
     ///
     /// # Errors
     ///
@@ -122,7 +123,12 @@ impl GrpcClient {
         plugin_id: i32,
         config: HashMap<String, String>,
     ) -> Result<proto::InitializeResponse> {
-        let request = proto::InitializeRequest { plugin_id, config };
+        let request = proto::InitializeRequest {
+            plugin_id,
+            config,
+            host_api_major: u32::from(PLUGIN_API.major),
+            host_api_minor: u32::from(PLUGIN_API.minor),
+        };
         let response = self
             .inner
             .initialize(request)

@@ -11,6 +11,7 @@ use malbox_plugin_internal::transport::plugin::{
     FileChunkStream, GuestPluginService, GuestPluginServiceServer, LogEntryStream,
     ResultChunkStream, TaskResultStream, guest_server_tls,
 };
+use malbox_plugin_transport::api::{ApiVersion, PLUGIN_API, check_compatible};
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -47,13 +48,17 @@ impl GuestPluginService for TestHandler {
             Ok(Response::new(proto::InitializeResponse {
                 success: true,
                 error_message: String::new(),
-                capabilities: vec!["analyze".to_string(), "report".to_string()],
+                // Echo the host's API back, as a matching guest would.
+                plugin_api_major: req.host_api_major,
+                plugin_api_minor: req.host_api_minor,
             }))
         } else {
             Ok(Response::new(proto::InitializeResponse {
                 success: false,
                 error_message: "invalid plugin ID".to_string(),
-                capabilities: vec![],
+                // A guest that never fills in its API announces 0.0.
+                plugin_api_major: 0,
+                plugin_api_minor: 0,
             }))
         }
     }
@@ -433,10 +438,11 @@ async fn test_initialize_success() {
         "expected empty error_message"
     );
     assert_eq!(
-        resp.capabilities,
-        vec!["analyze".to_string(), "report".to_string()],
-        "expected capabilities [analyze, report]"
+        resp.plugin_api(),
+        PLUGIN_API,
+        "host must announce PLUGIN_API"
     );
+    assert!(check_compatible(resp.plugin_api()).is_ok());
 }
 
 #[tokio::test]
@@ -453,10 +459,8 @@ async fn test_initialize_failure() {
         resp.error_message, "invalid plugin ID",
         "expected error_message='invalid plugin ID'"
     );
-    assert!(
-        resp.capabilities.is_empty(),
-        "expected empty capabilities on failure"
-    );
+    let err = check_compatible(resp.plugin_api()).expect_err("0.0 guest must be incompatible");
+    assert_eq!(err.plugin, ApiVersion::new(0, 0));
 }
 
 #[tokio::test]

@@ -5,6 +5,8 @@
 
 pub mod conversions;
 
+use crate::api::ApiVersion;
+
 /// Generated protobuf types and service definitions.
 #[expect(
     missing_docs,
@@ -21,4 +23,29 @@ pub mod conversions;
 )]
 pub mod proto {
     tonic::include_proto!("malbox.plugin");
+}
+
+/// Build an [`ApiVersion`] from wire fields; components beyond `u16` saturate,
+/// which no supported API can match.
+fn api_from_wire(major: u32, minor: u32) -> ApiVersion {
+    ApiVersion::new(
+        u16::try_from(major).unwrap_or(u16::MAX),
+        u16::try_from(minor).unwrap_or(u16::MAX),
+    )
+}
+
+impl proto::InitializeRequest {
+    /// Plugin API the host announced.
+    #[must_use]
+    pub fn host_api(&self) -> ApiVersion {
+        api_from_wire(self.host_api_major, self.host_api_minor)
+    }
+}
+
+impl proto::InitializeResponse {
+    /// Plugin API the guest announced.
+    #[must_use]
+    pub fn plugin_api(&self) -> ApiVersion {
+        api_from_wire(self.plugin_api_major, self.plugin_api_minor)
+    }
 }
