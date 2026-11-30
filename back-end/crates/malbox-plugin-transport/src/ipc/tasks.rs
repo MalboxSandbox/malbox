@@ -60,7 +60,8 @@ impl TaskClient {
     /// Send a task request. Returns a handle to receive streamed responses.
     ///
     /// `header` contains `task_id` and `request_type`.
-    /// `payload` is postcard-serialized `TaskRequestPayload`.
+    /// `payload` is a [`TaskRequestPayload`](super::TaskRequestPayload) encoded
+    /// with [`encode_task_request`](super::encode_task_request).
     ///
     /// # Errors
     ///

@@ -12,6 +12,7 @@ pub mod events;
 pub mod headers;
 pub mod notify;
 pub mod reactor_wakeup;
+pub mod task_payload;
 pub mod tasks;
 
 pub use iceoryx2::node::Node;
@@ -38,6 +39,10 @@ pub use events::{
 pub use headers::{EventHeader, EventKind, TaskRequestHeader, TaskResponseHeader};
 pub use notify::{NotifyKind, PluginNotifier, PluginWakeupListener};
 pub use reactor_wakeup::{ReactorWaker, ReactorWakeupListener};
+pub use task_payload::{
+    TASK_PAYLOAD_FORMAT, TaskPayloadError, TaskRequestPayload, decode_task_request,
+    encode_task_request,
+};
 pub use tasks::{ActiveTaskRequest, TaskClient, TaskPendingResponse, TaskResponse, TaskServer};
 
 /// Serializes tests using the shared `malbox/daemon/notify` service. With no

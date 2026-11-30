@@ -12,13 +12,14 @@ use crate::context::Context;
 use crate::error::{Result, SdkError};
 use crate::meta::PluginMeta;
 use crate::plugin::HostPlugin;
+use crate::plugin_info::embedded_api;
 
 use malbox_plugin_transport::ipc::headers::{
     EventKind, FLAG_IS_FINAL, ResponseKind, TaskResponseHeader,
 };
 use malbox_plugin_transport::ipc::{
     ActiveTaskRequest, DaemonEventSubscriber, EventHeader, PluginEventPublisher,
-    PluginWakeupListener, TaskServer, encode_artifact_meta,
+    PluginWakeupListener, TaskServer, decode_task_request, encode_artifact_meta,
 };
 use malbox_plugin_transport::ipc::{
     CallbackProgression, IpcService, Node, NodeBuilder, WaitSetBuilder,
@@ -30,26 +31,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info, instrument};
 
 const POLL_INTERVAL_MS: u64 = 500;
-
-/// Task request payload serialized with postcard over IPC.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct TaskRequestPayload<'a> {
-    /// Path to the sample file on the host filesystem.
-    pub sample_path: &'a str,
-    /// Key-value configuration pairs for this task.
-    pub config: Vec<(&'a str, &'a str)>,
-}
-
-/// Owned version for deserialization.
-#[derive(Deserialize)]
-struct TaskRequestPayloadOwned {
-    pub sample_path: String,
-    pub config: Vec<(String, String)>,
-}
 
 /// Host plugin runtime with WaitSet-driven event loop.
 pub struct HostRuntime<P> {
@@ -141,13 +125,9 @@ impl<P: HostPlugin> HostRuntime<P> {
     pub fn run(&self) -> Result<()> {
         self.plugin.on_start(HashMap::new())?;
 
-        // Emit PluginStarted
-        let header = EventHeader {
-            event_type: u16::from(EventKind::PluginStarted),
-            source_plugin_id: 0,
-            associated_id: 0,
-            reserved: [0; 6],
-        };
+        // Emit PluginStarted: the handshake announcing the plugin API this
+        // binary embeds; the daemon rejects the plugin if it is unsupported.
+        let header = EventHeader::plugin_started(embedded_api());
         if let Err(e) = self.plugin_event_pub.emit_signal(&header) {
             error!(plugin = %self.meta.name(), error = %e, "Failed to emit PluginStarted event");
         }
@@ -200,9 +180,7 @@ impl<P: HostPlugin> HostRuntime<P> {
 
         let header = EventHeader {
             event_type: u16::from(EventKind::PluginStopped),
-            source_plugin_id: 0,
-            associated_id: 0,
-            reserved: [0; 6],
+            ..EventHeader::default()
         };
         if let Err(e) = self.plugin_event_pub.emit_signal(&header) {
             error!(plugin = %self.meta.name(), error = %e, "Failed to emit PluginStopped event");
@@ -240,18 +218,17 @@ impl<P: HostPlugin> HostRuntime<P> {
         let header = active_request.header();
         let task_id = header.task_id;
 
-        let payload_bytes = active_request.payload();
-        let request: TaskRequestPayloadOwned = match postcard::from_bytes(payload_bytes) {
+        let request = match decode_task_request(active_request.payload()) {
             Ok(r) => r,
             Err(e) => {
-                error!(task_id, error = %e, "Failed to deserialize task request");
+                error!(task_id, error = %e, "Failed to decode task request");
                 let resp = TaskResponseHeader {
                     task_id,
                     kind: u8::from(ResponseKind::Error),
                     flags: FLAG_IS_FINAL,
                     ..Default::default()
                 };
-                let msg = format!("deserialization error: {e}");
+                let msg = format!("invalid task request: {e}");
                 if let Err(e) = active_request.send_response(&resp, msg.as_bytes()) {
                     error!(task_id, error = %e, "Failed to send error response to daemon");
                 }
@@ -259,15 +236,13 @@ impl<P: HostPlugin> HostRuntime<P> {
             }
         };
 
-        let config: HashMap<String, String> = request.config.into_iter().collect();
-
         let (result_tx, mut result_rx) = tokio::sync::mpsc::unbounded_channel();
 
         let emitter: Arc<dyn TransportEmitter + Send + Sync> = Arc::new(());
         let task_ctx = Context::new(
             task_id,
-            PathBuf::from(&request.sample_path),
-            config,
+            PathBuf::from(request.sample_path),
+            request.config,
             emitter,
             Some(result_tx),
             #[cfg(feature = "guest")]
@@ -294,9 +269,8 @@ impl<P: HostPlugin> HostRuntime<P> {
 
                 let ev = EventHeader {
                     event_type: u16::from(EventKind::TaskCompleted),
-                    source_plugin_id: 0,
                     associated_id: task_id,
-                    reserved: [0; 6],
+                    ..EventHeader::default()
                 };
                 if let Err(e) = self.plugin_event_pub.emit_signal(&ev) {
                     error!(task_id, error = %e, "Failed to emit TaskCompleted event");
@@ -317,9 +291,8 @@ impl<P: HostPlugin> HostRuntime<P> {
 
                 let ev = EventHeader {
                     event_type: u16::from(EventKind::TaskFailed),
-                    source_plugin_id: 0,
                     associated_id: task_id,
-                    reserved: [0; 6],
+                    ..EventHeader::default()
                 };
                 if let Err(emit_err) = self.plugin_event_pub.emit_signal(&ev) {
                     error!(task_id, error = %emit_err, "Failed to emit TaskFailed event");

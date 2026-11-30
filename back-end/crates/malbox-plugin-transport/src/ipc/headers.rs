@@ -2,11 +2,20 @@
 //!
 //! These live in iceoryx2 `user_header` slots and are accessed via direct
 //! pointer dereference from shared memory - no serialization needed.
+//!
+//! Every header pins its iceoryx2 type name with `#[type_name("malbox::...")]`
+//! instead of the default Rust type path, so moving or renaming the Rust type
+//! never changes the service's type identity. The names carry no version:
+//! [`EventHeader`] must stay readable by every daemon and plugin so the
+//! `PluginStarted` handshake can always report an API mismatch.
 
 use iceoryx2::prelude::ZeroCopySend;
 
+use crate::api::ApiVersion;
+
 /// Header for task requests (daemon -> plugin via request/response).
 #[derive(Debug, Clone, Copy, Default, ZeroCopySend)]
+#[type_name("malbox::TaskRequestHeader")]
 #[repr(C)]
 pub struct TaskRequestHeader {
     /// The task being dispatched.
@@ -19,6 +28,7 @@ pub struct TaskRequestHeader {
 
 /// Header for task responses (plugin -> daemon via request/response).
 #[derive(Debug, Clone, Copy, Default, ZeroCopySend)]
+#[type_name("malbox::TaskResponseHeader")]
 #[repr(C)]
 pub struct TaskResponseHeader {
     /// The task this response belongs to.
@@ -38,7 +48,16 @@ pub struct TaskResponseHeader {
 }
 
 /// Header for lightweight events (per-plugin pub/sub).
+///
+/// This is also the plugin API handshake carrier: the `PluginStarted` event a
+/// host plugin publishes once it is ready announces the plugin API it was
+/// built against in [`api_major`](Self::api_major) /
+/// [`api_minor`](Self::api_minor), and the daemon rejects the plugin if that
+/// API is unsupported. Its layout (20 bytes, field offsets) and its type name
+/// must therefore never change, or daemons and plugins of different API
+/// versions could no longer even exchange the handshake.
 #[derive(Debug, Clone, Copy, Default, ZeroCopySend)]
+#[type_name("malbox::EventHeader")]
 #[repr(C)]
 pub struct EventHeader {
     /// [`EventKind`] discriminant.
@@ -47,8 +66,29 @@ pub struct EventHeader {
     pub source_plugin_id: i32,
     /// Context-dependent: `task_id`, `sample_id`, etc.
     pub associated_id: i32,
+    /// Announced plugin API major on `PluginStarted`; 0 on every other event.
+    pub api_major: u16,
+    /// Announced plugin API minor on `PluginStarted`; 0 on every other event.
+    pub api_minor: u16,
     /// Padding that keeps the layout explicit; always zero.
-    pub reserved: [u8; 6],
+    pub reserved: [u8; 2],
+}
+
+impl EventHeader {
+    /// The `PluginStarted` handshake header announcing `api`.
+    pub fn plugin_started(api: ApiVersion) -> Self {
+        Self {
+            event_type: u16::from(EventKind::PluginStarted),
+            api_major: api.major,
+            api_minor: api.minor,
+            ..Self::default()
+        }
+    }
+
+    /// The plugin API announced by this header (meaningful on `PluginStarted` only).
+    pub fn api(&self) -> ApiVersion {
+        ApiVersion::new(self.api_major, self.api_minor)
+    }
 }
 
 // --- Flag constants ---
@@ -229,9 +269,41 @@ mod tests {
     }
 
     #[test]
-    fn event_header_is_repr_c() {
-        // u16(2) + pad(2) + i32(4) + i32(4) + [u8;6](6) + pad(2) = 20
+    fn event_header_layout_is_frozen() {
+        // u16(2) + pad(2) + i32(4) + i32(4) + u16(2) + u16(2) + [u8;2](2) + pad(2) = 20
         assert_eq!(std::mem::size_of::<EventHeader>(), 20);
+        assert_eq!(std::mem::align_of::<EventHeader>(), 4);
+        assert_eq!(std::mem::offset_of!(EventHeader, event_type), 0);
+        assert_eq!(std::mem::offset_of!(EventHeader, source_plugin_id), 4);
+        assert_eq!(std::mem::offset_of!(EventHeader, associated_id), 8);
+        assert_eq!(std::mem::offset_of!(EventHeader, api_major), 12);
+        assert_eq!(std::mem::offset_of!(EventHeader, api_minor), 14);
+        assert_eq!(std::mem::offset_of!(EventHeader, reserved), 16);
+    }
+
+    #[test]
+    fn type_names_are_pinned() {
+        // SAFETY: `type_name` is only unsafe to implement; calling it has no preconditions.
+        let request = unsafe { TaskRequestHeader::type_name() };
+        // SAFETY: as above.
+        let response = unsafe { TaskResponseHeader::type_name() };
+        // SAFETY: as above.
+        let event = unsafe { EventHeader::type_name() };
+        assert_eq!(request, "malbox::TaskRequestHeader");
+        assert_eq!(response, "malbox::TaskResponseHeader");
+        assert_eq!(event, "malbox::EventHeader");
+    }
+
+    #[test]
+    fn plugin_started_carries_api() {
+        let api = ApiVersion::new(3, 7);
+        let header = EventHeader::plugin_started(api);
+        assert_eq!(
+            EventKind::try_from(header.event_type),
+            Ok(EventKind::PluginStarted)
+        );
+        assert_eq!(header.api(), api);
+        assert_eq!(EventHeader::default().api(), ApiVersion::new(0, 0));
     }
 
     #[test]

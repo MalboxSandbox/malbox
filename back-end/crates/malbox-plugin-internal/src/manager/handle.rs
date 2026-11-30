@@ -176,7 +176,10 @@ impl PluginHandle {
     ///
     /// Returns [`ManagerError::Timeout`] if `timeout` elapses,
     /// [`ManagerError::Crashed`] if the plugin disconnects mid-task,
-    /// [`ManagerError::Reported`] if the plugin reports a task error, and
+    /// [`ManagerError::Reported`] if the plugin reports a task error,
+    /// [`ManagerError::IncompatibleApi`] if a host plugin announces an
+    /// unsupported plugin API (its process is then killed and the instance
+    /// marked failed, so it is never reused), and
     /// [`ManagerError::ExecutionFailed`], [`ManagerError::Transport`] or
     /// [`ManagerError::Reactor`] for dispatch or transport failures.
     #[instrument(skip_all, fields(plugin = %self.plugin_id(), task_id), err)]
@@ -189,7 +192,7 @@ impl PluginHandle {
         observers: TaskObservers,
     ) -> Result<Vec<PluginOutput>> {
         let mut instance = self.instance.lock().await;
-        instance
+        let result = instance
             .runtime
             .execute_task(
                 &self.plugin_id,
@@ -200,7 +203,18 @@ impl PluginHandle {
                 timeout,
                 observers,
             )
-            .await
+            .await;
+        if let Err(ManagerError::IncompatibleApi(_, err)) = &result {
+            if let PluginRuntime::Host(host) = &mut instance.runtime
+                && let Err(e) = host.process.kill().await
+            {
+                debug!(plugin = %self.plugin_id, error = %e, "kill failed (process likely exited)");
+            }
+            instance.lifecycle = PluginLifecycle::Failed {
+                reason: err.to_string(),
+            };
+        }
+        result
     }
 
     /// Ask a guest plugin to stop observing `task_id` early. Host plugins are
@@ -226,7 +240,9 @@ impl PluginHandle {
     /// lifecycle state based on the plugin's [`PluginStateConfig`].
     ///
     /// - **Persistent** plugins return to [`PluginLifecycle::Ready`] so they
-    ///   can accept new tasks immediately.
+    ///   can accept new tasks immediately, unless the instance has
+    ///   [`Failed`](PluginLifecycle::Failed); a failed instance stays failed
+    ///   and is restarted by the next acquire.
     /// - **Ephemeral** plugins are stopped and their process is killed.
     /// - **Scoped** plugins are returned to [`PluginLifecycle::Ready`].
     pub async fn release(self) {
@@ -234,7 +250,9 @@ impl PluginHandle {
 
         match self.entry.manifest.runtime.state {
             PluginStateConfig::Persistent | PluginStateConfig::Scoped => {
-                instance.lifecycle = PluginLifecycle::Ready;
+                if !instance.lifecycle.is_failed() {
+                    instance.lifecycle = PluginLifecycle::Ready;
+                }
             }
             PluginStateConfig::Ephemeral => {
                 instance.lifecycle = PluginLifecycle::Stopping;

@@ -66,7 +66,7 @@ impl From<&Event> for EventHeader {
             event_type: u16::from(kind),
             source_plugin_id: 0,
             associated_id,
-            reserved: [0; 6],
+            ..Self::default()
         }
     }
 }
@@ -419,7 +419,7 @@ mod tests {
             event_type: u16::from(EventKind::PluginStarted),
             source_plugin_id: 5,
             associated_id: 42,
-            reserved: [0; 6],
+            ..Default::default()
         };
 
         publisher.emit_signal(&header).expect("emit");
@@ -443,7 +443,7 @@ mod tests {
             event_type: u16::from(EventKind::SampleResultProduced),
             source_plugin_id: 1,
             associated_id: 7,
-            reserved: [0; 6],
+            ..Default::default()
         };
         let path = b"/tmp/results/output.json";
 
@@ -465,7 +465,7 @@ mod tests {
             event_type: u16::from(EventKind::DaemonShutdown),
             source_plugin_id: 0,
             associated_id: 0,
-            reserved: [0; 6],
+            ..Default::default()
         };
 
         publisher.emit_signal(&header).expect("emit");
@@ -489,7 +489,7 @@ mod tests {
                 event_type: u16::from(EventKind::TaskCompleted),
                 source_plugin_id: 1,
                 associated_id: i,
-                reserved: [0; 6],
+                ..Default::default()
             };
             publisher.emit_signal(&header).expect("emit");
         }
@@ -514,7 +514,7 @@ mod tests {
                 event_type: u16::from(EventKind::TaskCreated),
                 source_plugin_id: 0,
                 associated_id: i,
-                reserved: [0; 6],
+                ..Default::default()
             };
             publisher.emit_signal(&header).expect("emit");
         }

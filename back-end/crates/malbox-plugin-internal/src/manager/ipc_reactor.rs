@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, error, info, warn};
 
+use malbox_plugin_transport::api::{
+    ApiVersion, PLUGIN_API, PLUGIN_API_MIN_SUPPORTED, check_compatible,
+};
 use malbox_plugin_transport::artifact::ArtifactMeta;
 use malbox_plugin_transport::error::TransportError;
 use malbox_plugin_transport::ipc::headers::{
@@ -28,8 +31,8 @@ use malbox_plugin_transport::ipc::notify::NotifyKind;
 use malbox_plugin_transport::ipc::{
     CallbackProgression, DaemonEventPublisher, DaemonNotifyListener, IpcService, Node, NodeBuilder,
     PluginEventSubscriber, PluginNotifier, ReactorWaker, ReactorWakeupListener, SignalHandlingMode,
-    TaskClient, TaskPendingResponse, TaskResponse, WaitSetBuilder, cleanup_stale_resources,
-    decode_artifact_meta,
+    TaskClient, TaskPendingResponse, TaskRequestPayload, TaskResponse, WaitSetBuilder,
+    cleanup_stale_resources, decode_artifact_meta, encode_task_request,
 };
 use malbox_plugin_transport::messages::events::Event;
 use malbox_plugin_transport::traits::TransportEmitter;
@@ -41,13 +44,6 @@ use crate::registry::types::PluginId;
 /// Tick driving deadline sweeps and disconnect detection. Data-path latency
 /// does not depend on this: every send is followed by a notify wake.
 const TICK: Duration = Duration::from_millis(100);
-
-/// Postcard-serialized task request payload (daemon side).
-#[derive(serde::Serialize)]
-struct TaskRequestPayload<'a> {
-    pub sample_path: &'a str,
-    pub config: Vec<(&'a str, &'a str)>,
-}
 
 /// A task dispatch queued for the reactor thread.
 pub(crate) struct ExecuteRequest {
@@ -64,6 +60,13 @@ pub(crate) struct ExecuteRequest {
 pub(crate) enum IpcCommand {
     ExecuteTask(ExecuteRequest),
     EmitEvent(Event),
+    /// Open a plugin's channels before its process is spawned, so the
+    /// daemon is subscribed when the plugin announces its API in
+    /// `PluginStarted`.
+    OpenChannels {
+        plugin_id: PluginId,
+        reply: oneshot::Sender<Result<()>>,
+    },
     /// Clean up iceoryx2 resources left by dead plugin processes. Awaited by
     /// the caller so the cleanup is ordered before an ephemeral respawn.
     CleanupDeadNodes {
@@ -104,7 +107,9 @@ impl IpcReactorHandle {
     /// Returns [`ManagerError::ExecutionFailed`] if the reactor is gone or the
     /// plugin's channels cannot be used, [`ManagerError::Timeout`] if the
     /// deadline passes, [`ManagerError::Crashed`] if the plugin disconnects,
-    /// or [`ManagerError::Reported`] if the plugin reports a task error.
+    /// [`ManagerError::IncompatibleApi`] if the plugin's `PluginStarted`
+    /// handshake announces an unsupported plugin API, or
+    /// [`ManagerError::Reported`] if the plugin reports a task error.
     pub async fn execute_task(
         &self,
         plugin_id: &PluginId,
@@ -141,6 +146,23 @@ impl IpcReactorHandle {
         }
     }
 
+    /// Open the channels for `plugin_id`; call before spawning its process so
+    /// its `PluginStarted` handshake cannot be missed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ManagerError::ExecutionFailed`] if the reactor is gone, or
+    /// [`ManagerError::Transport`] if the channels cannot be opened.
+    pub async fn open_channels(&self, plugin_id: &PluginId) -> Result<()> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.send(IpcCommand::OpenChannels {
+            plugin_id: plugin_id.clone(),
+            reply: reply_tx,
+        })
+        .map_err(|()| reactor_gone(plugin_id))?;
+        reply_rx.await.map_err(|_| reactor_gone(plugin_id))?
+    }
+
     /// Drop the channels for a plugin whose instance went away.
     pub fn remove_channels(&self, plugin_id: PluginId) {
         let _ = self.send(IpcCommand::RemoveChannels(plugin_id));
@@ -162,6 +184,34 @@ impl TransportEmitter for IpcReactorHandle {
 
 fn reactor_gone(plugin_id: &PluginId) -> ManagerError {
     ManagerError::ExecutionFailed(plugin_id.clone(), "IPC reactor unavailable".into())
+}
+
+/// Validate the plugin API announced in a `PluginStarted` handshake.
+fn check_announced_api(plugin_id: &PluginId, announced: ApiVersion) -> Result<()> {
+    check_compatible(announced).map_err(|err| {
+        error!(
+            plugin = %plugin_id,
+            %announced,
+            supported = %format_args!("{PLUGIN_API_MIN_SUPPORTED}..={PLUGIN_API}"),
+            "plugin announced an incompatible plugin API, rejecting it"
+        );
+        ManagerError::IncompatibleApi(plugin_id.clone(), err)
+    })
+}
+
+/// Drain a plugin's event channel, validating every `PluginStarted`
+/// handshake on the way. Returns whether a compatible `PluginStarted` was
+/// seen; stops at the first incompatible one.
+fn drain_plugin_events(plugin_id: &PluginId, events: &PluginEventSubscriber) -> Result<bool> {
+    let mut started = false;
+    // Recv errors are non-fatal here; a dead subscriber surfaces as a task timeout.
+    while let Ok(Some(event)) = events.try_recv() {
+        if EventKind::try_from(event.header.event_type) == Ok(EventKind::PluginStarted) {
+            check_announced_api(plugin_id, event.header.api())?;
+            started = true;
+        }
+    }
+    Ok(started)
 }
 
 /// Map a wire `ResultFormat` discriminant to an output format; unknown values are bytes.
@@ -429,6 +479,9 @@ impl Reactor {
                     error!(error = %e, "failed to emit daemon event");
                 }
             }
+            IpcCommand::OpenChannels { plugin_id, reply } => {
+                let _ = reply.send(self.ensure_channels(&plugin_id).map(|_| ()));
+            }
             IpcCommand::CleanupDeadNodes { reply } => {
                 Node::<IpcService>::try_cleanup_dead_nodes(self.node.config());
                 let _ = reply.send(());
@@ -453,6 +506,15 @@ impl Reactor {
         }
     }
 
+    /// Channels for `plugin_id`, opened on first use.
+    fn ensure_channels(&mut self, plugin_id: &PluginId) -> Result<&PluginChannels> {
+        if !self.channels.contains_key(plugin_id) {
+            let channels = PluginChannels::new(&self.node, plugin_id.as_str())?;
+            self.channels.insert(plugin_id.clone(), channels);
+        }
+        Ok(&self.channels[plugin_id])
+    }
+
     fn handle_execute(&mut self, req: ExecuteRequest) {
         let ExecuteRequest {
             plugin_id,
@@ -463,33 +525,26 @@ impl Reactor {
             progress,
             reply,
         } = req;
-        if !self.channels.contains_key(&plugin_id) {
-            match PluginChannels::new(&self.node, plugin_id.as_str()) {
-                Ok(channels) => {
-                    self.channels.insert(plugin_id.clone(), channels);
-                }
-                Err(e) => {
-                    let _ = reply.send(Err(e));
-                    return;
-                }
+        let channels = match self.ensure_channels(&plugin_id) {
+            Ok(channels) => channels,
+            Err(e) => {
+                let _ = reply.send(Err(e));
+                return;
             }
+        };
+
+        // Consume events that arrived since the last task so WaitingReady
+        // only reacts to fresh announcements, but still honor a
+        // `PluginStarted` handshake among them: the instance may have
+        // started (and announced an incompatible API) before this dispatch.
+        if let Err(e) = drain_plugin_events(&plugin_id, &channels.event_sub) {
+            let _ = reply.send(Err(e));
+            return;
         }
-        let channels = self.channels.get(&plugin_id).expect("just inserted");
 
-        // Discard stale events (e.g. PluginStarted from a previous ephemeral
-        // generation) so WaitingReady only reacts to fresh announcements.
-        // Replaces the old fresh-subscriber-per-instance semantics. Recv
-        // errors are non-fatal here; a dead subscriber surfaces as a task
-        // timeout.
-        while let Ok(Some(_)) = channels.event_sub.try_recv() {}
-
-        let config_vec: Vec<(&str, &str)> = config
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
-        let payload = match postcard::to_allocvec(&TaskRequestPayload {
-            sample_path: &sample_path,
-            config: config_vec,
+        let payload = match encode_task_request(&TaskRequestPayload {
+            sample_path,
+            config,
         }) {
             Ok(p) => p,
             Err(e) => {
@@ -588,15 +643,15 @@ impl Reactor {
             )));
         };
 
+        // Checked in every state: a plugin whose task server connected before
+        // it finished starting gets its request ahead of its handshake.
+        let started = match drain_plugin_events(&task.plugin_id, &channels.event_sub) {
+            Ok(started) => started,
+            Err(e) => return TaskOutcome::Finished(Err(e)),
+        };
+
         match &mut task.state {
             TaskState::WaitingReady { header, payload } => {
-                let mut started = false;
-                while let Ok(Some(event)) = channels.event_sub.try_recv() {
-                    if EventKind::try_from(event.header.event_type) == Ok(EventKind::PluginStarted)
-                    {
-                        started = true;
-                    }
-                }
                 if !started {
                     return TaskOutcome::Pending;
                 }
@@ -633,14 +688,25 @@ impl Reactor {
                 pending,
                 accum,
                 server_connected,
-            } => Self::pump_collecting(
+            } => match Self::pump_collecting(
                 &task.plugin_id,
                 task.task_id,
                 pending,
                 accum,
                 server_connected,
                 task.progress.as_ref(),
-            ),
+            ) {
+                // A just-spawned plugin can announce itself, run the task and
+                // send its final frame after the drain above; recheck so an
+                // incompatible plugin's outputs never pass.
+                TaskOutcome::Finished(Ok(outputs)) => {
+                    match drain_plugin_events(&task.plugin_id, &channels.event_sub) {
+                        Ok(_) => TaskOutcome::Finished(Ok(outputs)),
+                        Err(e) => TaskOutcome::Finished(Err(e)),
+                    }
+                }
+                other => other,
+            },
         }
     }
 
@@ -832,5 +898,106 @@ impl Reactor {
                 "daemon shutting down".into(),
             )));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use malbox_plugin_transport::ipc::{EventHeader, PluginEventPublisher};
+
+    /// A node in a namespace of its own, so the test neither sees nor
+    /// disturbs a daemon or another test run on the same machine.
+    fn isolated_node(tag: &str) -> Node<IpcService> {
+        let default = NodeBuilder::new().create::<IpcService>().expect("node");
+        let mut config = default.config().clone();
+        config.global.prefix = format!("mbxt{}{tag}_", std::process::id())
+            .as_str()
+            .try_into()
+            .expect("valid prefix");
+        NodeBuilder::new()
+            .config(&config)
+            .create::<IpcService>()
+            .expect("isolated node")
+    }
+
+    /// Reactor with `plugin_id` dispatched a task that is parked in
+    /// `WaitingReady` (no task server is connected), plus a publisher on the
+    /// plugin's event channel and the task's reply receiver.
+    fn parked_task(
+        tag: &str,
+        plugin_id: &PluginId,
+    ) -> (
+        Reactor,
+        PluginEventPublisher,
+        oneshot::Receiver<Result<Vec<PluginOutput>>>,
+    ) {
+        let node = isolated_node(tag);
+        let publisher = PluginEventPublisher::new(&node, plugin_id.as_str()).expect("publisher");
+        let emitter = DaemonEventPublisher::new(&node).expect("emitter");
+        let (_tx, command_rx) = mpsc::unbounded_channel();
+        let mut reactor = Reactor {
+            node,
+            emitter,
+            command_rx,
+            channels: HashMap::new(),
+            active: Vec::new(),
+            shutdown: false,
+        };
+
+        let (reply, reply_rx) = oneshot::channel();
+        reactor.handle_execute(ExecuteRequest {
+            plugin_id: plugin_id.clone(),
+            task_id: 1,
+            sample_path: "/samples/s".into(),
+            config: HashMap::new(),
+            timeout: Duration::from_mins(1),
+            progress: None,
+            reply,
+        });
+        assert!(matches!(
+            reactor.active.as_slice(),
+            [ActiveTask {
+                state: TaskState::WaitingReady { .. },
+                ..
+            }]
+        ));
+        (reactor, publisher, reply_rx)
+    }
+
+    #[test]
+    fn incompatible_handshake_fails_task() {
+        let plugin_id = PluginId::new("handshake-incompatible");
+        let (mut reactor, publisher, mut reply_rx) = parked_task("i", &plugin_id);
+
+        let announced = ApiVersion::new(PLUGIN_API.major + 1, 0);
+        publisher
+            .emit_signal(&EventHeader::plugin_started(announced))
+            .expect("emit");
+        reactor.pump_tasks();
+
+        assert!(reactor.active.is_empty());
+        match reply_rx.try_recv() {
+            Ok(Err(ManagerError::IncompatibleApi(id, err))) => {
+                assert_eq!(id, plugin_id);
+                assert_eq!(err.plugin, announced);
+            }
+            other => panic!("expected IncompatibleApi, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn compatible_handshake_keeps_task() {
+        let plugin_id = PluginId::new("handshake-compatible");
+        let (mut reactor, publisher, mut reply_rx) = parked_task("c", &plugin_id);
+
+        publisher
+            .emit_signal(&EventHeader::plugin_started(PLUGIN_API))
+            .expect("emit");
+        reactor.pump_tasks();
+
+        // Accepted; the resend still finds no task server, so it stays parked.
+        assert_eq!(reactor.active.len(), 1);
+        assert!(reply_rx.try_recv().is_err());
     }
 }
