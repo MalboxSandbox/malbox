@@ -1,0 +1,287 @@
+plugin_api = 1.0
+malbox-plugin-transport/src/lib.rs: pub const REPORT_RESULT_NAME : & str = "report" ;
+malbox-plugin-transport/src/lib.rs: pub const SHARED_RESULT_NAME : & str = "malbox.shared" ;
+malbox-plugin-transport/src/lib.rs: pub const DROP_RESULT_NAME : & str = "malbox.drop" ;
+malbox-plugin-transport/src/api.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , PartialOrd , Ord , Hash)] pub struct ApiVersion { pub major : u16 , pub minor : u16 , }
+malbox-plugin-transport/src/api.rs: # [derive (Debug , Clone , PartialEq , Eq , thiserror :: Error)] # [error ("invalid plugin API version '{0}': expected MAJOR.MINOR, e.g. \"1.0\"")] pub struct ParseApiVersionError (String) ;
+malbox-plugin-transport/src/api.rs: const _ : () = assert ! (PLUGIN_API_MIN_SUPPORTED . major == PLUGIN_API . major && PLUGIN_API . minor . checked_sub (PLUGIN_API_MIN_SUPPORTED . minor) . is_some () , "PLUGIN_API_MIN_SUPPORTED must share PLUGIN_API's major and not be newer") ;
+malbox-plugin-transport/src/api.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq)] pub struct IncompatibleApi { pub plugin : ApiVersion , }
+malbox-plugin-transport/src/api.rs::info_record: pub const SECTION_NAME : & str = ".malbox" ;
+malbox-plugin-transport/src/api.rs::info_record: pub const MACHO_SECTION_NAME : & str = "__malbox" ;
+malbox-plugin-transport/src/api.rs::info_record: pub const MAGIC : [u8 ; 4] = * b"MBXP" ;
+malbox-plugin-transport/src/api.rs::info_record: pub const RECORD_FORMAT : u16 = 1 ;
+malbox-plugin-transport/src/api.rs::info_record: pub const RECORD_LEN : usize = 16 ;
+malbox-plugin-transport/src/api.rs::info_record: # [derive (Debug , Clone , PartialEq , Eq , thiserror :: Error)] # [non_exhaustive] pub enum DecodeError { # [error ("not a malbox plugin info record")] NotARecord , # [error ("unsupported plugin info record format {0} (upgrade malbox)")] UnsupportedFormat (u16) , }
+malbox-plugin-transport/src/artifact.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Hash)] # [repr (u8)] # [non_exhaustive] pub enum ArtifactRelation { Root = 0 , Extracted = 1 , Dropped = 2 , Unpacked = 3 , Memdump = 4 , Downloaded = 5 , Pcap = 6 , Output = 7 , }
+malbox-plugin-transport/src/artifact.rs: # [derive (Debug , Clone , PartialEq , Eq , thiserror :: Error)] # [error ("unknown artifact relation {0}")] pub struct UnknownArtifactRelation (String) ;
+malbox-plugin-transport/src/artifact.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq)] pub struct ArtifactMeta { pub relation : ArtifactRelation , pub analyze : bool , pub allow_dynamic_recursion : bool , }
+malbox-plugin-transport/src/job_config.rs: pub const ANALYSIS_TIMEOUT : & str = "analysis_timeout" ;
+malbox-plugin-transport/src/job_config.rs: pub const JOB_ID : & str = "malbox.job_id" ;
+malbox-plugin-transport/src/job_config.rs: pub const ARTIFACT_ID : & str = "malbox.artifact_id" ;
+malbox-plugin-transport/src/job_config.rs: pub const ARTIFACT_SHA256 : & str = "malbox.artifact_sha256" ;
+malbox-plugin-transport/src/job_config.rs: pub const ARTIFACT_TYPE : & str = "malbox.artifact_type" ;
+malbox-plugin-transport/src/job_config.rs: pub const ARTIFACT_NAME : & str = "malbox.artifact_name" ;
+malbox-plugin-transport/src/job_config.rs: pub const ARTIFACT_DEPTH : & str = "malbox.artifact_depth" ;
+malbox-plugin-transport/src/job_config.rs: pub const MAX_ARTIFACTS : & str = "malbox.max_artifacts" ;
+malbox-plugin-transport/src/job_config.rs: pub const DEEP_SCAN : & str = "malbox.deep_scan" ;
+malbox-plugin-transport/src/job_config.rs: pub const LAUNCH_OWNER : & str = "malbox.launch_owner" ;
+malbox-plugin-transport/src/job_config.rs: pub const SHARED : & str = "malbox.shared" ;
+malbox-plugin-transport/src/job_config.rs: pub const ANCESTRY : & str = "malbox.ancestry" ;
+malbox-plugin-transport/src/job_config.rs: pub const INDICATORS : & str = "malbox.indicators" ;
+malbox-plugin-transport/src/job_config.rs: pub const PARAMS : & str = "malbox.params" ;
+malbox-plugin-transport/src/messages/events.rs: # [derive (Debug , Clone , PartialEq , Eq)] pub enum Event { TaskCreated { task_id : i32 , } , TaskStarting { task_id : i32 , } , TaskCompleted { task_id : i32 , } , TaskFailed { task_id : i32 , } , TaskCanceled { task_id : i32 , } , PluginStarted { plugin_id : i32 , } , PluginStopped { plugin_id : i32 , } , SampleStarted { sample_id : i32 , } , SampleStopped { sample_id : i32 , } , SampleResultProduced { sample_id : i32 , } , DaemonShutdown , ConfigReloaded , }
+malbox-plugin-transport/src/ipc/headers.rs: # [derive (Debug , Clone , Copy , Default , ZeroCopySend)] # [type_name ("malbox::TaskRequestHeader")] # [repr (C)] pub struct TaskRequestHeader { pub task_id : i32 , pub request_type : u8 , pub reserved : [u8 ; 3] , }
+malbox-plugin-transport/src/ipc/headers.rs: # [derive (Debug , Clone , Copy , Default , ZeroCopySend)] # [type_name ("malbox::TaskResponseHeader")] # [repr (C)] pub struct TaskResponseHeader { pub task_id : i32 , pub kind : u8 , pub format : u8 , pub flags : u8 , pub name_len : u8 , pub chunk_index : u32 , pub total_size : u64 , }
+malbox-plugin-transport/src/ipc/headers.rs: # [derive (Debug , Clone , Copy , Default , ZeroCopySend)] # [type_name ("malbox::EventHeader")] # [repr (C)] pub struct EventHeader { pub event_type : u16 , pub source_plugin_id : i32 , pub associated_id : i32 , pub api_major : u16 , pub api_minor : u16 , pub reserved : [u8 ; 2] , }
+malbox-plugin-transport/src/ipc/headers.rs: pub const FLAG_IS_FINAL : u8 = 0b0000_0001 ;
+malbox-plugin-transport/src/ipc/headers.rs: pub const FLAG_HAS_MORE_CHUNKS : u8 = 0b0000_0010 ;
+malbox-plugin-transport/src/ipc/headers.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq)] # [repr (u8)] pub enum ResponseKind { Result = 0 , Progress = 1 , Ready = 2 , FileRef = 3 , Error = 4 , ArtifactMeta = 5 , }
+malbox-plugin-transport/src/ipc/headers.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq)] # [repr (u8)] # [non_exhaustive] pub enum ResultFormat { Bytes = 0 , Json = 1 , Postcard = 2 , }
+malbox-plugin-transport/src/ipc/headers.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq)] # [repr (u16)] # [non_exhaustive] pub enum EventKind { TaskCreated = 0 , TaskStarting = 1 , TaskCompleted = 2 , TaskFailed = 3 , TaskCanceled = 4 , PluginStarted = 10 , PluginStopped = 11 , SampleStarted = 20 , SampleStopped = 21 , SampleResultProduced = 22 , DaemonShutdown = 30 , ConfigReloaded = 31 , }
+malbox-plugin-transport/src/ipc/task_payload.rs: pub const TASK_PAYLOAD_FORMAT : u16 = 1 ;
+malbox-plugin-transport/src/ipc/task_payload.rs: # [derive (Debug , Clone , Default , PartialEq , Eq , Serialize , Deserialize)] pub struct TaskRequestPayload { pub sample_path : String , pub config : HashMap < String , String > , }
+malbox-plugin-transport/src/ipc/task_payload.rs: # [derive (Debug , Error)] # [non_exhaustive] pub enum TaskPayloadError { # [error ("unsupported task payload format {found} (expected {expected}); the daemon and the plugin SDK were built against different plugin APIs")] UnsupportedFormat { expected : u16 , found : u16 , } , # [error ("malformed task payload: {0}")] Malformed (# [from] postcard :: Error) , }
+malbox-plugin-transport/src/ipc/artifact_meta.rs: # [derive (Serialize , Deserialize)] struct ArtifactMetaWire { relation : u8 , analyze : bool , allow_dynamic_recursion : bool , }
+malbox-plugin-transport/src/ipc/events.rs: type IpcServiceType = iceoryx2 :: service :: ipc :: Service ;
+malbox-plugin-transport/src/ipc/events.rs: const MAX_EVENT_PAYLOAD : usize = 512 ;
+malbox-plugin-transport/src/ipc/events.rs: const MAX_PLUGINS : usize = 65 ;
+malbox-plugin-transport/src/ipc/events.rs: const SUBSCRIBER_BUFFER_SIZE : usize = 32 ;
+malbox-plugin-transport/src/ipc/events.rs: fn plugin_event_service_name (plugin_id : & str) -> String { format ! ("malbox/events/plugin/{plugin_id}") }
+malbox-plugin-transport/src/ipc/events.rs: const DAEMON_EVENT_SERVICE_NAME : & str = "malbox/events/daemon" ;
+malbox-plugin-transport/src/ipc/tasks.rs: type IpcServiceType = iceoryx2 :: service :: ipc :: Service ;
+malbox-plugin-transport/src/ipc/tasks.rs: const MAX_REQUEST_SLICE_LEN : usize = 64 * 1024 ;
+malbox-plugin-transport/src/ipc/tasks.rs: const CHUNK_SIZE : usize = 1024 * 1024 ;
+malbox-plugin-transport/src/ipc/tasks.rs: const MAX_RESPONSE_BUFFER_SIZE : usize = 4 ;
+malbox-plugin-transport/src/ipc/tasks.rs: fn task_service_name (plugin_id : & str) -> String { format ! ("malbox/plugin/{plugin_id}/tasks") }
+malbox-plugin-transport/src/ipc/tasks.rs: type TaskPortFactory = PortFactory < IpcServiceType , [u8] , TaskRequestHeader , [u8] , TaskResponseHeader > ;
+malbox-plugin-transport/src/ipc/notify.rs: type IpcServiceType = iceoryx2 :: service :: ipc :: Service ;
+malbox-plugin-transport/src/ipc/notify.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq)] # [repr (usize)] # [non_exhaustive] pub enum NotifyKind { TaskAvailable = 0 , DaemonEvent = 1 , }
+malbox-plugin-transport/src/ipc/notify.rs: fn notify_service_name (plugin_id : & str) -> String { format ! ("malbox/plugin/{plugin_id}/notify") }
+malbox-plugin-transport/src/ipc/daemon_notify.rs: const DAEMON_NOTIFY_SERVICE_NAME : & str = "malbox/daemon/notify" ;
+malbox-plugin-transport/src/ipc/daemon_notify.rs: const MAX_NOTIFIERS : usize = 140 ;
+malbox-plugin-transport/src/ipc/daemon_notify.rs: const MAX_LISTENERS : usize = 2 ;
+malbox-plugin-transport/src/ipc/daemon_notify.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq)] # [repr (usize)] # [non_exhaustive] pub enum DaemonNotifyKind { TaskResponse = 0 , PluginEvent = 1 , }
+malbox-plugin-transport/src/ipc/reactor_wakeup.rs: const REACTOR_WAKEUP_SERVICE_NAME : & str = "malbox/daemon/reactor-wakeup" ;
+malbox-plugin-transport/src/ipc/reactor_wakeup.rs: const MAX_NOTIFIERS : usize = 2 ;
+malbox-plugin-transport/src/ipc/reactor_wakeup.rs: const MAX_LISTENERS : usize = 2 ;
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct PluginManifest { pub plugin : PluginInfo , # [serde (default)] pub scope : Option < ScopeConfig > , # [serde (default)] pub results : HashMap < String , ResultConfig > , pub runtime : RuntimeConfig , # [serde (default)] pub routing : RoutingConfig , # [serde (default)] pub parameters : BTreeMap < String , ParameterConfig > , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct PluginInfo { pub name : String , pub version : String , # [serde (default)] pub description : Option < String > , # [serde (default)] pub authors : Vec < String > , # [serde (rename = "type")] pub plugin_type : PluginTypeConfig , # [serde (default)] pub binary : Option < String > , # [serde (default)] pub api : Option < ApiVersion > , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Serialize , Deserialize)] # [serde (rename_all = "lowercase")] pub enum PluginTypeConfig { Host , Guest , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Serialize , Deserialize)] # [serde (rename_all = "lowercase")] pub enum PluginStateConfig { Persistent , Ephemeral , Scoped , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Serialize , Deserialize)] # [serde (rename_all = "lowercase")] pub enum ExecutionContextConfig { Exclusive , Sequential , Parallel , Unrestricted , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct ScopeConfig { # [serde (default)] pub plugins : Vec < String > , # [serde (default)] pub task_types : Vec < String > , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct ResultConfig { # [serde (default)] pub description : Option < String > , # [serde (default)] pub user_visible : Option < bool > , # [serde (default)] pub display_name : Option < String > , # [serde (default)] pub render : Option < String > , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Hash , PartialOrd , Ord , Deserialize , Serialize)] # [serde (rename_all = "lowercase")] # [non_exhaustive] pub enum Stage { Filter , Extract , Static , Dynamic , Post , Review , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , PartialEq , Deserialize)] # [serde (deny_unknown_fields)] pub struct RoutingConfig { # [serde (default = "default_stage")] pub stage : Stage , # [serde (default)] pub category : Option < String > , # [serde (default = "default_accepts")] pub accepts : String , # [serde (default)] pub rejects : String , # [serde (default)] pub sources_exclude : Vec < String > , # [serde (default)] pub timeout : Option < u64 > , # [serde (default = "default_true")] pub cacheable : bool , # [serde (default)] pub recursion_prevention : Vec < String > , # [serde (default)] pub uses_indicators : bool , # [serde (default)] pub monitored_keys : Vec < String > , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct ParameterConfig { # [serde (rename = "type")] pub kind : ParameterKind , pub default : toml :: Value , # [serde (default)] pub description : Option < String > , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Deserialize)] # [serde (rename_all = "lowercase")] pub enum ParameterKind { Bool , Int , String , List , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Deserialize)] struct ApiProbe { plugin : ApiProbeInfo , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Deserialize)] struct ApiProbeInfo { api : Option < ApiVersion > , }
+malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone , Default , Deserialize)] # [serde (deny_unknown_fields)] pub struct PathsConfig { # [serde (default)] pub sample_dir : Option < PathBuf > , # [serde (default)] pub artifact_dir : Option < PathBuf > , # [serde (default)] pub stash_dir : Option < PathBuf > , # [serde (default)] pub log_dir : Option < PathBuf > , # [serde (default)] pub external_log_dir : Option < PathBuf > , }
+malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone , Default , Deserialize)] # [serde (deny_unknown_fields)] pub struct StashConfig { # [serde (default)] pub threshold_bytes : Option < usize > , # [serde (default)] pub ttl_secs : Option < u64 > , }
+malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone , Default , Deserialize)] # [serde (deny_unknown_fields)] pub struct AutoCollectSectionConfig { # [serde (default)] pub enabled : Option < bool > , # [serde (default)] pub include : Option < Vec < String > > , # [serde (default)] pub exclude : Option < Vec < String > > , # [serde (default)] pub max_file_size : Option < u64 > , # [serde (default)] pub rules : Vec < AutoCollectRuleConfig > , }
+malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct AutoCollectRuleConfig { pub include : Vec < String > , # [serde (default)] pub exclude : Vec < String > , pub relation : String , # [serde (default)] pub analyze : Option < bool > , }
+malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone , Default , Deserialize)] # [serde (deny_unknown_fields)] pub struct AutoCollectConfig { # [serde (default)] pub artifacts : AutoCollectSectionConfig , # [serde (default)] pub external_logs : AutoCollectSectionConfig , }
+malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct RuntimeConfig { pub state : PluginStateConfig , pub execution : ExecutionContextConfig , # [serde (default)] pub port : Option < u16 > , # [serde (default)] pub paths : PathsConfig , # [serde (default)] pub stash : StashConfig , # [serde (default)] pub log_filter : Option < String > , # [serde (default)] pub auto_collect : AutoCollectConfig , # [serde (default)] pub analysis_timeout : Option < u64 > , }
+malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone)] pub struct ResolvedAutoCollectSection { pub enabled : bool , pub include : Vec < String > , pub exclude : Vec < String > , pub max_file_size : u64 , pub rules : Vec < ResolvedAutoCollectRule > , rule_errors : Vec < String > , }
+malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone)] pub struct ResolvedAutoCollectRule { pub include : Vec < String > , pub exclude : Vec < String > , pub relation : ArtifactRelation , pub analyze : bool , }
+malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone)] pub struct ResolvedRuntimeConfig { pub state : PluginStateConfig , pub execution : ExecutionContextConfig , pub port : u16 , pub sample_dir : PathBuf , pub artifact_dir : PathBuf , pub stash_dir : PathBuf , pub log_dir : PathBuf , pub external_log_dir : PathBuf , pub stash_threshold_bytes : usize , pub stash_ttl_secs : u64 , pub log_filter : String , pub analysis_timeout : u64 , pub auto_collect_artifacts : ResolvedAutoCollectSection , pub auto_collect_external_logs : ResolvedAutoCollectSection , }
+malbox-plugin-manifest/src/runtime.rs: const DEFAULT_AUTO_COLLECT_MAX_FILE_SIZE : u64 = 50 * 1024 * 1024 ;
+malbox-plugin-sdk-cpp/src/error.rs: pub unsafe extern "C" fn malbox_last_error (out_message : * mut * const c_char) -> i32
+malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_clone (ctx : * const MalboxContext) -> * mut MalboxContext
+malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_drop (ctx : * mut MalboxContext)
+malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_emit_progress (ctx : * const MalboxContext , progress : f64 , message : * const c_char ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_emit_event (ctx : * const MalboxContext , event : MalboxEvent ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_warn (ctx : * const MalboxContext , message : * const c_char ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_mark_collected (ctx : * const MalboxContext , path : * const c_char ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_flush_results (ctx : * const MalboxContext , names : * const * const c_char , datas : * const * const u8 , data_lens : * const usize , formats : * const i32 , count : usize ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_push_artifact (ctx : * const MalboxContext , name : * const c_char , data : * const u8 , data_len : usize , source_kind : i32 , relation : i32 , analyze : i32 , allow_dynamic_recursion : i32 ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_shared_put (ctx : * const MalboxContext , key : * const c_char , json_value : * const c_char ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_drop_artifact (ctx : * const MalboxContext) -> i32
+malbox-plugin-sdk-cpp/src/ffi_log.rs: static GLOBAL_LOG_BUS : OnceLock < Arc < LogBus > > = OnceLock :: new () ;
+malbox-plugin-sdk-cpp/src/ffi_log.rs: pub unsafe extern "C" fn malbox_log (level : i32 , target : * const c_char , message : * const c_char)
+malbox-plugin-sdk-cpp/src/ffi_log.rs: pub unsafe extern "C" fn malbox_log_trace (target : * const c_char , message : * const c_char)
+malbox-plugin-sdk-cpp/src/ffi_log.rs: pub unsafe extern "C" fn malbox_log_debug (target : * const c_char , message : * const c_char)
+malbox-plugin-sdk-cpp/src/ffi_log.rs: pub unsafe extern "C" fn malbox_log_info (target : * const c_char , message : * const c_char)
+malbox-plugin-sdk-cpp/src/ffi_log.rs: pub unsafe extern "C" fn malbox_log_warn (target : * const c_char , message : * const c_char)
+malbox-plugin-sdk-cpp/src/ffi_log.rs: pub unsafe extern "C" fn malbox_log_error (target : * const c_char , message : * const c_char)
+malbox-plugin-sdk-cpp/src/ffi_result.rs: pub unsafe extern "C" fn malbox_result_builder_push_json (builder : * mut MalboxResultBuilder , name : * const c_char , data : * const u8 , data_len : usize ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_result.rs: pub unsafe extern "C" fn malbox_result_builder_push_bytes (builder : * mut MalboxResultBuilder , name : * const c_char , data : * const u8 , data_len : usize ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_result.rs: pub unsafe extern "C" fn malbox_result_builder_push_file (builder : * mut MalboxResultBuilder , name : * const c_char , path : * const c_char ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_runtime.rs: pub unsafe extern "C" fn malbox_run_host_plugin (vtable : MalboxPluginVtable , meta : MalboxPluginMeta ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_runtime.rs: pub unsafe extern "C" fn malbox_run_guest_plugin (vtable : MalboxGuestPluginVtable , meta : MalboxPluginMeta , config : MalboxGuestRuntimeConfig ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_task.rs: pub unsafe extern "C" fn malbox_task_get_id (ctx : * const MalboxContext) -> i32
+malbox-plugin-sdk-cpp/src/ffi_task.rs: pub unsafe extern "C" fn malbox_task_get_sample_path (ctx : * const MalboxContext) -> * const c_char
+malbox-plugin-sdk-cpp/src/ffi_task.rs: pub unsafe extern "C" fn malbox_task_get_sample_bytes (ctx : * const MalboxContext , out_ptr : * mut * const u8 , out_len : * mut usize ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_task.rs: pub unsafe extern "C" fn malbox_task_get_config_count (ctx : * const MalboxContext) -> usize
+malbox-plugin-sdk-cpp/src/ffi_task.rs: pub unsafe extern "C" fn malbox_task_get_config_entry (ctx : * const MalboxContext , index : usize , out_key : * mut * const c_char , out_value : * mut * const c_char ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_task.rs: pub unsafe extern "C" fn malbox_task_get_config_value (ctx : * const MalboxContext , key : * const c_char ,) -> * const c_char
+malbox-plugin-sdk-cpp/src/ffi_test.rs: pub unsafe extern "C" fn malbox_test_run_plugin (vtable : MalboxPluginVtable , config : MalboxTestConfig ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_types/enums.rs: # [repr (u8)] # [derive (Debug , Clone , Copy , PartialEq , Eq)] # [non_exhaustive] pub enum MalboxPluginState { Persistent = 0 , Ephemeral = 1 , Scoped = 2 , }
+malbox-plugin-sdk-cpp/src/ffi_types/enums.rs: # [repr (u8)] # [derive (Debug , Clone , Copy , PartialEq , Eq)] # [non_exhaustive] pub enum MalboxExecutionContext { Exclusive = 0 , Sequential = 1 , Parallel = 2 , Unrestricted = 3 , }
+malbox-plugin-sdk-cpp/src/ffi_types/structs.rs: # [repr (C)] # [derive (Debug)] pub struct MalboxHealthStatus { pub ready : bool , pub reason : * const c_char , }
+malbox-plugin-sdk-cpp/src/ffi_types/structs.rs: # [repr (C)] # [derive (Debug)] pub struct MalboxPluginMeta { pub name : * const c_char , pub version : * const c_char , pub description : * const c_char , pub authors : * const c_char , pub state : MalboxPluginState , pub execution : MalboxExecutionContext , }
+malbox-plugin-sdk-cpp/src/ffi_types/structs.rs: # [repr (C)] # [derive (Debug , Clone , Copy)] pub struct MalboxAutoCollectRule { pub include : * const * const c_char , pub include_count : usize , pub exclude : * const * const c_char , pub exclude_count : usize , pub relation : i32 , pub analyze : i32 , }
+malbox-plugin-sdk-cpp/src/ffi_types/structs.rs: # [repr (C)] # [derive (Debug , Clone , Copy)] pub struct MalboxAutoCollectConfig { pub enabled : bool , pub include : * const * const c_char , pub include_count : usize , pub exclude : * const * const c_char , pub exclude_count : usize , pub max_file_size : u64 , pub rules : * const MalboxAutoCollectRule , pub rule_count : usize , }
+malbox-plugin-sdk-cpp/src/ffi_types/structs.rs: # [repr (C)] # [derive (Debug , Clone , Copy)] pub struct MalboxGuestRuntimeConfig { pub port : u16 , pub sample_dir : * const c_char , pub artifact_dir : * const c_char , pub stash_dir : * const c_char , pub log_dir : * const c_char , pub external_log_dir : * const c_char , pub stash_threshold_bytes : usize , pub stash_ttl_secs : u64 , pub log_filter : * const c_char , pub analysis_timeout : u64 , pub auto_collect_artifacts : MalboxAutoCollectConfig , pub auto_collect_external_logs : MalboxAutoCollectConfig , }
+malbox-plugin-sdk-cpp/src/ffi_types/vtable.rs: pub const MALBOX_ABI_VERSION : u32 = 8 ;
+malbox-plugin-sdk-cpp/src/ffi_types/vtable.rs: # [derive (Debug)] # [non_exhaustive] pub enum MalboxContext { }
+malbox-plugin-sdk-cpp/src/ffi_types/vtable.rs: # [derive (Debug)] # [non_exhaustive] pub enum MalboxResultBuilder { }
+malbox-plugin-sdk-cpp/src/ffi_types/vtable.rs: # [repr (C)] # [derive (Debug)] pub struct MalboxPluginVtable { pub abi_version : u32 , pub plugin_ptr : * mut std :: ffi :: c_void , pub on_task : Option < unsafe extern "C" fn (* mut std :: ffi :: c_void , * const MalboxContext , * mut MalboxResultBuilder ,) -> i32 , > , pub on_start : Option < unsafe extern "C" fn (* mut std :: ffi :: c_void , * const * const c_char , * const * const c_char , usize ,) -> i32 , > , pub on_stop : Option < unsafe extern "C" fn (* mut std :: ffi :: c_void) -> i32 > , pub health_check : Option < unsafe extern "C" fn (* mut std :: ffi :: c_void , * mut MalboxHealthStatus) -> i32 > , pub on_event : Option < unsafe extern "C" fn (* mut std :: ffi :: c_void , MalboxEvent) -> i32 > , }
+malbox-plugin-sdk-cpp/src/ffi_types/vtable.rs: # [repr (C)] # [derive (Debug)] pub struct MalboxGuestPluginVtable { pub abi_version : u32 , pub plugin_ptr : * mut std :: ffi :: c_void , pub on_start : Option < unsafe extern "C" fn (* mut std :: ffi :: c_void , * const MalboxContext) -> i32 > , pub on_stop : Option < unsafe extern "C" fn (* mut std :: ffi :: c_void , * const MalboxContext) -> i32 > , pub execute_sample : Option < unsafe extern "C" fn (* mut std :: ffi :: c_void , * const c_char) -> i32 > , pub health_check : Option < unsafe extern "C" fn (* mut std :: ffi :: c_void , * mut MalboxHealthStatus) -> i32 > , }
+malbox-plugin-sdk-cpp/src/ffi_events/types.rs: # [repr (i32)] # [derive (Debug , Clone , Copy , PartialEq , Eq)] # [non_exhaustive] pub enum MalboxEventTag { TaskCreated = 0 , TaskStarting = 1 , TaskCompleted = 2 , TaskFailed = 3 , TaskCanceled = 4 , PluginStarted = 5 , PluginStopped = 6 , SampleStarted = 8 , SampleStopped = 9 , SampleResultProduced = 10 , DaemonShutdown = 11 , ConfigReloaded = 12 , }
+malbox-plugin-sdk-cpp/src/ffi_events/types.rs: # [repr (C)] # [derive (Debug , Clone , Copy)] pub struct MalboxEvent { pub tag : MalboxEventTag , pub id : i32 , }
+proto: syntax = "proto3";
+proto: package malbox.plugin;
+proto: service GuestPluginService {
+proto: rpc Initialize(InitializeRequest) returns (InitializeResponse);
+proto: rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
+proto: rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
+proto: rpc ExecuteTask(TaskRequest) returns (stream TaskResult);
+proto: rpc PushFile(stream FileChunk) returns (FileTransferResponse);
+proto: rpc PullFile(PullFileRequest) returns (stream FileChunk);
+proto: rpc ExecuteCommand(ExecRequest) returns (ExecResponse);
+proto: rpc StreamLogs(LogStreamRequest) returns (stream LogEntry);
+proto: rpc PullResult(PullResultRequest) returns (stream ResultChunk);
+proto: rpc StopTask(StopTaskRequest) returns (StopTaskResponse);
+proto: }
+proto: message InitializeRequest {
+proto: int32 plugin_id = 1;
+proto: map<string, string> config = 2;
+proto: uint32 host_api_major = 3;
+proto: uint32 host_api_minor = 4;
+proto: }
+proto: message InitializeResponse {
+proto: bool success = 1;
+proto: string error_message = 2;
+proto: reserved 3;
+proto: reserved "capabilities";
+proto: uint32 plugin_api_major = 4;
+proto: uint32 plugin_api_minor = 5;
+proto: }
+proto: message HealthCheckRequest {}
+proto: message HealthCheckResponse {
+proto: bool ready = 1;
+proto: string reason = 2;
+proto: }
+proto: message ShutdownRequest {
+proto: bool graceful = 1;
+proto: }
+proto: message ShutdownResponse {
+proto: bool acknowledged = 1;
+proto: }
+proto: message TaskRequest {
+proto: int32 task_id = 1;
+proto: string sample_path = 2;
+proto: map<string, string> config = 3;
+proto: }
+proto: message TaskResult {
+proto: int32 task_id = 1;
+proto: string result_name = 2;
+proto: bytes data = 3;
+proto: ResultFormat format = 4;
+proto: bool is_final = 5;
+proto: ResultKind kind = 6;
+proto: ArtifactMeta artifact = 7;
+proto: }
+proto: enum ArtifactRelation {
+proto: ARTIFACT_RELATION_UNSPECIFIED = 0;
+proto: ARTIFACT_RELATION_EXTRACTED = 1;
+proto: ARTIFACT_RELATION_DROPPED = 2;
+proto: ARTIFACT_RELATION_UNPACKED = 3;
+proto: ARTIFACT_RELATION_MEMDUMP = 4;
+proto: ARTIFACT_RELATION_DOWNLOADED = 5;
+proto: ARTIFACT_RELATION_PCAP = 6;
+proto: ARTIFACT_RELATION_OUTPUT = 7;
+proto: }
+proto: message ArtifactMeta {
+proto: ArtifactRelation relation = 1;
+proto: bool analyze = 2;
+proto: bool allow_dynamic_recursion = 3;
+proto: }
+proto: message StopTaskRequest {
+proto: int32 task_id = 1;
+proto: }
+proto: message StopTaskResponse {
+proto: bool acknowledged = 1;
+proto: }
+proto: enum ResultFormat {
+proto: RESULT_FORMAT_UNSPECIFIED = 0;
+proto: RESULT_FORMAT_JSON = 1;
+proto: RESULT_FORMAT_BYTES = 2;
+proto: }
+proto: enum ResultKind {
+proto: RESULT_KIND_RESULT = 0;
+proto: RESULT_KIND_PROGRESS = 1;
+proto: RESULT_KIND_READY = 2;
+proto: RESULT_KIND_RESULT_REF = 3;
+proto: RESULT_KIND_EVENT = 4;
+proto: }
+proto: message ResultRef {
+proto: string handle = 1;
+proto: string result_name = 2;
+proto: ResultFormat format = 3;
+proto: uint64 size_bytes = 4;
+proto: ArtifactMeta artifact = 5;
+proto: }
+proto: message PullResultRequest {
+proto: string handle = 1;
+proto: }
+proto: message ResultChunk {
+proto: bytes data = 1;
+proto: uint32 index = 2;
+proto: bool is_last = 3;
+proto: }
+proto: message FileChunk {
+proto: string path = 1;
+proto: bytes data = 2;
+proto: bool is_last = 3;
+proto: }
+proto: message FileTransferResponse {
+proto: bool success = 1;
+proto: string error_message = 2;
+proto: }
+proto: message PullFileRequest {
+proto: string path = 1;
+proto: }
+proto: message ExecRequest {
+proto: string command = 1;
+proto: repeated string args = 2;
+proto: optional string cwd = 3;
+proto: map<string, string> env = 4;
+proto: optional uint64 timeout_ms = 5;
+proto: bool background = 6;
+proto: }
+proto: message ExecResponse {
+proto: optional int32 exit_code = 1;
+proto: bytes stdout = 2;
+proto: bytes stderr = 3;
+proto: optional uint32 pid = 4;
+proto: }
+proto: enum LogLevel {
+proto: LOG_LEVEL_TRACE = 0;
+proto: LOG_LEVEL_DEBUG = 1;
+proto: LOG_LEVEL_INFO = 2;
+proto: LOG_LEVEL_WARN = 3;
+proto: LOG_LEVEL_ERROR = 4;
+proto: }
+proto: message LogStreamRequest {
+proto: bool include_buffered = 1;
+proto: }
+proto: message LogEntry {
+proto: uint64 timestamp_ns = 1;
+proto: LogLevel level = 2;
+proto: string target = 3;
+proto: string message = 4;
+proto: map<string, string> fields = 5;
+proto: }
+layout: TaskRequestHeader size=8 align=4
+layout: TaskResponseHeader size=24 align=8
+layout: EventHeader size=20 align=4
+postcard: task_request 01072f73616d706c6501036b65790576616c7565
+postcard: artifact_meta 010100
+record: 4d425850010002010403000000000000
+lock: iceoryx2 0.9.3
+lock: postcard 1.1
+lock: prost 0.14
+report: schema 2..=2
