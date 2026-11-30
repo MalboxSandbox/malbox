@@ -9,7 +9,9 @@ use malbox_database::repositories::plugin_reports::{
 };
 use malbox_database::repositories::tasks::Task;
 use malbox_plugin_internal::manager::handle::{OutputFormat, PluginOutput};
-use malbox_plugin_sdk::report::{Classification, Confidence, Report, SCHEMA_VERSION};
+use malbox_plugin_sdk::report::{
+    Classification, Confidence, MIN_SUPPORTED_SCHEMA_VERSION, Report, SCHEMA_VERSION,
+};
 use malbox_plugin_transport::artifact::{ArtifactMeta, ArtifactRelation};
 use malbox_plugin_transport::{DROP_RESULT_NAME, REPORT_RESULT_NAME, SHARED_RESULT_NAME};
 use malbox_utils::hashing;
@@ -212,13 +214,13 @@ async fn ingest_report(
             return Ok(());
         }
     };
-    if schema_version != SCHEMA_VERSION {
+    if !(MIN_SUPPORTED_SCHEMA_VERSION..=SCHEMA_VERSION).contains(&schema_version) {
         warn!(
             task_id = ctx.task.id,
             plugin_name, schema_version, "unsupported report schema version"
         );
         summary.invalid_report = Some(format!(
-            "unsupported report schema_version {schema_version} (expected {SCHEMA_VERSION})"
+            "unsupported report schema_version {schema_version} (supported {MIN_SUPPORTED_SCHEMA_VERSION}..={SCHEMA_VERSION})"
         ));
         return Ok(());
     }

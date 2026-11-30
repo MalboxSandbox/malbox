@@ -25,7 +25,16 @@ pub use builder::{ReportBuilder, SectionBuilder};
 pub use indicator_kind::{CustomKind, IndicatorKind, IndicatorKindError};
 
 /// Current schema version of the report envelope.
+///
+/// Covered by the plugin API version: bumping it is a plugin API change.
 pub const SCHEMA_VERSION: u32 = 2;
+
+/// Oldest report schema version the scheduler still ingests.
+///
+/// Every version in `MIN_SUPPORTED_SCHEMA_VERSION..=SCHEMA_VERSION` must
+/// deserialize into the current [`Report`], so changes inside that window are
+/// additive (new optional fields). A breaking change raises this to match.
+pub const MIN_SUPPORTED_SCHEMA_VERSION: u32 = 2;
 
 /// The well-known `result_name` the scheduler and API use to identify a
 /// report envelope among a task's outputs. Defined in `malbox-plugin-transport`
