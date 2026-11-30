@@ -90,12 +90,12 @@ Core plugin identity. This section is required.
 
 ### Plugin API
 
-The plugin API is the compatibility contract between malbox and its plugins. The daemon only runs plugins whose API it supports: the same major version, and no newer than its own API.
+The plugin API is the compatibility contract between Malbox and its plugins. The daemon only runs plugins whose API it supports: the same major version, and no newer than its own API.
 
 - **Compiled plugins** (Rust, C++) get the API from the SDK they were built with, which embeds it in the binary. `api` is optional. If you set it, it must match the API in the binary.
 - **Python and other interpreted plugins** must set `api`, because a script carries no embedded API.
 
-A plugin that declares, or whose binary was built against, an unsupported API is never registered: the daemon logs a warning that says whether to upgrade malbox or rebuild the plugin, and the plugin doesn't appear in plugin lists or plugin selection.
+A plugin that declares, or whose binary was built against, an unsupported API is never registered. The daemon logs a warning that says whether to upgrade Malbox or rebuild the plugin, and the plugin doesn't appear in plugin lists or plugin selection.
 
 ### Unknown keys
 
@@ -256,13 +256,13 @@ Declares result entries that this plugin may produce. Each key under `[results]`
 
 ## Validation
 
-The daemon validates each plugin directory when scanning. Only plugins that pass every check are registered; every other directory is skipped with a warning in the daemon log that names the reason, and never appears in `malbox plugin list`, `GET /v1/plugins` or plugin selection in the web UI. A plugin is skipped when:
+The daemon validates each plugin directory when scanning and registers only plugins that pass every check. It skips every other directory and logs a warning that names the reason. A skipped plugin never appears in `malbox plugin list`, `GET /v1/plugins` or plugin selection in the web UI. A plugin is skipped when:
 
 - its manifest is not valid TOML, contains unknown keys, or breaks a name, version, scope, routing, or parameter rule below;
 - its runtime settings are invalid;
 - its entry point is missing, or (for host plugins) not executable;
 - a compiled binary has no embedded plugin API (not built with the malbox SDK), its `api` differs from the binary's, or a Python plugin has no `api`;
-- its plugin API is one this malbox does not support.
+- its plugin API is one this Malbox does not support.
 
 The daemon enforces the following constraints:
 
