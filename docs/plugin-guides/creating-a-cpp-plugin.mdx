@@ -269,7 +269,7 @@ target_link_libraries(my-plugin PRIVATE MalboxPluginSDK::MalboxPluginSDK)
 ```
 
 <Info>
-The `malbox_generate_runtime_config` function invokes the `malbox-codegen` CLI (shipped with the SDK) to read your `plugin.toml` and emit a `malbox_runtime_config.hpp` header with `malbox::generated::plugin_meta` (name, version, description, authors, state, execution from `[plugin]` and `[runtime]`) and `malbox::generated::runtime_config`. The header is regenerated whenever `plugin.toml` changes, so `plugin.toml` is the single source of your plugin's identity.
+The `malbox_generate_runtime_config` function invokes the `malbox-codegen` CLI (shipped with the SDK) to read your `plugin.toml` and emit a `malbox_runtime_config.hpp` header. The header defines `malbox::generated::plugin_meta` (name, version, description, authors, state, execution from `[plugin]` and `[runtime]`) and `malbox::generated::runtime_config`. The header is regenerated whenever `plugin.toml` changes, so `plugin.toml` is the single source of your plugin's identity.
 </Info>
 
 ### `plugin.toml`

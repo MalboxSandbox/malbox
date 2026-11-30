@@ -48,9 +48,9 @@ We chose the IPC approach over more traditional approaches for several reasons:
 
 ## Compatibility
 
-Plugins and malbox agree on a **plugin API version** (`MAJOR.MINOR`). It covers everything a plugin binary depends on: the IPC and gRPC protocols, the `plugin.toml` schema, the report schema and the C ABI. Additive changes bump the minor version; breaking changes bump the major. A malbox build accepts plugins with the same major version, from its oldest supported minor up to its own.
+Plugins and Malbox agree on a **plugin API version** (`MAJOR.MINOR`). It covers everything a plugin binary depends on: the IPC and gRPC protocols, the `plugin.toml` schema, the report schema and the C ABI. Additive changes bump the minor version; breaking changes bump the major. A Malbox build accepts plugins with the same major version, from its oldest supported minor up to its own.
 
-You don't write the version yourself for compiled plugins. The Rust and C++ SDKs embed the API they were built against in a `.malbox` section of the plugin binary, and malbox reads it from there without running the plugin (guest plugins are Windows executables a Linux host can't run). Python plugins have no compiled binary, so they declare it in `plugin.toml` as `api = "1.0"`; the SDK exposes the current value as `malbox_plugin_sdk.PLUGIN_API`.
+You don't write the version yourself for compiled plugins. The Rust and C++ SDKs embed the API they were built against in a `.malbox` section of the plugin binary. Malbox reads it from there without running the plugin (guest plugins are Windows executables a Linux host can't run). Python plugins have no compiled binary, so they declare it in `plugin.toml` as `api = "1.0"`; the SDK exposes the current value as `malbox_plugin_sdk.PLUGIN_API`.
 
 An incompatible plugin is rejected as early as possible:
 
@@ -62,11 +62,11 @@ An incompatible plugin is rejected as early as possible:
 | Daemon scan | The daemon skips an incompatible plugin with a warning, so it is never registered, listed, selectable or run. |
 | Startup | The plugin announces its API when it starts; the daemon fails the task immediately on a mismatch. |
 
-Rebuild a plugin against a newer SDK when malbox no longer supports its API; upgrade malbox when the plugin targets a newer one.
+Rebuild a plugin against a newer SDK when Malbox no longer supports its API; upgrade Malbox when the plugin targets a newer one.
 
 ## Publishing to the registry
 
-The [plugin registry](/reference/cli/malbox-daemon#plugin-registry-configuration) lists each plugin in `plugins/<name>.json`. For every release, it also records the plugin API the release targets, so `malbox daemon plugin install` can pick the newest release a given malbox can run:
+The [plugin registry](/reference/cli/malbox-daemon#plugin-registry-configuration) lists each plugin in `plugins/<name>.json`. For every release, it also records the plugin API the release targets, so `malbox daemon plugin install` can pick the newest release a given Malbox can run:
 
 ```json
 {
