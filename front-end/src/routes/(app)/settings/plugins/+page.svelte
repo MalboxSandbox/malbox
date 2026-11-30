@@ -89,7 +89,7 @@
 					<div>Type</div>
 					<div>Version</div>
 					<div>Execution</div>
-					<div>Status</div>
+					<div>API</div>
 					<div>Description</div>
 				</div>
 				{#each filtered() as plugin (plugin.name)}
@@ -108,7 +108,7 @@
 						</div>
 						<div class="text-[var(--color-text-secondary)]">v{plugin.version}</div>
 						<div class="text-[var(--color-text-secondary)]">{plugin.execution}</div>
-						<div class="text-[var(--color-text-secondary)]">{plugin.status}</div>
+						<div class="text-[var(--color-text-secondary)]">{plugin.api}</div>
 						<div
 							class="truncate text-[var(--color-text-secondary)]"
 							title={plugin.description ?? ''}

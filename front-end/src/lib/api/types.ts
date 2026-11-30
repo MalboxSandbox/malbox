@@ -225,7 +225,8 @@ export interface Plugin {
 	execution: string;
 	binary_path: string;
 	plugin_dir: string;
-	status: string;
+	/** Plugin API the plugin targets (`MAJOR.MINOR`). */
+	api: string;
 }
 
 export interface HostPluginInfo {
