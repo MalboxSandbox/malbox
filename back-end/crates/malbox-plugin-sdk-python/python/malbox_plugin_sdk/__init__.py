@@ -1,4 +1,5 @@
 from malbox_plugin_sdk._native import (
+    PLUGIN_API,
     Plugin,
     Context,
     TaskInfo,
@@ -31,6 +32,7 @@ from malbox_plugin_sdk._native import (
 )
 
 __all__ = [
+    "PLUGIN_API",
     "Plugin",
     "Context",
     "TaskInfo",

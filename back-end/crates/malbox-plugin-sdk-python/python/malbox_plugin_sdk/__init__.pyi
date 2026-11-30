@@ -1,6 +1,9 @@
 from pathlib import Path
 from typing import Any
 
+PLUGIN_API: str
+"""Plugin API (``"MAJOR.MINOR"``) this SDK implements; declare it as ``[plugin] api`` in plugin.toml."""
+
 class TaskInfo:
     @property
     def id(self) -> int: ...

@@ -9,8 +9,15 @@ mod runtime;
 mod types;
 
 /// The native extension module for the malbox plugin SDK.
+///
+/// `PLUGIN_API` is the plugin API (`"MAJOR.MINOR"`) this SDK implements; a
+/// Python plugin declares it as `[plugin] api` in its `plugin.toml`.
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add(
+        "PLUGIN_API",
+        malbox_plugin_sdk::plugin_info::embedded_api().to_string(),
+    )?;
     m.add_class::<plugin::PyPlugin>()?;
     m.add_function(wrap_pyfunction!(runtime::run, m)?)?;
     log::register(m)?;
