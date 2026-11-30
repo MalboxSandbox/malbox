@@ -6,6 +6,7 @@
 	import { sidebar } from '#lib/stores/sidebar.svelte.ts';
 	import { reportStore } from '#lib/stores/report.svelte.ts';
 	import { icons, type IconName } from '#lib/icons/index.ts';
+	import ScoreCircle from '#lib/components/report/ScoreCircle.svelte';
 
 	const navItems: { href: string; icon: IconName; label: string }[] = [
 		{ href: '/dashboard', icon: 'home', label: 'Home' },
@@ -16,34 +17,15 @@
 		{ href: '/workbench', icon: 'workbench', label: 'Workbench' }
 	];
 
-	const reportSections: { id: string; label: string; icon: IconName }[] = [
-		{ id: 'overview', label: 'Overview', icon: 'summary' },
-		{ id: 'verdicts', label: 'Verdicts', icon: 'chart' }
-	];
-
 	const isActive = (href: string) => page.url.pathname === href;
 
 	const samplePage = $derived(reportStore.samplePage);
-	const activePlugins = $derived(reportStore.activePlugins);
+	// On a submission the sidebar lists the report's views; the open view's
+	// sections (entries without a link) scroll the page and follow it.
+	const activeView = $derived(samplePage?.views.find((v) => v.active) ?? null);
+	const dynamicSections = $derived(activeView?.subs.filter((s) => !s.href) ?? []);
 
-	const successfulPlugins = $derived(activePlugins.filter((p) => !p.failed));
-
-	const dynamicSections = $derived.by(() => {
-		const sections = [...reportSections];
-		for (const p of successfulPlugins) {
-			if (p.report?.sections && p.report.sections.length > 0) {
-				const name = p.report.plugin.display_name ?? p.report.plugin.id ?? p.plugin_name;
-				sections.push({ id: `plugin-${p.plugin_name}`, label: name, icon: 'plugin' as IconName });
-			}
-		}
-		if (samplePage) {
-			sections.push({ id: 'indicators', label: 'Indicators', icon: 'lookup' as IconName });
-			sections.push({ id: 'mitre', label: 'MITRE ATT&CK', icon: 'system' as IconName });
-		}
-		return sections;
-	});
-
-	let activeSectionId = $state('overview');
+	let activeSectionId = $state('');
 
 	// A section counts as "current" once its top scrolls above this line (px from
 	// the top of the scroll area), leaving room for the section heading.
@@ -92,7 +74,7 @@
 		const sha = samplePage?.sha256 ?? null;
 		if (sha !== lastSha) {
 			lastSha = sha;
-			activeSectionId = 'overview';
+			activeSectionId = '';
 		}
 	});
 
@@ -220,66 +202,205 @@
 	</div>
 
 	<!-- Navigation -->
-	<nav class="flex-1 min-h-0 overflow-y-auto pt-4 pb-4 {sidebar.collapsed ? 'px-2' : 'px-3'}">
-		{#if !sidebar.collapsed}
-			<div class="text-xs font-medium text-[var(--color-text-secondary)] px-3 mb-3">Navigation</div>
-		{/if}
-
-		<div class="space-y-2">
-			{#each navItems as item (item.href)}
-				<a
-					href={item.href}
-					class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors
-					       {sidebar.collapsed ? 'justify-center px-0' : ''}
-					       {isActive(item.href) ? 'text-[#F4F4FF]' : 'text-[#8A8F94] hover:text-[#F4F4FF]'}"
-					title={sidebar.collapsed ? item.label : undefined}
-				>
-					<div
-						class="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center transition-colors
-						       {isActive(item.href) ? 'bg-[#1D2342] text-[#516CF9]' : 'bg-[#25272C] text-[#8A8F94]'}"
-					>
-						<Icon path={icons[item.icon]} />
-					</div>
-					{#if !sidebar.collapsed}
-						<span class="text-sm font-medium">{item.label}</span>
-					{/if}
-				</a>
-			{/each}
-		</div>
-
-		<!-- Report sections (when on sample page) -->
-		{#if samplePage}
+	{#if samplePage}
+		<!-- On a submission: the report's views, the open one's sections under it -->
+		<nav
+			aria-label="Submission"
+			class="flex-1 min-h-0 overflow-y-auto pt-4 pb-4 {sidebar.collapsed ? 'px-2' : 'px-3'}"
+		>
 			{#if !sidebar.collapsed}
-				<div class="text-xs font-medium text-[var(--color-text-secondary)] px-3 mt-6 mb-3">
+				<div class="text-xs font-medium text-[var(--color-text-secondary)] px-3 mb-2">
+					Submission
+				</div>
+				<div
+					class="flex items-center gap-2.5 rounded-[10px] border border-[var(--color-border)]/60 p-2.5"
+				>
+					<ScoreCircle
+						score={samplePage.score}
+						classification={samplePage.classification}
+						size={36}
+						showLabel={false}
+					/>
+					<div class="min-w-0">
+						<div class="truncate text-[13px] font-semibold text-[var(--color-text-primary)]">
+							{samplePage.name}
+						</div>
+						<div class="truncate text-xs text-[var(--color-text-secondary)]">
+							{samplePage.fileLabel}
+						</div>
+					</div>
+				</div>
+				<div class="text-xs font-medium text-[var(--color-text-secondary)] px-3 mt-5 mb-2">
 					Report
 				</div>
 			{:else}
-				<div class="my-3 mx-2 border-t border-[var(--color-border)]"></div>
+				<div class="mb-3 flex justify-center" title={samplePage.name}>
+					<ScoreCircle
+						score={samplePage.score}
+						classification={samplePage.classification}
+						size={36}
+						showLabel={false}
+					/>
+				</div>
 			{/if}
-			<div class="space-y-2">
-				{#each dynamicSections as item (item.id)}
-					<button
-						type="button"
-						onclick={() => scrollToSection(item.id)}
-						class="flex items-center gap-3 px-3 py-2 rounded-lg text-left w-full transition-colors
+
+			<div class="space-y-1">
+				{#each samplePage.views as view (view.id)}
+					<a
+						href={view.href}
+						aria-current={view.active ? 'page' : undefined}
+						class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors
 							{sidebar.collapsed ? 'justify-center px-0' : ''}
-							{activeSectionId === item.id ? 'text-[#F4F4FF]' : 'text-[#8A8F94] hover:text-[#F4F4FF]'}"
+							{view.active ? 'text-[#F4F4FF]' : 'text-[#8A8F94] hover:text-[#F4F4FF]'}"
+						title={sidebar.collapsed ? view.label : undefined}
+					>
+						<div
+							class="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center transition-colors
+								{view.active ? 'bg-[#1D2342] text-[#516CF9]' : 'bg-[#25272C] text-[#8A8F94]'}"
+						>
+							<Icon
+								path={view.icon}
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth={2}
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								class="w-[18px] h-[18px]"
+							/>
+						</div>
+						{#if !sidebar.collapsed}
+							<span class="text-sm font-medium truncate">{view.label}</span>
+							{#if view.count}
+								<span class="ml-auto text-xs text-[var(--color-text-secondary)]">{view.count}</span>
+							{/if}
+						{/if}
+					</a>
+					{#if view.active && !sidebar.collapsed && view.subs.length > 0}
+						<div class="relative mb-1.5 flex flex-col gap-0.5">
+							<span
+								aria-hidden="true"
+								class="absolute left-[31px] top-0 bottom-1.5 w-px bg-[var(--color-border)]"
+							></span>
+							{#each view.subs as sub (sub.id)}
+								{@const on = sub.href ? !!sub.current : activeSectionId === sub.id}
+								{@const cls = `relative flex h-8 items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium transition-colors ${
+									on
+										? 'bg-[var(--color-bg-card)] text-[var(--color-text-primary)]'
+										: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+								} ${sub.dimmed ? 'opacity-70' : ''}`}
+								{@const indent = `margin-left: ${52 + (sub.depth ?? 0) * 16}px`}
+								{#if sub.href}
+									<a
+										href={sub.href}
+										class={cls}
+										style={indent}
+										aria-current={on ? 'page' : undefined}
+									>
+										{#if sub.depth}
+											<span
+												aria-hidden="true"
+												class="absolute -left-0.5 w-1.5 rounded-bl-md border-b-2 border-l-2 border-[var(--color-border)]
+													{sub.firstChild ? '-top-1.5 h-[22px]' : '-top-[18px] h-[34px]'}"
+											></span>
+										{/if}
+										<span class="min-w-0 flex-1 truncate">{sub.label}</span>
+										{#if sub.meta}
+											<span class="text-xs font-normal text-[var(--color-text-secondary)]"
+												>{sub.meta}</span
+											>
+										{/if}
+										{#if sub.icon}
+											<span
+												class="flex size-[18px] shrink-0 items-center justify-center rounded-md {sub.iconTone ??
+													''}"
+											>
+												<Icon
+													path={sub.icon}
+													viewBox="0 0 24 24"
+													fill="none"
+													stroke="currentColor"
+													strokeWidth={2}
+													stroke-linecap="round"
+													stroke-linejoin="round"
+													class="size-[11px]"
+												/>
+											</span>
+										{/if}
+									</a>
+								{:else}
+									<button
+										type="button"
+										onclick={() => scrollToSection(sub.id)}
+										class="{cls} w-auto text-left"
+										style={indent}
+									>
+										<span class="min-w-0 flex-1 truncate">{sub.label}</span>
+										{#if sub.meta}
+											<span
+												class="text-xs font-normal {sub.tone === 'danger'
+													? 'text-red-300'
+													: 'text-[var(--color-text-secondary)]'}">{sub.meta}</span
+											>
+										{/if}
+									</button>
+								{/if}
+							{/each}
+						</div>
+					{/if}
+				{/each}
+			</div>
+		</nav>
+
+		<a
+			href="/submissions"
+			class="mx-3 flex shrink-0 items-center gap-2 border-t border-[var(--color-border)] px-3 py-3 text-[13px] font-medium text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)]
+				{sidebar.collapsed ? 'justify-center px-0' : ''}"
+			title={sidebar.collapsed ? 'Back to submissions' : undefined}
+		>
+			<svg
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="size-3.5"
+				aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5" /></svg
+			>
+			{#if !sidebar.collapsed}Back to submissions{/if}
+		</a>
+	{:else}
+		<nav class="flex-1 min-h-0 overflow-y-auto pt-4 pb-4 {sidebar.collapsed ? 'px-2' : 'px-3'}">
+			{#if !sidebar.collapsed}
+				<div class="text-xs font-medium text-[var(--color-text-secondary)] px-3 mb-3">
+					Navigation
+				</div>
+			{/if}
+
+			<div class="space-y-2">
+				{#each navItems as item (item.href)}
+					<a
+						href={item.href}
+						class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors
+						       {sidebar.collapsed ? 'justify-center px-0' : ''}
+						       {isActive(item.href) ? 'text-[#F4F4FF]' : 'text-[#8A8F94] hover:text-[#F4F4FF]'}"
 						title={sidebar.collapsed ? item.label : undefined}
 					>
 						<div
 							class="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center transition-colors
-								{activeSectionId === item.id ? 'bg-[#1D2342] text-[#516CF9]' : 'bg-[#25272C] text-[#8A8F94]'}"
+							       {isActive(item.href) ? 'bg-[#1D2342] text-[#516CF9]' : 'bg-[#25272C] text-[#8A8F94]'}"
 						>
 							<Icon path={icons[item.icon]} />
 						</div>
 						{#if !sidebar.collapsed}
-							<span class="text-sm font-medium truncate">{item.label}</span>
+							<span class="text-sm font-medium">{item.label}</span>
 						{/if}
-					</button>
+					</a>
 				{/each}
 			</div>
-		{/if}
-	</nav>
+		</nav>
+	{/if}
 
 	<!-- User Profile -->
 	<div class="border-t border-[var(--color-border)] shrink-0 {sidebar.collapsed ? 'p-3' : 'p-4'}">

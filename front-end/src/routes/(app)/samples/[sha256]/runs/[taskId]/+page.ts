@@ -1,25 +1,9 @@
-import { error } from '@sveltejs/kit';
-import { getTask, getTaskReport } from '#lib/api/tasks.ts';
-import { isApiError } from '#lib/api/errors.ts';
+import { error, redirect } from '@sveltejs/kit';
 import type { PageLoad } from './$types';
 
-export const load: PageLoad = async ({ fetch, params, depends }) => {
+// Runs are shown on the sample page; this old Run details URL opens the run's Artifacts tab there.
+export const load: PageLoad = ({ params }) => {
 	const taskId = Number(params.taskId);
 	if (!Number.isFinite(taskId)) throw error(400, 'Invalid task id');
-	depends('malbox:run-report');
-
-	let task;
-	try {
-		task = await getTask(fetch, taskId);
-	} catch (err) {
-		if (isApiError(err) && err.status === 404) throw error(404, `Task ${taskId} not found`);
-		throw err;
-	}
-
-	const report = getTaskReport(fetch, taskId).catch((err) => {
-		if (isApiError(err) && err.status === 404) throw error(404, `Task ${taskId} not found`);
-		throw err;
-	});
-
-	return { task, report, taskId };
+	redirect(307, `/samples/${params.sha256}?run=${taskId}&tab=artifacts`);
 };

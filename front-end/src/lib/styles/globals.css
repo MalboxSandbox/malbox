@@ -32,3 +32,8 @@
 	/* Font family */
 	--font-family-sans: 'Onest', ui-sans-serif, system-ui, sans-serif;
 }
+
+/* Report lists and tables: a hairline between rows, none around them. */
+.report-list > * + * {
+	border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+}

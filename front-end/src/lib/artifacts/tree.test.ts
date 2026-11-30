@@ -118,7 +118,7 @@ describe('buildArtifactTree', () => {
 		expect(t.alsoFrom).toEqual([]);
 	});
 
-	it('groups jobs per artifact', () => {
+	it('leaves jobs out of the file tree', () => {
 		const t = buildArtifactTree(
 			tree({
 				artifacts: [artifact(1, 'a.zip'), artifact(2, 'x.exe', 1)],
@@ -126,8 +126,9 @@ describe('buildArtifactTree', () => {
 				jobs: [job(10, 1, 'extractor'), job(11, 2, 'pe'), job(12, 2, 'strings')]
 			})
 		)!;
-		expect(t.jobs.map((j) => j.analyzer)).toEqual(['extractor']);
-		expect(t.children[0].jobs.map((j) => j.analyzer)).toEqual(['pe', 'strings']);
+		expect(t).not.toHaveProperty('jobs');
+		expect(t.children[0]).not.toHaveProperty('jobs');
+		expect(t.children.map((c) => c.artifact.id)).toEqual([2]);
 	});
 
 	it('returns null when the root is missing', () => {

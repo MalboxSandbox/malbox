@@ -1,10 +1,9 @@
-import type { ArtifactRelation, TaskArtifact, TaskJob, TaskTree } from '#lib/api/types.ts';
+import type { ArtifactRelation, TaskArtifact, TaskTree } from '#lib/api/types.ts';
 
 export interface ArtifactTreeNode {
 	artifact: TaskArtifact;
 	relation: ArtifactRelation | 'root';
 	name: string;
-	jobs: TaskJob[];
 	children: ArtifactTreeNode[];
 	/** Ids of additional parents (the node is shown once, under its earliest parent). */
 	alsoFrom: number[];
@@ -15,7 +14,8 @@ export interface ArtifactTreeNode {
  *
  * Each artifact appears once, under its earliest parent edge (edge order in
  * `tree.edges`, which the API returns by creation time). Other parents are
- * listed in `alsoFrom`. Siblings are ordered by artifact id.
+ * listed in `alsoFrom`. Siblings are ordered by artifact id. The tree's jobs
+ * are left out: they are analysis state, shown by `#lib/jobs/view.ts`.
  */
 export function buildArtifactTree(tree: TaskTree): ArtifactTreeNode | null {
 	if (tree.root_artifact_id === null) return null;
@@ -25,13 +25,6 @@ export function buildArtifactTree(tree: TaskTree): ArtifactTreeNode | null {
 	for (const a of tree.artifacts) artifacts.set(a.id, a);
 	const root = artifacts.get(rootId);
 	if (!root) return null;
-
-	const jobsByArtifact = new Map<number, TaskJob[]>();
-	for (const j of tree.jobs) {
-		const list = jobsByArtifact.get(j.artifact_id);
-		if (list) list.push(j);
-		else jobsByArtifact.set(j.artifact_id, [j]);
-	}
 
 	const primary = new Map<number, { parent: number; relation: ArtifactRelation }>();
 	const alsoFrom = new Map<number, number[]>();
@@ -70,7 +63,6 @@ export function buildArtifactTree(tree: TaskTree): ArtifactTreeNode | null {
 			artifact,
 			relation,
 			name: artifact.name,
-			jobs: jobsByArtifact.get(id) ?? [],
 			children,
 			alsoFrom: alsoFrom.get(id) ?? []
 		};

@@ -95,10 +95,6 @@ export function previewLanguage(name: string): string {
 	return EXT_LANG[ext] ?? ext;
 }
 
-export function resolveArtifactUrl(name: string, artifacts: ArtifactLink[]): string | null {
-	return artifacts.find((a) => a.result_name === name)?.url ?? null;
-}
-
 export function resolveArtifact(name: string, artifacts: ArtifactLink[]): ArtifactLink | null {
 	return artifacts.find((a) => a.result_name === name) ?? null;
 }

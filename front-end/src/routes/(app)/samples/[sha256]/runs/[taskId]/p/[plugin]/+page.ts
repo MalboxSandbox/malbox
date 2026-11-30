@@ -1,29 +1,11 @@
-import { error } from '@sveltejs/kit';
-import { getPluginReport, getTask } from '#lib/api/tasks.ts';
-import { isApiError } from '#lib/api/errors.ts';
+import { error, redirect } from '@sveltejs/kit';
 import type { PageLoad } from './$types';
 
-export const load: PageLoad = async ({ fetch, params }) => {
+// Plugin reports are shown on the sample page; this old URL opens the plugin's
+// results there, in the Static or Dynamic tab it belongs to.
+export const load: PageLoad = ({ params }) => {
 	const taskId = Number(params.taskId);
 	if (!Number.isFinite(taskId)) throw error(400, 'Invalid task id');
-
-	let task;
-	try {
-		task = await getTask(fetch, taskId);
-	} catch (err) {
-		if (isApiError(err) && err.status === 404) throw error(404, `Task ${taskId} not found`);
-		throw err;
-	}
-
-	let view;
-	try {
-		view = await getPluginReport(fetch, taskId, params.plugin);
-	} catch (err) {
-		if (isApiError(err) && err.status === 404) {
-			throw error(404, `No report for plugin '${params.plugin}'`);
-		}
-		throw err;
-	}
-
-	return { task, view, sample: task.sample };
+	const plugin = encodeURIComponent(params.plugin);
+	redirect(307, `/samples/${params.sha256}?run=${taskId}&plugin=${plugin}`);
 };

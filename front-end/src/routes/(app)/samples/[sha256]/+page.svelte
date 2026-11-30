@@ -1,36 +1,54 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto, invalidate } from '$app/navigation';
+	import { tick } from 'svelte';
 	import { isJobFinished, refreshOnEvents } from '#lib/api/events.ts';
-	import { formatBytes } from '#lib/api/format.ts';
-	import { rescanSample } from '#lib/api/tasks.ts';
+	import {
+		formatBytes,
+		formatDuration,
+		isTerminalStatus,
+		splitDateTime,
+		taskStatusLabel
+	} from '#lib/api/format.ts';
+	import { cancelTask, getTask, rescanSample } from '#lib/api/tasks.ts';
+	import { listPlugins } from '#lib/api/plugins.ts';
 	import { isApiError } from '#lib/api/errors.ts';
-	import { reportStore } from '#lib/stores/report.svelte.ts';
-	import Icon from '#lib/components/ui/Icon.svelte';
-	import { icons } from '#lib/icons/index.ts';
-	import SubmissionConfigModal from '#lib/components/SubmissionConfigModal.svelte';
+	import { reportStore, type ReportNavSub, type ReportNavView } from '#lib/stores/report.svelte.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
-	import ScoreCard from '#lib/components/report/ScoreCard.svelte';
+	import SubmissionConfigModal from '#lib/components/SubmissionConfigModal.svelte';
 	import RunTabStrip from '#lib/components/report/RunTabStrip.svelte';
-	import SectionDivider from '#lib/components/report/SectionDivider.svelte';
-	import DataRow from '#lib/components/report/DataRow.svelte';
-	import VerdictsSummary from '#lib/components/report/VerdictsSummary.svelte';
-	import AIInsight from '#lib/components/report/AIInsight.svelte';
-	import IOCsSection from '#lib/components/report/IOCsSection.svelte';
-	import MITRESection from '#lib/components/report/MITRESection.svelte';
-	import PluginDetailView from '#lib/components/report/PluginDetailView.svelte';
-	import BlockRenderer from '#lib/components/report/BlockRenderer.svelte';
-	import ScoreBadge from '#lib/components/report/ScoreBadge.svelte';
-	import ArtifactTree from '#lib/components/report/ArtifactTree.svelte';
-	import { FileTextIcon, PlayIcon, BanIcon, RefreshCwIcon, HistoryIcon } from '@lucide/svelte';
+	import ScoreCircle from '#lib/components/report/ScoreCircle.svelte';
+	import CopyButton from '#lib/components/ui/CopyButton.svelte';
+	import JobsChip from '#lib/components/report/JobsChip.svelte';
+	import OverviewTab from '#lib/components/report/tabs/OverviewTab.svelte';
+	import AnalysisTab from '#lib/components/report/tabs/AnalysisTab.svelte';
+	import ArtifactsTab from '#lib/components/report/tabs/ArtifactsTab.svelte';
+	import IndicatorsTab from '#lib/components/report/tabs/IndicatorsTab.svelte';
+	import DetailsTab from '#lib/components/report/tabs/DetailsTab.svelte';
+	import { TaskTreeFeed } from '#lib/artifacts/feed.svelte.ts';
+	import { fileName, taskArtifactViews, type ArtifactView } from '#lib/artifacts/view.ts';
+	import { fileIcon, fileTint } from '#lib/report/fileIcons.ts';
+	import { REPORT_TABS, TAB_ICONS, parseTab, type ReportTab } from '#lib/report/tabs.ts';
+	import {
+		aiSummary,
+		findBlock,
+		findImages,
+		findingSources,
+		networkHosts,
+		pluginLabel,
+		pluginStages,
+		scoreRows,
+		signals,
+		stageContent,
+		uniqueTtps,
+		type Stage
+	} from '#lib/report/model.ts';
 	import type {
-		PluginReportView,
 		Classification,
-		TaskReport,
+		ChildDetonation,
 		Platform,
-		KvPair,
-		Block,
-		ChildDetonation
+		PluginType,
+		TaskReport
 	} from '#lib/api/types.ts';
 	import type { PageData } from './$types';
 
@@ -41,81 +59,183 @@
 	let { data }: Props = $props();
 	const sample = $derived(data.sample);
 	const tasks = $derived(data.tasks);
-	const appearances = $derived(data.appearances);
 
 	const sortedTasks = $derived(
 		[...tasks].sort((a, b) => new Date(b.created_on).getTime() - new Date(a.created_on).getTime())
 	);
-
 	const latestTaskId = $derived.by(() => {
 		const completed = sortedTasks.filter((t) => t.status === 'completed');
 		return completed.length > 0 ? String(completed[0].id) : null;
 	});
-
-	const effectiveRunId = $derived(data.activeRunId);
-	let activePluginView = $state<PluginReportView | null>(null);
-
 	const activeRun = $derived<TaskReport | null>(data.activeRun);
+	const aggregate = $derived(data.report.aggregate);
 
 	/** Shows run `id` (`null`: the default run); its report loads on navigation. */
 	function selectRun(id: string | null) {
 		const url = new URL(page.url.href);
 		if (id === null) url.searchParams.delete('run');
 		else url.searchParams.set('run', id);
+		url.searchParams.delete('art');
 		return goto(url, { replace: true, reset: false });
 	}
 
-	const aggregate = $derived(data.report.aggregate);
-
-	const isViewingHistorical = $derived(
+	const isOlderRun = $derived(
 		activeRun !== null &&
 			latestTaskId !== null &&
-			effectiveRunId !== latestTaskId &&
+			data.activeRunId !== latestTaskId &&
 			activeRun.task.status !== 'running'
 	);
 
-	const currentPlugins = $derived(data.plugins.filter((p) => !p.failed));
+	// ---- the run and its tree ----
+	const runTask = $derived(activeRun?.task ?? null);
+	const runOpen = $derived(runTask !== null && !isTerminalStatus(runTask.status));
 
-	const worstClassification = $derived((aggregate.verdict as Classification | null) ?? 'unknown');
-	const worstScore = $derived(aggregate.score ?? 0);
+	// One feed for the run's tree: its files fill the Artifacts tab, its jobs
+	// sort plugins into Static and Dynamic and fill the jobs chip.
+	const runFeed = new TaskTreeFeed();
+	// Primitives, so reloads that keep them unchanged do not refetch.
+	const runTaskId = $derived(runTask?.id ?? null);
+	const runStatus = $derived(runTask?.status ?? null);
+	$effect(() => {
+		if (runTaskId === null) return;
+		// A status change (finished, or reopened by a rescan) refetches.
+		void runStatus;
+		runFeed.load(runTaskId);
+	});
+	$effect(() => {
+		if (runTaskId === null || (!runOpen && !runFeed.active)) return;
+		return runFeed.watch(runTaskId);
+	});
 
-	const sampleValueSet = $derived(
-		new Set(
-			[
-				sample.md5,
-				sample.sha1,
-				sample.sha256,
-				sample.sha512,
-				sample.crc32,
-				sample.ssdeep,
-				sample.file_type
-			].filter(Boolean)
-		)
+	// ---- the report model ----
+	const plugins = $derived(data.plugins);
+	// Each installed plugin's type (host or guest) sharpens where its results go.
+	let pluginTypes = $state(new Map<string, PluginType>());
+	$effect(() => {
+		listPlugins(fetch)
+			.then((list) => (pluginTypes = new Map(list.map((p) => [p.name, p.plugin_type]))))
+			.catch(() => {});
+	});
+	const stages = $derived(pluginStages(plugins, runFeed.tree, pluginTypes));
+	const staticContent = $derived(stageContent(plugins, stages, 'static'));
+	const dynamicContent = $derived(stageContent(plugins, stages, 'dynamic'));
+	const ai = $derived(aiSummary(plugins));
+	const allSignals = $derived(signals(plugins, stages));
+	const sources = $derived(findingSources(plugins));
+	const ttps = $derived(uniqueTtps(aggregate.ttps));
+	const hosts = $derived(networkHosts(aggregate.indicators));
+	const processTree = $derived.by(() => {
+		const found =
+			findBlock(dynamicContent.sections, 'tree') ?? findBlock(staticContent.sections, 'tree');
+		return found ? { nodes: found.block.nodes, section: found.section } : null;
+	});
+	const images = $derived([
+		...findImages(dynamicContent.sections),
+		...findImages(staticContent.sections)
+	]);
+	const breakdown = $derived(scoreRows(plugins));
+	const labels = $derived(new Map(plugins.map((p) => [p.plugin_name, pluginLabel(p)])));
+
+	const artifactViews = $derived(runFeed.tree ? taskArtifactViews(runFeed.tree) : []);
+	const droppedFiles = $derived(artifactViews.filter((v) => v.group === 'file' && v.analyze));
+
+	// ---- the sample ----
+	const classification = $derived((aggregate.verdict as Classification | undefined) ?? 'unknown');
+	const score = $derived(aggregate.score ?? 0);
+	const verdictLabel = $derived(classification.charAt(0).toUpperCase() + classification.slice(1));
+	const sampleName = $derived(
+		runTask?.target
+			? fileName(runTask.target)
+			: `${sample.sha256.slice(0, 12)}…${sample.sha256.slice(-6)}`
 	);
+	const shortType = $derived(sample.file_type.split(',')[0]);
+	const tags = $derived(runTask?.tags ?? []);
 
-	function isGenericPair(p: KvPair): boolean {
-		if (sampleValueSet.has(p.value)) return true;
-		const digits = p.value.replace(/\D/g, '');
-		if (digits && Number(digits) === sample.file_size) return true;
-		return false;
+	// Where the sample was also found: the sample each of those runs analysed.
+	let parents = $state<{ taskId: number; name: string; href: string }[]>([]);
+	const appearanceIds = $derived(data.appearances.map((a) => a.task_id).join(','));
+	$effect(() => {
+		const ids = appearanceIds ? [...new Set(appearanceIds.split(',').map(Number))] : [];
+		let cancelled = false;
+		Promise.all(
+			ids.map((id) =>
+				getTask(fetch, id)
+					.then((t) => ({
+						taskId: id,
+						name: t.target ? fileName(t.target) : `task #${id}`,
+						href: t.sample ? `/samples/${t.sample.sha256}` : `/submissions/${id}`
+					}))
+					.catch(() => ({ taskId: id, name: `task #${id}`, href: `/submissions/${id}` }))
+			)
+		).then((list) => {
+			if (!cancelled) parents = list;
+		});
+		return () => {
+			cancelled = true;
+		};
+	});
+
+	// ---- tabs, in the URL so the sidebar and links can name them ----
+	const pluginParam = $derived(page.url.searchParams.get('plugin'));
+	const tab = $derived.by<ReportTab>(() => {
+		const named = page.url.searchParams.get('tab');
+		if (!named && pluginParam) return stages.get(pluginParam) ?? 'static';
+		return parseTab(named);
+	});
+	const selectedArtifact = $derived.by<ArtifactView | null>(() => {
+		const id = Number(page.url.searchParams.get('art'));
+		return tab === 'artifacts' && id ? (artifactViews.find((v) => v.id === id) ?? null) : null;
+	});
+
+	function tabHref(id: ReportTab, art: number | null = null): string {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built and read once, never kept
+		const params = new URLSearchParams(page.url.search);
+		params.delete('plugin');
+		params.delete('art');
+		if (id === 'overview') params.delete('tab');
+		else params.set('tab', id);
+		if (art !== null) params.set('art', String(art));
+		const qs = params.toString();
+		return qs ? `?${qs}` : page.url.pathname;
 	}
+	const sectionHref = (stage: Stage, anchor: string) => `${tabHref(stage)}#section-${anchor}`;
+	const artifactHref = (id: number) => tabHref('artifacts', id);
 
-	function extractOverviewFindings(blocks: Block[]): KvPair[] {
-		const pairs: KvPair[] = [];
-		for (const b of blocks) {
-			if (b.type === 'kv') {
-				for (const p of b.pairs) {
-					if (!isGenericPair(p)) pairs.push(p);
-				}
-			}
+	// An old plugin link (`?plugin=`) opens that plugin's first section.
+	$effect(() => {
+		const name = pluginParam;
+		if (!name) return;
+		const all = [
+			...staticContent.sections,
+			...dynamicContent.sections,
+			...staticContent.failed,
+			...dynamicContent.failed
+		];
+		const target = all.find((s) => s.pluginName === name);
+		if (!target) return;
+		tick().then(() =>
+			document.getElementById(`section-${target.anchor}`)?.scrollIntoView({ block: 'start' })
+		);
+	});
+
+	// ---- actions ----
+	let jobsOpen = $state(false);
+
+	let canceling = $state(false);
+	async function handleCancel() {
+		if (!runTask || canceling) return;
+		canceling = true;
+		try {
+			await cancelTask(fetch, runTask.id);
+			toasts.push({ kind: 'success', message: `Task #${runTask.id} canceled.` });
+			await invalidate('malbox:sample');
+		} catch (err) {
+			const msg = isApiError(err) ? err.message : 'Cancel failed.';
+			toasts.push({ kind: 'error', message: msg });
+		} finally {
+			canceling = false;
 		}
-		return pairs;
 	}
-
-	const uniquePlatforms = $derived([...new Set(tasks.map((t) => t.platform))]);
-	const activePlatforms = $derived(activeRun ? [activeRun.task.platform] : uniquePlatforms);
-	const totalPlugins = $derived(data.plugins.length);
-	const pluginsWithReports = $derived(currentPlugins.filter((p) => p.report).length);
 
 	let rescanConfig = $state<{
 		timeout: number | null;
@@ -177,16 +297,153 @@
 		}
 	}
 
+	// ---- the run's facts, for Details ----
+	const runFacts = $derived.by(() => {
+		if (!runTask) {
+			return [{ label: 'Runs', value: String(tasks.length) }];
+		}
+		const at = (iso: string | null) => {
+			if (!iso) return '—';
+			const { date, time } = splitDateTime(iso);
+			return `${date} ${time}`;
+		};
+		const span = (from: string | null, to: string | null) =>
+			from && to ? formatDuration(new Date(to).getTime() - new Date(from).getTime()) : null;
+		const failed = plugins.filter((p) => p.failed).length;
+		const facts = [
+			{ label: 'Run', value: `#${runTask.id}` },
+			{ label: 'Status', value: taskStatusLabel(runTask.status) },
+			{ label: 'Platform', value: runTask.platform === 'linux' ? 'Linux' : 'Windows' },
+			...(runTask.machine_id !== null
+				? [{ label: 'Machine', value: String(runTask.machine_id) }]
+				: []),
+			{
+				label: 'Plugins',
+				value: `${plugins.filter((p) => !p.synthesized).length}${failed ? `, ${failed} failed` : ''}`
+			},
+			{ label: 'Priority', value: String(runTask.priority) },
+			{ label: 'Timeout', value: `${runTask.timeout}s` },
+			{ label: 'Submitted', value: at(runTask.created_on) },
+			{
+				label: 'Started',
+				value: runTask.started_on
+					? `${at(runTask.started_on)}${span(runTask.created_on, runTask.started_on) ? ` (queued ${span(runTask.created_on, runTask.started_on)})` : ''}`
+					: '—'
+			},
+			{ label: 'Completed', value: at(runTask.completed_on) },
+			{ label: 'Duration', value: span(runTask.started_on, runTask.completed_on) ?? '—' }
+		];
+		return facts;
+	});
+
+	// ---- the sidebar: the report's views, the open one's sections ----
+	const overviewSubs = $derived.by<ReportNavSub[]>(() => {
+		const subs: ReportNavSub[] = [];
+		if (ai) subs.push({ id: 'ov-summary', label: 'Summary' });
+		if (allSignals.length)
+			subs.push({ id: 'signals', label: 'Signals', meta: String(allSignals.length) });
+		if (processTree) subs.push({ id: 'ov-tree', label: 'Process tree' });
+		if (images.length)
+			subs.push({ id: 'ov-shots', label: 'Screenshots', meta: String(images.length) });
+		if (ttps.length)
+			subs.push({ id: 'ov-attack', label: 'MITRE ATT&CK', meta: String(ttps.length) });
+		if (hosts.length)
+			subs.push({ id: 'ov-hosts', label: 'Contacted hosts', meta: String(hosts.length) });
+		if (droppedFiles.length)
+			subs.push({ id: 'ov-files', label: 'Files analysed', meta: String(droppedFiles.length) });
+		return subs;
+	});
+	const stageSubs = (c: typeof staticContent): ReportNavSub[] => [
+		...c.sections.map((s) => ({ id: s.anchor, label: s.title })),
+		...c.failed.map((f) => ({
+			id: f.anchor,
+			label: f.label,
+			meta: 'Failed',
+			tone: 'danger' as const
+		}))
+	];
+	// Files nest under the file they came from, depth first from the sample.
+	const artifactSubs = $derived.by<ReportNavSub[]>(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local computation variable
+		const byParent = new Map<number | null, ArtifactView[]>();
+		const ids = new Set(artifactViews.map((v) => v.id));
+		for (const v of artifactViews) {
+			const parent = v.parentId !== null && ids.has(v.parentId) ? v.parentId : null;
+			const list = byParent.get(parent);
+			if (list) list.push(v);
+			else byParent.set(parent, [v]);
+		}
+		const subs: ReportNavSub[] = [];
+		const add = (parent: number | null, depth: number) => {
+			(byParent.get(parent) ?? []).forEach((v, i) => {
+				subs.push({
+					id: `art-${v.id}`,
+					label: v.name,
+					href: artifactHref(v.id),
+					icon: fileIcon(v),
+					iconTone: fileTint(v.group),
+					depth,
+					firstChild: i === 0,
+					current: selectedArtifact?.id === v.id,
+					dimmed: v.state === 'dropped'
+				});
+				add(v.id, depth + 1);
+			});
+		};
+		add(null, 0);
+		return subs;
+	});
+	const navViews = $derived.by<ReportNavView[]>(() =>
+		REPORT_TABS.map((t) => {
+			const subs: Record<ReportTab, ReportNavSub[]> = {
+				overview: overviewSubs,
+				static: stageSubs(staticContent),
+				dynamic: stageSubs(dynamicContent),
+				artifacts: artifactSubs,
+				indicators: [
+					{ id: 'ind-iocs', label: 'Indicators', meta: String(aggregate.indicators.length) },
+					{ id: 'ind-attack', label: 'MITRE ATT&CK', meta: String(ttps.length) }
+				],
+				details: [
+					{ id: 'det-file', label: 'File' },
+					{ id: 'det-run', label: 'This run' },
+					...(breakdown.length ? [{ id: 'det-score', label: 'Score breakdown' }] : [])
+				]
+			};
+			const count =
+				t.id === 'artifacts' && artifactViews.length
+					? String(artifactViews.length)
+					: t.id === 'indicators' && aggregate.indicators.length
+						? String(aggregate.indicators.length)
+						: undefined;
+			return {
+				id: t.id,
+				label: t.short,
+				icon: TAB_ICONS[t.id],
+				count,
+				href: tabHref(t.id),
+				active: tab === t.id,
+				subs: subs[t.id]
+			};
+		})
+	);
+
 	$effect(() => {
 		reportStore.setSamplePage({
 			sha256: sample.sha256,
 			sample,
 			tasks,
-			plugins: currentPlugins
+			plugins: plugins.filter((p) => !p.failed),
+			name: sampleName,
+			fileLabel: `${shortType} · ${formatBytes(sample.file_size)}`,
+			score,
+			classification,
+			views: navViews
 		});
-		return () => reportStore.setSamplePage(null);
 	});
+	$effect(() => () => reportStore.setSamplePage(null));
 
+	// ---- live updates while runs are open ----
 	// Ids of unfinished runs, as a string so the effect below only re-runs
 	// when the set changes, not on every reload.
 	const pendingRunIds = $derived(
@@ -195,7 +452,6 @@
 			.map((t) => t.id)
 			.join(',')
 	);
-
 	// Each finished job of an unfinished run may add a plugin report.
 	$effect(() => {
 		const ids = pendingRunIds ? pendingRunIds.split(',').map(Number) : [];
@@ -206,321 +462,212 @@
 		);
 		return () => stops.forEach((stop) => stop());
 	});
+
+	const BUTTON =
+		'inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[13px] font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)] disabled:cursor-not-allowed disabled:opacity-50';
+	const VERDICT_TONE: Record<Classification, string> = {
+		malicious: 'text-red-400',
+		suspicious: 'text-amber-400',
+		clean: 'text-emerald-400',
+		unknown: 'text-[var(--color-text-secondary)]'
+	};
 </script>
 
-{#if activePluginView}
-	<PluginDetailView
-		view={activePluginView}
-		sample={{
-			file_size: sample.file_size,
-			file_type: sample.file_type,
-			md5: sample.md5,
-			crc32: sample.crc32,
-			sha1: sample.sha1,
-			sha256: sample.sha256,
-			sha512: sample.sha512,
-			ssdeep: sample.ssdeep
-		}}
-		onback={() => (activePluginView = null)}
-	/>
-{:else}
-	<div class="space-y-0">
-		<!-- Breadcrumb -->
+<div class="flex flex-col">
+	<!-- Breadcrumb -->
+	<div class="mb-4 flex items-center gap-1.5 text-[13px] text-[var(--color-text-secondary)]">
+		<a href="/submissions" class="transition-colors hover:text-[var(--color-text-primary)]"
+			>Submissions</a
+		>
+		<svg class="size-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+			<path
+				fill-rule="evenodd"
+				d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z"
+				clip-rule="evenodd"
+			/>
+		</svg>
+		<span class="truncate text-[var(--color-text-primary)]">{sampleName}</span>
+	</div>
 
-		<div class="mb-3.5 flex items-center gap-1.5 text-xs text-[var(--color-text-secondary)]">
-			<a href="/submissions" class="hover:text-[var(--color-text-primary)] transition-colors"
-				>Submissions</a
-			>
-
-			<svg class="size-3 text-[var(--color-border)]" viewBox="0 0 20 20" fill="currentColor">
-				<path
-					fill-rule="evenodd"
-					d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z"
-					clip-rule="evenodd"
-				></path>
-			</svg>
-			<span class="text-[var(--color-text-primary)]">{sample.sha256.slice(0, 12)}...</span>
-		</div>
-
-		{#if isViewingHistorical && activeRun}
+	<!-- Sample header: the same for every run -->
+	<header class="mb-6 flex flex-wrap items-center gap-5">
+		<ScoreCircle {score} {classification} size={64} showLabel={false} />
+		<div class="flex min-w-0 flex-[1_1_420px] flex-col gap-1">
+			<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+				<h1 class="break-all text-xl font-semibold leading-7 text-[var(--color-text-primary)]">
+					{sampleName}
+				</h1>
+				<span class="text-sm font-semibold {VERDICT_TONE[classification]}">{verdictLabel}</span>
+				<span class="text-sm text-[var(--color-text-secondary)]">{score} / 100</span>
+			</div>
 			<div
-				class="mb-3.5 flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3.5 py-2"
+				class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-5 text-[var(--color-text-secondary)]"
 			>
-				<HistoryIcon size={14} class="shrink-0 text-amber-400" />
-				<span class="text-xs text-amber-200/80">
-					Viewing historical analysis from {new Date(
-						activeRun.task.completed_on ?? activeRun.task.created_on
-					).toLocaleDateString()}
-				</span>
-				<button
-					class="ml-auto text-xs font-medium text-[var(--color-accent)] transition-colors hover:text-[var(--color-accent)]/80"
-					onclick={() => selectRun(null)}>View latest</button
+				<span>{shortType}</span><span aria-hidden="true">·</span>
+				<span>{formatBytes(sample.file_size)}</span><span aria-hidden="true">·</span>
+				<span class="inline-flex items-center gap-1"
+					>SHA256 {sample.sha256.slice(0, 8)}…{sample.sha256.slice(-8)}<CopyButton
+						value={sample.sha256}
+						size="sm"
+					/></span
 				>
 			</div>
-		{/if}
-
-		{#if appearances.length > 0}
-			<div
-				class="mb-3.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-sky-500/20 bg-sky-500/5 px-3.5 py-2 text-xs text-sky-200/80"
-			>
-				<span>Also found inside:</span>
-				{#each appearances as ap (`${ap.task_id}-${ap.artifact_id}`)}
-					<a
-						href="/submissions/{ap.task_id}"
-						class="font-medium text-[var(--color-accent)] hover:underline"
-						>task #{ap.task_id} (depth {ap.depth})</a
-					>
-				{/each}
-			</div>
-		{/if}
-
-		<!-- Overview section -->
-		<div id="section-overview" class="mb-1.5">
-			<!-- Sample header -->
-			<div class="mb-3.5">
-				<div class="flex items-center gap-2.5">
-					<h1 class="text-lg font-semibold text-[var(--color-text-primary)]">
-						{sample.sha256.slice(0, 12)}...{sample.sha256.slice(-6)}
-					</h1>
-					<span class="ml-auto flex items-center gap-2">
-						<RunTabStrip
-							tasks={sortedTasks}
-							activeRunId={effectiveRunId}
-							{latestTaskId}
-							onselect={(id) => selectRun(id)}
-						/>
-						{#snippet rescanIcon()}
-							<RefreshCwIcon size={12} class={rescanning ? 'animate-spin' : ''} />
-						{/snippet}
-						<SubmissionConfigModal
-							config={rescanConfig}
-							onApply={(c) => {
-								rescanConfig = c;
-								handleRescan();
-							}}
-							triggerLabel={rescanning ? 'Submitting...' : 'Re-analyze'}
-							triggerClass="inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-text-secondary)]/40 hover:text-[var(--color-text-primary)]"
-							triggerIcon={rescanIcon}
-						/>
-					</span>
-				</div>
-			</div>
-
-			<!-- File identity + Analysis summary / Score -->
-			<div class="grid grid-cols-2 gap-3">
-				<div class="flex flex-col rounded-xl bg-[var(--color-bg-secondary)] p-5">
-					<span
-						class="flex items-center gap-2 text-sm font-medium text-[var(--color-text-primary)]"
-					>
-						<FileTextIcon size={15} class="text-[var(--color-text-secondary)]" />
-						File Information
-					</span>
-					<div class="mt-4 flex flex-1 flex-col justify-between">
-						<DataRow
-							label="Type"
-							value={sample.file_type}
-							context={{ type: 'generic', metadata: { label: 'Type' } }}
-						/>
-						<DataRow
-							label="Size"
-							value={formatBytes(sample.file_size)}
-							context={{ type: 'generic', metadata: { label: 'Size' } }}
-						/>
-						<DataRow
-							label="MD5"
-							value={sample.md5}
-							copyable
-							context={{ type: 'hash', subtype: 'hash.md5' }}
-						/>
-						<DataRow
-							label="SHA1"
-							value={sample.sha1}
-							copyable
-							context={{ type: 'hash', subtype: 'hash.sha1' }}
-						/>
-						<DataRow
-							label="SHA256"
-							value={sample.sha256}
-							copyable
-							context={{ type: 'hash', subtype: 'hash.sha256' }}
-						/>
-						<DataRow
-							label="SHA512"
-							value={sample.sha512}
-							copyable
-							context={{ type: 'hash', subtype: 'hash.sha512' }}
-						/>
-						<DataRow
-							label="CRC32"
-							value={sample.crc32}
-							copyable
-							context={{ type: 'hash', subtype: 'crc32' }}
-						/>
-						<DataRow
-							label="SSDEEP"
-							value={sample.ssdeep}
-							copyable
-							context={{ type: 'hash', subtype: 'ssdeep' }}
-						/>
-					</div>
-				</div>
-				<div class="flex flex-col gap-3">
-					<ScoreCard score={worstScore} classification={worstClassification} />
-					<div class="flex flex-1 flex-col rounded-xl bg-[var(--color-bg-secondary)] p-5">
+			{#if tags.length > 0 || parents.length > 0}
+				<div
+					class="mt-1 flex flex-wrap items-center gap-1.5 text-[13px] text-[var(--color-text-secondary)]"
+				>
+					{#each tags as t (t)}
 						<span
-							class="flex items-center gap-2 text-sm font-medium text-[var(--color-text-primary)]"
+							class="inline-flex h-5 items-center rounded-md bg-[var(--color-bg-card)] px-1.5 text-xs font-medium"
+							>{t}</span
 						>
-							<PlayIcon size={15} class="text-[var(--color-text-secondary)]" />
-							Execution Information
-						</span>
-						<div class="mt-4 flex flex-1 flex-col justify-between">
-							{#each activePlatforms as platform (platform)}
-								<DataRow label="Platform">
-									{#if platform === 'windows'}
-										<Icon path={icons.windows} class="size-4 text-[var(--color-text-secondary)]" />
-										<span class="text-sm text-[var(--color-text-primary)]">Windows</span>
-									{:else if platform === 'linux'}
-										<Icon path={icons.linux} class="size-4 text-[var(--color-text-secondary)]" />
-										<span class="text-sm text-[var(--color-text-primary)]">Linux</span>
-									{:else}
-										<BanIcon size={16} class="text-[var(--color-text-secondary)]" />
-										<span class="text-sm text-[var(--color-text-primary)]">No Platform</span>
-									{/if}
-								</DataRow>
-							{/each}
-							<DataRow label="Plugins">
-								<span class="text-sm text-[var(--color-text-primary)]">
-									{totalPlugins}
-									<span class="text-[var(--color-text-secondary)]">
-										({pluginsWithReports} with reports)
-									</span>
-								</span>
-							</DataRow>
-							{#if activeRun}
-								<DataRow label="Priority" value={String(activeRun.task.priority)} />
-								<DataRow label="Timeout" value="{activeRun.task.timeout}s" />
-								<DataRow label="Status" value={activeRun.task.status} />
-								{#if activeRun.task.started_on && activeRun.task.completed_on}
-									<DataRow
-										label="Duration"
-										value="{Math.round(
-											(new Date(activeRun.task.completed_on).getTime() -
-												new Date(activeRun.task.started_on).getTime()) /
-												1000
-										)}s"
-									/>
-								{/if}
-							{/if}
-							<DataRow
-								label="Submitted"
-								value={tasks[0]?.created_on ? new Date(tasks[0].created_on).toLocaleString() : '—'}
-							/>
-						</div>
-					</div>
-				</div>
-			</div>
-		</div>
-
-		<!-- Verdicts section -->
-		<SectionDivider
-			id="verdicts"
-			title="Verdicts"
-			count={`${currentPlugins.length} engine${currentPlugins.length === 1 ? '' : 's'}`}
-		/>
-		<div class="flex flex-col gap-3">
-			<AIInsight plugins={currentPlugins} />
-
-			<VerdictsSummary plugins={currentPlugins} onpluginclick={(p) => (activePluginView = p)} />
-		</div>
-
-		{#if activeRun}
-			<SectionDivider id="artifacts" title="Artifacts">
-				<a
-					href="/samples/{sample.sha256}/runs/{activeRun.task.id}"
-					class="text-xs text-[var(--color-accent)] hover:underline">Run details</a
-				>
-			</SectionDivider>
-			<ArtifactTree taskId={activeRun.task.id} taskStatus={activeRun.task.status} />
-		{/if}
-
-		<!-- Per-plugin report sections -->
-		{#each currentPlugins as plugin (plugin.plugin_name)}
-			{@const pluginReport = plugin.report}
-			{@const displayName =
-				pluginReport?.plugin.display_name ?? pluginReport?.plugin.id ?? plugin.plugin_name}
-			{@const allSections = pluginReport?.sections ?? []}
-			{@const overview = allSections.find((s) => s.title.toLowerCase() === 'overview')}
-			{@const overviewBlocks = overview?.blocks ?? []}
-			{@const callouts = overviewBlocks.filter((b) => b.type === 'callout')}
-			{@const findings = extractOverviewFindings(overviewBlocks)}
-			{@const contentSections = allSections.filter((s) => s !== overview)}
-			{@const hasContent = contentSections.length > 0 || callouts.length > 0 || findings.length > 0}
-			{#if hasContent}
-				<SectionDivider id="plugin-{plugin.plugin_name}" title={displayName}>
-					{#if pluginReport?.verdict}
-						<ScoreBadge
-							score={pluginReport.verdict.score ?? 0}
-							classification={pluginReport.verdict.classification}
-						/>
-					{/if}
-				</SectionDivider>
-				<div class="flex flex-col gap-3">
-					{#each callouts as block, i (i)}
-						<BlockRenderer {block} artifacts={plugin.artifacts} />
 					{/each}
-
-					{#if findings.length > 0}
-						<div class="flex flex-wrap gap-1.5">
-							{#each findings as p (p.key)}
-								<span
-									class="rounded bg-[var(--color-bg-tertiary)] px-2 py-0.5 text-xs text-[var(--color-text-secondary)]"
-								>
-									{p.key}:
-									<span class="text-[var(--color-text-primary)]">{p.value}</span>
-								</span>
-							{/each}
-						</div>
-					{/if}
-
-					{#each contentSections as section (section.id)}
-						<div
-							id="section-{plugin.plugin_name}-{section.id}"
-							class="rounded-xl bg-[var(--color-bg-secondary)] p-5"
+					{#each parents as p (p.taskId)}
+						<a
+							href={p.href}
+							title="Also found inside {p.name}"
+							class="ml-1.5 inline-flex items-center gap-1.5 font-medium text-[var(--color-accent-hover)]"
 						>
-							<span class="text-sm font-medium text-[var(--color-text-primary)]">
-								{section.title}
-							</span>
-							<div class="mt-3 space-y-3">
-								{#each section.blocks ?? [] as block, i (i)}
-									<BlockRenderer {block} artifacts={plugin.artifacts} />
-								{/each}
-							</div>
-						</div>
+							<svg
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								class="size-3.5"
+								aria-hidden="true"
+								><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path
+									d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"
+								/></svg
+							>
+							{p.name}
+						</a>
 					{/each}
 				</div>
 			{/if}
+		</div>
+		<div class="flex flex-wrap items-center gap-2">
+			{#if isOlderRun}
+				<button
+					type="button"
+					class="mr-1 text-[13px] font-medium text-[var(--color-accent-hover)]"
+					onclick={() => selectRun(null)}>View latest</button
+				>
+			{/if}
+			<!-- A failed, running or canceled run shows as an icon in the run picker. -->
+			<RunTabStrip
+				tasks={sortedTasks}
+				activeRunId={data.activeRunId}
+				{latestTaskId}
+				onselect={(id) => selectRun(id)}
+			/>
+			<JobsChip feed={runFeed} bind:open={jobsOpen} />
+			{#if runOpen}
+				<button type="button" disabled={canceling} onclick={handleCancel} class={BUTTON}>
+					{canceling ? 'Canceling…' : 'Cancel run'}
+				</button>
+			{/if}
+			{#snippet rescanIcon()}
+				<svg
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					class="size-3.5 {rescanning ? 'animate-spin' : ''}"
+					aria-hidden="true"
+					><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path
+						d="M21 3v5h-5"
+					/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path
+						d="M8 16H3v5"
+					/></svg
+				>
+			{/snippet}
+			<SubmissionConfigModal
+				config={rescanConfig}
+				onApply={(c) => {
+					rescanConfig = c;
+					handleRescan();
+				}}
+				triggerLabel={rescanning ? 'Submitting…' : 'Re-analyze'}
+				triggerClass={BUTTON}
+				triggerIcon={rescanIcon}
+			/>
+		</div>
+	</header>
+
+	<!-- Tabs -->
+	<nav
+		aria-label="Report"
+		class="mb-6 flex flex-wrap gap-1 border-b border-[var(--color-border)]/60 pb-3"
+	>
+		{#each REPORT_TABS as t (t.id)}
+			{@const count = navViews.find((v) => v.id === t.id)?.count}
+			<a
+				href={tabHref(t.id)}
+				aria-current={tab === t.id ? 'page' : undefined}
+				class="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors {tab ===
+				t.id
+					? 'bg-[var(--color-bg-card)] text-[var(--color-text-primary)]'
+					: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
+			>
+				{t.label}
+				{#if count}<span class="text-xs text-[var(--color-text-secondary)]">{count}</span>{/if}
+			</a>
 		{/each}
+	</nav>
 
-		<!-- Indicators of Compromise -->
-		{#if aggregate.indicators.length > 0}
-			<SectionDivider
-				id="indicators"
-				title="Indicators of Compromise"
-				count={String(aggregate.indicators.length)}
-			/>
-			<IOCsSection indicators={aggregate.indicators} />
-		{/if}
+	{#if tab === 'overview'}
+		<OverviewTab
+			{ai}
+			signals={allSignals}
+			{processTree}
+			{images}
+			{ttps}
+			ttpSources={sources.ttps}
+			{hosts}
+			hostSources={sources.indicators}
+			{droppedFiles}
+			{sectionHref}
+			tabHref={(t) => tabHref(t)}
+			{artifactHref}
+		/>
+	{:else if tab === 'static' || tab === 'dynamic'}
+		<AnalysisTab
+			content={tab === 'static' ? staticContent : dynamicContent}
+			emptyText={runOpen
+				? 'Analysis in progress. Results appear here as plugins finish.'
+				: tab === 'static'
+					? 'No static analysis results for this run.'
+					: 'This run has no dynamic analysis results. The sample may not have been detonated.'}
+			onOpenJobs={() => (jobsOpen = true)}
+		/>
+	{:else if tab === 'artifacts'}
+		<ArtifactsTab
+			views={artifactViews}
+			selected={selectedArtifact}
+			loading={runTaskId !== null && !runFeed.tree && !runFeed.error}
+			error={runTaskId === null ? 'Pick a run to see its files.' : runFeed.error}
+			{runOpen}
+			progress={(id) => runFeed.artifactProgress(id)}
+			{artifactHref}
+			listHref={tabHref('artifacts')}
+			reportHref={(v) => (v.analyze && v.sha256 ? `/samples/${v.sha256}` : null)}
+			pluginName={(name) => labels.get(name) ?? name}
+			downloadAllHref={null}
+		/>
+	{:else if tab === 'indicators'}
+		<IndicatorsTab
+			indicators={aggregate.indicators}
+			{ttps}
+			indicatorSources={sources.indicators}
+			ttpSources={sources.ttps}
+		/>
+	{:else}
+		<DetailsTab {sample} {runFacts} scoreRows={breakdown} score={aggregate.score ?? null} />
+	{/if}
 
-		<!-- MITRE ATT&CK -->
-		{#if aggregate.ttps.length > 0}
-			<SectionDivider
-				id="mitre"
-				title="MITRE ATT&CK"
-				count={`${aggregate.ttps.length} technique${aggregate.ttps.length === 1 ? '' : 's'}`}
-			/>
-			<MITRESection ttps={aggregate.ttps} />
-		{/if}
-
-		<div class="h-12"></div>
-	</div>
-{/if}
+	<div class="h-12"></div>
+</div>
