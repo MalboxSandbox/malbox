@@ -45,7 +45,7 @@
 		];
 </script>
 
-<div class="mx-auto max-w-4xl space-y-6">
+<div class="mx-auto max-w-7xl space-y-6">
 	<h1 class="text-3xl font-semibold text-[var(--color-text-primary)]">Settings</h1>
 
 	<div class="grid grid-cols-1 gap-4 md:grid-cols-2">

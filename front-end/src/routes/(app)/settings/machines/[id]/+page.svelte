@@ -89,7 +89,7 @@
 	]);
 </script>
 
-<div class="mx-auto max-w-5xl space-y-6">
+<div class="mx-auto max-w-7xl space-y-6">
 	<div class="flex items-center gap-3 text-sm text-[var(--color-text-secondary)]">
 		<a href="/settings" class="hover:text-[var(--color-text-primary)]">Settings</a>
 		<span>/</span>

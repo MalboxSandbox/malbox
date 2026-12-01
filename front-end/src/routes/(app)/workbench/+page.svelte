@@ -345,7 +345,8 @@
 	}
 </script>
 
-<div class="flex h-[calc(100vh-4rem)] flex-col gap-3 p-4">
+<!-- Fills the viewport below the top bar (60px) and the page padding (4rem). -->
+<div class="mx-auto flex h-[calc(100vh-4rem-60px)] max-w-7xl flex-col gap-3">
 	<!-- Toolbar -->
 	<div class="flex items-center justify-between">
 		<h1 class="text-xl font-semibold text-[var(--color-text-primary)]">Workbench</h1>

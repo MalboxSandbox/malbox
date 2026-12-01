@@ -193,10 +193,10 @@
 		</svg>
 	</button>
 
-	<!-- Logo -->
+	<!-- Logo: as tall as the page's top bar so both bottom borders line up -->
 	<div
-		class="p-6 border-b border-[var(--color-border)] shrink-0 {sidebar.collapsed
-			? 'flex justify-center'
+		class="flex h-[60px] shrink-0 items-center border-b border-[var(--color-border)] px-6 {sidebar.collapsed
+			? 'justify-center'
 			: ''}"
 	>
 		<Logo iconSize="w-8 h-8" showText={!sidebar.collapsed} />
