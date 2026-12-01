@@ -17,6 +17,9 @@ exclude = [
 
 [workspace.package]
 version = "0.1.0"
+# Inherited (`rust-version.workspace = true`) only by the crates that link
+# yara-x, which needs rustc 1.95; the plugin SDK crates do not inherit it.
+rust-version = "1.95"
 
 # BeautifulRust lints (https://github.com/morganlinton/BeautifulRust, lints/lints.toml).
 # Members opt in with `[lints] workspace = true`. Everything is "warn"; CI makes

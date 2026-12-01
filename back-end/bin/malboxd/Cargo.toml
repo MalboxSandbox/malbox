@@ -1,6 +1,7 @@
 [package]
 name = "malboxd"
 version.workspace = true
+rust-version.workspace = true
 edition = "2024"
 
 [features]
