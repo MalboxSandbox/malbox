@@ -34,7 +34,33 @@ const LANG_LOADERS: Record<string, LanguageLoader> = {
 	shellscript: () =>
 		import('@codemirror/legacy-modes/mode/shell').then((m) => StreamLanguage.define(m.shell)),
 	csharp: () =>
-		import('@codemirror/legacy-modes/mode/clike').then((m) => StreamLanguage.define(m.csharp))
+		import('@codemirror/legacy-modes/mode/clike').then((m) => StreamLanguage.define(m.csharp)),
+	yara: () =>
+		import('@codemirror/legacy-modes/mode/simple-mode').then((m) =>
+			StreamLanguage.define(
+				m.simpleMode({
+					start: [
+						{ regex: /\/\/.*/, token: 'comment' },
+						{ regex: /\/\*/, token: 'comment', next: 'comment' },
+						{ regex: /"(?:[^\\"]|\\.)*"/, token: 'string' },
+						{ regex: /(=\s*)(\/(?:[^\\/]|\\.)+\/[is]*)/, token: ['operator', 'string.special'] },
+						{ regex: /\{[\s0-9a-fA-F?[\]\-|()~]*\}/, token: 'string.special' },
+						{ regex: /[$#@!][A-Za-z0-9_]*\*?/, token: 'variableName' },
+						{
+							regex:
+								/\b(?:rule|private|global|import|include|meta|strings|condition|and|or|not|at|in|of|for|all|any|none|them|filesize|entrypoint|true|false|contains|icontains|startswith|endswith|iequals|matches|defined)\b/,
+							token: 'keyword'
+						},
+						{ regex: /\b(?:0x[0-9a-fA-F]+|\d+(?:KB|MB)?)\b/, token: 'number' },
+						{ regex: /[{}()[\]]/, token: 'bracket' }
+					],
+					comment: [
+						{ regex: /.*?\*\//, token: 'comment', next: 'start' },
+						{ regex: /.*/, token: 'comment' }
+					]
+				})
+			)
+		)
 };
 
 const ALIASES: Record<string, string> = {
@@ -53,6 +79,7 @@ const ALIASES: Record<string, string> = {
 	rb: 'ruby',
 	pl: 'perl',
 	yml: 'yaml',
+	yar: 'yara',
 	assembly: 'shellscript'
 };
 

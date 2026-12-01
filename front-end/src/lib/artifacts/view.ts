@@ -3,6 +3,7 @@ import type {
 	ArtifactRelation,
 	ArtifactState,
 	Classification,
+	IdentifyTrace,
 	TaskArtifact,
 	TaskTree
 } from '#lib/api/types.ts';
@@ -46,6 +47,8 @@ export interface ArtifactView {
 	analyze: boolean;
 	/** `json` for JSON results, otherwise `bytes`; used to pick a preview. */
 	format: string;
+	/** How the type was identified; null for plugin links and older artifacts. */
+	identification: IdentifyTrace | null;
 }
 
 const GROUP: Record<ArtifactRelation, ArtifactGroup | null> = {
@@ -112,7 +115,8 @@ export function fromTaskArtifact(a: TaskArtifact, parent?: ParentEdge): Artifact
 		dropReason: a.drop_reason,
 		verdict: a.verdict ?? null,
 		analyze: a.analyze,
-		format: a.mime === 'application/json' ? 'json' : 'bytes'
+		format: a.mime === 'application/json' ? 'json' : 'bytes',
+		identification: a.identification ?? null
 	};
 }
 
@@ -136,7 +140,8 @@ export function fromArtifactLink(l: ArtifactLink, producedBy: string | null = nu
 		dropReason: null,
 		verdict: null,
 		analyze: l.analyze,
-		format: l.format
+		format: l.format,
+		identification: null
 	};
 }
 

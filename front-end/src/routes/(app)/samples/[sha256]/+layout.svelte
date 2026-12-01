@@ -14,7 +14,7 @@
 	// by a rescan) reloads the overview and, through `parent()`, the page.
 	$effect(() =>
 		refreshOnEvents({}, () => invalidate('malbox:sample'), {
-			filter: (e) => data.overview.tasks.some((t) => t.id === e.task_id)
+			filter: (e) => 'task_id' in e && data.overview.tasks.some((t) => t.id === e.task_id)
 		})
 	);
 </script>

@@ -26,7 +26,8 @@ function artifact(id: number, name: string, depth = 0): TaskArtifact {
 		name,
 		relation: depth === 0 ? 'root' : 'extracted',
 		verdict: null,
-		content_url: `/v1/tasks/1/artifacts/${id}/content`
+		content_url: `/v1/tasks/1/artifacts/${id}/content`,
+		identification: null
 	};
 }
 

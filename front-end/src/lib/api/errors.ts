@@ -31,7 +31,7 @@ export class ApiError extends Error {
 export function kindFromStatus(status: number): ApiErrorKind {
 	if (status === 422) return 'validation';
 	if (status === 404) return 'not_found';
-	if (status === 409) return 'conflict';
+	if (status === 409 || status === 412) return 'conflict';
 	if (status === 502) return 'network';
 	if (status >= 500) return 'server';
 	return 'unknown';

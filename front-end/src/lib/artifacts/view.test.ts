@@ -26,6 +26,7 @@ function artifact(
 		relation,
 		verdict: null,
 		content_url: `/v1/tasks/1/artifacts/${id}/content`,
+		identification: null,
 		...extra
 	};
 }

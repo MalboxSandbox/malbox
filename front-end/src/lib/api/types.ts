@@ -105,6 +105,8 @@ export interface TaskArtifact {
 	relation: ArtifactRelation;
 	verdict?: { classification: Classification; score: number | null } | null;
 	content_url?: string | null;
+	/** How the type was identified; null for artifacts identified before traces existed. */
+	identification: IdentifyTrace | null;
 }
 
 export interface ArtifactEdge {
@@ -152,7 +154,8 @@ export interface TaskTree {
 	jobs: TaskJob[];
 }
 
-// --- Live events (GET /v1/events; mirrors malbox_scheduler::LiveEvent)
+// --- Live events (GET /v1/events; mirrors malbox_scheduler::LiveEvent and
+// --- malbox_identify::IdentifyEvent)
 
 export interface TaskLiveEvent {
 	kind: 'task';
@@ -189,7 +192,20 @@ export interface ProgressLiveEvent {
 	message: string;
 }
 
-export type LiveEvent = TaskLiveEvent | ArtifactLiveEvent | JobLiveEvent | ProgressLiveEvent;
+/** Identification sources were applied (`ok`) or failed to reload. Global scope only. */
+export interface IdentifyLiveEvent {
+	kind: 'identify';
+	generation: number;
+	ok: boolean;
+	error: string | null;
+}
+
+export type LiveEvent =
+	| TaskLiveEvent
+	| ArtifactLiveEvent
+	| JobLiveEvent
+	| ProgressLiveEvent
+	| IdentifyLiveEvent;
 export type LiveEventKind = LiveEvent['kind'];
 
 // --- Submission parameters (mirrors malbox_scheduler::SubmissionParams)
@@ -752,4 +768,128 @@ export interface FacetBucket {
 export interface FacetResponse {
 	facets: Record<string, FacetBucket[]>;
 	window_days: number | null;
+}
+
+// --- Identification (/v1/identify)
+
+export type IdentifyStage =
+	| 'empty'
+	| 'libmagic'
+	| 'custom_magic'
+	| 'mapping'
+	| 'refiner'
+	| 'yara'
+	| 'magika'
+	| 'untrusted_mime'
+	| 'unmatched';
+
+export interface IdentifyTraceStep {
+	stage: IdentifyStage;
+	outcome: string;
+	artifact_type: string | null;
+}
+
+export interface IdentifyTrace {
+	/** Source generation used; 0 for a draft. */
+	generation: number;
+	decided_by: IdentifyStage;
+	detail: string;
+	steps: IdentifyTraceStep[];
+}
+
+export interface Identification {
+	artifact_type: string;
+	mime: string;
+	description: string;
+	trace: IdentifyTrace;
+}
+
+export interface IdentifyStatus {
+	generation: number;
+	loaded_at_unix: number;
+	last_error: string | null;
+	magika: { available: boolean; model: string | null; error: string | null };
+	counts: {
+		user_mapping_rows: number;
+		stock_mapping_rows: number;
+		user_yara_rules: number;
+		stock_yara_rules: number;
+		disabled_stock_rules: number;
+		user_magic_files: number;
+		user_magika_labels: number;
+	};
+}
+
+export type IdentifySourceKind = 'rules' | 'magic';
+export type IdentifyOrigin = 'stock' | 'user';
+
+export interface IdentifyRuleSummary {
+	namespace: string;
+	name: string;
+	artifact_type: string | null;
+	score: number;
+	applies_to: string | null;
+	private: boolean;
+	enabled: boolean;
+}
+
+export interface IdentifySourceFile {
+	name: string;
+	origin: IdentifyOrigin;
+	etag: string | null;
+	size: number;
+	rules: IdentifyRuleSummary[];
+}
+
+export interface IdentifySources {
+	rules: IdentifySourceFile[];
+	magic: IdentifySourceFile[];
+	config_etag: string | null;
+}
+
+export interface IdentifySourceContent {
+	name: string;
+	origin: IdentifyOrigin;
+	content: string;
+	etag: string;
+}
+
+export interface IdentifyMappingRow {
+	type: string;
+	mime?: string | null;
+	description?: string | null;
+	extension?: string[];
+}
+
+export interface IdentifyTypeConfig {
+	extension?: string | null;
+	description?: string | null;
+}
+
+export interface IdentifyUserConfig {
+	disabled_stock_rules: string[];
+	mapping: IdentifyMappingRow[];
+	magika_labels: Record<string, string>;
+	untrusted_mimes: Record<string, string>;
+	types: Record<string, IdentifyTypeConfig>;
+}
+
+export interface IdentifyStock {
+	mappings: IdentifyMappingRow[];
+	magika_labels: Record<string, string>;
+	untrusted_mimes: Record<string, string>;
+	types: Record<string, IdentifyTypeConfig>;
+}
+
+export interface IdentifyTypeEntry {
+	artifact_type: string;
+	extension: string | null;
+	origin: IdentifyOrigin;
+}
+
+/** Unsaved changes: file contents by name (`null` deletes) and a replacement config. */
+export interface IdentifyDraft {
+	rules?: Record<string, string | null>;
+	magic?: Record<string, string | null>;
+	config?: IdentifyUserConfig | null;
 }

@@ -9,7 +9,7 @@ import {
 	refreshOnEvents,
 	type EventSourceLike
 } from './events';
-import type { JobLiveEvent, ProgressLiveEvent } from './types';
+import type { IdentifyLiveEvent, JobLiveEvent, ProgressLiveEvent } from './types';
 
 /** In-memory EventSource: tests fire events by name. */
 class FakeSource implements EventSourceLike {
@@ -184,6 +184,15 @@ describe('EventHub', () => {
 		hub.subscribe({ taskId: 1 }, { progress: onProgress });
 		sources[0].fire('progress', progress);
 		expect(onProgress).toHaveBeenCalledWith(progress);
+	});
+
+	it('delivers identify events to handlers', () => {
+		const { hub, sources } = setup();
+		const onIdentify = vi.fn();
+		hub.subscribe({}, { identify: onIdentify });
+		const event: IdentifyLiveEvent = { kind: 'identify', generation: 4, ok: true, error: null };
+		sources[0].fire('identify', event);
+		expect(onIdentify).toHaveBeenCalledWith(event);
 	});
 
 	it('reconnects a source the browser gave up on and resyncs', () => {

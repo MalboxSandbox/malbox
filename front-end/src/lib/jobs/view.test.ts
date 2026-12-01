@@ -20,7 +20,8 @@ function artifact(id: number, name: string): TaskArtifact {
 		name,
 		relation: 'root',
 		verdict: null,
-		content_url: null
+		content_url: null,
+		identification: null
 	};
 }
 

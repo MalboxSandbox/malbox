@@ -183,6 +183,11 @@
 						<div class="text-xs text-[var(--color-text-secondary)]">
 							{v.type ?? 'Unknown type'} · {formatBytes(v.sizeBytes)}
 						</div>
+						{#if v.identification}
+							<div class="text-xs text-[var(--color-text-secondary)]">
+								Identified by {v.identification.decided_by} · {v.identification.detail}
+							</div>
+						{/if}
 					</div>
 				</div>
 				<div class="ml-auto flex flex-wrap gap-2">

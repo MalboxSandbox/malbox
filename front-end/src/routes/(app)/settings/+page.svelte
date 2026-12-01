@@ -23,6 +23,12 @@
 				icon: 'plugin'
 			},
 			{
+				href: '/settings/identification',
+				title: 'Identification',
+				description: 'File type rules, mappings and Magika used to route artifacts.',
+				icon: 'lookup'
+			},
+			{
 				href: '/settings/transforms',
 				title: 'Transforms & Recipes',
 				description:
