@@ -39,7 +39,7 @@ pub struct Config {
     /// Task orchestration limits and detonation profiles.
     pub orchestration: OrchestrationConfig,
     #[serde(default)]
-    /// Custom file identification rules.
+    /// File identification sources.
     pub identify: IdentifyConfig,
     #[serde(default)]
     /// Blob store for samples, artifacts and plugin reports.

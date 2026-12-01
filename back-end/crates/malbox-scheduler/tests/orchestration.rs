@@ -21,6 +21,7 @@ use malbox_database::repositories::jobs::{self, Job, NewJob};
 use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_database::repositories::samples::{self, Sample};
 use malbox_database::repositories::tasks::{self, Task, TaskState};
+use malbox_identify::{Identification, Identify, IdentifyTrace};
 use malbox_plugin_internal::manager::handle::{OutputFormat, PluginOutput, TaskProgress};
 use malbox_plugin_manifest::Stage;
 use malbox_plugin_transport::artifact::{ArtifactMeta, ArtifactRelation};
@@ -32,7 +33,6 @@ use malbox_scheduler::{
     LiveEvent, NewSubmission, OrchestratorCore, OrchestratorHandle, PluginOutputs, RoutingTable,
     SubmissionParams, create_task, start_with_runners,
 };
-use malbox_utils::identify::Identification;
 use malbox_utils::{BlobStore, hashing};
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
@@ -91,18 +91,28 @@ impl TestDb {
 
 // ----- fakes ----------------------------------------------------------------
 
-fn fake_identify(_data: &[u8], name: Option<&str>) -> Identification {
-    let ext = name.and_then(|n| n.rsplit_once('.')).map(|(_, e)| e);
-    let (artifact_type, mime) = match ext {
-        Some("zip") => ("archive/zip", "application/zip"),
-        Some("exe") => ("executable/windows/pe32", "application/x-dosexec"),
-        Some("sh") => ("code/shell", "text/x-shellscript"),
-        _ => ("text/plain", "text/plain"),
-    };
-    Identification {
-        artifact_type: artifact_type.into(),
-        mime: mime.into(),
-        description: format!("fake {artifact_type}"),
+/// Types files by their name's extension.
+struct FakeIdentify;
+
+impl Identify for FakeIdentify {
+    fn identify(&self, _data: &[u8], name: Option<&str>) -> Identification {
+        let ext = name.and_then(|n| n.rsplit_once('.')).map(|(_, e)| e);
+        let (artifact_type, mime) = match ext {
+            Some("zip") => ("archive/zip", "application/zip"),
+            Some("exe") => ("executable/windows/pe32", "application/x-dosexec"),
+            Some("sh") => ("code/shell", "text/x-shellscript"),
+            _ => ("text/plain", "text/plain"),
+        };
+        Identification {
+            artifact_type: artifact_type.into(),
+            mime: mime.into(),
+            description: format!("fake {artifact_type}"),
+            trace: IdentifyTrace::default(),
+        }
+    }
+
+    fn canonical_extension(&self, _artifact_type: &str, _mime: &str) -> Option<String> {
+        None
     }
 }
 
@@ -380,7 +390,7 @@ impl Env {
             db: db.pool.clone(),
             blobs: Arc::new(BlobStore::local(dir.path()).expect("blob store")),
             settings: Arc::new(settings),
-            identify: fake_identify,
+            identifier: Arc::new(FakeIdentify),
             events: Arc::new(()),
         };
         Some(Self {
@@ -449,7 +459,7 @@ impl Env {
             &self.core,
             NewSubmission {
                 sample,
-                identification: fake_identify(data, Some(name)),
+                identification: FakeIdentify.identify(data, Some(name)),
                 target: name.into(),
                 plugins: vec![],
                 excluded_plugins: vec![],

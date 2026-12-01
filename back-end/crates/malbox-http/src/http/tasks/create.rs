@@ -13,13 +13,14 @@ use malbox_database::repositories::{
     samples::{Sample, SampleEntity, fetch_sample_by_id, insert_sample},
     tasks::Task,
 };
+use malbox_identify::{Identification, Identifier, Identify};
 use malbox_scheduler::{NewSubmission, SubmissionParams, create_task as orchestrator_create_task};
 use malbox_utils::blob::StorageError;
 use malbox_utils::hashing::{get_crc32, get_md5, get_sha1, get_sha256, get_sha512, get_ssdeep};
-use malbox_utils::identify::{Identification, identify};
 use serde::Deserialize;
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 use tracing::info;
 
 /// Routes of task creation; uploads are capped at `max_upload_size` bytes.
@@ -308,8 +309,12 @@ pub(super) fn created_response(task: &Task, root: &TaskArtifact, sample: SampleE
 }
 
 /// Identify a blob off the async runtime.
-pub(super) async fn identify_blocking(data: Bytes, name: Option<String>) -> Result<Identification> {
-    tokio::task::spawn_blocking(move || identify(&data, name.as_deref()))
+pub(super) async fn identify_blocking(
+    identifier: Arc<Identifier>,
+    data: Bytes,
+    name: Option<String>,
+) -> Result<Identification> {
+    tokio::task::spawn_blocking(move || identifier.identify(&data, name.as_deref()))
         .await
         .map_err(|e| Error::Internal(format!("identification task failed: {e}")))
 }
@@ -329,8 +334,9 @@ async fn create_from_upload(state: &AppState, request: UploadFields) -> Result<R
         .unwrap_or_else(|| "data.bin".to_string());
     let contents = request.file.contents.clone();
     let name_for_identify = file_name.clone();
+    let identifier = Arc::clone(&state.identifier);
     let (sample, identification) = tokio::task::spawn_blocking(move || {
-        let identification = identify(&contents, Some(&name_for_identify));
+        let identification = identifier.identify(&contents, Some(&name_for_identify));
         let sample = Sample {
             file_size: i64::try_from(contents.len()).expect("in-memory buffer length fits in i64"),
             file_type: identification.description.clone(),
@@ -415,7 +421,8 @@ async fn create_from_sample(
         .target_filename
         .clone()
         .unwrap_or_else(|| sample.sha256.clone());
-    let identification = identify_blocking(data, Some(target.clone())).await?;
+    let identification =
+        identify_blocking(Arc::clone(&state.identifier), data, Some(target.clone())).await?;
 
     let (task, root) = submit(
         state,

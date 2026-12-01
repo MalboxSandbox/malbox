@@ -7,6 +7,7 @@ use axum::{
 use axum_server::tls_rustls::RustlsConfig;
 use malbox_config::{Config as MalboxConfig, core::HttpConfig};
 use malbox_database::PgPool;
+use malbox_identify::Identifier;
 use malbox_plugin_internal::registry::PluginRegistry;
 use malbox_resources::MachinePool;
 use malbox_scheduler::OrchestratorHandle;
@@ -49,6 +50,8 @@ struct AppState {
     search: Arc<SearchService>,
     /// Fires on daemon shutdown; ends long-lived event streams.
     shutdown: CancellationToken,
+    /// File identification: uploads, promotion and `/v1/identify`.
+    identifier: Arc<Identifier>,
 }
 
 /// Run the HTTP API server until `shutdown_token` is cancelled.
@@ -74,6 +77,7 @@ pub async fn serve(
     plugin_registry: Arc<PluginRegistry>,
     search: Arc<SearchService>,
     shutdown_token: CancellationToken,
+    identifier: Arc<Identifier>,
 ) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let shared_state = AppState {
         config: conf,
@@ -84,6 +88,7 @@ pub async fn serve(
         plugin_registry,
         search,
         shutdown: shutdown_token.clone(),
+        identifier,
     };
 
     let http_conf = &shared_state.config.http;

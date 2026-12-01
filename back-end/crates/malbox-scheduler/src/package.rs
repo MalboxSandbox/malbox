@@ -1,7 +1,6 @@
 //! Launch packages: how a detonated sample is started inside the guest.
 
 use malbox_database::repositories::machinery::MachinePlatform;
-use malbox_utils::identify::canonical_extension;
 
 /// Program and arguments that start a sample inside the guest.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,20 +131,17 @@ pub fn sanitize_file_name(name: &str) -> String {
 }
 
 /// File name the sample gets inside the guest: the sanitised artifact name
-/// (or the first 16 hex chars of its SHA-256), plus the canonical extension
-/// of its type when missing.
-pub(crate) fn guest_file_name(
-    name: Option<&str>,
-    sha256: &str,
-    artifact_type: &str,
-    mime: &str,
-) -> String {
+/// (or the first 16 hex chars of its SHA-256), plus `extension` (the
+/// canonical extension of its type, with the dot) when missing.
+pub(crate) fn guest_file_name(name: Option<&str>, sha256: &str, extension: Option<&str>) -> String {
     let mut out = name.map(sanitize_file_name).unwrap_or_default();
     if out.is_empty() {
         out = sha256.chars().take(16).collect();
     }
-    if let Some(ext) = canonical_extension(artifact_type, mime)
-        && !out.to_ascii_lowercase().ends_with(ext)
+    if let Some(ext) = extension
+        && !out
+            .to_ascii_lowercase()
+            .ends_with(&ext.to_ascii_lowercase())
     {
         out.push_str(ext);
     }
@@ -297,7 +293,7 @@ mod tests {
     #[test]
     fn guest_name_sanitises_and_appends_extension() {
         assert_eq!(
-            guest_file_name(Some("my file (1)"), "abc", "executable/windows/pe32", ""),
+            guest_file_name(Some("my file (1)"), "abc", Some(".exe")),
             "my_file__1_.exe"
         );
     }
@@ -305,7 +301,7 @@ mod tests {
     #[test]
     fn guest_name_keeps_existing_extension_case_insensitive() {
         assert_eq!(
-            guest_file_name(Some("SETUP.EXE"), "abc", "executable/windows/pe32", ""),
+            guest_file_name(Some("SETUP.EXE"), "abc", Some(".exe")),
             "SETUP.EXE"
         );
     }
@@ -313,12 +309,9 @@ mod tests {
     #[test]
     fn guest_name_falls_back_to_sha() {
         let sha = "0123456789abcdef0123456789abcdef";
+        assert_eq!(guest_file_name(None, sha, None), "0123456789abcdef");
         assert_eq!(
-            guest_file_name(None, sha, "text/plain", ""),
-            "0123456789abcdef"
-        );
-        assert_eq!(
-            guest_file_name(Some(""), sha, "code/shell", ""),
+            guest_file_name(Some(""), sha, Some(".sh")),
             "0123456789abcdef.sh"
         );
     }
@@ -326,30 +319,8 @@ mod tests {
     #[test]
     fn guest_name_truncates() {
         let long = "a".repeat(150);
-        let out = guest_file_name(Some(&long), "abc", "text/plain", "");
+        let out = guest_file_name(Some(&long), "abc", None);
         assert_eq!(out.len(), 100);
-    }
-
-    #[test]
-    fn guest_name_office_extension_depends_on_mime() {
-        assert_eq!(
-            guest_file_name(
-                Some("doc"),
-                "abc",
-                "document/office/word",
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            ),
-            "doc.docx"
-        );
-        assert_eq!(
-            guest_file_name(
-                Some("doc"),
-                "abc",
-                "document/office/word",
-                "application/msword"
-            ),
-            "doc.doc"
-        );
     }
 
     #[test]

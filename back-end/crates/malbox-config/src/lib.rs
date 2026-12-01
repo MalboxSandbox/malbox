@@ -14,7 +14,7 @@ pub mod core;
 pub mod error;
 /// Guest communication transport settings.
 pub mod guest_access;
-/// Custom file identification rules (`[identify]`).
+/// File identification sources (`[identify]`).
 pub mod identify;
 /// Managed image store settings.
 pub mod images;

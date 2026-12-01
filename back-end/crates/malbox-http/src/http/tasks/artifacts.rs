@@ -24,6 +24,7 @@ use malbox_scheduler::{
 use malbox_utils::blob::StorageError;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::Arc;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -526,7 +527,8 @@ async fn promote_artifact(
             }
             e => Error::Internal(format!("Failed to read artifact content: {e}")),
         })?;
-    let identification = identify_blocking(data, Some(target.clone())).await?;
+    let identification =
+        identify_blocking(Arc::clone(&state.identifier), data, Some(target.clone())).await?;
 
     let (new_task, root) = submit(
         &state,

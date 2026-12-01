@@ -1,7 +1,6 @@
 [package]
 name = "malbox-utils"
 version.workspace = true
-rust-version.workspace = true
 edition = "2024"
 
 [dependencies]
@@ -20,10 +19,6 @@ tokio-util = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 tempfile = { workspace = true }
-magic = { workspace = true }
-# custom identification rules
-yara-x = { workspace = true }
-arc-swap = "1.9.1"
 
 # blob store
 malbox-config = { path = "../malbox-config" }

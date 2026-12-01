@@ -157,13 +157,14 @@ uri = "qemu:///system"
 # -----------------------------------------------------------------------------
 # File identification
 # -----------------------------------------------------------------------------
-# YARA rule files (*.yar, *.yara) that assign artifact types to files the
-# built-in identification leaves as "unknown" or "text/plain". Each rule names
-# its type in `meta: type = "..."`; see the [identify] reference docs.
+# Directory of user identification sources: identify.toml (mapping rows,
+# label maps, types, disabled stock rules), rules/*.yar (YARA rules with
+# `meta: type = "..."`) and magic/*.magic (libmagic rules). They extend the
+# stock AssemblyLine-derived sources; see the [identify] reference docs.
 
 # [identify]
-# rules_dir = "/home/user/.config/malbox/identify"
-# watch = true                         # reload rules when rule files change
+# dir = "/home/user/.config/malbox/identify"
+# watch = true                         # reload when a source file changes
 
 # -----------------------------------------------------------------------------
 # Orchestration

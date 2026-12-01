@@ -9,6 +9,7 @@ edition = "2024"
 [dependencies]
 malbox-database = { path = "../malbox-database" }
 malbox-utils = { path = "../malbox-utils" }
+malbox-identify = { path = "../malbox-identify" }
 malbox-config = { path = "../malbox-config" }
 malbox-resources = { path = "../malbox-resources" }
 malbox-plugin-internal = { path = "../malbox-plugin-internal" }

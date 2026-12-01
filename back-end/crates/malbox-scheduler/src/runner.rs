@@ -14,6 +14,7 @@ use malbox_database::repositories::jobs::Job;
 use malbox_database::repositories::machinery::{Machine as DbMachine, MachinePlatform};
 use malbox_database::repositories::snapshots::{self, MachineSnapshot};
 use malbox_database::repositories::tasks::Task;
+use malbox_identify::Identify;
 use malbox_machinery::{
     ExecOptions, GuestSession, Machine as RuntimeMachine, MachineEndpoint, MachineId, MachineState,
     Platform,
@@ -261,6 +262,8 @@ pub(crate) struct MachineDetonationRunner {
     pub(crate) transport: Option<Arc<ResolvedTransport>>,
     pub(crate) boot: Arc<Semaphore>,
     pub(crate) guest_sample_dir: Option<String>,
+    /// Names samples in the guest with their type's canonical extension.
+    pub(crate) identifier: Arc<dyn Identify>,
 }
 
 impl MachineDetonationRunner {
@@ -270,6 +273,7 @@ impl MachineDetonationRunner {
         manager: Arc<PluginManager>,
         transport: Option<Arc<ResolvedTransport>>,
         max_concurrent_vm_boots: u32,
+        identifier: Arc<dyn Identify>,
     ) -> Self {
         let guest_sample_dir = match transport.as_deref() {
             Some(ResolvedTransport::Native { config, .. }) => config
@@ -287,6 +291,7 @@ impl MachineDetonationRunner {
                 usize::try_from(max_concurrent_vm_boots.max(1)).unwrap_or(usize::MAX),
             )),
             guest_sample_dir,
+            identifier,
         }
     }
 }
@@ -694,13 +699,15 @@ impl DetonationRunner for MachineDetonationRunner {
         let (plugins, first_port) = select_guest_plugins(&snapshot, &req.request.guest_plugins)?;
         let guest = GuestHost::of(&machine)?;
 
+        let extension = self
+            .identifier
+            .canonical_extension(&req.artifact.artifact_type, &req.artifact.mime);
         let target = package::guest_file_name(
             req.base_config
                 .get(job_config::ARTIFACT_NAME)
                 .map(String::as_str),
             &req.artifact.sha256,
-            &req.artifact.artifact_type,
-            &req.artifact.mime,
+            extension.as_deref(),
         );
         let session = self
             .push_sample(&machine, &guest, first_port, &req.sample_path, &target)

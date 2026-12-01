@@ -16,6 +16,7 @@ provisioner-ansible = ["dep:malbox-provisioner-ansible"]
 [dependencies]
 malbox-database = { path = "../malbox-database" }
 malbox-utils = { path = "../malbox-utils" }
+malbox-identify = { path = "../malbox-identify" }
 malbox-tracing = { path = "../malbox-tracing" }
 malbox-config = { path = "../malbox-config" }
 malbox-scheduler = { path = "../malbox-scheduler" }

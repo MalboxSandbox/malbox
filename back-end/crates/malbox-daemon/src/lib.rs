@@ -4,6 +4,7 @@
 use malbox_config::Config;
 use malbox_database::{PgPool, init_database};
 use malbox_http::http;
+use malbox_identify::{Identifier, Reload, SourcesWatcher};
 use malbox_machinery::ProviderHandle;
 use malbox_machinery::provider::{create_provider, list_providers};
 use malbox_pki::GuestPki;
@@ -15,8 +16,6 @@ use malbox_plugin_internal::transport::daemon::GuestClientTls;
 use malbox_resources::{MachinePool, NetworkMode, ResolvedTransport, resolve_transport};
 use malbox_scheduler::{OrchestratorCore, OrchestratorHandle};
 use malbox_utils::BlobStore;
-use malbox_utils::identify::{CustomRules, RulesWatcher, set_custom_rules};
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -39,14 +38,15 @@ pub use error::DaemonError;
 ///
 /// # Errors
 ///
-/// Returns an error when configuration validation fails, the custom
-/// identification rules do not compile, the database cannot be
+/// Returns an error when configuration validation fails, the
+/// identification sources are invalid, the database cannot be
 /// initialised, the provider, plugin registry, IPC reactor, plugin manager or
 /// orchestrator fail to start, machine reconciliation fails, or the HTTP server errors.
 #[instrument(skip_all, err)]
 pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::Result<()> {
     validate_config(config)?;
-    let identify_reload_join = init_identify_rules(config, &shutdown_token)?;
+    let identifier = init_identifier(config)?;
+    let identify_reload_join = start_identify_watch(config, &identifier, &shutdown_token);
 
     let db = {
         let _span = info_span!("init.database").entered();
@@ -99,7 +99,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
             db: db.clone(),
             blobs: Arc::clone(&blobs),
             settings: Arc::new(config.orchestration.clone()),
-            identify: malbox_utils::identify::identify,
+            identifier: Arc::<Identifier>::clone(&identifier),
             events: Arc::new(plugin_manager.emitter().clone()),
         };
         malbox_scheduler::start(
@@ -132,6 +132,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
         registry,
         search,
         shutdown_token.child_token(),
+        identifier,
     )
     .await
     .map_err(|e| DaemonError::Internal(e.to_string()))?;
@@ -147,7 +148,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
             warn!("Search indexer task panicked during shutdown");
         }
         join_reload_task(plugin_reload_join, "Plugin reload").await;
-        join_reload_task(identify_reload_join, "Identification rules reload").await;
+        join_reload_task(identify_reload_join, "Identification sources reload").await;
         plugin_manager.shutdown().await;
         db.close().await;
         info!("Daemon shut down");
@@ -230,82 +231,88 @@ fn validate_config(config: &Config) -> error::Result<()> {
     Ok(())
 }
 
-/// Compiles `[identify] rules_dir` and sets the rules for every file
-/// identification in this process (orchestrator and HTTP uploads alike).
-/// With `watch`, also starts the task that recompiles them when a rule file
-/// changes; the watcher starts before the first load so no change is missed.
-fn init_identify_rules(
-    config: &Config,
-    shutdown_token: &CancellationToken,
-) -> error::Result<Option<JoinHandle<()>>> {
+/// Compiles the stock identification sources and the user sources in
+/// `[identify] dir` into the identifier every file identification in this
+/// process uses (orchestrator and HTTP uploads alike). With `watch`, first
+/// creates `dir` and its `rules/` and `magic/` subdirectories.
+fn init_identifier(config: &Config) -> error::Result<Arc<Identifier>> {
     let _span = info_span!("init.identify").entered();
-    let dir = config.identify.rules_dir.clone();
-    let watcher = config
-        .identify
-        .watch
-        .then(|| start_rules_watcher(&dir))
-        .flatten();
+    let dir = &config.identify.dir;
+    if config.identify.watch {
+        for path in [dir.clone(), dir.join("rules"), dir.join("magic")] {
+            if let Err(e) = std::fs::create_dir_all(&path) {
+                warn!(
+                    path = %path.display(),
+                    error = %e,
+                    "Cannot create identification source directory"
+                );
+            }
+        }
+    }
+    let identifier = Identifier::open(dir, &config.paths.cache_dir)
+        .map_err(|e| DaemonError::Configuration(format!("Invalid identification sources: {e}")))?;
+    let status = identifier.status();
+    info!(
+        dir = %dir.display(),
+        user_mapping_rows = status.counts.user_mapping_rows,
+        user_yara_rules = status.counts.user_yara_rules,
+        user_magic_files = status.counts.user_magic_files,
+        disabled_stock_rules = status.counts.disabled_stock_rules,
+        magika = status.magika.available,
+        "Identification sources loaded"
+    );
+    Ok(Arc::new(identifier))
+}
 
-    let rules = CustomRules::load_dir(&dir)
-        .map_err(|e| DaemonError::Configuration(format!("Invalid identification rules: {e}")))?;
-    log_identify_rules(&dir, rules.as_ref());
-    set_custom_rules(rules);
-
-    let Some(watcher) = watcher else {
-        return Ok(None);
+/// With `[identify] watch`, starts the task that reloads the identifier
+/// when a source file changes. Watching is a convenience, so a failure
+/// (e.g. the inotify watch limit) only costs reloading: the daemon warns and
+/// keeps the sources loaded at startup (API edits still apply).
+fn start_identify_watch(
+    config: &Config,
+    identifier: &Arc<Identifier>,
+    shutdown_token: &CancellationToken,
+) -> Option<JoinHandle<()>> {
+    if !config.identify.watch {
+        return None;
+    }
+    let watcher = match SourcesWatcher::start(&config.identify.dir) {
+        Ok(watcher) => watcher,
+        Err(error) => {
+            warn!(%error, "Identification sources are not watched; rule changes need a daemon restart");
+            return None;
+        }
     };
+    let identifier = Arc::clone(identifier);
     let token = shutdown_token.child_token();
-    Ok(Some(tokio::spawn(async move {
+    Some(tokio::spawn(async move {
+        // The watch started after `Identifier::open`; catch changes made in
+        // between (a no-op when the sources on disk are the loaded ones).
+        reload_identifier(&identifier).await;
         loop {
             tokio::select! {
                 () = token.cancelled() => break,
                 () = watcher.changed() => {}
             }
-            let load_dir = dir.clone();
-            match tokio::task::spawn_blocking(move || CustomRules::load_dir(&load_dir)).await {
-                Ok(Ok(rules)) => {
-                    log_identify_rules(&dir, rules.as_ref());
-                    set_custom_rules(rules);
-                }
-                Ok(Err(e)) => warn!(
-                    dir = %dir.display(),
-                    error = %e,
-                    "Identification rules not reloaded; keeping the previous rules"
-                ),
-                Err(e) => warn!(error = %e, "Identification rules reload task failed"),
-            }
+            reload_identifier(&identifier).await;
         }
-    })))
+    }))
 }
 
-/// Creates `dir` if needed and watches it. Watching is a convenience, so a
-/// failure (e.g. the inotify watch limit) only costs reloading: the daemon
-/// warns and keeps the rules loaded at startup.
-fn start_rules_watcher(dir: &Path) -> Option<RulesWatcher> {
-    let started = std::fs::create_dir_all(dir)
-        .map_err(|e| format!("cannot create {}: {e}", dir.display()))
-        .and_then(|()| RulesWatcher::start(dir).map_err(|e| e.to_string()));
-    match started {
-        Ok(watcher) => Some(watcher),
-        Err(error) => {
-            warn!(%error, "Identification rules are not watched; rule changes need a daemon restart");
-            None
+/// Reloads the identification sources from disk off the runtime and logs
+/// the outcome.
+async fn reload_identifier(identifier: &Arc<Identifier>) {
+    let reload = Arc::clone(identifier);
+    match tokio::task::spawn_blocking(move || reload.reload()).await {
+        Ok(Ok(Reload::Reloaded { generation })) => {
+            info!(generation, "Identification sources reloaded");
         }
-    }
-}
-
-fn log_identify_rules(dir: &Path, rules: Option<&CustomRules>) {
-    if let Some(rules) = rules {
-        info!(
-            dir = %dir.display(),
-            typed_rules = rules.typed_rules(),
-            "Custom identification rules loaded"
-        );
-    } else {
-        info!(
-            dir = %dir.display(),
-            "No custom identification rules; using built-in identification only"
-        );
+        Ok(Ok(_)) => debug!("Identification sources unchanged"),
+        Ok(Err(e)) => warn!(
+            error = %e,
+            "Identification sources not reloaded; keeping the previous ones"
+        ),
+        Err(e) => warn!(error = %e, "Identification sources reload task failed"),
     }
 }
 

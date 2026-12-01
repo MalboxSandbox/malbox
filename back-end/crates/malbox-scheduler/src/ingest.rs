@@ -1,6 +1,8 @@
 //! The only writer of job outputs: reports, shared data, drop requests and
 //! artifacts.
 
+use std::sync::Arc;
+
 use bytes::Bytes;
 use malbox_database::repositories::artifacts::{self, NewArtifact, TaskArtifact};
 use malbox_database::repositories::jobs::{self, Job};
@@ -330,11 +332,11 @@ async fn ingest_artifact(
     let data = output.data;
     let size = i64::try_from(data.len()).unwrap_or(i64::MAX);
 
-    let identify = core.identify;
+    let identifier = Arc::clone(&core.identifier);
     let id_name = name.clone();
     let (data, sha256, ident) = tokio::task::spawn_blocking(move || {
         let sha256 = hashing::get_sha256(&data);
-        let ident = identify(&data, Some(&id_name));
+        let ident = identifier.identify(&data, Some(&id_name));
         (data, sha256, ident)
     })
     .await

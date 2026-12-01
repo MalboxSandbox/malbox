@@ -12,12 +12,12 @@ use std::sync::Arc;
 use arc_swap::ArcSwap;
 use malbox_config::OrchestrationConfig;
 use malbox_database::PgPool;
+use malbox_identify::Identify;
 use malbox_plugin_internal::manager::PluginManager;
 use malbox_plugin_internal::registry::snapshot::PluginSnapshot;
 use malbox_plugin_transport::TransportEmitter;
 use malbox_resources::{MachinePool, ResolvedTransport};
 use malbox_utils::BlobStore;
-use malbox_utils::identify::Identification;
 use serde::Deserialize;
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -74,8 +74,8 @@ pub struct OrchestratorCore {
     pub blobs: Arc<BlobStore>,
     /// Orchestration limits, timeouts and detonation profiles.
     pub settings: Arc<OrchestrationConfig>,
-    /// `malbox_utils::identify::identify` in production.
-    pub identify: fn(&[u8], Option<&str>) -> Identification,
+    /// Identifies stored files: `malbox_identify::Identifier` in production.
+    pub identifier: Arc<dyn Identify>,
     /// `PluginManager::emitter()` in production, `()` in tests.
     pub events: Arc<dyn TransportEmitter + Send + Sync>,
 }
@@ -353,6 +353,7 @@ pub async fn start(
         plugin_manager,
         transport,
         core.settings.max_concurrent_vm_boots,
+        Arc::clone(&core.identifier),
     ));
     coordinator::launch(
         core,

@@ -1,13 +1,15 @@
 //! Task creation and sample rows for artifacts.
 
+use std::sync::Arc;
+
 use malbox_database::repositories::artifacts::{self, NewArtifact, TaskArtifact};
 use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_database::repositories::samples::{self, Sample, SampleEntity};
 use malbox_database::repositories::tasks::{self, NewTask, Task};
+use malbox_identify::Identification;
 use malbox_utils::BlobStore;
 use malbox_utils::blob::StorageError;
 use malbox_utils::hashing;
-use malbox_utils::identify::Identification;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -139,11 +141,11 @@ pub async fn ensure_sample_for_artifact(
         }
         Err(e) => return Err(SchedulerError::Storage(e)),
     };
-    let identify = core.identify;
+    let identifier = Arc::clone(&core.identifier);
     let sha256 = artifact.sha256.clone();
     let sample = tokio::task::spawn_blocking(move || Sample {
         file_size: i64::try_from(data.len()).unwrap_or(i64::MAX),
-        file_type: identify(&data, None).description,
+        file_type: identifier.describe(&data),
         md5: hashing::get_md5(&data),
         crc32: hashing::get_crc32(&data),
         sha1: hashing::get_sha1(&data),
