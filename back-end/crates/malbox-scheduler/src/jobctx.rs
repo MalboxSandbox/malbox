@@ -73,7 +73,7 @@ pub(crate) async fn build_job_config(
     spec: Option<&AnalyzerSpec>,
 ) -> Result<HashMap<String, String>> {
     let params = task_params(task);
-    let all_artifacts = artifacts::fetch_task_artifacts(&core.db, task.id).await?;
+    let all_artifacts = artifacts::fetch_task_artifacts_untraced(&core.db, task.id).await?;
     let edges = artifacts::fetch_task_edges(&core.db, task.id).await?;
     let by_id: HashMap<i64, &TaskArtifact> = all_artifacts.iter().map(|a| (a.id, a)).collect();
 

@@ -89,6 +89,9 @@ struct ArtifactDto {
     relation: String,
     verdict: Option<ArtifactVerdictDto>,
     content_url: Option<String>,
+    /// How the type was identified; `None` for artifacts created before
+    /// traces were recorded.
+    identification: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -311,6 +314,7 @@ async fn get_tree(
                 relation,
                 verdict,
                 content_url: content_url(task_id, a),
+                identification: a.identification.clone(),
             }
         })
         .collect();

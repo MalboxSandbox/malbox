@@ -359,6 +359,7 @@ async fn ingest_artifact(
         ("stored", None)
     };
 
+    let trace_json = serde_json::to_value(&ident.trace).ok();
     let conn = &mut *tx;
     let (child, created) = artifacts::insert_or_get_artifact(
         &mut *conn,
@@ -377,6 +378,7 @@ async fn ingest_artifact(
             priority: ctx.artifact.priority,
             analyze_requested: meta.analyze,
             dynamic_recursion_bypass: meta.allow_dynamic_recursion,
+            identification: trace_json.as_ref(),
         },
     )
     .await?;

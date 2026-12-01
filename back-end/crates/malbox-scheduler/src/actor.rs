@@ -260,7 +260,7 @@ impl TaskActor {
         let task = tasks::fetch_task(db, id)
             .await?
             .ok_or_else(|| SchedulerError::Internal(format!("task {id} disappeared")))?;
-        let all_artifacts = artifacts::fetch_task_artifacts(db, id).await?;
+        let all_artifacts = artifacts::fetch_task_artifacts_untraced(db, id).await?;
         let edges = artifacts::fetch_task_edges(db, id).await?;
         let all_jobs = jobs::fetch_task_jobs(db, id).await?;
 
@@ -439,8 +439,13 @@ impl TaskActor {
 
     /// Pull a job's edges and their child artifacts into memory.
     async fn absorb_job_edges(&mut self, job_id: i64) -> Result<()> {
-        for (edge, child) in artifacts::fetch_edges_from_job(&self.shared.core.db, job_id).await? {
+        for (edge, mut child) in
+            artifacts::fetch_edges_from_job(&self.shared.core.db, job_id).await?
+        {
             if child.task_id == self.task.id {
+                // The in-memory view never shows traces; keep it as lean as
+                // the one `reload` builds.
+                child.identification = None;
                 self.artifacts.insert(child.id, child);
                 self.add_edge(edge);
             }
@@ -884,6 +889,7 @@ impl TaskActor {
                     priority: art.priority,
                     analyze_requested: child.analyze_requested,
                     dynamic_recursion_bypass: child.dynamic_recursion_bypass,
+                    identification: child.identification.as_ref(),
                 },
             )
             .await?;

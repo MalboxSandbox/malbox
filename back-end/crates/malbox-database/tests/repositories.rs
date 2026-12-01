@@ -10,7 +10,12 @@ use malbox_database::repositories::plugin_reports::{self, DbClassification, Inse
 use malbox_database::repositories::tasks::{self, NewTask, Task, TaskFinalization, TaskState};
 use malbox_database::repositories::{artifacts, jobs, result_cache};
 use sqlx::{PgConnection, PgPool};
+use std::sync::LazyLock;
 use time::OffsetDateTime;
+
+/// Identification trace stored on the root artifact.
+static ROOT_TRACE: LazyLock<serde_json::Value> =
+    LazyLock::new(|| serde_json::json!({"decided_by": "mapping", "detail": "stock row 1"}));
 
 async fn seed_sample(pool: &PgPool, sha: &str) -> i64 {
     i64::from(
@@ -73,11 +78,17 @@ async fn insert_task_with_root(
         priority: 1,
         analyze_requested: false,
         dynamic_recursion_bypass: false,
+        identification: Some(&ROOT_TRACE),
     };
     let (root, created) = artifacts::insert_or_get_artifact(&mut tx, &root_new)
         .await
         .expect("root");
     assert!(created, "first insert creates the root");
+    assert_eq!(
+        root.identification.as_ref(),
+        Some(&*ROOT_TRACE),
+        "identification trace round-trips"
+    );
     tx.commit().await.expect("commit");
     (task, root, root_new)
 }

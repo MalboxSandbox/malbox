@@ -100,6 +100,7 @@ pub async fn create_task(
         },
     )
     .await?;
+    let trace_json = serde_json::to_value(&sub.identification.trace).ok();
     let (root, _) = artifacts::insert_or_get_artifact(
         &mut tx,
         &NewArtifact {
@@ -117,6 +118,7 @@ pub async fn create_task(
             priority: task.priority,
             analyze_requested: false,
             dynamic_recursion_bypass: false,
+            identification: trace_json.as_ref(),
         },
     )
     .await?;

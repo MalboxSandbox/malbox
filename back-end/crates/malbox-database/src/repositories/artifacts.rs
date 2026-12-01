@@ -11,10 +11,26 @@ use std::collections::HashMap;
 use std::fmt;
 use time::OffsetDateTime;
 
+/// The column list of `task_artifacts`, enum columns cast to text, with
+/// `$identification` as the last (`identification`) column.
+macro_rules! artifact_columns {
+    ($identification:literal) => {
+        concat!(
+            "id, task_id, sha256, size_bytes, storage_path, \"analyze\", sample_id, depth, \
+             artifact_type, mime, state::text as state, drop_reason, priority, deadline, \
+             canceled_by, promoted_task_id, dynamic_recursion_bypass, analyze_requested, \
+             created_on, ",
+            $identification
+        )
+    };
+}
+
 /// Every column of `task_artifacts`, enum columns cast to text.
-pub(crate) const ARTIFACT_COLUMNS: &str = "id, task_id, sha256, size_bytes, storage_path, \"analyze\", \
-    sample_id, depth, artifact_type, mime, state::text as state, drop_reason, priority, deadline, \
-    canceled_by, promoted_task_id, dynamic_recursion_bypass, analyze_requested, created_on";
+pub(crate) const ARTIFACT_COLUMNS: &str = artifact_columns!("identification");
+
+/// [`ARTIFACT_COLUMNS`] with the identification trace read as NULL, for
+/// callers that keep every artifact of a task in memory.
+const ARTIFACT_COLUMNS_UNTRACED: &str = artifact_columns!("null::jsonb as identification");
 
 /// Every column of `artifact_edges`, enum columns cast to text.
 const EDGE_COLUMNS: &str = "task_id, parent_artifact_id, child_artifact_id, \
@@ -62,6 +78,9 @@ pub struct TaskArtifact {
     pub analyze_requested: bool,
     /// When the row was inserted.
     pub created_on: OffsetDateTime,
+    /// How the type was identified (stage trace); `None` for rows created
+    /// before traces were recorded.
+    pub identification: Option<serde_json::Value>,
 }
 
 /// Parent-to-child link between two artifacts of the same task.
@@ -116,6 +135,8 @@ pub struct NewArtifact<'a> {
     pub analyze_requested: bool,
     /// Whether dynamic analysis may run despite the recursion limit.
     pub dynamic_recursion_bypass: bool,
+    /// How the type was identified (stage trace).
+    pub identification: Option<&'a serde_json::Value>,
 }
 
 fn insert_err(target: fmt::Arguments<'_>, source: sqlx::Error) -> DatabaseError {
@@ -156,8 +177,8 @@ pub async fn insert_or_get_artifact(
     let sql = format!(
         "insert into task_artifacts (task_id, sha256, size_bytes, storage_path, \"analyze\", \
          sample_id, depth, artifact_type, mime, state, drop_reason, priority, \
-         analyze_requested, dynamic_recursion_bypass) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::artifact_state, $11, $12, $13, $14) \
+         analyze_requested, dynamic_recursion_bypass, identification) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::artifact_state, $11, $12, $13, $14, $15) \
          on conflict (task_id, sha256) do nothing returning {ARTIFACT_COLUMNS}"
     );
     let inserted = sqlx::query_as::<_, TaskArtifact>(AssertSqlSafe(sql))
@@ -175,6 +196,7 @@ pub async fn insert_or_get_artifact(
         .bind(a.priority)
         .bind(a.analyze_requested)
         .bind(a.dynamic_recursion_bypass)
+        .bind(a.identification)
         .fetch_optional(&mut *conn)
         .await
         .map_err(|e| {
@@ -299,8 +321,29 @@ pub async fn fetch_artifact(pool: &PgPool, id: i64) -> Result<Option<TaskArtifac
 ///
 /// Returns [`ArtifactError::FetchFailed`] when the query fails.
 pub async fn fetch_task_artifacts(pool: &PgPool, task_id: i32) -> Result<Vec<TaskArtifact>> {
-    let sql =
-        format!("select {ARTIFACT_COLUMNS} from task_artifacts where task_id = $1 order by id");
+    fetch_task_artifacts_with(pool, task_id, ARTIFACT_COLUMNS).await
+}
+
+/// Every artifact of a task, in insertion order, without identification
+/// traces (`identification` is `None`): for callers that hold them all in
+/// memory and never show the traces.
+///
+/// # Errors
+///
+/// Returns [`ArtifactError::FetchFailed`] when the query fails.
+pub async fn fetch_task_artifacts_untraced(
+    pool: &PgPool,
+    task_id: i32,
+) -> Result<Vec<TaskArtifact>> {
+    fetch_task_artifacts_with(pool, task_id, ARTIFACT_COLUMNS_UNTRACED).await
+}
+
+async fn fetch_task_artifacts_with(
+    pool: &PgPool,
+    task_id: i32,
+    columns: &str,
+) -> Result<Vec<TaskArtifact>> {
+    let sql = format!("select {columns} from task_artifacts where task_id = $1 order by id");
     sqlx::query_as::<_, TaskArtifact>(AssertSqlSafe(sql))
         .bind(task_id)
         .fetch_all(pool)

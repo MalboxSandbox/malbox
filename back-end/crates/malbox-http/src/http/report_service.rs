@@ -809,6 +809,7 @@ mod tests {
                     dynamic_recursion_bypass: false,
                     analyze_requested: false,
                     created_on: now,
+                    identification: None,
                 },
             )
         }
@@ -985,6 +986,7 @@ mod tests {
                 dynamic_recursion_bypass: false,
                 analyze_requested: false,
                 created_on: now,
+                identification: None,
             },
         )
     }
