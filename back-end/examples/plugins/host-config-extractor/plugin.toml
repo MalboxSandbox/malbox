@@ -1,0 +1,20 @@
+[plugin]
+name = "host-config-extractor"
+version = "0.1.0"
+description = "Extracts malware configurations with MACO, MWCP and CAPE parsers (configextractor-py)"
+authors = ["Malbox Team"]
+type = "host"
+binary = "main.py"
+api = "1.0"
+
+[runtime]
+# Loading parsers is slow: load them once and keep the process.
+state = "persistent"
+# Every task forks one process per matching parser.
+execution = "sequential"
+
+[routing]
+stage = "static"
+accepts = "executable/.*|installer/.*|java/jar|android/apk|code/.*|text/plain|unknown"
+# Must exceed PARSER_TIMEOUT in main.py.
+timeout = 120

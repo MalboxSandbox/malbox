@@ -1,0 +1,3 @@
+# Install into the Python environment that runs main.py, next to malbox-plugin-sdk.
+configextractor-py==1.2.1
+maco==1.4.0
