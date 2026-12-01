@@ -1,6 +1,11 @@
 <script lang="ts">
 	import type { Task } from '#lib/api/types.ts';
-	import { splitDateTime, taskStatusLabel, isTerminalStatus } from '#lib/api/format.ts';
+	import {
+		splitDateTime,
+		taskStatusLabel,
+		isTerminalStatus,
+		truncateMiddle
+	} from '#lib/api/format.ts';
 	import PlatformLabel from '#lib/components/ui/PlatformLabel.svelte';
 	import { contextmenu } from '#lib/actions/contextmenu.ts';
 
@@ -52,7 +57,7 @@
 				</div>
 
 				<div class="min-w-0 truncate text-sm text-[var(--color-text-primary)]" title={task.target}>
-					{task.target}
+					{truncateMiddle(task.target)}
 				</div>
 
 				<div class="flex items-center">

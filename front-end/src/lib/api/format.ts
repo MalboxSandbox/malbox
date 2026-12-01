@@ -54,3 +54,25 @@ export function formatDuration(ms: number): string | null {
 	if (mins > 0) return `${mins}m ${secs}s`;
 	return `${secs}s`;
 }
+
+/** Longest file name shown in the sidebar (`0a2fe00c0b0f…36358`). */
+export const SIDEBAR_NAME_MAX = 18;
+
+/**
+ * Shortens a long file name in the middle, keeping its start and its end with
+ * the extension (`quarterly_report_fi…_draft_v2.docm`). Names up to `max`
+ * characters come back unchanged. Use it wherever a name is listed (24 in
+ * pages, `SIDEBAR_NAME_MAX` in the sidebar); detail views show the full name.
+ */
+export function truncateMiddle(name: string, max = 24): string {
+	const chars = [...name];
+	if (chars.length <= max) return name;
+	const keep = Math.max(max - 1, 2);
+	const dot = name.lastIndexOf('.');
+	const ext = dot > 0 && name.length - dot <= 10 ? name.length - dot : 0;
+	// Most of the room goes to the start, which tells names apart; the end keeps
+	// the last few characters, or the extension and the two before it.
+	const tail = Math.min(Math.max(5, ext + 2), keep - 1);
+	const head = keep - tail;
+	return `${chars.slice(0, head).join('')}…${chars.slice(chars.length - tail).join('')}`;
+}

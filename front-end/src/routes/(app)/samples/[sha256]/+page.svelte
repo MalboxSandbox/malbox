@@ -8,7 +8,9 @@
 		formatDuration,
 		isTerminalStatus,
 		splitDateTime,
-		taskStatusLabel
+		taskStatusLabel,
+		truncateMiddle,
+		SIDEBAR_NAME_MAX
 	} from '#lib/api/format.ts';
 	import { cancelTask, getTask, rescanSample } from '#lib/api/tasks.ts';
 	import { listPlugins } from '#lib/api/plugins.ts';
@@ -378,7 +380,7 @@
 			(byParent.get(parent) ?? []).forEach((v, i) => {
 				subs.push({
 					id: `art-${v.id}`,
-					label: v.name,
+					label: truncateMiddle(v.name, SIDEBAR_NAME_MAX),
 					href: artifactHref(v.id),
 					icon: fileIcon(v),
 					iconTone: fileTint(v.group),
@@ -486,7 +488,9 @@
 				clip-rule="evenodd"
 			/>
 		</svg>
-		<span class="truncate text-[var(--color-text-primary)]">{sampleName}</span>
+		<span class="truncate text-[var(--color-text-primary)]" title={sampleName}
+			>{truncateMiddle(sampleName)}</span
+		>
 	</div>
 
 	<!-- Sample header: the same for every run -->
@@ -494,8 +498,11 @@
 		<ScoreCircle {score} {classification} size={64} showLabel={false} />
 		<div class="flex min-w-0 flex-[1_1_420px] flex-col gap-1">
 			<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-				<h1 class="break-all text-xl font-semibold leading-7 text-[var(--color-text-primary)]">
-					{sampleName}
+				<h1
+					class="break-all text-xl font-semibold leading-7 text-[var(--color-text-primary)]"
+					title={sampleName}
+				>
+					{truncateMiddle(sampleName)}
 				</h1>
 				<span class="text-sm font-semibold {VERDICT_TONE[classification]}">{verdictLabel}</span>
 				<span class="text-sm text-[var(--color-text-secondary)]">{score} / 100</span>
@@ -541,7 +548,7 @@
 									d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"
 								/></svg
 							>
-							{p.name}
+							{truncateMiddle(p.name)}
 						</a>
 					{/each}
 				</div>

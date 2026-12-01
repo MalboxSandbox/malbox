@@ -7,6 +7,7 @@
 	import { reportStore } from '#lib/stores/report.svelte.ts';
 	import { icons, type IconName } from '#lib/icons/index.ts';
 	import ScoreCircle from '#lib/components/report/ScoreCircle.svelte';
+	import { SIDEBAR_NAME_MAX, truncateMiddle } from '#lib/api/format.ts';
 
 	const navItems: { href: string; icon: IconName; label: string }[] = [
 		{ href: '/dashboard', icon: 'home', label: 'Home' },
@@ -222,8 +223,11 @@
 						showLabel={false}
 					/>
 					<div class="min-w-0">
-						<div class="truncate text-[13px] font-semibold text-[var(--color-text-primary)]">
-							{samplePage.name}
+						<div
+							class="truncate text-[13px] font-semibold text-[var(--color-text-primary)]"
+							title={samplePage.name}
+						>
+							{truncateMiddle(samplePage.name, SIDEBAR_NAME_MAX)}
 						</div>
 						<div class="truncate text-xs text-[var(--color-text-secondary)]">
 							{samplePage.fileLabel}

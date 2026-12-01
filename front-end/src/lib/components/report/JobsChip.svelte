@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { TaskTreeFeed } from '#lib/artifacts/feed.svelte.ts';
 	import { JOB_ERROR_LABEL, JOB_STATE_LABEL, jobSummary, taskJobViews } from '#lib/jobs/view.ts';
-	import { formatDuration } from '#lib/api/format.ts';
+	import { formatDuration, truncateMiddle } from '#lib/api/format.ts';
 
 	/**
 	 * The run's jobs, as a small header chip that opens a list. Jobs are a
@@ -114,7 +114,9 @@
 							<span class="truncate text-[13px] font-medium text-[var(--color-text-primary)]"
 								>{j.analyzer}</span
 							>
-							<span class="truncate text-xs text-[var(--color-text-secondary)]">{j.target}</span>
+							<span class="truncate text-xs text-[var(--color-text-secondary)]" title={j.target}
+								>{truncateMiddle(j.target)}</span
+							>
 							{#if j.state === 'failed'}
 								<span
 									class="group relative inline-flex cursor-help items-center gap-1 text-xs font-medium text-red-400"

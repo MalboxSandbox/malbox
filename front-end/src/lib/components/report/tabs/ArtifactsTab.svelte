@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { formatBytes } from '#lib/api/format.ts';
+	import { formatBytes, truncateMiddle } from '#lib/api/format.ts';
 	import type { ArtifactGroup, ArtifactView } from '#lib/artifacts/view.ts';
 	import CopyButton from '#lib/components/ui/CopyButton.svelte';
 	import FileIcon from '../FileIcon.svelte';
@@ -122,8 +122,9 @@
 					>
 						<FileIcon file={v} />
 						<span class="flex min-w-0 flex-col gap-0.5">
-							<span class="truncate text-[13px] font-medium text-[var(--color-text-primary)]"
-								>{v.name}</span
+							<span
+								class="truncate text-[13px] font-medium text-[var(--color-text-primary)]"
+								title={v.name}>{truncateMiddle(v.name)}</span
 							>
 							<span class="truncate text-xs text-[var(--color-text-secondary)]"
 								>{v.type ? `${v.type} · ` : ''}{origin(v)}</span

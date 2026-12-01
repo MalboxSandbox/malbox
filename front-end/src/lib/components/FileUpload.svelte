@@ -6,6 +6,7 @@
 	import { createTaskFromFile, createTaskFromUrl, lookupSample } from '#lib/api/tasks.ts';
 	import { looksLikeHash, resolveHashToSample } from '#lib/api/submission.ts';
 	import { isApiError } from '#lib/api/errors.ts';
+	import { truncateMiddle } from '#lib/api/format.ts';
 	import SubmissionConfigModal from '#lib/components/SubmissionConfigModal.svelte';
 	import type { ChildDetonation, Platform } from '#lib/api/types.ts';
 
@@ -285,7 +286,9 @@
 						</p>
 						{#if selectedFile}
 							<p class="mt-4 text-sm text-[var(--color-text-secondary)]">
-								Selected: <span class="text-[var(--color-text-primary)]">{selectedFile.name}</span>
+								Selected: <span class="text-[var(--color-text-primary)]" title={selectedFile.name}
+									>{truncateMiddle(selectedFile.name)}</span
+								>
 							</p>
 							<div class="mt-4 flex items-center gap-2">
 								<SubmissionConfigModal
