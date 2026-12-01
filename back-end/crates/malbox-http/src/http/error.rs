@@ -28,6 +28,10 @@ pub enum Error {
     #[error("Conflict: {0}")]
     Conflict(String),
 
+    /// 412: an `If-Match` precondition does not hold; holds the reason.
+    #[error("Precondition failed: {0}")]
+    PreconditionFailed(String),
+
     /// 400: the request is malformed; holds the reason.
     #[error("Bad request: {0}")]
     BadRequest(String),
@@ -73,6 +77,7 @@ impl Error {
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::PreconditionFailed(_) => StatusCode::PRECONDITION_FAILED,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::UnprocessableEntity { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::NotImplemented(_) => StatusCode::NOT_IMPLEMENTED,

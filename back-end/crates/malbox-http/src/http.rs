@@ -25,6 +25,7 @@ use tracing::{Level, info, warn};
 mod dto;
 mod error;
 mod events;
+mod identify;
 mod images;
 mod machines;
 mod plugins;
@@ -241,6 +242,7 @@ fn api_router(max_upload_size: usize) -> Router<AppState> {
         .merge(transforms::delete::router())
         .merge(search::router())
         .merge(events::router())
+        .merge(identify::router(max_upload_size))
 }
 
 async fn health() -> &'static str {
