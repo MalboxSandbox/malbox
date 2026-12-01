@@ -90,6 +90,7 @@
                         "group": "Configuration",
                         "pages": [
                             "reference/configuration/http",
+                            "reference/configuration/identify",
                             "reference/configuration/orchestration",
                             "reference/configuration/plugins",
                             "reference/configuration/search",

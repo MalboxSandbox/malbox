@@ -1,0 +1,80 @@
+---
+title: "Identify"
+description: "Reference for the [identify] section of malbox.toml: custom YARA rules that assign artifact types to files the built-in identification does not recognise"
+---
+
+This page documents the `[identify]` section of `malbox.toml`. It points Malbox at custom YARA rules that give files an [artifact type](/task-management/orchestration#file-types). Plugins and detonation profiles route on artifact types, so a custom rule is how a plugin for a new format gets its files.
+
+The section is optional. Without it, Malbox loads rules from `identify/` in the config directory (by default `~/.config/malbox/identify`) and watches that directory for changes.
+
+## `[identify]`
+
+```toml
+[identify]
+rules_dir = "/home/malbox/.config/malbox/identify"
+watch = true
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `rules_dir` | path | `<config_dir>/identify` | Directory of rule files. Every `*.yar` and `*.yara` file directly inside it is loaded, in file name order, as one rule set. Hidden files are ignored. |
+| `watch` | bool | `true` | Reload the rules while the daemon runs when a rule file is added, changed, renamed, or removed. The daemon creates `rules_dir` if it is missing. If the directory cannot be created or watched (for example, the system's inotify watch limit is reached), the daemon logs a warning and loads rules only at startup. When `false`, rules are loaded only at startup, and a missing directory means only the built-in identification runs. |
+
+At startup, the daemon refuses to start when a rule file does not compile, when a rule has malformed `type` or `score` metadata, or when a `private` rule declares a `type`. Private rules never match on their own, so their `type` could never apply. The error lists every compile error with its file and line, and names the rule for metadata errors.
+
+With `watch` on, Malbox recompiles the whole rule set about half a second after the last change in the directory. Files identified after that use the new rules, and files already being identified finish with the old ones. If the new rules do not compile, the daemon logs the error and keeps the previous rules. Removing every rule file switches back to the built-in identification only.
+
+## When rules apply
+
+Custom rules run only when the built-in identification returns `unknown` or `text/plain`. They never override a type the built-in table recognised, such as `executable/windows/pe32` or `archive/zip`. This matches AssemblyLine.
+
+Among the matching rules, the one with the highest `score` wins. If two rules have the same score, the one declared first wins, in file name order and then in the order rules appear in the file. Rules without a `type` never assign a type, so you can use them, usually as `private` rules, as helpers in other rules' conditions. If no rule matches, or a scan takes longer than 5 seconds, the file keeps its built-in type.
+
+## Writing rules
+
+| Metadata | Type | Description |
+|----------|------|-------------|
+| `type` | string | Artifact type to assign, e.g. `archive/foo`. No whitespace. |
+| `score` | integer | Priority when several rules match. Default `0`. |
+
+Rules can read these string variables:
+
+| Variable | Value |
+|----------|-------|
+| `mime` | MIME type reported by libmagic, e.g. `text/plain` |
+| `magic` | libmagic description, e.g. `ASCII text` |
+| `type` | Type from the built-in identification: `unknown` or `text/plain` |
+| `extension` | File name extension in lowercase, without the dot; empty when the file has no name |
+
+These YARA-X modules are available: `pe`, `elf`, `dotnet`, `lnk`, `macho`, `math`, `hash`, `string`, `time`, and `zip`. `mime`, `magic`, and `type` have the same names and meaning as in AssemblyLine's `custom.yara`, so its rules can be reused. YARA-X accepts libyara's looser regular expression syntax here, but a `[` inside a character class must still be escaped as `\[`. Fix that and AssemblyLine's stock `custom.yara` compiles.
+
+```yara
+// ~/.config/malbox/identify/custom.yar
+
+rule archive_foo {
+    meta:
+        type = "archive/foo"
+    strings:
+        $magic = { 46 4F 4F 31 }   // "FOO1"
+    condition:
+        $magic at 0
+}
+
+rule code_custom_script {
+    meta:
+        type = "code/custom"
+        score = 5
+    strings:
+        $shebang = "#!/usr/bin/customsh"
+    condition:
+        type == "text/plain" and ($shebang at 0 or extension == "csh2")
+}
+```
+
+A plugin then routes on the new type:
+
+```toml
+[routing]
+stage = "extract"
+accepts = "archive/foo"
+```

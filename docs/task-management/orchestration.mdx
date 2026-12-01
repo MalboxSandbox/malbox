@@ -159,6 +159,8 @@ Malbox derives the type from the libmagic MIME type, the libmagic description, a
 | `text/plain` | Any other `text/*` MIME type |
 | `unknown` | Anything else |
 
+Files the table leaves as `unknown` or `text/plain` can get a type from custom YARA rules. See [`[identify]`](/reference/configuration/identify).
+
 ## Detonation
 
 An analysed artifact gets at most one detonation job, chosen in this order:
