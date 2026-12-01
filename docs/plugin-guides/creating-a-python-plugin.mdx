@@ -308,3 +308,23 @@ Each Python plugin runs as its own process. The daemon spawns `main.py` directly
 ## Examples
 
 See the [example plugins on GitHub](https://github.com/MalboxSandbox/malbox/tree/dev/back-end/examples/plugins).
+
+### Config extractor
+
+The `host-config-extractor` example extracts malware configurations, like AssemblyLine's ConfigExtractor service. It runs community MACO, MWCP and CAPE parsers through [configextractor-py](https://github.com/CybercentreCanada/configextractor-py) on executables, installers, Java and Android packages, scripts, plain text and unknown files. Each configuration it finds becomes a report section, sets a **Malicious** verdict labelled with the malware family, and adds typed indicators: C2 URLs, IP addresses, domains, ports, emails, user agents, mutexes, pipes, file paths, registry keys, services, wallets, families and campaigns. Connections the parser marks as decoys are listed but not turned into indicators. Payloads a parser returns are pushed as `unpacked` child artifacts, and other binaries as `extracted`. Parser errors are listed in the report and do not fail the job.
+
+Install the requirements into the Python environment that runs `main.py`, next to `malbox-plugin-sdk`:
+
+```bash
+pip install -r examples/plugins/host-config-extractor/requirements.txt
+```
+
+Clone the parsers you want and list their directories in `MALBOX_CX_PARSER_DIRS`, separated by `:`, in the daemon's environment:
+
+```bash
+git clone https://github.com/CAPESandbox/community /opt/parsers/cape-community
+git clone https://github.com/jeFF0Falltrades/rat_king_parser /opt/parsers/rat_king_parser
+export MALBOX_CX_PARSER_DIRS=/opt/parsers/cape-community:/opt/parsers/rat_king_parser
+```
+
+The plugin loads the parsers once, when it starts. A parser directory with a `requirements.txt` or `pyproject.toml` gets its own `.venv`, and its requirements are installed on every start, which needs network access. Set `MALBOX_CX_SKIP_INSTALL=1` to use the existing `.venv` directories without installing. Missing or empty directories are skipped. When no parser loads, the plugin reports itself unhealthy and every job fails with the reason.
