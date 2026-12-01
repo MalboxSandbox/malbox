@@ -1,0 +1,1227 @@
+# Stock mapping rows. Rows in sections c and d are vendored from https://github.com/CybercentreCanada/assemblyline-base
+# commit f90257d4b8ce305fd24b25301be48ad0ee22603f (MIT, see LICENSE-assemblyline);
+# types renamed to the Malbox taxonomy.
+#
+# Rows are tried in order; the first row whose conditions all hold assigns its
+# type. `mime` is searched in the lowercased MIME type, `description` in the
+# libmagic description (both case-insensitive); `extension` matches the file
+# name's extension. `{mime_subtype}` in `type` is replaced by the part of the
+# MIME type after `/`.
+
+# --- a. Malbox rows (ported from the original built-in table) ---
+[[mapping]]
+type = 'executable/windows/dotnet'
+description = 'mono/\.net assembly'
+
+[[mapping]]
+type = 'executable/windows/dll64'
+description = '^pe32\+.*\(dll\)'
+
+[[mapping]]
+type = 'executable/windows/dll32'
+description = '^pe32 .*\(dll\)'
+
+[[mapping]]
+type = 'executable/windows/pe64'
+description = '^pe32\+'
+
+[[mapping]]
+type = 'executable/windows/pe32'
+description = '^(pe32|ms-dos executable)'
+
+[[mapping]]
+type = 'executable/linux/elf64'
+description = '^elf 64-bit'
+
+[[mapping]]
+type = 'executable/linux/elf32'
+description = '^elf 32-bit'
+
+[[mapping]]
+type = 'executable/macos/macho'
+description = '^mach-o'
+
+[[mapping]]
+type = 'installer/windows/msi'
+mime = '^application/x-msi$'
+
+[[mapping]]
+type = 'installer/windows/msi'
+description = 'composite document file'
+extension = ['msi']
+
+[[mapping]]
+type = 'java/jar'
+mime = '^application/java-archive$'
+
+[[mapping]]
+type = 'java/jar'
+extension = ['jar']
+
+[[mapping]]
+type = 'android/apk'
+mime = '^application/zip$'
+extension = ['apk']
+
+[[mapping]]
+type = 'document/office/word'
+mime = '^(application/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|application/msword)$'
+
+[[mapping]]
+type = 'document/office/excel'
+mime = '^(application/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|application/vnd\.ms-excel)$'
+
+[[mapping]]
+type = 'document/office/powerpoint'
+mime = '^(application/vnd\.openxmlformats-officedocument\.presentationml\.presentation|application/vnd\.ms-powerpoint)$'
+
+[[mapping]]
+type = 'document/office/rtf'
+mime = '^(text/rtf|application/rtf)$'
+
+[[mapping]]
+type = 'document/office/onenote'
+extension = ['one']
+
+[[mapping]]
+type = 'document/office/ole'
+mime = '^application/x-ole-storage$'
+
+[[mapping]]
+type = 'document/office/ole'
+description = 'composite document file'
+
+# --- b. Encrypted OLE containers ---
+[[mapping]]
+type = 'document/office/passwordprotected'
+description = '^cdfv2 encrypted'
+
+# --- a (continued) ---
+[[mapping]]
+type = 'document/pdf'
+mime = '^application/pdf$'
+
+[[mapping]]
+type = 'shortcut/windows'
+mime = '^application/x-ms-shortcut$'
+
+[[mapping]]
+type = 'shortcut/windows'
+description = '^ms windows shortcut'
+
+[[mapping]]
+type = 'archive/zip'
+mime = '^application/zip$'
+
+[[mapping]]
+type = 'archive/7-zip'
+mime = '^application/x-7z-compressed$'
+
+[[mapping]]
+type = 'archive/rar'
+mime = '^application/vnd\.rar$'
+
+[[mapping]]
+type = 'archive/gzip'
+mime = '^application/gzip$'
+
+[[mapping]]
+type = 'archive/bzip2'
+mime = '^application/x-bzip2$'
+
+[[mapping]]
+type = 'archive/xz'
+mime = '^application/x-xz$'
+
+[[mapping]]
+type = 'archive/tar'
+mime = '^application/x-tar$'
+
+[[mapping]]
+type = 'archive/cab'
+mime = '^application/vnd\.ms-cab-compressed$'
+
+[[mapping]]
+type = 'archive/iso'
+mime = '^application/x-iso9660-image$'
+
+[[mapping]]
+type = 'network/pcap'
+mime = '^application/vnd\.tcpdump\.pcap$'
+
+[[mapping]]
+type = 'archive/rar'
+mime = '^application/x-rar'
+
+[[mapping]]
+type = 'network/pcap'
+description = '^pcap capture file'
+
+[[mapping]]
+type = 'network/pcapng'
+description = '^pcapng capture file'
+
+[[mapping]]
+type = 'code/powershell'
+extension = ['ps1', 'psm1']
+
+[[mapping]]
+type = 'code/javascript'
+extension = ['js', 'jse']
+
+[[mapping]]
+type = 'code/vbs'
+extension = ['vbs', 'vbe']
+
+[[mapping]]
+type = 'code/batch'
+extension = ['bat', 'cmd']
+
+[[mapping]]
+type = 'code/hta'
+extension = ['hta']
+
+[[mapping]]
+type = 'code/python'
+mime = '^text/x-python$'
+
+[[mapping]]
+type = 'code/python'
+extension = ['py']
+
+[[mapping]]
+type = 'code/shell'
+mime = '^text/x-shellscript$'
+
+[[mapping]]
+type = 'code/shell'
+extension = ['sh']
+
+[[mapping]]
+type = 'code/html'
+mime = '^text/html$'
+
+[[mapping]]
+type = 'text/json'
+mime = '^application/json$'
+
+[[mapping]]
+type = 'text/xml'
+mime = '^(text/xml|application/xml)$'
+
+# --- c. AssemblyLine trusted MIME types ---
+
+[[mapping]]
+type = 'audio/mp2'
+mime = '^audio/mp2$'
+
+[[mapping]]
+type = 'audio/mp2'
+mime = '^audio/x-mp2$'
+
+[[mapping]]
+type = 'audio/mp3'
+mime = '^audio/mpeg$'
+
+[[mapping]]
+type = 'audio/mp3'
+mime = '^audio/mp3$'
+
+[[mapping]]
+type = 'audio/mp3'
+mime = '^audio/mpg$'
+
+[[mapping]]
+type = 'audio/mp3'
+mime = '^audio/x-mpeg$'
+
+[[mapping]]
+type = 'audio/mp3'
+mime = '^audio/x-mp3$'
+
+[[mapping]]
+type = 'audio/mp3'
+mime = '^audio/x-mpg$'
+
+[[mapping]]
+type = 'audio/mp4'
+mime = '^audio/x-mp4a-latm$'
+
+[[mapping]]
+type = 'audio/mp4'
+mime = '^audio/x-m4a$'
+
+[[mapping]]
+type = 'audio/mp4'
+mime = '^audio/m4a$'
+
+[[mapping]]
+type = 'audio/wav'
+mime = '^audio/x-wav$'
+
+[[mapping]]
+type = 'audio/wav'
+mime = '^audio/wav$'
+
+[[mapping]]
+type = 'audio/wav'
+mime = '^audio/vnd\.wav$'
+
+[[mapping]]
+type = 'audio/ogg'
+mime = '^audio/ogg$'
+
+[[mapping]]
+type = 'audio/ogg'
+mime = '^audio/x-ogg$'
+
+[[mapping]]
+type = 'audio/s3m'
+mime = '^audio/s3m$'
+
+[[mapping]]
+type = 'audio/s3m'
+mime = '^audio/x-s3m$'
+
+[[mapping]]
+type = 'audio/midi'
+mime = '^audio/midi$'
+
+[[mapping]]
+type = 'audio/midi'
+mime = '^audio/x-midi$'
+
+[[mapping]]
+type = 'video/mp4'
+mime = '^video/mp4$'
+
+[[mapping]]
+type = 'video/avi'
+mime = '^video/x-msvideo$'
+
+[[mapping]]
+type = 'video/avi'
+mime = '^video/x-avi$'
+
+[[mapping]]
+type = 'video/avi'
+mime = '^video/avi$'
+
+[[mapping]]
+type = 'video/avi'
+mime = '^video/msvideo$'
+
+[[mapping]]
+type = 'video/divx'
+mime = '^video/divx$'
+
+[[mapping]]
+type = 'video/divx'
+mime = '^video/vnd\.divx$'
+
+[[mapping]]
+type = 'video/quicktime'
+mime = '^video/quicktime$'
+
+[[mapping]]
+type = 'video/asf'
+mime = '^video/x-ms-asf$'
+
+[[mapping]]
+type = 'text/plain'
+mime = '^text/x-c\+\+$'
+
+[[mapping]]
+type = 'text/plain'
+mime = '^text/x-c$'
+
+[[mapping]]
+type = 'text/ini'
+mime = '^application/x-wine-extension-ini$'
+
+[[mapping]]
+type = 'code/python'
+mime = '^text/x-python$'
+
+[[mapping]]
+type = 'code/python'
+mime = '^text/x-script\.python$'
+
+[[mapping]]
+type = 'resource/pyc'
+mime = '^application/x-bytecode\.python$'
+
+[[mapping]]
+type = 'resource/pyc'
+mime = '^text/x-bytecode\.python$'
+
+[[mapping]]
+type = 'code/applescript'
+mime = '^application/x-applescript$'
+
+[[mapping]]
+type = 'code/applescript'
+mime = '^text/x-applescript$'
+
+[[mapping]]
+type = 'code/php'
+mime = '^text/x-php$'
+
+[[mapping]]
+type = 'code/xml'
+mime = '^text/xml$'
+
+[[mapping]]
+type = 'code/sgml'
+mime = '^text/sgml$'
+
+[[mapping]]
+type = 'text/plain'
+mime = '^text/html$'
+
+[[mapping]]
+type = 'code/shell'
+mime = '^text/x-shellscript$'
+
+[[mapping]]
+type = 'document/office/rtf'
+mime = '^text/rtf$'
+
+[[mapping]]
+type = 'text/troff'
+mime = '^text/troff$'
+
+[[mapping]]
+type = 'text/plain'
+mime = '^text/x-java$'
+
+[[mapping]]
+type = 'code/batch'
+mime = '^text/x-msdos-batch$'
+
+[[mapping]]
+type = 'text/windows/registry'
+mime = '^text/x-ms-regedit$'
+
+[[mapping]]
+type = 'metadata/sysmon/evt'
+mime = '^application/x-ms-evtx$'
+
+[[mapping]]
+type = 'text/json'
+mime = '^application/json$'
+
+[[mapping]]
+type = 'code/autorun'
+mime = '^application/x-setupscript$'
+
+[[mapping]]
+type = 'application/torrent'
+mime = '^application/x-bittorrent$'
+
+[[mapping]]
+type = 'application/torrent'
+mime = '^application/x-torrent$'
+
+[[mapping]]
+type = 'db/dbf'
+mime = '^application/x-dbf$'
+
+[[mapping]]
+type = 'db/sqlite'
+mime = '^application/x-sqlite3$'
+
+[[mapping]]
+type = 'resource/font/opentype'
+mime = '^application/vnd\.ms-opentype$'
+
+[[mapping]]
+type = 'resource/font/x11'
+mime = '^application/x-font-sfn$'
+
+[[mapping]]
+type = 'image/icon'
+mime = '^image/vnd\.microsoft\.icon$'
+
+[[mapping]]
+type = 'image/icon'
+mime = '^application/ico$'
+
+[[mapping]]
+type = 'image/icon'
+mime = '^image/ico$'
+
+[[mapping]]
+type = 'image/icon'
+mime = '^image/icon$'
+
+[[mapping]]
+type = 'image/icon'
+mime = '^image/x-ico$'
+
+[[mapping]]
+type = 'image/icon'
+mime = '^image/x-icon$'
+
+[[mapping]]
+type = 'image/icon'
+mime = '^text/ico$'
+
+[[mapping]]
+type = 'image/icon'
+mime = '^image/x-icns$'
+
+[[mapping]]
+type = 'image/gif'
+mime = '^image/gif$'
+
+[[mapping]]
+type = 'image/webp'
+mime = '^image/webp$'
+
+[[mapping]]
+type = 'image/bmp'
+mime = '^image/bmp$'
+
+[[mapping]]
+type = 'image/bmp'
+mime = '^image/x-bmp$'
+
+[[mapping]]
+type = 'image/bmp'
+mime = '^image/x-ms-bmp$'
+
+[[mapping]]
+type = 'image/wmf'
+mime = '^image/wmf$'
+
+[[mapping]]
+type = 'image/svg'
+mime = '^image/svg$'
+
+[[mapping]]
+type = 'image/svg'
+mime = '^image/svg\+xml$'
+
+[[mapping]]
+type = 'image/jpg'
+mime = '^image/jpeg$'
+
+[[mapping]]
+type = 'image/jpg'
+mime = '^image/pjpeg$'
+
+[[mapping]]
+type = 'image/png'
+mime = '^image/png$'
+
+[[mapping]]
+type = 'image/tga'
+mime = '^image/x-tga$'
+
+[[mapping]]
+type = 'image/tga'
+mime = '^image/x-icb$'
+
+[[mapping]]
+type = 'image/tiff'
+mime = '^image/tiff$'
+
+[[mapping]]
+type = 'image/cursor'
+mime = '^image/x-win-bitmap$'
+
+[[mapping]]
+type = 'document/office/email'
+mime = '^application/vnd\.ms-outlook$'
+
+[[mapping]]
+type = 'document/office/powerpoint'
+mime = '^application/vnd\.openxmlformats-officedocument\.presentationml\.presentation$'
+
+[[mapping]]
+type = 'document/office/powerpoint'
+mime = '^application/vnd\.ms-powerpoint$'
+
+[[mapping]]
+type = 'document/office/excel'
+mime = '^application/vnd\.ms-excel$'
+
+[[mapping]]
+type = 'document/office/excel'
+mime = '^application/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet$'
+
+[[mapping]]
+type = 'document/office/word'
+mime = '^application/vnd\.openxmlformats-officedocument\.wordprocessingml\.document$'
+
+[[mapping]]
+type = 'document/office/word'
+mime = '^application/msword$'
+
+[[mapping]]
+type = 'document/office/passwordprotected'
+mime = '^application/encrypted$'
+
+[[mapping]]
+type = 'installer/windows/msi'
+mime = '^application/vnd\.ms-msi$'
+
+[[mapping]]
+type = 'installer/windows/msi'
+mime = '^application/x-msi$'
+
+[[mapping]]
+type = 'document/pdf'
+mime = '^application/pdf$'
+
+[[mapping]]
+type = 'document/ps'
+mime = '^application/postscript$'
+
+[[mapping]]
+type = 'document/odt/chart'
+mime = '^application/vnd\.oasis\.opendocument\.chart$'
+
+[[mapping]]
+type = 'document/odt/chart'
+mime = '^application/vnd\.oasis\.opendocument\.chart-template$'
+
+[[mapping]]
+type = 'db/odt'
+mime = '^application/vnd\.oasis\.opendocument\.database$'
+
+[[mapping]]
+type = 'document/odt/formula'
+mime = '^application/vnd\.oasis\.opendocument\.formula$'
+
+[[mapping]]
+type = 'document/odt/formula'
+mime = '^application/vnd\.oasis\.opendocument\.formula-template$'
+
+[[mapping]]
+type = 'document/odt/graphics'
+mime = '^application/vnd\.oasis\.opendocument\.graphics$'
+
+[[mapping]]
+type = 'document/odt/graphics'
+mime = '^application/vnd\.oasis\.opendocument\.graphics-flat-xml$'
+
+[[mapping]]
+type = 'document/odt/graphics'
+mime = '^application/vnd\.oasis\.opendocument\.graphics-template$'
+
+[[mapping]]
+type = 'document/odt/presentation'
+mime = '^application/vnd\.oasis\.opendocument\.presentation$'
+
+[[mapping]]
+type = 'document/odt/presentation'
+mime = '^application/vnd\.oasis\.opendocument\.presentation-flat-xml$'
+
+[[mapping]]
+type = 'document/odt/presentation'
+mime = '^application/vnd\.oasis\.opendocument\.presentation-template$'
+
+[[mapping]]
+type = 'document/odt/spreadsheet'
+mime = '^application/vnd\.oasis\.opendocument\.spreadsheet$'
+
+[[mapping]]
+type = 'document/odt/spreadsheet'
+mime = '^application/vnd\.oasis\.opendocument\.spreadsheet-flat-xml$'
+
+[[mapping]]
+type = 'document/odt/spreadsheet'
+mime = '^application/vnd\.oasis\.opendocument\.spreadsheet-template$'
+
+[[mapping]]
+type = 'document/odt/text'
+mime = '^application/vnd\.oasis\.opendocument\.text$'
+
+[[mapping]]
+type = 'document/odt/text'
+mime = '^application/vnd\.oasis\.opendocument\.text-flat-xml$'
+
+[[mapping]]
+type = 'document/odt/text'
+mime = '^application/vnd\.oasis\.opendocument\.text-template$'
+
+[[mapping]]
+type = 'document/odt/text'
+mime = '^application/vnd\.oasis\.opendocument\.text-master$'
+
+[[mapping]]
+type = 'document/odt/text'
+mime = '^application/vnd\.oasis\.opendocument\.text-master-template$'
+
+[[mapping]]
+type = 'document/odt/web'
+mime = '^application/vnd\.oasis\.opendocument\.web$'
+
+[[mapping]]
+type = 'archive/7-zip'
+mime = '^application/x-7z-compressed$'
+
+[[mapping]]
+type = 'archive/tar'
+mime = '^application/x-tar$'
+
+[[mapping]]
+type = 'archive/tar'
+mime = '^application/x-tarapplication/x-dbt$'
+
+[[mapping]]
+type = 'archive/gzip'
+mime = '^application/gzip$'
+
+[[mapping]]
+type = 'archive/tnef'
+mime = '^application/vnd\.ms-tnef$'
+
+[[mapping]]
+type = 'archive/cpio'
+mime = '^application/x-cpio$'
+
+[[mapping]]
+type = 'archive/ar'
+mime = '^application/x-archive$'
+
+[[mapping]]
+type = 'archive/zip'
+mime = '^application/zip$'
+
+[[mapping]]
+type = 'archive/zlib'
+mime = '^application/zlib$'
+
+[[mapping]]
+type = 'archive/arj'
+mime = '^application/x-arj$'
+
+[[mapping]]
+type = 'archive/lzip'
+mime = '^application/x-lzip$'
+
+[[mapping]]
+type = 'archive/lzh'
+mime = '^application/x-lzh-compressed$'
+
+[[mapping]]
+type = 'archive/szdd'
+mime = '^application/x-ms-compress-szdd$'
+
+[[mapping]]
+type = 'archive/arc'
+mime = '^application/x-arc$'
+
+[[mapping]]
+type = 'archive/iso'
+mime = '^application/x-iso9660-image$'
+
+[[mapping]]
+type = 'archive/rar'
+mime = '^application/x-rar$'
+
+[[mapping]]
+type = 'archive/vhd'
+mime = '^application/x-virtualbox-vhd$'
+
+[[mapping]]
+type = 'archive/xz'
+mime = '^application/x-xz$'
+
+[[mapping]]
+type = 'archive/cabinet'
+mime = '^application/vnd\.ms-cab-compressed$'
+
+[[mapping]]
+type = 'archive/zstd'
+mime = '^application/zstd$'
+
+[[mapping]]
+type = 'archive/zstd'
+mime = '^application/x-zstd$'
+
+[[mapping]]
+type = 'archive/bzip2'
+mime = '^application/x-bzip2$'
+
+[[mapping]]
+type = 'java/jar'
+mime = '^application/java-archive$'
+
+[[mapping]]
+type = 'java/class'
+mime = '^application/x-java-applet$'
+
+[[mapping]]
+type = 'document/epub'
+mime = '^application/epub\+zip$'
+
+[[mapping]]
+type = 'network/pcap'
+mime = '^application/vnd\.tcpdump\.pcap$'
+
+[[mapping]]
+type = 'document/email'
+mime = '^message/rfc822$'
+
+[[mapping]]
+type = 'text/calendar'
+mime = '^text/calendar$'
+
+[[mapping]]
+type = 'executable/mach-o'
+mime = '^application/x-mach-binary$'
+
+[[mapping]]
+type = 'resource/mo'
+mime = '^application/x-gettext-translation$'
+
+[[mapping]]
+type = 'document/office/hwp'
+mime = '^application/x-hwp$'
+
+[[mapping]]
+type = 'metadata/iccprofile'
+mime = '^application/vnd\.iccprofile$'
+
+[[mapping]]
+type = 'document/lotus/spreadsheet'
+mime = '^application/vnd\.lotus-1-2-3$'
+
+[[mapping]]
+type = 'application/mozilla/extension'
+mime = '^application/x-xpinstall$'
+
+[[mapping]]
+type = 'application/chrome/extension'
+mime = '^application/x-chrome-extension$'
+
+[[mapping]]
+type = 'android/apk'
+mime = '^application/vnd\.android\.package-archive$'
+
+# --- d. AssemblyLine magic patterns ---
+
+[[mapping]]
+type = 'network/tnef'
+description = 'Transport Neutral Encapsulation Format'
+
+[[mapping]]
+type = 'archive/chm'
+description = 'MS Windows HtmlHelp Data'
+
+[[mapping]]
+type = 'executable/web/wasm'
+description = 'WebAssembly \(wasm\) binary module'
+
+[[mapping]]
+type = 'executable/windows/dll64'
+description = 'pe32\+[^\|]+dll[^\|]+x86\-64'
+
+[[mapping]]
+type = 'executable/windows/dll64'
+description = 'pe32\+[^\|]+dll[^\|]+windows'
+
+[[mapping]]
+type = 'executable/windows/dll32'
+description = 'pe32[^\|]+dll'
+
+[[mapping]]
+type = 'executable/windows/pe64'
+description = 'pe32\+[^\|]+x86\-64[^\|]+windows'
+
+[[mapping]]
+type = 'executable/windows/pe64'
+description = 'pe32\+[^\|]+windows'
+
+[[mapping]]
+type = 'executable/windows/pe32'
+description = 'pe32[^\|]+windows'
+
+[[mapping]]
+type = 'executable/windows/ia/dll64'
+description = 'pe32\+?[^\|]+dll[^\|]+Intel Itanium[^\|]+windows'
+
+[[mapping]]
+type = 'executable/windows/ia/pe64'
+description = 'pe32\+?[^\|]+Intel Itanium[^\|]+windows'
+
+[[mapping]]
+type = 'executable/windows/arm/dll64'
+description = 'pe32\+?[^\|]+dll[^\|]+Aarch64[^\|]+windows'
+
+[[mapping]]
+type = 'executable/windows/arm/pe64'
+description = 'pe32\+?[^\|]+Aarch64[^\|]+windows'
+
+[[mapping]]
+type = 'executable/windows/pe64'
+description = 'pe with unknown[^\|]+windows[^\|]+x86-64'
+
+[[mapping]]
+type = 'executable/windows/pe'
+description = 'pe unknown[^\|]+windows'
+
+[[mapping]]
+type = 'executable/windows/dos'
+description = '(ms-)?dos executable'
+
+[[mapping]]
+type = 'executable/windows/com'
+description = '^com executable'
+
+[[mapping]]
+type = 'executable/windows/dos'
+description = '^8086 relocatable'
+
+[[mapping]]
+type = 'executable/windows/coff'
+description = '^MS Windows COFF'
+
+[[mapping]]
+type = 'executable/linux/elf32'
+description = '^elf 32-bit (l|m)sb executable'
+
+[[mapping]]
+type = 'executable/linux/elf64'
+description = '^elf 64-bit (l|m)sb executable'
+
+[[mapping]]
+type = 'executable/linux/pie32'
+description = '^elf 32-bit (l|m)sb pie executable'
+
+[[mapping]]
+type = 'executable/linux/pie64'
+description = '^elf 64-bit (l|m)sb pie executable'
+
+[[mapping]]
+type = 'executable/linux/so32'
+description = '^elf 32-bit (l|m)sb +shared object'
+
+[[mapping]]
+type = 'executable/linux/so64'
+description = '^elf 64-bit (l|m)sb +shared object'
+
+[[mapping]]
+type = 'executable/linux/coff32'
+description = '^(Intel 80386|i386|80386) COFF'
+
+[[mapping]]
+type = 'executable/linux/coff64'
+description = '^64-bit XCOFF'
+
+[[mapping]]
+type = 'executable/linux/ia/coff64'
+description = '^Intel ia64 COFF'
+
+[[mapping]]
+type = 'executable/linux/mips/ecoff'
+description = '^MIPS[^\|]+ ECOFF'
+
+[[mapping]]
+type = 'executable/linux/a.out'
+description = '^a.out'
+
+[[mapping]]
+type = 'executable/mach-o'
+description = '^Mach-O'
+
+[[mapping]]
+type = 'archive/7-zip'
+description = '^7-zip archive data'
+
+[[mapping]]
+type = 'archive/ace'
+description = '^ACE archive data'
+
+[[mapping]]
+type = 'archive/asar'
+description = '^Electron ASAR archive'
+
+[[mapping]]
+type = 'archive/bzip2'
+description = '^bzip2 compressed data'
+
+[[mapping]]
+type = 'archive/cabinet'
+description = '^installshield cab'
+
+[[mapping]]
+type = 'archive/cabinet'
+description = '^microsoft cabinet archive data'
+
+[[mapping]]
+type = 'archive/cpio'
+description = 'cpio archive'
+
+[[mapping]]
+type = 'archive/gzip'
+description = '^gzip compressed data'
+
+[[mapping]]
+type = 'archive/iso'
+description = 'ISO 9660'
+
+[[mapping]]
+type = 'archive/lzma'
+description = '^LZMA compressed data'
+
+[[mapping]]
+type = 'archive/mpq'
+description = '^MoPaQ \(MPQ\) archive'
+
+[[mapping]]
+type = 'archive/rar'
+description = '^rar archive data'
+
+[[mapping]]
+type = 'archive/squashfs'
+description = '^Squashfs filesystem'
+
+[[mapping]]
+type = 'archive/tar'
+description = '^(GNU|POSIX) tar archive'
+
+[[mapping]]
+type = 'archive/ar'
+description = '^current ar archive'
+
+[[mapping]]
+type = 'archive/vhd'
+description = '^Microsoft Disk Image'
+
+[[mapping]]
+type = 'archive/vmdk'
+description = '^VMware4? disk image'
+
+[[mapping]]
+type = 'archive/xz'
+description = '^XZ compressed data'
+
+[[mapping]]
+type = 'archive/zip'
+description = '^zip archive data'
+
+[[mapping]]
+type = 'archive/zstd'
+description = '^Zstandard compressed data'
+
+[[mapping]]
+type = 'archive/zpaq'
+description = '^ZPAQ file'
+
+[[mapping]]
+type = 'network/pcap'
+description = '^(tcpdump|pcap)'
+
+[[mapping]]
+type = 'document/pdf'
+description = '^pdf document'
+
+[[mapping]]
+type = 'document/epub'
+description = '^EPUB document'
+
+[[mapping]]
+type = 'document/mobi'
+description = '^Mobipocket E-book'
+
+[[mapping]]
+type = 'resource/map/warcraft3'
+description = '^Warcraft III map file$'
+
+[[mapping]]
+type = 'image/bmp'
+description = '^pc bitmap'
+
+[[mapping]]
+type = 'image/gif'
+description = '^gif image data'
+
+[[mapping]]
+type = 'image/jpg'
+description = '^jpeg image data'
+
+[[mapping]]
+type = 'image/png'
+description = '^png image data'
+
+[[mapping]]
+type = 'image/tiff'
+description = '^TIFF image data'
+
+[[mapping]]
+type = 'image/webp'
+description = 'Web/P image'
+
+[[mapping]]
+type = 'installer/windows/msi'
+description = '(Installation Database|Windows Installer)'
+
+[[mapping]]
+type = 'document/office/excel'
+description = 'Microsoft[^\|]+Excel'
+
+[[mapping]]
+type = 'document/office/powerpoint'
+description = 'Microsoft.*PowerPoint'
+
+[[mapping]]
+type = 'document/office/word'
+description = 'Microsoft[^\|]+Word'
+
+[[mapping]]
+type = 'document/office/rtf'
+description = 'Rich Text Format'
+
+[[mapping]]
+type = 'document/office/ole'
+description = 'OLE 2'
+
+[[mapping]]
+type = 'document/office/hwp'
+description = 'Hangul \(Korean\) Word Processor File'
+
+[[mapping]]
+type = 'document/office/unknown'
+description = 'Composite Document File|CDFV2'
+
+[[mapping]]
+type = 'document/office/unknown'
+description = 'Microsoft[^\|]+(OOXML|Document)'
+
+[[mapping]]
+type = 'document/office/unknown'
+description = 'Number of (Characters|Pages|Words)'
+
+[[mapping]]
+type = 'audiovisual/flash'
+description = 'Macromedia Flash'
+
+[[mapping]]
+type = 'code/autorun'
+description = 'microsoft windows autorun'
+
+[[mapping]]
+type = 'code/batch'
+description = 'dos batch file'
+
+[[mapping]]
+type = 'java/jar'
+description = '[ (]Jar[) ]'
+
+[[mapping]]
+type = 'java/class'
+description = 'java class data'
+
+[[mapping]]
+type = 'resource/pyc'
+description = 'python [^\|]+byte'
+
+[[mapping]]
+type = 'resource/pyc'
+description = '^Byte-compiled Python module'
+
+[[mapping]]
+type = 'resource/yara/v3'
+description = '^YARA 3.x compiled rule set'
+
+[[mapping]]
+type = 'android/apk'
+description = 'Android package \(APK\)'
+
+[[mapping]]
+type = 'code/xml'
+description = 'OpenGIS KML'
+
+[[mapping]]
+type = 'code/xml'
+description = 'xml'
+
+[[mapping]]
+type = 'image/tim'
+description = 'TIM image'
+
+[[mapping]]
+type = 'network/sff'
+description = 'Frame Format'
+
+[[mapping]]
+type = 'shortcut/windows'
+description = '^MS Windows shortcut'
+
+[[mapping]]
+type = 'document/email'
+description = 'Mime entity text'
+
+[[mapping]]
+type = 'document/email'
+description = 'MIME entity, ASCII text'
+
+[[mapping]]
+type = 'document/email'
+description = '^message/rfc822'
+
+[[mapping]]
+type = 'metadata/sysmon/evt'
+description = 'MS Windows Vista(-8.1)? Event Log'
+
+[[mapping]]
+type = 'metadata/sysmon/evt'
+description = 'MS Windows 10-11 Event Log'
+
+[[mapping]]
+type = 'metadata/minidump'
+description = 'Mini DuMP crash report'
+
+[[mapping]]
+type = 'image/emf'
+description = 'Windows Enhanced Metafile'
+
+[[mapping]]
+type = 'resource/msvc'
+description = 'MSVC \.res'
+
+[[mapping]]
+type = 'pgp/pubkey'
+description = '^PGP public key'
+
+[[mapping]]
+type = 'pgp/privkey'
+description = '^PGP private key block'
+
+[[mapping]]
+type = 'pgp/encrypted'
+description = '^PGP RSA encrypted session key'
+
+[[mapping]]
+type = 'pgp/message'
+description = '^PGP message Public-Key Encrypted Session Key'
+
+[[mapping]]
+type = 'pgp/symmetric'
+description = '^PGP message Symmetric-Key Encrypted Session Key'
+
+[[mapping]]
+type = 'gpg/symmetric'
+description = '^GPG symmetrically encrypted data'
+
+[[mapping]]
+type = 'video/asf'
+description = '^Microsoft ASF'
+
+[[mapping]]
+type = 'code/php'
+description = '^PHP script'
+
+# --- e. Fallbacks ---
+[[mapping]]
+type = 'image/{mime_subtype}'
+mime = '^image/'
+
+[[mapping]]
+type = 'text/plain'
+mime = '^text/'

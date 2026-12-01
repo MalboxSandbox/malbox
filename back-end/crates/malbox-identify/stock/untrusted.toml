@@ -1,0 +1,15 @@
+# Vendored from https://github.com/CybercentreCanada/assemblyline-base
+# commit f90257d4b8ce305fd24b25301be48ad0ee22603f, `untrusted_mimes` in
+# assemblyline/common/identify_defaults.py (MIT, see LICENSE-assemblyline);
+# types renamed to the Malbox taxonomy.
+#
+# Fallback types for MIME types (libmagic's, then Magika's) when every other
+# stage left a file as `unknown` or `text/plain`.
+
+[untrusted_mimes]
+"application/javascript" = "code/javascript"
+"application/x-powershell" = "code/powershell"
+"text/x-java" = "code/java"
+"text/html" = "code/html"
+"text/x-c++" = "code/c++"
+"text/x-c" = "code/c"

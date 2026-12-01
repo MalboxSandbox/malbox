@@ -1,0 +1,178 @@
+# Canonical file extensions per type. Entries after the first block are vendored from https://github.com/CybercentreCanada/assemblyline-base
+# commit f90257d4b8ce305fd24b25301be48ad0ee22603f (MIT, see LICENSE-assemblyline);
+# types renamed to the Malbox taxonomy.
+#
+# The Office word/excel/powerpoint types are resolved in code (OOXML MIME
+# types get .docx/.xlsx/.pptx). AssemblyLine's `wp` and `lwp` gained a
+# leading dot.
+
+[types."executable/windows/pe32"]
+extension = ".exe"
+
+[types."executable/windows/pe64"]
+extension = ".exe"
+
+[types."executable/windows/dotnet"]
+extension = ".exe"
+
+[types."executable/windows/dll32"]
+extension = ".dll"
+
+[types."executable/windows/dll64"]
+extension = ".dll"
+
+[types."installer/windows/msi"]
+extension = ".msi"
+
+[types."code/powershell"]
+extension = ".ps1"
+
+[types."code/javascript"]
+extension = ".js"
+
+[types."code/vbs"]
+extension = ".vbs"
+
+[types."code/batch"]
+extension = ".bat"
+
+[types."code/hta"]
+extension = ".hta"
+
+[types."code/python"]
+extension = ".py"
+
+[types."code/shell"]
+extension = ".sh"
+
+[types."document/office/rtf"]
+extension = ".rtf"
+
+[types."document/office/onenote"]
+extension = ".one"
+
+[types."document/pdf"]
+extension = ".pdf"
+
+[types."shortcut/windows"]
+extension = ".lnk"
+
+[types."java/jar"]
+extension = ".jar"
+
+[types."android/apk"]
+extension = ".apk"
+
+[types."archive/zip"]
+extension = ".zip"
+
+[types."archive/chm"]
+extension = ".chm"
+
+[types."archive/iso"]
+extension = ".iso"
+
+[types."archive/rar"]
+extension = ".rar"
+
+[types."archive/udf"]
+extension = ".udf"
+
+[types."archive/vhd"]
+extension = ".vhd"
+
+[types."archive/7-zip"]
+extension = ".7z"
+
+[types."audiovisual/flash"]
+extension = ".swf"
+
+[types."code/a3x"]
+extension = ".a3x"
+
+[types."code/applescript"]
+extension = ".applescript"
+
+[types."code/applescript/compiled"]
+extension = ".scpt"
+
+[types."code/c"]
+extension = ".c"
+
+[types."code/csharp"]
+extension = ".cs"
+
+[types."code/html"]
+extension = ".html"
+
+[types."code/java"]
+extension = ".java"
+
+[types."code/lua"]
+extension = ".lua"
+
+[types."code/pdfjs"]
+extension = ".js"
+
+[types."code/perl"]
+extension = ".pl"
+
+[types."code/php"]
+extension = ".php"
+
+[types."code/ruby"]
+extension = ".rb"
+
+[types."code/vbe"]
+extension = ".vbe"
+
+[types."code/wsf"]
+extension = ".wsf"
+
+[types."document/office/mhtml"]
+extension = ".mhtml"
+
+[types."document/office/ole"]
+extension = ".doc"
+
+[types."document/office/unknown"]
+extension = ".doc"
+
+[types."document/office/visio"]
+extension = ".vsd"
+
+[types."document/office/wordperfect"]
+extension = ".wp"
+
+[types."document/office/wordpro"]
+extension = ".lwp"
+
+[types."document/email"]
+extension = ".eml"
+
+[types."executable/web/wasm"]
+extension = ".wasm"
+
+[types."executable/windows/dos"]
+extension = ".exe"
+
+[types."executable/windows/com"]
+extension = ".exe"
+
+[types."executable/linux/elf32"]
+extension = ".elf"
+
+[types."executable/linux/elf64"]
+extension = ".elf"
+
+[types."executable/linux/so32"]
+extension = ".so"
+
+[types."executable/linux/so64"]
+extension = ".so"
+
+[types."silverlight/xap"]
+extension = ".xap"
+
+[types."text/windows/registry"]
+extension = ".reg"

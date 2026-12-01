@@ -1,0 +1,41 @@
+[package]
+name = "malbox-identify"
+version.workspace = true
+rust-version.workspace = true
+edition = "2024"
+
+[dependencies]
+magic = { workspace = true }
+yara-x = { workspace = true }
+# rule declarations per file, for source listings
+yara-x-parser = "1.25"
+notify = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+regex = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+uuid = { workspace = true }
+tempfile = { workspace = true }
+arc-swap = "1.9.1"
+# structural refiners
+zip = { version = "9.9", default-features = false }
+cfb = "0.16"
+csv = "1.4"
+url = "2"
+memchr = "2"
+# content-type model (pure-Rust tract backend)
+magika = "=2.0.0-rc.0"
+# Not used directly: magika-tract-runtime 0.0.1 (pulled in by the magika
+# release candidate) does not compile against tract 0.23.11, so pin the tract
+# version it was released against. Drop these two pins, and move magika off
+# the release candidate, once a magika release builds against current tract.
+tract-core = "=0.23.10"
+tract-linalg = "=0.23.10"
+
+[lints]
+workspace = true
