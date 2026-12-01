@@ -125,41 +125,37 @@ For each analysed artifact, a host plugin gets a job when:
 
 ### File types
 
-Malbox derives the type from the libmagic MIME type, the libmagic description, and the file extension. The first matching row wins.
+Malbox identifies every stored file (submissions and extracted children) with a pipeline modelled on AssemblyLine 4: libmagic, custom magic rules, an ordered MIME/description/extension mapping table, structural refiners (PE headers, ZIP members, OLE CLSIDs and encryption, PDF markers, JSON/CSV, URI files), YARA rules, Magika, and fallback types for untrusted MIME types. The type is stamped when the artifact is stored; rule changes affect new artifacts only. Each artifact records which stage decided its type (`identification` in `GET /v1/tasks/{id}/tree`).
+
+Common types the stock mapping table assigns, first matching row wins:
 
 | Artifact type | Detected from |
 |---------------|---------------|
 | `empty` | Zero-byte file |
 | `executable/windows/dotnet` | .NET assembly |
 | `executable/windows/dll64`, `executable/windows/dll32` | PE32+ / PE32 DLL |
-| `executable/windows/pe64`, `executable/windows/pe32` | PE32+ / PE32 or MS-DOS executable |
+| `executable/windows/pe64`, `executable/windows/pe32` | PE32+ / PE32; MS-DOS executables are re-checked for a PE header (`executable/windows/dos` when there is none) |
 | `executable/linux/elf64`, `executable/linux/elf32` | 64-bit / 32-bit ELF |
 | `executable/macos/macho` | Mach-O |
 | `installer/windows/msi` | MSI installer |
-| `java/jar` | JAR archive or `.jar` extension |
-| `android/apk` | ZIP with `.apk` extension |
-| `document/office/word`, `document/office/excel`, `document/office/powerpoint` | OOXML or legacy Office MIME types |
+| `java/jar`, `android/apk`, `ios/ipa` | JAR/APK/IPA, also told apart from plain ZIPs by their members |
+| `document/office/word`, `document/office/excel`, `document/office/powerpoint` | OOXML or legacy Office documents |
+| `document/office/passwordprotected` | Encrypted Office documents |
 | `document/office/rtf` | RTF |
 | `document/office/onenote` | `.one` extension |
 | `document/office/ole` | Other OLE compound documents |
-| `document/pdf` | PDF |
+| `document/pdf`, `document/pdf/passwordprotected`, `document/pdf/portfolio` | PDF |
 | `shortcut/windows` | Windows shortcut (`.lnk`) |
 | `archive/zip`, `archive/7-zip`, `archive/rar`, `archive/gzip`, `archive/bzip2`, `archive/xz`, `archive/tar`, `archive/cab`, `archive/iso` | Archive MIME types |
 | `network/pcap`, `network/pcapng` | Packet captures |
-| `code/powershell` | `.ps1`, `.psm1` |
-| `code/javascript` | `.js`, `.jse` |
-| `code/vbs` | `.vbs`, `.vbe` |
-| `code/batch` | `.bat`, `.cmd` |
-| `code/hta` | `.hta` |
-| `code/python` | Python MIME type or `.py` |
-| `code/shell` | Shell script MIME type or `.sh` |
+| `code/powershell`, `code/javascript`, `code/vbs`, `code/batch`, `code/hta`, `code/python`, `code/shell` | Extensions, MIME types, or the stock YARA rules for files without a telling name |
 | `code/html` | HTML |
-| `text/json`, `text/xml` | JSON, XML |
+| `text/json`, `text/xml`, `text/csv` | JSON, XML, CSV |
 | `image/<subtype>` | Any `image/*` MIME type, for example `image/png` |
 | `text/plain` | Any other `text/*` MIME type |
 | `unknown` | Anything else |
 
-Files the table leaves as `unknown` or `text/plain` can get a type from custom YARA rules. See [`[identify]`](/reference/configuration/identify).
+The stock content also covers AssemblyLine's trusted MIME types and magic patterns. You can add mapping rows, YARA and magic rules, Magika labels and types, test them, and disable stock YARA rules in **Settings → Identification** or with [`[identify]`](/reference/configuration/identify) source files.
 
 ## Detonation
 

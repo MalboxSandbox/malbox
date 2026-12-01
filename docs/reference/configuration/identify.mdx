@@ -1,41 +1,89 @@
 ---
 title: "Identify"
-description: "Reference for the [identify] section of malbox.toml: custom YARA rules that assign artifact types to files the built-in identification does not recognise"
+description: "Reference for the [identify] section of malbox.toml and the identification sources it points at: mapping rows, YARA rules, magic rules, Magika labels and types"
 ---
 
-This page documents the `[identify]` section of `malbox.toml`. It points Malbox at custom YARA rules that give files an [artifact type](/task-management/orchestration#file-types). Plugins and detonation profiles route on artifact types, so a custom rule is how a plugin for a new format gets its files.
+This page documents the `[identify]` section of `malbox.toml` and the user identification sources in the directory it names. Identification gives every stored file an [artifact type](/task-management/orchestration#file-types); plugins and detonation profiles route on artifact types, so adding a rule is how a plugin for a new format gets its files.
 
-The section is optional. Without it, Malbox loads rules from `identify/` in the config directory (by default `~/.config/malbox/identify`) and watches that directory for changes.
+The section is optional. Without it, Malbox reads sources from `identify/` in the config directory (by default `~/.config/malbox/identify`) and watches that directory for changes. The same sources can be edited in **Settings → Identification** or through `/v1/identify`.
 
 ## `[identify]`
 
 ```toml
 [identify]
-rules_dir = "/home/malbox/.config/malbox/identify"
+dir = "/home/malbox/.config/malbox/identify"
 watch = true
 ```
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `rules_dir` | path | `<config_dir>/identify` | Directory of rule files. Every `*.yar` and `*.yara` file directly inside it is loaded, in file name order, as one rule set. Hidden files are ignored. |
-| `watch` | bool | `true` | Reload the rules while the daemon runs when a rule file is added, changed, renamed, or removed. The daemon creates `rules_dir` if it is missing. If the directory cannot be created or watched (for example, the system's inotify watch limit is reached), the daemon logs a warning and loads rules only at startup. When `false`, rules are loaded only at startup, and a missing directory means only the built-in identification runs. |
+| `dir` | path | `<config_dir>/identify` | Directory of user identification sources (layout below). Missing files mean only the stock sources apply. |
+| `watch` | bool | `true` | Reload the sources while the daemon runs when one is added, changed, renamed, or removed. The daemon creates `dir`, `dir/rules` and `dir/magic` if they are missing. If the directory cannot be watched (for example, the system's inotify watch limit is reached), the daemon logs a warning; changes made through the API still apply. |
 
-At startup, the daemon refuses to start when a rule file does not compile, when a rule has malformed `type` or `score` metadata, or when a `private` rule declares a `type`. Private rules never match on their own, so their `type` could never apply. The error lists every compile error with its file and line, and names the rule for metadata errors.
+## Source directory
 
-With `watch` on, Malbox recompiles the whole rule set about half a second after the last change in the directory. Files identified after that use the new rules, and files already being identified finish with the old ones. If the new rules do not compile, the daemon logs the error and keeps the previous rules. Removing every rule file switches back to the built-in identification only.
+```text
+<dir>/identify.toml     mapping rows, Magika labels, untrusted MIME types, types, disabled stock rules
+<dir>/rules/*.yar       YARA rules (also *.yara)
+<dir>/magic/*.magic     libmagic rules
+```
 
-## When rules apply
+Hidden files are ignored. At startup, the daemon refuses to start when a source is invalid and lists every problem with the file it is in. While the daemon runs, Malbox reloads about half a second after the last change; if the new sources are invalid it keeps the previous ones, logs the error and shows it in **Settings → Identification**. Files identified after a reload use the new sources; identification is stamped when an artifact is stored, so existing artifacts keep their types.
 
-Custom rules run only when the built-in identification returns `unknown` or `text/plain`. They never override a type the built-in table recognised, such as `executable/windows/pe32` or `archive/zip`. This matches AssemblyLine.
+## Pipeline
 
-Among the matching rules, the one with the highest `score` wins. If two rules have the same score, the one declared first wins, in file name order and then in the order rules appear in the file. Rules without a `type` never assign a type, so you can use them, usually as `private` rules, as helpers in other rules' conditions. If no rule matches, or a scan takes longer than 5 seconds, the file keeps its built-in type.
+Each file goes through these stages in order. The artifact's `identification` trace (and the test bench) shows every stage that ran and the one that decided the type.
 
-## Writing rules
+1. **libmagic**: the system database gives the MIME type and description.
+2. **Custom magic**: the stock rules (AssemblyLine's `custom.magic`) and `magic/*.magic` run as one magic file; the first match reading `custom: <type>` decides the type (text after `custom:` up to the first comma) and skips the mapping table.
+3. **Mapping table**: your `[[mapping]]` rows, then the stock rows; the first matching row wins.
+4. **Refiners**: PE header check for MS-DOS executables, ZIP members (JAR, APK, IPA, OOXML), OLE root CLSID and Office encryption, PDF encryption and portfolios, JSON and CSV for plain text, and `uri/<scheme>` for AssemblyLine URI files.
+5. **YARA**: the stock rules (AssemblyLine's `custom.yara`) and `rules/*.yar`.
+6. **Magika**: for files at least 200 bytes long that are still `unknown` or `text/plain`.
+7. **Untrusted MIME types**: for files still `unknown` or `text/plain`, a type for libmagic's MIME type, then Magika's.
+
+## `identify.toml`
+
+```toml
+disabled_stock_rules = ["code_javascript"]
+
+[[mapping]]
+type = "archive/foo"
+description = '^foo archive data'
+extension = ["foo"]
+
+[magika_labels]
+kotlin = "code/kotlin"
+
+[untrusted_mimes]
+"text/x-foo" = "code/foo"
+
+[types."archive/foo"]
+extension = ".foo"
+description = "Foo archive"
+```
+
+| Key | Description |
+|-----|-------------|
+| `disabled_stock_rules` | Identifiers of stock YARA rules that never assign a type. An unknown name is an error. |
+| `[[mapping]]` | Rows evaluated before the stock rows. `type` is required (no whitespace; `{mime_subtype}` is replaced by the part of the MIME type after `/`). `mime` is a regex searched in the lowercased MIME type, `description` a regex searched in the libmagic description (both case-insensitive), `extension` a list of lowercase extensions without the dot. A row needs at least one condition, and all of its conditions must hold. |
+| `[magika_labels]` | Magika label to type, consulted before the stock labels. Labels must be Magika labels. Labels in neither table map to `<group>/<label>` for the code, document, archive, executable, audio, video and font groups and `image/<label>` for images; generic text and random-data labels never decide. |
+| `[untrusted_mimes]` | MIME type to type, consulted before the stock entries. |
+| `[types."<type>"]` | `extension` (with the leading dot) names samples of that type inside guests; `description` is shown in the UI. |
+
+Saving `identify.toml` from the UI or the API rewrites the file, so comments in a hand-edited file are lost.
+
+## YARA rules
 
 | Metadata | Type | Description |
 |----------|------|-------------|
 | `type` | string | Artifact type to assign, e.g. `archive/foo`. No whitespace. |
 | `score` | integer | Priority when several rules match. Default `0`. |
+| `applies_to` | string | Regex that must match the whole current type for the rule to apply, e.g. `executable/windows/pe(32|64)`. |
+
+Without `applies_to`, a rule only replaces `unknown` or `text/plain`, like AssemblyLine. With it, the rule refines exactly the types it names. Among the matching rules the one with the highest `score` wins; on a tie, the one declared first (stock rules, then your files in name order). Rules without a `type` are helpers, usually `private`, for other rules' conditions; a `private` rule cannot declare a `type`. A scan that takes longer than 5 seconds keeps the current type.
+
+Stock rules live in the namespace `stock`, your files share the namespace `default`, so your rules can use helpers from your other files but not from the stock rules. Traces name the winning rule as `namespace:identifier`, e.g. `stock:code_javascript`.
 
 Rules can read these string variables:
 
@@ -43,13 +91,13 @@ Rules can read these string variables:
 |----------|-------|
 | `mime` | MIME type reported by libmagic, e.g. `text/plain` |
 | `magic` | libmagic description, e.g. `ASCII text` |
-| `type` | Type from the built-in identification: `unknown` or `text/plain` |
+| `type` | Type assigned by the earlier stages |
 | `extension` | File name extension in lowercase, without the dot; empty when the file has no name |
 
-These YARA-X modules are available: `pe`, `elf`, `dotnet`, `lnk`, `macho`, `math`, `hash`, `string`, `time`, and `zip`. `mime`, `magic`, and `type` have the same names and meaning as in AssemblyLine's `custom.yara`, so its rules can be reused. YARA-X accepts libyara's looser regular expression syntax here, but a `[` inside a character class must still be escaped as `\[`. Fix that and AssemblyLine's stock `custom.yara` compiles.
+These YARA-X modules are available: `pe`, `elf`, `dotnet`, `lnk`, `macho`, `math`, `hash`, `string`, `time`, and `zip`. YARA-X accepts libyara's looser regular expression syntax here, but a `[` inside a character class must be escaped as `\[`.
 
 ```yara
-// ~/.config/malbox/identify/custom.yar
+// ~/.config/malbox/identify/rules/custom.yar
 
 rule archive_foo {
     meta:
@@ -60,14 +108,14 @@ rule archive_foo {
         $magic at 0
 }
 
-rule code_custom_script {
+rule pe_with_foo_overlay {
     meta:
-        type = "code/custom"
-        score = 5
+        type = "executable/windows/foo"
+        applies_to = "executable/windows/(pe|dll)(32|64)"
     strings:
-        $shebang = "#!/usr/bin/customsh"
+        $marker = "FOOPACK"
     condition:
-        type == "text/plain" and ($shebang at 0 or extension == "csh2")
+        $marker
 }
 ```
 
@@ -78,3 +126,29 @@ A plugin then routes on the new type:
 stage = "extract"
 accepts = "archive/foo"
 ```
+
+## Magic rules
+
+Files in `magic/` use libmagic's magic(5) format. A match whose message starts with `custom:` assigns the type that follows:
+
+```text
+# ~/.config/malbox/identify/magic/foo.magic
+0   string   FOO1   custom: archive/foo
+```
+
+libmagic logs the line of a syntax error on the daemon's standard error; the API and UI name the rejected file.
+
+## API
+
+| Method and path | Description |
+|-----------------|-------------|
+| `GET /v1/identify` | Generation, last reload error, Magika state, counts |
+| `GET /v1/identify/sources` | Rule and magic files with etags and the loaded rules of each YARA file |
+| `GET /v1/identify/stock`, `GET /v1/identify/types` | Stock tables; every known type with its extension |
+| `GET`, `PUT`, `DELETE /v1/identify/rules/{file}` | Read (`?origin=stock` for `al4.yar`), create or replace (`{"content": "..."}`), delete a rule file |
+| `GET`, `PUT`, `DELETE /v1/identify/magic/{file}` | The same for magic files (`al4.magic` is the stock file) |
+| `GET`, `PUT /v1/identify/config` | `identify.toml` as JSON (`{"config": {...}}`) |
+| `POST /v1/identify/validate` | Check unsaved changes: `{"rules": {"x.yar": "..." or null}, "magic": {...}, "config": {...}}` |
+| `POST /v1/identify/test` | Multipart: `file` or `sha256` of a stored sample, optional `name` and `draft` (JSON as for validate); returns the identification with the saved sources and with the draft |
+
+File names are lowercase letters, digits, `-` and `_` (at most 64 characters) plus `.yar`, `.yara` or `.magic`; rule and magic files are limited to 1 MiB, `identify.toml` to 256 KiB. Replacing or deleting a file needs an `If-Match` header with its etag (from `sources` or a previous write, `*` for any); creating a file needs none. A stale etag returns `412`; sources that do not compile return `422` with the errors keyed by source (`rules/x.yar`, `identify.toml`), and nothing is written. Every applied change and failed reload is sent on `GET /v1/events` (global scope) as an `identify` event with the new `generation`.
