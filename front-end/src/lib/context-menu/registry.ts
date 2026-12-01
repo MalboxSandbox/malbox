@@ -15,7 +15,7 @@ import {
 	setArtifactPriority
 } from '#lib/api/tasks.ts';
 import { isApiError } from '#lib/api/errors.ts';
-import { relatedSamplesHref } from '#lib/search/query.ts';
+import { indicatorHref, relatedSamplesHref } from '#lib/search/query.ts';
 import { workbenchHref } from '#lib/utils/workbench.ts';
 import type { TaskStatus } from '#lib/api/types.ts';
 
@@ -356,13 +356,22 @@ function buildIndicatorMenu(ctx: ContextPayload): MenuItem[] {
 	if (lookup || subtype) items.push(SEP);
 	if (lookup) items.push(lookup);
 	if (subtype) {
-		items.push({
-			kind: 'action',
-			id: 'find-related',
-			label: 'Find related samples',
-			icon: 'lookup',
-			handler: () => goto(relatedSamplesHref(subtype, ctx.value))
-		});
+		items.push(
+			{
+				kind: 'action',
+				id: 'open-indicator',
+				label: 'Open indicator page',
+				icon: 'openSample',
+				handler: () => goto(indicatorHref(subtype, ctx.value))
+			},
+			{
+				kind: 'action',
+				id: 'find-related',
+				label: 'Search samples with it',
+				icon: 'lookup',
+				handler: () => goto(relatedSamplesHref(subtype, ctx.value))
+			}
+		);
 	}
 	if (s.showTransformSubmenu) {
 		const transform = transformSubmenu();

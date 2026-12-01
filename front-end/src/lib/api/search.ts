@@ -28,3 +28,25 @@ export async function searchFacets(
 	if (p.size !== undefined) params.set('size', String(p.size));
 	return requestJson<FacetResponse>(fetchFn, `/v1/search/${index}/facets?${params.toString()}`);
 }
+
+/** Matches per day/week/month (non-empty buckets, oldest first). */
+export interface SearchHistogram {
+	interval: 'day' | 'week' | 'month';
+	buckets: { start: string; count: number }[];
+	/** Buckets only cover this many recent days, when limited. */
+	window_days: number | null;
+}
+
+export async function searchHistogram(
+	fetchFn: FetchLike,
+	index: SearchIndex,
+	p: { q: string; interval?: 'day' | 'week' | 'month' }
+): Promise<SearchHistogram> {
+	const params = new URLSearchParams();
+	params.set('q', p.q);
+	if (p.interval) params.set('interval', p.interval);
+	return requestJson<SearchHistogram>(
+		fetchFn,
+		`/v1/search/${index}/histogram?${params.toString()}`
+	);
+}
