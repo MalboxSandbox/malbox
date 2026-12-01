@@ -15,6 +15,8 @@ use malbox_plugin_internal::transport::daemon::GuestClientTls;
 use malbox_resources::{MachinePool, NetworkMode, ResolvedTransport, resolve_transport};
 use malbox_scheduler::{OrchestratorCore, OrchestratorHandle};
 use malbox_utils::BlobStore;
+use malbox_utils::identify::{CustomRules, RulesWatcher, set_custom_rules};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -37,12 +39,14 @@ pub use error::DaemonError;
 ///
 /// # Errors
 ///
-/// Returns an error when configuration validation fails, the database cannot be
+/// Returns an error when configuration validation fails, the custom
+/// identification rules do not compile, the database cannot be
 /// initialised, the provider, plugin registry, IPC reactor, plugin manager or
 /// orchestrator fail to start, machine reconciliation fails, or the HTTP server errors.
 #[instrument(skip_all, err)]
 pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::Result<()> {
     validate_config(config)?;
+    let identify_reload_join = init_identify_rules(config, &shutdown_token)?;
 
     let db = {
         let _span = info_span!("init.database").entered();
@@ -142,11 +146,8 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
         if search_join.await.is_err() {
             warn!("Search indexer task panicked during shutdown");
         }
-        if let Some(join) = plugin_reload_join
-            && join.await.is_err()
-        {
-            warn!("Plugin reload task panicked during shutdown");
-        }
+        join_reload_task(plugin_reload_join, "Plugin reload").await;
+        join_reload_task(identify_reload_join, "Identification rules reload").await;
         plugin_manager.shutdown().await;
         db.close().await;
         info!("Daemon shut down");
@@ -227,6 +228,94 @@ fn validate_config(config: &Config) -> error::Result<()> {
     malbox_config::validate_search(&config.search)
         .map_err(|e| DaemonError::Configuration(format!("Invalid search config: {e}")))?;
     Ok(())
+}
+
+/// Compiles `[identify] rules_dir` and sets the rules for every file
+/// identification in this process (orchestrator and HTTP uploads alike).
+/// With `watch`, also starts the task that recompiles them when a rule file
+/// changes; the watcher starts before the first load so no change is missed.
+fn init_identify_rules(
+    config: &Config,
+    shutdown_token: &CancellationToken,
+) -> error::Result<Option<JoinHandle<()>>> {
+    let _span = info_span!("init.identify").entered();
+    let dir = config.identify.rules_dir.clone();
+    let watcher = config
+        .identify
+        .watch
+        .then(|| start_rules_watcher(&dir))
+        .flatten();
+
+    let rules = CustomRules::load_dir(&dir)
+        .map_err(|e| DaemonError::Configuration(format!("Invalid identification rules: {e}")))?;
+    log_identify_rules(&dir, rules.as_ref());
+    set_custom_rules(rules);
+
+    let Some(watcher) = watcher else {
+        return Ok(None);
+    };
+    let token = shutdown_token.child_token();
+    Ok(Some(tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                () = token.cancelled() => break,
+                () = watcher.changed() => {}
+            }
+            let load_dir = dir.clone();
+            match tokio::task::spawn_blocking(move || CustomRules::load_dir(&load_dir)).await {
+                Ok(Ok(rules)) => {
+                    log_identify_rules(&dir, rules.as_ref());
+                    set_custom_rules(rules);
+                }
+                Ok(Err(e)) => warn!(
+                    dir = %dir.display(),
+                    error = %e,
+                    "Identification rules not reloaded; keeping the previous rules"
+                ),
+                Err(e) => warn!(error = %e, "Identification rules reload task failed"),
+            }
+        }
+    })))
+}
+
+/// Creates `dir` if needed and watches it. Watching is a convenience, so a
+/// failure (e.g. the inotify watch limit) only costs reloading: the daemon
+/// warns and keeps the rules loaded at startup.
+fn start_rules_watcher(dir: &Path) -> Option<RulesWatcher> {
+    let started = std::fs::create_dir_all(dir)
+        .map_err(|e| format!("cannot create {}: {e}", dir.display()))
+        .and_then(|()| RulesWatcher::start(dir).map_err(|e| e.to_string()));
+    match started {
+        Ok(watcher) => Some(watcher),
+        Err(error) => {
+            warn!(%error, "Identification rules are not watched; rule changes need a daemon restart");
+            None
+        }
+    }
+}
+
+fn log_identify_rules(dir: &Path, rules: Option<&CustomRules>) {
+    if let Some(rules) = rules {
+        info!(
+            dir = %dir.display(),
+            typed_rules = rules.typed_rules(),
+            "Custom identification rules loaded"
+        );
+    } else {
+        info!(
+            dir = %dir.display(),
+            "No custom identification rules; using built-in identification only"
+        );
+    }
+}
+
+/// Awaits an optional reload task at shutdown, logging if it panicked.
+async fn join_reload_task(join: Option<JoinHandle<()>>, task: &str) {
+    if let Some(join) = join
+        && join.await.is_err()
+    {
+        warn!("{task} task panicked during shutdown");
+    }
 }
 
 /// Creates the default provider and resolves the optional guest-access transport.

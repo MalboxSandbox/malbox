@@ -155,6 +155,17 @@ uri = "qemu:///system"
 # watch = true
 
 # -----------------------------------------------------------------------------
+# File identification
+# -----------------------------------------------------------------------------
+# YARA rule files (*.yar, *.yara) that assign artifact types to files the
+# built-in identification leaves as "unknown" or "text/plain". Each rule names
+# its type in `meta: type = "..."`; see the [identify] reference docs.
+
+# [identify]
+# rules_dir = "/home/user/.config/malbox/identify"
+# watch = true                         # reload rules when rule files change
+
+# -----------------------------------------------------------------------------
 # Orchestration
 # -----------------------------------------------------------------------------
 # Limits and policies for recursive analysis. Every key is optional; the

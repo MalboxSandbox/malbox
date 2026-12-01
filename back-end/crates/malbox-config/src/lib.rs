@@ -14,6 +14,8 @@ pub mod core;
 pub mod error;
 /// Guest communication transport settings.
 pub mod guest_access;
+/// Custom file identification rules (`[identify]`).
+pub mod identify;
 /// Managed image store settings.
 pub mod images;
 /// Provider-independent machinery settings.
@@ -40,6 +42,7 @@ pub use cli::CliConfig;
 pub use core::Config;
 pub use error::ConfigError;
 pub use guest_access::{GuestAccessConfig, TransportKind};
+pub use identify::IdentifyConfig;
 pub use images::ImagesConfig;
 pub use machinery::MachineryConfig;
 pub use machines::{Arch, MachineConfig, validate_machine_configs};

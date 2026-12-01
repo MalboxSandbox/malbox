@@ -1,10 +1,19 @@
 //! File identification: maps libmagic output to Malbox's AssemblyLine-style
-//! artifact type taxonomy.
+//! artifact type taxonomy, then lets custom YARA rules ([`CustomRules`])
+//! refine files the built-in table leaves as `unknown` or `text/plain`.
 
-use std::sync::Once;
+use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Once};
+use std::time::Duration;
 
+use arc_swap::ArcSwapOption;
 use magic::cookie::{DatabasePaths, Flags, Load};
 use tracing::warn;
+
+mod watch;
+pub use watch::RulesWatcher;
 
 /// Result of identifying a file: artifact type plus raw libmagic output.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,8 +62,18 @@ fn unknown() -> Identification {
     }
 }
 
-/// Identify `data`. Blocking (libmagic); call inside `spawn_blocking`.
+/// Identify `data`. Blocking (libmagic, custom rules); call inside
+/// `spawn_blocking`.
 pub fn identify(data: &[u8], file_name: Option<&str>) -> Identification {
+    let ext = file_name.and_then(extension);
+    let builtin = builtin_identify(data, ext.as_deref());
+    match CUSTOM_RULES.load_full() {
+        Some(rules) => rules.refine(data, builtin, ext.as_deref()),
+        None => builtin,
+    }
+}
+
+fn builtin_identify(data: &[u8], ext: Option<&str>) -> Identification {
     if data.is_empty() {
         return Identification {
             artifact_type: "empty".to_string(),
@@ -72,12 +91,7 @@ pub fn identify(data: &[u8], file_name: Option<&str>) -> Identification {
         }
         _ => return unknown(),
     };
-    let ext = file_name.and_then(extension);
-    let artifact_type = classify(
-        &mime.to_lowercase(),
-        &description.to_lowercase(),
-        ext.as_deref(),
-    );
+    let artifact_type = classify(&mime.to_lowercase(), &description.to_lowercase(), ext);
     let artifact_type = if artifact_type == IMAGE_MARKER {
         let m = mime.to_lowercase();
         format!("image/{}", m.strip_prefix("image/").unwrap_or_default())
@@ -89,6 +103,287 @@ pub fn identify(data: &[u8], file_name: Option<&str>) -> Identification {
         mime,
         description,
     }
+}
+
+/// Custom rules in effect, replaced by [`set_custom_rules`]. Readers take an
+/// `Arc` without locking and scan with it, so a reload never waits on a scan.
+static CUSTOM_RULES: ArcSwapOption<CustomRules> = ArcSwapOption::const_empty();
+
+/// Longest a custom-rule scan may run; on timeout the built-in type is kept.
+const RULE_SCAN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Built-in types custom rules may replace (AL4's policy).
+fn refinable(artifact_type: &str) -> bool {
+    artifact_type == "unknown" || artifact_type == "text/plain"
+}
+
+/// Why custom identification rules could not be loaded or watched.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum RulesError {
+    /// A rule directory or file could not be read.
+    #[error("cannot read {path}: {source}")]
+    Io {
+        /// Directory or file that failed.
+        path: PathBuf,
+        /// Underlying I/O error.
+        source: std::io::Error,
+    },
+    /// Rule files are not valid YARA; holds every compiler error, each
+    /// naming its file and line.
+    #[error("{0}")]
+    Compile(String),
+    /// A rule's `type` or `score` metadata has the wrong form, or a private
+    /// rule declares a `type` it could never assign.
+    #[error("rule `{rule}`: {reason}")]
+    Metadata {
+        /// Rule identifier.
+        rule: String,
+        /// What is wrong with its metadata.
+        reason: &'static str,
+    },
+    /// The rules directory could not be watched for changes.
+    #[error("cannot watch {path}: {source}")]
+    Watch {
+        /// Directory that could not be watched.
+        path: PathBuf,
+        /// Underlying watcher error.
+        source: notify::Error,
+    },
+}
+
+/// Compiled custom identification rules.
+///
+/// Each YARA rule with `type` metadata assigns that artifact type when it
+/// matches; rules without it are helpers. Rules only run when the built-in
+/// table yields `unknown` or `text/plain`. Among matching rules the highest
+/// integer `score` (default 0) wins, and the earlier rule wins a tie. Rules
+/// read libmagic's output and the file name through the string externals
+/// `mime`, `magic` (description), `type` (built-in type) and `extension`
+/// (lowercase, without the dot; empty when unknown); the first three match
+/// AL4's `custom.yara` externals.
+pub struct CustomRules {
+    rules: yara_x::Rules,
+    /// Rules that assign a type, by identifier (one namespace, so unique).
+    typed: HashMap<String, TypedRule>,
+}
+
+/// What a matching typed rule contributes, resolved once at compile time.
+#[derive(Debug)]
+struct TypedRule {
+    /// Declaration position across all files; the lower wins a score tie.
+    index: usize,
+    score: i64,
+    artifact_type: String,
+}
+
+impl std::fmt::Debug for CustomRules {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CustomRules")
+            .field("typed_rules", &self.typed.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// External variables rules can read; all strings.
+const EXTERNALS: [&str; 4] = ["mime", "magic", "type", "extension"];
+
+/// Whether `path` names a rule file: `*.yar` or `*.yara`, not hidden (editor
+/// lock and swap files start with a dot).
+fn is_rule_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    !name.starts_with('.') && path.extension().is_some_and(|e| e == "yar" || e == "yara")
+}
+
+impl CustomRules {
+    /// Compiles every rule file (`*.yar`, `*.yara`, not hidden) directly
+    /// inside `dir`, in file name order, as one rule set. `Ok(None)` when
+    /// `dir` does not exist or holds no rule files.
+    ///
+    /// # Errors
+    ///
+    /// [`RulesError::Io`] when the directory or a file cannot be read, and
+    /// the errors of [`CustomRules::compile`].
+    pub fn load_dir(dir: &Path) -> Result<Option<Self>, RulesError> {
+        let io_err = |path: &Path| {
+            let path = path.to_path_buf();
+            move |source| RulesError::Io { path, source }
+        };
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(io_err(dir)(e)),
+        };
+        let mut files = Vec::new();
+        for entry in entries {
+            let path = entry.map_err(io_err(dir))?.path();
+            if is_rule_file(&path) && path.is_file() {
+                files.push(path);
+            }
+        }
+        if files.is_empty() {
+            return Ok(None);
+        }
+        files.sort();
+        let sources = files
+            .iter()
+            .map(|path| {
+                let source = std::fs::read_to_string(path).map_err(io_err(path))?;
+                Ok((path.display().to_string(), source))
+            })
+            .collect::<Result<Vec<_>, RulesError>>()?;
+        Self::compile(sources.iter().map(|(o, s)| (o.as_str(), s.as_str()))).map(Some)
+    }
+
+    /// Compiles `(origin, source)` pairs as one rule set; `origin` names the
+    /// source in error messages.
+    ///
+    /// # Errors
+    ///
+    /// [`RulesError::Compile`] with every compiler error when a source is
+    /// not valid YARA, and [`RulesError::Metadata`] when a `type` is not a
+    /// non-empty string without whitespace, a `score` is not an integer, or
+    /// a private rule declares a `type`.
+    ///
+    /// # Panics
+    ///
+    /// Never in practice: the external variable names are fixed, valid
+    /// identifiers, each defined once.
+    pub fn compile<'a>(
+        sources: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Result<Self, RulesError> {
+        let mut compiler = yara_x::Compiler::new();
+        // Accept libyara's looser regex syntax (unescaped `{`, unknown
+        // escapes) so most libyara rule sets compile as they are.
+        compiler.relaxed_re_syntax(true);
+        for name in EXTERNALS {
+            compiler
+                .define_global(name, "")
+                .expect("each external is a valid identifier defined once");
+        }
+        for (origin, source) in sources {
+            // The compiler records every error and keeps going; they are
+            // reported together below so one reload shows all of them.
+            let _ = compiler.add_source(yara_x::SourceCode::from(source).with_origin(origin));
+        }
+        if !compiler.errors().is_empty() {
+            let report: Vec<String> = compiler.errors().iter().map(ToString::to_string).collect();
+            return Err(RulesError::Compile(report.join("\n")));
+        }
+        for warning in compiler.warnings() {
+            warn!("identification rules: {warning}");
+        }
+        let rules = compiler.build();
+        let mut typed = HashMap::new();
+        // `Rules::iter` yields rules in declaration order (rule id order).
+        for (index, rule) in rules.iter().enumerate() {
+            let meta_error = |reason| RulesError::Metadata {
+                rule: rule.identifier().to_string(),
+                reason,
+            };
+            let (artifact_type, score) = rule_meta(&rule).map_err(meta_error)?;
+            let Some(artifact_type) = artifact_type else {
+                continue;
+            };
+            // Private rules never appear among the matching rules.
+            if rule.is_private() {
+                return Err(meta_error("private rules cannot assign a `type`"));
+            }
+            typed.insert(
+                rule.identifier().to_string(),
+                TypedRule {
+                    index,
+                    score,
+                    artifact_type: artifact_type.to_string(),
+                },
+            );
+        }
+        Ok(Self { rules, typed })
+    }
+
+    /// Number of rules that assign an artifact type.
+    pub fn typed_rules(&self) -> usize {
+        self.typed.len()
+    }
+
+    fn refine(&self, data: &[u8], ident: Identification, ext: Option<&str>) -> Identification {
+        if !refinable(&ident.artifact_type) {
+            return ident;
+        }
+        match self.best_match(data, &ident, ext) {
+            Ok(Some(artifact_type)) => Identification {
+                artifact_type,
+                ..ident
+            },
+            Ok(None) => ident,
+            Err(e) => {
+                warn!(error = %e, "custom identification rules failed; keeping the built-in type");
+                ident
+            }
+        }
+    }
+
+    fn best_match(
+        &self,
+        data: &[u8],
+        ident: &Identification,
+        ext: Option<&str>,
+    ) -> Result<Option<String>, yara_x::ScanError> {
+        // A fresh scanner costs ~10 µs (measured, release, 50 rules) next to
+        // libmagic's identification; caching one per thread would need a
+        // self-referential type for no measurable gain.
+        let mut scanner = yara_x::Scanner::new(&self.rules);
+        scanner.set_timeout(RULE_SCAN_TIMEOUT);
+        let values = [
+            ident.mime.as_str(),
+            ident.description.as_str(),
+            ident.artifact_type.as_str(),
+            ext.unwrap_or(""),
+        ];
+        for (name, value) in EXTERNALS.into_iter().zip(values) {
+            scanner
+                .set_global(name, value)
+                .expect("externals are defined as strings at compile time");
+        }
+        let results = scanner.scan(data)?;
+        // `matching_rules` yields rules in arbitrary order, so the tie-break
+        // uses the declaration index recorded at compile time.
+        let best = results
+            .matching_rules()
+            .filter_map(|rule| self.typed.get(rule.identifier()))
+            .max_by_key(|t| (t.score, Reverse(t.index)));
+        Ok(best.map(|t| t.artifact_type.clone()))
+    }
+}
+
+/// A rule's `type` (if any) and `score` (default 0), validated.
+fn rule_meta<'r>(rule: &yara_x::Rule<'_, 'r>) -> Result<(Option<&'r str>, i64), &'static str> {
+    let mut artifact_type = None;
+    let mut score = 0;
+    for (key, value) in rule.metadata() {
+        match (key, value) {
+            ("type", yara_x::MetaValue::String(t))
+                if !t.is_empty() && !t.contains(char::is_whitespace) =>
+            {
+                artifact_type = Some(t);
+            }
+            ("type", _) => return Err("`type` must be a non-empty string without whitespace"),
+            ("score", yara_x::MetaValue::Integer(s)) => score = s,
+            ("score", _) => return Err("`score` must be an integer"),
+            _ => {}
+        }
+    }
+    Ok((artifact_type, score))
+}
+
+/// Makes `rules` refine every later [`identify`] call in this process,
+/// replacing any rules set before; `None` leaves only the built-in
+/// identification. Identifications already running finish with the rules
+/// they started with.
+pub fn set_custom_rules(rules: Option<CustomRules>) {
+    CUSTOM_RULES.store(rules.map(Arc::new));
 }
 
 fn extension(name: &str) -> Option<String> {
@@ -662,5 +957,134 @@ mod tests {
     #[test]
     fn empty_input() {
         assert_eq!(identify(&[], Some("a.txt")).artifact_type, "empty");
+    }
+
+    fn ident(artifact_type: &str, mime: &str) -> Identification {
+        Identification {
+            artifact_type: artifact_type.to_string(),
+            mime: mime.to_string(),
+            description: "data".to_string(),
+        }
+    }
+
+    fn rules(source: &str) -> CustomRules {
+        CustomRules::compile([("test.yar", source)]).expect("test rules compile")
+    }
+
+    const FOO_RULE: &str = r#"
+        rule foo { meta: type = "archive/foo" strings: $m = "FOO1" condition: $m at 0 }
+    "#;
+
+    #[test]
+    fn custom_rules_refine_only_unknown_and_text() {
+        let r = rules(FOO_RULE);
+        let data = b"FOO1 payload";
+        for builtin in ["unknown", "text/plain"] {
+            let got = r.refine(data, ident(builtin, "application/octet-stream"), None);
+            assert_eq!(got.artifact_type, "archive/foo", "{builtin}");
+            assert_eq!(got.mime, "application/octet-stream", "libmagic output kept");
+        }
+        let pe = r.refine(data, ident("executable/windows/pe32", ""), None);
+        assert_eq!(pe.artifact_type, "executable/windows/pe32");
+        let miss = r.refine(b"BAR", ident("unknown", ""), None);
+        assert_eq!(miss.artifact_type, "unknown");
+    }
+
+    #[test]
+    fn highest_score_wins_then_earliest_rule() {
+        let r = rules(
+            r#"
+            rule low { meta: type = "t/low" condition: true }
+            rule high_a { meta: type = "t/high-a" score = 5 condition: true }
+            rule high_b { meta: type = "t/high-b" score = 5 condition: true }
+            rule helper { meta: score = 99 condition: true }
+            "#,
+        );
+        let got = r.refine(b"x", ident("unknown", ""), None);
+        assert_eq!(got.artifact_type, "t/high-a");
+        assert_eq!(r.typed_rules(), 3);
+    }
+
+    #[test]
+    fn externals_expose_libmagic_output_and_extension() {
+        let r = rules(
+            r#"
+            rule ext { meta: type = "code/custom" condition:
+                extension == "foo" and mime == "text/plain" and type == "text/plain"
+                and magic matches /^ASCII text/ }
+            "#,
+        );
+        let mut text = ident("text/plain", "text/plain");
+        text.description = "ASCII text".to_string();
+        let hit = r.refine(b"x", text.clone(), Some("foo"));
+        assert_eq!(hit.artifact_type, "code/custom");
+        let miss = r.refine(b"x", text, Some("bar"));
+        assert_eq!(miss.artifact_type, "text/plain");
+    }
+
+    #[test]
+    fn bad_metadata_is_rejected() {
+        for source in [
+            r#"rule a { meta: type = "" condition: true }"#,
+            r#"rule a { meta: type = "two words" condition: true }"#,
+            r"rule a { meta: type = 1 condition: true }",
+            r#"rule a { meta: type = "t/a" score = "high" condition: true }"#,
+            r#"private rule a { meta: type = "t/a" condition: true }"#,
+        ] {
+            let err = CustomRules::compile([("t.yar", source)]).expect_err(source);
+            assert!(
+                matches!(err, RulesError::Metadata { .. }),
+                "{source}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn compile_errors_from_every_file_are_reported() {
+        let err = CustomRules::compile([
+            ("a.yar", "rule {"),
+            ("b.yar", "rule ok { condition: true }"),
+            ("c.yar", "rule c { condition: undefined_identifier }"),
+        ])
+        .expect_err("two broken files");
+        let report = err.to_string();
+        assert!(matches!(err, RulesError::Compile(_)), "{report}");
+        assert!(
+            report.contains("a.yar") && report.contains("c.yar"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn load_dir_reads_rule_files_in_name_order() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(
+            CustomRules::load_dir(&dir.path().join("missing"))
+                .expect("missing dir is fine")
+                .is_none()
+        );
+        std::fs::write(dir.path().join("notes.txt"), "not a rule").expect("write");
+        assert!(
+            CustomRules::load_dir(dir.path())
+                .expect("no rule files")
+                .is_none()
+        );
+        // `b.yara` uses a private rule from `a.yar`: files form one rule set.
+        std::fs::write(
+            dir.path().join("a.yar"),
+            "private rule magic_foo { strings: $m = \"FOO1\" condition: $m at 0 }",
+        )
+        .expect("write");
+        std::fs::write(
+            dir.path().join("b.yara"),
+            r#"rule foo { meta: type = "archive/foo" condition: magic_foo }"#,
+        )
+        .expect("write");
+        let r = CustomRules::load_dir(dir.path())
+            .expect("rules compile")
+            .expect("rule files found");
+        assert_eq!(r.typed_rules(), 1);
+        let got = r.refine(b"FOO1", ident("unknown", ""), None);
+        assert_eq!(got.artifact_type, "archive/foo");
     }
 }

@@ -98,6 +98,23 @@ chrono = { version = "0.4.45", features = ["serde"] }
 time = { version = "0.3.47", features = ["serde"] }
 tracing = { version = "0.1.44" }
 magic = "0.16.7"
+# Only the modules identification rules use; the protobuf code ships
+# pre-generated, so `generate-proto-code` (and its build-time codegen) is off.
+yara-x = { version = "1.25", default-features = false, features = [
+    "constant-folding",
+    "exact-atoms",
+    "fast-regexp",
+    "dotnet-module",
+    "elf-module",
+    "hash-module",
+    "lnk-module",
+    "macho-module",
+    "math-module",
+    "pe-module",
+    "string-module",
+    "time-module",
+    "zip-module",
+] }
 color-eyre = "0.6.5"
 dialoguer = { version = "0.12.0", features = ["fuzzy-select"] }
 serde_json = "1.0.150"
