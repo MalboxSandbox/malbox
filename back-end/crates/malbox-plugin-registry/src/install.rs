@@ -432,6 +432,7 @@ async fn install_prebuilt(
     let verified = verify_staged_plugin(&staged, checks)
         .inspect_err(|e| observer.step_failed("Validating plugin manifest", &e.to_string()))?;
     observer.step_completed("Validating plugin manifest", "");
+    crate::python_env::provision(&staged, verified.manifest(), observer).await?;
 
     observer.step_started("Installing to plugins directory");
     let dest = plugins_dir.join(&resolved.name);
@@ -543,6 +544,11 @@ pub(crate) struct VerifiedPlugin {
 }
 
 impl VerifiedPlugin {
+    /// The staged plugin's manifest.
+    pub(crate) fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+
     /// Describe the plugin once it has been moved to `plugin_dir`.
     pub(crate) fn into_installed(self, plugin_dir: PathBuf) -> InstalledPlugin {
         InstalledPlugin {

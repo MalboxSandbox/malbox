@@ -251,6 +251,7 @@ async fn build_and_stage(
     let verified = verify_staged_plugin(&staging_plugin, checks)
         .inspect_err(|e| observer.step_failed("Validating plugin manifest", &e.to_string()))?;
     observer.step_completed("Validating plugin manifest", "");
+    crate::python_env::provision(&staging_plugin, verified.manifest(), observer).await?;
 
     observer.step_started("Installing to plugins directory");
     let dest = plugins_dir.join(plugin_name);
@@ -657,14 +658,14 @@ pub async fn install_from_local(
         .await
     } else {
         observer.step_completed("Detecting build system", "prebuilt");
-        copy_prebuilt_local(path, plugin_name, plugins_dir, checks, observer)
+        copy_prebuilt_local(path, plugin_name, plugins_dir, checks, observer).await
     }
 }
 
 /// Install an already-built plugin directory by copying it wholesale. Used when a
 /// local directory has no recognized build system (a shipped or air-gapped
 /// plugin). Copies into a staging directory, checks it, then installs it.
-fn copy_prebuilt_local(
+async fn copy_prebuilt_local(
     path: &Path,
     plugin_name: &str,
     plugins_dir: &Path,
@@ -681,6 +682,7 @@ fn copy_prebuilt_local(
     let verified = verify_staged_plugin(&staging_plugin, checks)
         .inspect_err(|e| observer.step_failed("Validating plugin manifest", &e.to_string()))?;
     observer.step_completed("Validating plugin manifest", "");
+    crate::python_env::provision(&staging_plugin, verified.manifest(), observer).await?;
 
     observer.step_started("Installing to plugins directory");
     let dest = plugins_dir.join(plugin_name);

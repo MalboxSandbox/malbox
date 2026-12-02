@@ -13,6 +13,8 @@ pub mod index;
 pub mod install;
 /// `plugins.lock` model recording installed plugins and their pins.
 pub mod lockfile;
+/// Virtual environments for Python plugins declaring `[runtime.python]`.
+pub mod python_env;
 /// Uninstallation of plugins and lockfile cleanup.
 pub mod remove;
 /// Parsing of install specifiers and resolution to concrete sources.

@@ -18,6 +18,7 @@ chrono = { workspace = true }
 flate2 = "1"
 tar = "0.4"
 which = "8"
+directories = "6.0.0"
 
 [dev-dependencies]
 tempfile = { workspace = true }

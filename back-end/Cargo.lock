@@ -3672,6 +3672,7 @@ name = "malbox-plugin-registry"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "directories",
  "flate2",
  "malbox-config",
  "malbox-installer",
