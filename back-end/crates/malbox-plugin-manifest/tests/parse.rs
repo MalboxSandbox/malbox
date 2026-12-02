@@ -120,7 +120,7 @@ execution = "parallel"
 
 #[test]
 fn parse_accepts_supported_api() {
-    let f = write_toml(&manifest_with_plugin_lines(r#"api = "1.0""#));
+    let f = write_toml(&manifest_with_plugin_lines(r#"api = "1.1""#));
     let m = parse_manifest(f.path()).unwrap();
     assert_eq!(m.plugin.api, Some(malbox_plugin_manifest::api::PLUGIN_API));
 }

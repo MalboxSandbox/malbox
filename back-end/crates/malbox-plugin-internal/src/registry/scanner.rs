@@ -170,7 +170,7 @@ mod tests {
 name = "{name}"
 version = "1.0.0"
 type = "host"
-api = "1.0"
+api = "1.1"
 
 [runtime]
 state = "ephemeral"
@@ -382,7 +382,7 @@ execution = "exclusive"
     fn scan_all_returns_only_usable_plugins() {
         let tmp = TempDir::new().unwrap();
         create_plugin_dir(tmp.path(), "good", &valid_manifest("good"));
-        let no_api = valid_manifest("no-api").replace("api = \"1.0\"\n", "");
+        let no_api = valid_manifest("no-api").replace("api = \"1.1\"\n", "");
         create_plugin_dir(tmp.path(), "no-api", &no_api);
 
         let entries = Scanner::new(tmp.path().to_path_buf()).scan_all().unwrap();
@@ -393,7 +393,7 @@ execution = "exclusive"
     #[test]
     fn scan_one_script_without_api_is_invalid() {
         let tmp = TempDir::new().unwrap();
-        let manifest = valid_manifest("no-api").replace("api = \"1.0\"\n", "");
+        let manifest = valid_manifest("no-api").replace("api = \"1.1\"\n", "");
         let dir = create_plugin_dir(tmp.path(), "no-api", &manifest);
 
         match Scanner::scan_one(&dir) {
@@ -424,7 +424,7 @@ execution = "exclusive"
     #[test]
     fn unsupported_declared_api_is_skipped() {
         let tmp = TempDir::new().unwrap();
-        let manifest = valid_manifest("future").replace("api = \"1.0\"", "api = \"2.0\"");
+        let manifest = valid_manifest("future").replace("api = \"1.1\"", "api = \"2.0\"");
         let dir = create_plugin_dir(tmp.path(), "future", &manifest);
 
         let err = Scanner::scan_one(&dir).unwrap_err();

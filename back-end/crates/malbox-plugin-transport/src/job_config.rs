@@ -17,6 +17,11 @@ pub const ARTIFACT_NAME: &str = "malbox.artifact_name";
 pub const ARTIFACT_DEPTH: &str = "malbox.artifact_depth";
 /// How many analysed artifacts this job may still emit (decimal).
 pub const MAX_ARTIFACTS: &str = "malbox.max_artifacts";
+/// Largest artifact (bytes, decimal) the daemon analyses;
+/// `18446744073709551615` when the submission set `ignore_size`.
+pub const MAX_FILE_SIZE: &str = "malbox.max_file_size";
+/// Bytes still storable in this task (decimal).
+pub const REMAINING_BYTES: &str = "malbox.remaining_bytes";
 /// `true` / `false`.
 pub const DEEP_SCAN: &str = "malbox.deep_scan";
 /// `daemon` / `plugin` (guest plugins only).

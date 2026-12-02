@@ -1,4 +1,4 @@
-plugin_api = 1.0
+plugin_api = 1.1
 malbox-plugin-transport/src/lib.rs: pub const REPORT_RESULT_NAME : & str = "report" ;
 malbox-plugin-transport/src/lib.rs: pub const SHARED_RESULT_NAME : & str = "malbox.shared" ;
 malbox-plugin-transport/src/lib.rs: pub const DROP_RESULT_NAME : & str = "malbox.drop" ;
@@ -23,6 +23,8 @@ malbox-plugin-transport/src/job_config.rs: pub const ARTIFACT_TYPE : & str = "ma
 malbox-plugin-transport/src/job_config.rs: pub const ARTIFACT_NAME : & str = "malbox.artifact_name" ;
 malbox-plugin-transport/src/job_config.rs: pub const ARTIFACT_DEPTH : & str = "malbox.artifact_depth" ;
 malbox-plugin-transport/src/job_config.rs: pub const MAX_ARTIFACTS : & str = "malbox.max_artifacts" ;
+malbox-plugin-transport/src/job_config.rs: pub const MAX_FILE_SIZE : & str = "malbox.max_file_size" ;
+malbox-plugin-transport/src/job_config.rs: pub const REMAINING_BYTES : & str = "malbox.remaining_bytes" ;
 malbox-plugin-transport/src/job_config.rs: pub const DEEP_SCAN : & str = "malbox.deep_scan" ;
 malbox-plugin-transport/src/job_config.rs: pub const LAUNCH_OWNER : & str = "malbox.launch_owner" ;
 malbox-plugin-transport/src/job_config.rs: pub const SHARED : & str = "malbox.shared" ;
@@ -282,6 +284,6 @@ postcard: task_request 01072f73616d706c6501036b65790576616c7565
 postcard: artifact_meta 010100
 record: 4d425850010002010403000000000000
 lock: iceoryx2 0.9.3
-lock: postcard 1.1
+lock: postcard 1.2
 lock: prost 0.14
 report: schema 2..=2

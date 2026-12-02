@@ -334,6 +334,18 @@ impl TaskInfo<'_> {
         self.config_value(job_config::DEEP_SCAN) == Some("true")
     }
 
+    /// Largest artifact size in bytes the daemon analyses. A daemon-provided
+    /// limit; `None` outside the daemon.
+    pub fn max_file_size(&self) -> Option<u64> {
+        self.config_value(job_config::MAX_FILE_SIZE)?.parse().ok()
+    }
+
+    /// Bytes this task may still store. A daemon-provided limit; `None`
+    /// outside the daemon.
+    pub fn remaining_bytes(&self) -> Option<u64> {
+        self.config_value(job_config::REMAINING_BYTES)?.parse().ok()
+    }
+
     /// Ancestors of the current artifact, root first.
     pub fn ancestry(&self) -> Vec<AncestryEntry> {
         self.json_value(job_config::ANCESTRY)
@@ -460,6 +472,34 @@ mod tests {
         assert_eq!(ctx.task().config().get("k"), Some(&"v".to_string()));
         assert_eq!(ctx.task().config_value("k"), Some("v"));
         assert_eq!(ctx.task().config_value("missing"), None);
+    }
+
+    #[test]
+    fn task_limits_parse_daemon_keys() {
+        let ctx_with = |pairs: &[(&str, &str)]| {
+            let config = pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect();
+            Context::new(
+                1,
+                PathBuf::from("/tmp/s.bin"),
+                config,
+                noop_emitter(),
+                None,
+                #[cfg(feature = "guest")]
+                None,
+            )
+        };
+        let ctx = ctx_with(&[
+            (job_config::MAX_FILE_SIZE, "1048576"),
+            (job_config::REMAINING_BYTES, "4096"),
+        ]);
+        assert_eq!(ctx.task().max_file_size(), Some(1_048_576));
+        assert_eq!(ctx.task().remaining_bytes(), Some(4096));
+        let ctx = ctx_with(&[]);
+        assert_eq!(ctx.task().max_file_size(), None);
+        assert_eq!(ctx.task().remaining_bytes(), None);
     }
 
     #[test]

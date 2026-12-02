@@ -147,6 +147,18 @@ impl PyTaskInfo {
     }
 
     #[getter]
+    fn max_file_size(&self) -> PyResult<Option<u64>> {
+        Ok(ctx_from_ptr(self.ptr, &self.valid)?.task().max_file_size())
+    }
+
+    #[getter]
+    fn remaining_bytes(&self) -> PyResult<Option<u64>> {
+        Ok(ctx_from_ptr(self.ptr, &self.valid)?
+            .task()
+            .remaining_bytes())
+    }
+
+    #[getter]
     fn ancestry(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let entries: Vec<serde_json::Value> = ctx_from_ptr(self.ptr, &self.valid)?
             .task()
