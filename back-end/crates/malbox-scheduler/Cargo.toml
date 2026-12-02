@@ -19,6 +19,7 @@ malbox-identify = { path = "../malbox-identify" }
 arc-swap = "1.9.1"
 async-trait.workspace = true
 futures.workspace = true
+globset.workspace = true
 bytes = "1"
 hex.workspace = true
 regex.workspace = true

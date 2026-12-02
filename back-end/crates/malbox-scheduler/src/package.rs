@@ -72,7 +72,8 @@ fn default_package(artifact_type: &str, platform: &MachinePlatform) -> &'static 
     }
 }
 
-/// The command that starts `target` (a file name in the guest sample dir).
+/// The command that starts `target` (a `/`-separated path relative to the
+/// guest sample dir).
 ///
 /// # Errors
 ///
@@ -93,7 +94,11 @@ pub(crate) fn launch_command(
         Some(p) => return Err(format!("unknown package {p} for {}", platform.as_str())),
         None => default_package(artifact_type, platform),
     };
-    let t = target;
+    let target = match platform {
+        MachinePlatform::Windows => target.replace('/', "\\"),
+        MachinePlatform::Linux => target.to_string(),
+    };
+    let t = target.as_str();
     Ok(match (platform, package) {
         (MachinePlatform::Windows, "exe" | "batch") => cmd("cmd.exe", &["/c", t]),
         (MachinePlatform::Windows, "dll") => {
@@ -130,11 +135,40 @@ pub fn sanitize_file_name(name: &str) -> String {
         .collect()
 }
 
-/// File name the sample gets inside the guest: the sanitised artifact name
-/// (or the first 16 hex chars of its SHA-256), plus `extension` (the
-/// canonical extension of its type, with the dot) when missing.
-pub(crate) fn guest_file_name(name: Option<&str>, sha256: &str, extension: Option<&str>) -> String {
-    let mut out = name.map(sanitize_file_name).unwrap_or_default();
+/// Most directory levels of an artifact name kept in its guest path.
+const MAX_GUEST_COMPONENTS: usize = 8;
+
+/// Longest guest path (before the appended extension); leading directories
+/// are dropped to fit, the file name is always kept.
+const MAX_GUEST_PATH_CHARS: usize = 160;
+
+/// Path the sample gets inside the guest sample dir, `/`-separated: the
+/// artifact name split on `/` and `\`, without components made only of dots,
+/// each sanitised, the last 8 kept and leading ones dropped until the path
+/// fits in 160 chars (or the first 16 hex chars of its SHA-256 when nothing
+/// remains), plus `extension` (the canonical extension of its type, with
+/// the dot) on the last component when missing.
+pub(crate) fn guest_relative_path(
+    name: Option<&str>,
+    sha256: &str,
+    extension: Option<&str>,
+) -> String {
+    // Sanitising maps nothing to `.`, so filtering afterwards also drops
+    // components that were dots-only (or empty) before it. Sanitised
+    // components are ASCII: byte length equals char count.
+    let parts: Vec<String> = name
+        .unwrap_or_default()
+        .split(['/', '\\'])
+        .map(sanitize_file_name)
+        .filter(|c| !c.chars().all(|ch| ch == '.'))
+        .collect();
+    let mut keep = parts.len().saturating_sub(MAX_GUEST_COMPONENTS);
+    let mut len = parts[keep..].iter().map(|p| p.len() + 1).sum::<usize>();
+    while len > MAX_GUEST_PATH_CHARS + 1 && keep + 1 < parts.len() {
+        len -= parts[keep].len() + 1;
+        keep += 1;
+    }
+    let mut out = parts[keep..].join("/");
     if out.is_empty() {
         out = sha256.chars().take(16).collect();
     }
@@ -291,17 +325,65 @@ mod tests {
     }
 
     #[test]
+    fn windows_launch_uses_backslashes() {
+        let c = launch_command(
+            "executable/windows/pe32",
+            &MachinePlatform::Windows,
+            "bin/a.exe",
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(c, cmd("cmd.exe", &["/c", "bin\\a.exe"]));
+        assert_eq!(linux("code/shell", None), cmd("sh", &["s.bin"]));
+    }
+
+    #[test]
     fn guest_name_sanitises_and_appends_extension() {
         assert_eq!(
-            guest_file_name(Some("my file (1)"), "abc", Some(".exe")),
+            guest_relative_path(Some("my file (1)"), "abc", Some(".exe")),
             "my_file__1_.exe"
         );
+        assert_eq!(
+            guest_relative_path(Some("dir/sub\\a b.exe"), "abc", None),
+            "dir/sub/a_b.exe"
+        );
+    }
+
+    #[test]
+    fn guest_path_drops_traversal_and_keeps_last_components() {
+        assert_eq!(
+            guest_relative_path(Some("../../x/./y.exe"), "abc", None),
+            "x/y.exe"
+        );
+        assert_eq!(
+            guest_relative_path(Some("1/2/3/4/5/6/7/8/9/f.bin"), "abc", None),
+            "3/4/5/6/7/8/9/f.bin"
+        );
+    }
+
+    #[test]
+    fn guest_path_drops_dot_only_components() {
+        assert_eq!(
+            guest_relative_path(Some("a/.../b.exe"), "abc", None),
+            "a/b.exe"
+        );
+    }
+
+    #[test]
+    fn guest_path_caps_length_keeping_file_name() {
+        let dir = "d".repeat(100);
+        let file = format!("{}.bin", "f".repeat(96));
+        let name = format!("{}/{file}", vec![dir; 7].join("/"));
+        let out = guest_relative_path(Some(&name), "abc", Some(".exe"));
+        assert!(out.len() <= MAX_GUEST_PATH_CHARS + ".exe".len(), "{out}");
+        assert!(out.ends_with(&format!("{file}.exe")), "{out}");
     }
 
     #[test]
     fn guest_name_keeps_existing_extension_case_insensitive() {
         assert_eq!(
-            guest_file_name(Some("SETUP.EXE"), "abc", Some(".exe")),
+            guest_relative_path(Some("SETUP.EXE"), "abc", Some(".exe")),
             "SETUP.EXE"
         );
     }
@@ -309,9 +391,9 @@ mod tests {
     #[test]
     fn guest_name_falls_back_to_sha() {
         let sha = "0123456789abcdef0123456789abcdef";
-        assert_eq!(guest_file_name(None, sha, None), "0123456789abcdef");
+        assert_eq!(guest_relative_path(None, sha, None), "0123456789abcdef");
         assert_eq!(
-            guest_file_name(Some(""), sha, Some(".sh")),
+            guest_relative_path(Some("/./.."), sha, Some(".sh")),
             "0123456789abcdef.sh"
         );
     }
@@ -319,7 +401,7 @@ mod tests {
     #[test]
     fn guest_name_truncates() {
         let long = "a".repeat(150);
-        let out = guest_file_name(Some(&long), "abc", None);
+        let out = guest_relative_path(Some(&long), "abc", None);
         assert_eq!(out.len(), 100);
     }
 

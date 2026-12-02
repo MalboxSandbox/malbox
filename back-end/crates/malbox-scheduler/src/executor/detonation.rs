@@ -4,8 +4,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use malbox_database::repositories::artifacts::TaskArtifact;
 use malbox_database::repositories::jobs::{self, Job};
 use malbox_database::repositories::snapshots;
+use malbox_database::repositories::tasks::Task;
 use malbox_utils::blob::StorageError;
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
@@ -13,13 +15,16 @@ use tracing::{info, warn};
 
 use super::{ErrorClass, fail_job, finish_job, load_job_inputs};
 use crate::Shared;
-use crate::jobctx::build_job_config;
+use crate::companions::{self, CompanionLimits};
+use crate::jobctx::{TaskGraph, build_job_config_with};
 use crate::live::{LiveEvent, ProgressReporter};
+use crate::package;
 use crate::plan::{DetonationRequest, UNMATCHED_PROFILE};
 use crate::runner::{
-    AcquireResult, DetonationJobRequest, DetonationRunner, JobRunError, Lease,
+    AcquireResult, Companion, DetonationJobRequest, DetonationRunner, JobRunError, Lease,
     selected_snapshot_plugins,
 };
+use crate::submission::task_params;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const SCAN_LIMIT: i64 = 20;
@@ -160,6 +165,40 @@ async fn record_guest_plugins(shared: &Shared, job: &Job, lease: &Lease, request
     }
 }
 
+/// Archive siblings of `artifact` to stage next to it, unless the submission
+/// asked for `detonate_alone`. A sibling whose blob is missing is skipped.
+async fn load_companions(
+    shared: &Shared,
+    task: &Task,
+    artifact: &TaskArtifact,
+    graph: &TaskGraph,
+) -> Vec<Companion> {
+    if task_params(task).detonate_alone {
+        return Vec::new();
+    }
+    let settings = &shared.core.settings;
+    let limits = CompanionLimits {
+        max_files: usize::try_from(settings.detonation_companion_max_files).unwrap_or(usize::MAX),
+        max_bytes: settings.detonation_companion_max_bytes,
+    };
+    let mut out = Vec::new();
+    for (name, sibling) in companions::select(artifact, &graph.artifacts, &graph.edges, &limits) {
+        match shared.core.blobs.local_sample_path(&sibling.sha256).await {
+            Ok(sample_path) => out.push(Companion {
+                guest_path: package::guest_relative_path(Some(name), &sibling.sha256, None),
+                sample_path,
+            }),
+            Err(e) => warn!(
+                job_artifact = artifact.id,
+                companion = sibling.id,
+                error = %e,
+                "companion blob unavailable, skipping"
+            ),
+        }
+    }
+    out
+}
+
 async fn execute(
     shared: &Shared,
     runner: &dyn DetonationRunner,
@@ -170,16 +209,19 @@ async fn execute(
     record_guest_plugins(shared, &job, &lease, &request.guest_plugins).await;
     let prepared = async {
         let (task, artifact) = load_job_inputs(shared, &job).await?;
-        let base_config = build_job_config(&shared.core, &task, &job, &artifact, None).await?;
+        let graph = TaskGraph::load(&shared.core.db, task.id).await?;
+        let base_config =
+            build_job_config_with(&shared.core, &task, &job, &artifact, None, &graph).await?;
         let sample_path = shared
             .core
             .blobs
             .local_sample_path(&artifact.sha256)
             .await?;
-        Ok::<_, crate::SchedulerError>((task, artifact, base_config, sample_path))
+        let companions = load_companions(shared, &task, &artifact, &graph).await;
+        Ok::<_, crate::SchedulerError>((task, artifact, base_config, sample_path, companions))
     }
     .await;
-    let (task, artifact, base_config, sample_path) = match prepared {
+    let (task, artifact, base_config, sample_path, companions) = match prepared {
         Ok(v) => v,
         Err(e) => {
             runner.abandon(lease).await;
@@ -206,6 +248,7 @@ async fn execute(
             request,
             sample_path,
             base_config,
+            companions,
             progress: ProgressReporter::new(Arc::clone(&shared.live), task.id, job.id),
         };
         runner.run(lease, req, token).await

@@ -26,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 mod actor;
 mod admission;
 mod cache;
+mod companions;
 mod config;
 mod coordinator;
 mod error;
@@ -52,8 +53,8 @@ pub use params::*;
 pub use plan::DetonationRequest;
 pub use routing::{AnalyzerSpec, DetonationProfile, RoutingTable};
 pub use runner::{
-    AcquireResult, DetonationJobRequest, DetonationRunner, HostJobRequest, HostJobRunner,
-    JobRunError, Lease, PluginOutputs,
+    AcquireResult, Companion, DetonationJobRequest, DetonationRunner, HostJobRequest,
+    HostJobRunner, JobRunError, Lease, PluginOutputs,
 };
 pub use submission::{NewSubmission, create_task, ensure_sample_for_artifact};
 

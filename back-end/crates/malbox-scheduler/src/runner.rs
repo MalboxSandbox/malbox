@@ -1,7 +1,7 @@
 //! Job runners: the boundary between the orchestrator and the plugin
 //! manager / machine pool. Tests substitute their own implementations.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -119,8 +119,19 @@ pub struct DetonationJobRequest {
     pub sample_path: PathBuf,
     /// Job configuration shared by every guest plugin.
     pub base_config: HashMap<String, String>,
+    /// Archive siblings staged next to the sample, pushed before it.
+    pub companions: Vec<Companion>,
     /// Forwards the guest plugins' progress to live subscribers.
     pub progress: ProgressReporter,
+}
+
+/// A file staged in the guest sample dir next to the detonated sample.
+#[derive(Debug, Clone)]
+pub struct Companion {
+    /// `/`-separated path relative to the guest sample dir.
+    pub guest_path: String,
+    /// Path of the blob on the host.
+    pub sample_path: PathBuf,
 }
 
 /// One guest plugin's result from a detonation.
@@ -486,6 +497,35 @@ fn guest_outputs(
         .collect()
 }
 
+/// Guest paths staged for one detonation, compared ASCII-case-insensitively
+/// (Windows guests fold case), so no two files land on the same path and no
+/// file sits where another needs a directory.
+#[derive(Default)]
+struct GuestPathClaims {
+    files: HashSet<String>,
+    dirs: HashSet<String>,
+}
+
+impl GuestPathClaims {
+    /// Claim `path`; `false` (nothing claimed) when it equals a claimed file
+    /// or directory, or one of its parent directories is a claimed file.
+    fn claim(&mut self, path: &str) -> bool {
+        let lower = path.to_ascii_lowercase();
+        if self.files.contains(&lower) || self.dirs.contains(&lower) {
+            return false;
+        }
+        let parents: Vec<&str> = lower.match_indices('/').map(|(i, _)| &lower[..i]).collect();
+        if parents.iter().any(|p| self.files.contains(*p)) {
+            return false;
+        }
+        for p in parents {
+            self.dirs.insert(p.to_owned());
+        }
+        self.files.insert(lower);
+        true
+    }
+}
+
 impl MachineDetonationRunner {
     async fn mark_failed(&self, guard: &mut ReleaseGuard, reason: &str) {
         guard.disarm();
@@ -554,14 +594,14 @@ impl MachineDetonationRunner {
         Ok(handles)
     }
 
-    /// Push the sample. Returns the native session to launch through, if any.
-    async fn push_sample(
+    /// Push `files` as `(host path, guest path)` in order. Returns the native
+    /// session to launch through, if any.
+    async fn push_files(
         &self,
         machine: &DbMachine,
         guest: &GuestHost,
         first_port: u16,
-        sample_path: &std::path::Path,
-        target: &str,
+        files: &[(&std::path::Path, &str)],
     ) -> Result<Option<Box<dyn GuestSession>>, JobRunError> {
         if let Some(ResolvedTransport::Native {
             guest_access,
@@ -573,31 +613,76 @@ impl MachineDetonationRunner {
                 .open_session(transport_name, &runtime_machine(machine), config)
                 .await
                 .map_err(|e| machine_lost("failed to open guest session", e))?;
-            if let Err(e) = session.push_file(sample_path, target).await {
-                if let Err(close) = session.close().await {
-                    warn!(error = %close, "failed to close guest session");
+            for (path, target) in files {
+                if let Err(e) = session.push_file(path, target).await {
+                    if let Err(close) = session.close().await {
+                        warn!(error = %close, "failed to close guest session");
+                    }
+                    return Err(machine_lost("failed to push sample", e));
                 }
-                return Err(machine_lost("failed to push sample", e));
             }
             return Ok(Some(session));
         }
         let mut client = GrpcClient::connect(&guest.endpoint(first_port), self.manager.guest_tls())
             .await
             .map_err(|e| machine_lost("failed to connect to guest", e))?;
-        let data = tokio::fs::read(sample_path)
-            .await
-            .map_err(|e| JobRunError::Recoverable(format!("failed to read sample: {e}")))?;
-        let resp = client
-            .push_file(target, data)
-            .await
-            .map_err(|e| machine_lost("failed to push sample", e))?;
-        if !resp.success {
-            return Err(JobRunError::MachineLost(format!(
-                "guest refused sample: {}",
-                resp.error_message
-            )));
+        for (path, target) in files {
+            let data = tokio::fs::read(path)
+                .await
+                .map_err(|e| JobRunError::Recoverable(format!("failed to read sample: {e}")))?;
+            let resp = client
+                .push_file(target, data)
+                .await
+                .map_err(|e| machine_lost("failed to push sample", e))?;
+            if !resp.success {
+                return Err(JobRunError::MachineLost(format!(
+                    "guest refused sample: {}",
+                    resp.error_message
+                )));
+            }
         }
         Ok(None)
+    }
+
+    /// Push the archive siblings, then the sample, under their guest paths.
+    /// Returns the sample's guest path and the native session, if any.
+    async fn stage_sample(
+        &self,
+        machine: &DbMachine,
+        guest: &GuestHost,
+        first_port: u16,
+        machine_id: i32,
+        req: &DetonationJobRequest,
+    ) -> Result<(String, Option<Box<dyn GuestSession>>), JobRunError> {
+        let extension = self
+            .identifier
+            .canonical_extension(&req.artifact.artifact_type, &req.artifact.mime);
+        let target = package::guest_relative_path(
+            req.base_config
+                .get(job_config::ARTIFACT_NAME)
+                .map(String::as_str),
+            &req.artifact.sha256,
+            extension.as_deref(),
+        );
+        let mut claims = GuestPathClaims::default();
+        claims.claim(&target);
+        let mut files: Vec<(&std::path::Path, &str)> = req
+            .companions
+            .iter()
+            .filter(|c| claims.claim(&c.guest_path))
+            .map(|c| (c.sample_path.as_path(), c.guest_path.as_str()))
+            .collect();
+        let companions = files.len();
+        files.push((req.sample_path.as_path(), target.as_str()));
+        let session = self.push_files(machine, guest, first_port, &files).await?;
+        info!(
+            task_id = req.task.id,
+            machine_id,
+            target = %target,
+            companions,
+            "sample pushed to guest"
+        );
+        Ok((target, session))
     }
 
     async fn launch(
@@ -699,20 +784,9 @@ impl DetonationRunner for MachineDetonationRunner {
         let (plugins, first_port) = select_guest_plugins(&snapshot, &req.request.guest_plugins)?;
         let guest = GuestHost::of(&machine)?;
 
-        let extension = self
-            .identifier
-            .canonical_extension(&req.artifact.artifact_type, &req.artifact.mime);
-        let target = package::guest_file_name(
-            req.base_config
-                .get(job_config::ARTIFACT_NAME)
-                .map(String::as_str),
-            &req.artifact.sha256,
-            extension.as_deref(),
-        );
-        let session = self
-            .push_sample(&machine, &guest, first_port, &req.sample_path, &target)
+        let (target, session) = self
+            .stage_sample(&machine, &guest, first_port, lease.machine_id, &req)
             .await?;
-        info!(task_id, machine_id = lease.machine_id, target = %target, "sample pushed to guest");
 
         let handles = match self.register_guests(&plugins, &guest).await {
             Ok(h) => h,
@@ -805,6 +879,19 @@ mod tests {
 
     fn id() -> PluginId {
         PluginId::new("p")
+    }
+
+    #[test]
+    fn guest_path_claims_reject_case_and_prefix_conflicts() {
+        let mut c = GuestPathClaims::default();
+        assert!(c.claim("bin/a.exe"));
+        assert!(!c.claim("bin"), "directory of a claimed file");
+        assert!(!c.claim("Bin/A.EXE"), "case-insensitive duplicate");
+        assert!(c.claim("x"));
+        assert!(!c.claim("x/y.dll"), "file used as a directory");
+        assert!(c.claim("bin/b.dll"));
+        assert!(c.claim("lib/c.dll"));
+        assert!(c.claim("bin.txt"));
     }
 
     #[test]

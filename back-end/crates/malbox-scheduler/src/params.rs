@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 use malbox_config::OrchestrationConfig;
 use malbox_plugin_manifest::ParameterKind;
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,9 @@ pub struct DetonationOverrides {
     pub package: Option<String>,
     /// Export to call when the sample is launched as a DLL.
     pub dll_function: Option<String>,
+    /// Glob patterns (case-insensitive), each matched against an archive member's full path and
+    /// its base name; only matching members are detonated.
+    pub pick: Vec<String>,
 }
 
 /// Analysis options chosen at submission time; unset limits fall back to the configured caps.
@@ -93,6 +97,8 @@ pub struct SubmissionParams {
     pub ignore_filtering: bool,
     /// Analyse artifacts above the configured size limit.
     pub ignore_size: bool,
+    /// Detonate each file without staging its archive siblings next to it.
+    pub detonate_alone: bool,
     /// Parameters per plugin name, validated against each manifest.
     pub plugin_params: BTreeMap<String, BTreeMap<String, Value>>,
     /// Data handed to plugins before analysis starts.
@@ -218,6 +224,7 @@ impl SubmissionParams {
                 "unknown package".to_string(),
             ));
         }
+        errors.extend(self.pick_errors());
 
         if errors.is_empty() {
             Ok(())
@@ -225,6 +232,71 @@ impl SubmissionParams {
             Err(errors)
         }
     }
+
+    /// Validation errors of `detonation.pick`, all on `params.detonation.pick`.
+    fn pick_errors(&self) -> Vec<(String, String)> {
+        let pick = &self.detonation.pick;
+        let mut messages = Vec::new();
+        if pick.len() > MAX_PICK_PATTERNS {
+            messages.push(format!("at most {MAX_PICK_PATTERNS} patterns"));
+        }
+        for p in pick {
+            if let Err(e) = pick_glob(p) {
+                messages.push(format!("invalid pattern {p}: {e}"));
+            }
+        }
+        if !pick.is_empty() && self.detonate == DetonateMode::Never {
+            messages.push("cannot be combined with detonate = never".to_string());
+        }
+        if !pick.is_empty() && self.detonate_children == ChildDetonation::None {
+            messages.push("cannot be combined with detonate_children = none".to_string());
+        }
+        messages
+            .into_iter()
+            .map(|m| ("params.detonation.pick".to_string(), m))
+            .collect()
+    }
+
+    /// The compiled `detonation.pick` patterns; `None` when no pattern is set.
+    /// Invalid patterns (already rejected at submission) are skipped.
+    pub(crate) fn pick_set(&self) -> Option<GlobSet> {
+        if self.detonation.pick.is_empty() {
+            return None;
+        }
+        let mut builder = GlobSetBuilder::new();
+        for p in &self.detonation.pick {
+            match pick_glob(p) {
+                Ok(glob) => {
+                    builder.add(glob);
+                }
+                Err(e) => warn!(pattern = %p, error = %e, "skipping invalid pick pattern"),
+            }
+        }
+        builder
+            .build()
+            .inspect_err(|e| warn!(error = %e, "invalid pick set"))
+            .ok()
+    }
+}
+
+/// Most `detonation.pick` patterns a submission may carry.
+const MAX_PICK_PATTERNS: usize = 32;
+
+fn pick_glob(pattern: &str) -> Result<Glob, globset::Error> {
+    GlobBuilder::new(pattern)
+        .case_insensitive(true)
+        .literal_separator(false)
+        .build()
+}
+
+/// Whether a member path is selected by `set`: its full path or its base
+/// name matches.
+pub(crate) fn pick_matches(set: &GlobSet, path: &str) -> bool {
+    set.is_match(path)
+        || path
+            .rsplit(['/', '\\'])
+            .next()
+            .is_some_and(|b| set.is_match(b))
 }
 
 /// Manifest defaults overlaid with the submission's values for `spec`.
@@ -354,5 +426,86 @@ mod tests {
         let p: SubmissionParams =
             serde_json::from_value(serde_json::json!({"detonate": "never"})).unwrap();
         assert_eq!(p.detonate, DetonateMode::Never);
+    }
+
+    fn pick_errors(p: &SubmissionParams) -> Vec<(String, String)> {
+        p.validate(&OrchestrationConfig::default(), &routing())
+            .unwrap_err()
+    }
+
+    #[test]
+    fn invalid_pick_pattern_rejected() {
+        let mut p = SubmissionParams::default();
+        p.detonation.pick = vec!["[".into()];
+        let errors = pick_errors(&p);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].0, "params.detonation.pick");
+    }
+
+    #[test]
+    fn pick_with_detonate_never_rejected() {
+        let mut p = SubmissionParams {
+            detonate: DetonateMode::Never,
+            ..Default::default()
+        };
+        p.detonation.pick = vec!["*.exe".into()];
+        assert_eq!(
+            pick_errors(&p),
+            vec![(
+                "params.detonation.pick".to_string(),
+                "cannot be combined with detonate = never".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn pick_with_detonate_children_none_rejected() {
+        let mut p = SubmissionParams {
+            detonate_children: ChildDetonation::None,
+            ..Default::default()
+        };
+        p.detonation.pick = vec!["*.exe".into()];
+        assert_eq!(
+            pick_errors(&p),
+            vec![(
+                "params.detonation.pick".to_string(),
+                "cannot be combined with detonate_children = none".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn pick_matches_full_path_or_base_name() {
+        let mut p = SubmissionParams::default();
+        p.detonation.pick = vec!["b.exe".into(), "sub/c.*".into()];
+        let set = p.pick_set().unwrap();
+        assert!(pick_matches(&set, "sub/B.EXE"));
+        assert!(pick_matches(&set, "b.exe"));
+        assert!(pick_matches(&set, "sub/c.dll"));
+        assert!(!pick_matches(&set, "c.dll"));
+        assert!(!pick_matches(&set, "sub/ab.exe"));
+    }
+
+    #[test]
+    fn too_many_pick_patterns_rejected() {
+        let mut p = SubmissionParams::default();
+        p.detonation.pick = (0..33).map(|i| format!("{i}.exe")).collect();
+        assert_eq!(
+            pick_errors(&p),
+            vec![(
+                "params.detonation.pick".to_string(),
+                "at most 32 patterns".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn pick_set_matches_case_insensitively_across_dirs() {
+        let mut p = SubmissionParams::default();
+        assert!(p.pick_set().is_none());
+        p.detonation.pick = vec!["*.exe".into()];
+        let set = p.pick_set().unwrap();
+        assert!(set.is_match("dir/SETUP.EXE"));
+        assert!(!set.is_match("lib.dll"));
     }
 }

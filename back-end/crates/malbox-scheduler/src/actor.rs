@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use globset::GlobSet;
 use malbox_database::repositories::artifacts::{self, ArtifactEdge, NewArtifact, TaskArtifact};
 use malbox_database::repositories::jobs::{self, Job, NewJob};
 use malbox_database::repositories::plugin_reports;
@@ -25,7 +26,7 @@ use crate::error::{Result, SchedulerError};
 use crate::ingest::IngestSummary;
 use crate::interest::{Candidate, order_candidates};
 use crate::live::LiveEvent;
-use crate::params::{ChildDetonation, SubmissionParams, resolve_plugin_params};
+use crate::params::{ChildDetonation, SubmissionParams, pick_matches, resolve_plugin_params};
 use crate::plan::{JobKindPlan, PlanInput, TaskSelection, plan_artifact};
 use crate::recursion::{DYNAMIC, ParentContext, RecursionOverrides, forbidden_for_child};
 use crate::routing::AnalyzerSpec;
@@ -37,6 +38,7 @@ const TICK: Duration = Duration::from_secs(5);
 /// Back-off before retrying a task whose state could not be loaded.
 const LOAD_RETRY: Duration = Duration::from_secs(5);
 pub(crate) const BUDGET_MESSAGE: &str = "detonation budget reached";
+pub(crate) const NOT_PICKED_MESSAGE: &str = "not selected by params.detonation.pick";
 /// `canceled_by` of artifacts canceled with their task.
 const TASK_CANCELED: &str = "task_canceled";
 
@@ -128,6 +130,8 @@ struct TaskActor {
     shared: Arc<Shared>,
     task: Task,
     params: SubmissionParams,
+    /// Compiled `params.detonation.pick`; `None` when every member may detonate.
+    pick: Option<GlobSet>,
     limits: EffectiveLimits,
     artifacts: BTreeMap<i64, TaskArtifact>,
     /// child → incoming edges, oldest first.
@@ -228,6 +232,7 @@ impl TaskActor {
         let mut actor = Self {
             shared,
             task,
+            pick: params.pick_set(),
             params,
             limits,
             artifacts: BTreeMap::new(),
@@ -510,10 +515,32 @@ impl TaskActor {
 
     async fn finish_artifact(&mut self, id: i64) -> Result<()> {
         self.set_artifact_state(id, "done", None, None).await?;
+        self.warn_pick_without_members(id);
         if let Some(sample_id) = self.artifacts.get(&id).and_then(|a| a.sample_id) {
             recompute_sample_verdict(&self.shared.core, sample_id, self.task.id).await;
         }
         Ok(())
+    }
+
+    /// `detonation.pick` only selects archive members, but the root type is
+    /// unknown at submission: log when a finished root extracted nothing, so
+    /// the operator can tell why nothing was detonated.
+    fn warn_pick_without_members(&self, id: i64) {
+        if self.pick.is_none() || self.artifacts.get(&id).is_none_or(|a| a.depth != 0) {
+            return;
+        }
+        let extracted = self.outgoing.get(&id).into_iter().flatten().any(|c| {
+            self.incoming.get(c).is_some_and(|es| {
+                es.iter()
+                    .any(|e| e.parent_artifact_id == id && e.relation == "extracted")
+            })
+        });
+        if !extracted {
+            warn!(
+                task_id = self.task.id,
+                "params.detonation.pick is set but the root extracted no members; nothing was detonated"
+            );
+        }
     }
 
     // ----- recursion prevention ---------------------------------------------
@@ -603,7 +630,8 @@ impl TaskActor {
             excluded: self.task.excluded_plugins.clone(),
         };
         let routing = self.shared.routing.load_full();
-        let explicit = if is_root {
+        let picked = self.is_picked(id);
+        let explicit = if (is_root && self.params.detonation.pick.is_empty()) || picked {
             explicit_detonation(&self.task, &self.params, &routing)
         } else {
             None
@@ -617,6 +645,7 @@ impl TaskActor {
             source_analyzers: &sources,
             routing: &routing,
             explicit: explicit.as_ref(),
+            picked,
         });
         let existing: HashSet<String> = self.jobs_of(id).map(|j| j.analyzer.clone()).collect();
         let settings = &self.shared.core.settings;
@@ -1082,6 +1111,25 @@ impl TaskActor {
         self.decide_detonations().await
     }
 
+    /// Whether `id` is an archive member selected by `params.detonation.pick`:
+    /// its earliest parent edge is an `extracted` edge whose name (full path
+    /// or base name) matches.
+    fn is_picked(&self, id: i64) -> bool {
+        let Some(pick) = &self.pick else {
+            return false;
+        };
+        if self.artifacts.get(&id).is_none_or(|a| a.depth == 0) {
+            return false;
+        }
+        self.incoming
+            .get(&id)
+            .and_then(|edges| edges.iter().find(|e| e.parent_artifact_id != id))
+            .is_some_and(|e| {
+                e.relation == "extracted"
+                    && e.name.as_deref().is_some_and(|n| pick_matches(pick, n))
+            })
+    }
+
     fn blocked_detonations(&self, artifact_id: i64) -> Vec<i64> {
         self.jobs_of(artifact_id)
             .filter(|j| j.kind == "detonation" && j.state == "blocked")
@@ -1138,8 +1186,25 @@ impl TaskActor {
                 });
             }
             order_candidates(&mut list);
-            for c in list {
+            let list: Vec<(Candidate, bool)> = if self.pick.is_some() {
+                let (mut picked, rest): (Vec<_>, Vec<_>) = list
+                    .into_iter()
+                    .map(|c| {
+                        let p = self.is_picked(c.artifact_id);
+                        (c, p)
+                    })
+                    .partition(|(_, p)| *p);
+                picked.extend(rest);
+                picked
+            } else {
+                list.into_iter().map(|c| (c, true)).collect()
+            };
+            for (c, picked) in list {
                 for job_id in self.blocked_detonations(c.artifact_id) {
+                    if !picked {
+                        self.skip_job(job_id, NOT_PICKED_MESSAGE).await?;
+                        continue;
+                    }
                     if self.detonations_used < i64::from(self.task.max_detonations) {
                         self.release(&[job_id], JobKindPlan::Detonation).await?;
                         self.detonations_used += 1;

@@ -200,6 +200,8 @@ struct FakeDetonationRunner {
     unserviceable: Option<String>,
     script: Box<DetonationScript>,
     runs: Mutex<Vec<String>>,
+    /// `(artifact name, companion guest paths)` per run.
+    companions: Mutex<Vec<(String, Vec<String>)>>,
 }
 
 impl FakeDetonationRunner {
@@ -210,6 +212,7 @@ impl FakeDetonationRunner {
             unserviceable: None,
             script: Box::new(|_| Vec::new()),
             runs: Mutex::default(),
+            companions: Mutex::default(),
         }
     }
 
@@ -236,11 +239,23 @@ impl FakeDetonationRunner {
             unserviceable: None,
             script: Box::new(script),
             runs: Mutex::default(),
+            companions: Mutex::default(),
         })
     }
 
     fn runs(&self) -> Vec<String> {
         self.runs.lock().unwrap().clone()
+    }
+
+    /// Companion guest paths staged for `name`'s last detonation.
+    fn companions_of(&self, name: &str) -> Option<Vec<String>> {
+        self.companions
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, c)| c.clone())
     }
 }
 
@@ -276,6 +291,13 @@ impl DetonationRunner for FakeDetonationRunner {
     ) -> Result<Vec<PluginOutputs>, JobRunError> {
         let name = req.base_config[job_config::ARTIFACT_NAME].clone();
         self.runs.lock().unwrap().push(name.clone());
+        self.companions.lock().unwrap().push((
+            name.clone(),
+            req.companions
+                .iter()
+                .map(|c| c.guest_path.clone())
+                .collect(),
+        ));
         let out = (self.script)(&name);
         *self.free.lock().unwrap() += 1;
         Ok(out)
@@ -1226,5 +1248,98 @@ async fn live_events_follow_persisted_state() {
         "the final update is never throttled"
     );
     assert!(progress.len() < 4, "the burst is throttled: {progress:?}");
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pick_detonates_only_selected_members() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let lease = env.seed_machine().await;
+    let host = FakeHostRunner::new(|analyzer, name, _| {
+        if analyzer == "extractor" && name == "a.zip" {
+            Reply::Outputs(vec![
+                artifact("a.exe", b"MZ a", ArtifactRelation::Extracted),
+                artifact("b.exe", b"MZ b", ArtifactRelation::Extracted),
+                artifact("c.dll", b"MZ c", ArtifactRelation::Extracted),
+            ])
+        } else {
+            Reply::Outputs(vec![])
+        }
+    });
+    let detonation = FakeDetonationRunner::slots(lease, 4, |_| mon(vec![]));
+    let routing = routing(
+        vec![spec("extractor", Stage::Extract, "archive/zip")],
+        vec![profile("dyn", "executable/.*")],
+    );
+    let run = env.start(routing, host, Arc::clone(&detonation)).await;
+    let mut params = SubmissionParams::default();
+    params.detonation.pick = vec!["b.*".into()];
+    let task_id = env.submit(&run, ZIP, "a.zip", params).await;
+    let task = env.wait_terminal(task_id).await;
+
+    assert_eq!(task.status, TaskState::Completed);
+    let arts = env.artifacts(task_id).await;
+    let jobs = env.jobs(task_id).await;
+    assert!(
+        jobs_on(&jobs, &arts["root"])
+            .iter()
+            .all(|j| j.kind == "host")
+    );
+    assert_eq!(job(&jobs, &arts["b.exe"], "dyn").state, "completed");
+    let a = job(&jobs, &arts["a.exe"], "dyn");
+    assert_eq!(a.state, "skipped");
+    assert_eq!(
+        a.error_message.as_deref(),
+        Some("not selected by params.detonation.pick")
+    );
+    assert!(
+        jobs_on(&jobs, &arts["c.dll"])
+            .iter()
+            .all(|j| j.kind != "detonation")
+    );
+    assert_eq!(detonation.runs(), vec!["b.exe"]);
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn detonation_stages_archive_siblings() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let lease = env.seed_machine().await;
+    let host = FakeHostRunner::new(|analyzer, name, _| {
+        if analyzer == "extractor" && name == "a.zip" {
+            Reply::Outputs(vec![
+                artifact("a.exe", b"MZ a", ArtifactRelation::Extracted),
+                artifact("lib.dll", b"MZ lib", ArtifactRelation::Extracted),
+            ])
+        } else {
+            Reply::Outputs(vec![])
+        }
+    });
+    let detonation = FakeDetonationRunner::slots(lease, 2, |_| mon(vec![]));
+    let routing = routing(
+        vec![spec("extractor", Stage::Extract, "archive/zip")],
+        vec![profile("dyn", "executable/.*")],
+    );
+    let run = env.start(routing, host, Arc::clone(&detonation)).await;
+
+    for (detonate_alone, expected) in [(false, vec!["lib.dll".to_string()]), (true, vec![])] {
+        let params = SubmissionParams {
+            detonate_alone,
+            ..Default::default()
+        };
+        let task_id = env.submit(&run, ZIP, "a.zip", params).await;
+        let task = env.wait_terminal(task_id).await;
+        assert_eq!(task.status, TaskState::Completed, "{detonate_alone}");
+        assert_eq!(
+            detonation.companions_of("a.exe"),
+            Some(expected),
+            "{detonate_alone}"
+        );
+    }
+    assert_eq!(detonation.runs().len(), 2);
     env.finish(run).await;
 }

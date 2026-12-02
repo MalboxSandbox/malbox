@@ -427,7 +427,7 @@ mod tests {
     fn shared_unchanged_value_not_reported() {
         let mut cur = obj(&json!({"passwords": ["x"], "k": 1}));
         let changed = merge_shared(&mut cur, obj(&json!({"passwords": ["x"], "k": 1})));
-        assert!(changed.is_empty());
+        assert_eq!(changed, Vec::<String>::new());
     }
 
     #[test]

@@ -76,6 +76,8 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) routing: &'a RoutingTable,
     /// Explicit root detonation from the submission.
     pub(crate) explicit: Option<&'a DetonationRequest>,
+    /// Member selected by `params.detonation.pick`.
+    pub(crate) picked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -100,7 +102,7 @@ pub(crate) fn selected_guest_plugins(
 }
 
 /// A detonation request from a configured profile. `root_overrides` carries the
-/// submission's launch overrides and is `Some` only for the root artifact.
+/// submission's launch overrides and is `Some` only for the root or a picked member.
 pub(crate) fn request_from_profile(
     profile: &DetonationProfile,
     selection: &TaskSelection,
@@ -180,15 +182,19 @@ pub(crate) fn plan_artifact(input: &PlanInput<'_>) -> Vec<PlannedJob> {
 
 fn plan_detonation(input: &PlanInput<'_>) -> Option<DetonationRequest> {
     let params = input.params;
-    if params.detonate == DetonateMode::Never || input.forbidden.contains(DYNAMIC) {
+    if params.detonate == DetonateMode::Never
+        || (input.forbidden.contains(DYNAMIC) && !input.picked)
+    {
         return None;
     }
-    if input.is_root
-        && let Some(explicit) = input.explicit
-    {
+    if input.is_root && !params.detonation.pick.is_empty() {
+        return None;
+    }
+    let overridden = input.is_root || input.picked;
+    if overridden && let Some(explicit) = input.explicit {
         return Some(explicit.clone());
     }
-    let profile = match (&params.detonation.profile, input.is_root) {
+    let profile = match (&params.detonation.profile, overridden) {
         (Some(name), true) => input.routing.profile(name),
         _ => input.routing.match_profile(input.artifact_type),
     };
@@ -197,10 +203,10 @@ fn plan_detonation(input: &PlanInput<'_>) -> Option<DetonationRequest> {
             profile,
             input.task,
             input.routing,
-            input.is_root.then_some(&params.detonation),
+            overridden.then_some(&params.detonation),
         ));
     }
-    if input.is_root && params.detonate == DetonateMode::Always {
+    if (input.is_root && params.detonate == DetonateMode::Always) || input.picked {
         return Some(DetonationRequest {
             profile: UNMATCHED_PROFILE.to_string(),
             platform: None,
@@ -266,6 +272,7 @@ mod tests {
         params: SubmissionParams,
         forbidden: BTreeSet<String>,
         sources: BTreeSet<String>,
+        picked: bool,
     }
 
     impl Fixture {
@@ -276,6 +283,7 @@ mod tests {
                 params: SubmissionParams::default(),
                 forbidden: BTreeSet::new(),
                 sources: BTreeSet::new(),
+                picked: false,
             }
         }
 
@@ -298,6 +306,7 @@ mod tests {
                 source_analyzers: &self.sources,
                 routing: &self.routing,
                 explicit,
+                picked: self.picked,
             })
         }
 
@@ -347,7 +356,10 @@ mod tests {
             vec![],
         );
         assert_eq!(f.names("executable/windows/pe32", false), vec!["pe"]);
-        assert!(f.names("executable/linux/elf64", false).is_empty());
+        assert_eq!(
+            f.names("executable/linux/elf64", false),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -389,7 +401,10 @@ mod tests {
         );
         assert_eq!(f.names("executable/windows/pe32", false), vec!["pe"]);
         f.sources.insert("zip".into());
-        assert!(f.names("executable/windows/pe32", false).is_empty());
+        assert_eq!(
+            f.names("executable/windows/pe32", false),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -404,14 +419,20 @@ mod tests {
         let mut f = Fixture::new(table(vec![], vec![profile("win", ".*")]));
         assert_eq!(f.names("executable/windows/pe32", true), vec!["win"]);
         f.params.detonate = DetonateMode::Never;
-        assert!(f.names("executable/windows/pe32", true).is_empty());
+        assert_eq!(
+            f.names("executable/windows/pe32", true),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
     fn dynamic_forbidden_skips_detonation() {
         let mut f = Fixture::new(table(vec![], vec![profile("win", ".*")]));
         f.forbidden.insert(DYNAMIC.into());
-        assert!(f.names("executable/windows/pe32", false).is_empty());
+        assert_eq!(
+            f.names("executable/windows/pe32", false),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -458,7 +479,7 @@ mod tests {
         assert_eq!(req.snapshot_name.as_deref(), Some("snap"));
         assert_eq!(req.guest_plugins, vec!["mon"]);
         assert_eq!(req.timeout_secs, 120);
-        assert!(f.plan("text/plain", false, None).is_empty());
+        assert_eq!(f.plan("text/plain", false, None), Vec::new());
     }
 
     #[test]
@@ -480,6 +501,56 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].analyzer, UNMATCHED_PROFILE);
         // Not for children.
-        assert!(f.plan("text/plain", false, None).is_empty());
+        assert_eq!(f.plan("text/plain", false, None), Vec::new());
+    }
+
+    #[test]
+    fn picked_child_without_profile_is_unmatched() {
+        let mut f = Fixture::new(table(vec![], vec![profile("exe", "executable/.*")]));
+        f.params.detonation.pick = vec!["*.txt".into()];
+        f.picked = true;
+        let jobs = f.plan("text/plain", false, None);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].analyzer, UNMATCHED_PROFILE);
+    }
+
+    #[test]
+    fn root_with_pick_not_detonated() {
+        let mut f = Fixture::new(table(
+            vec![analyzer("zip", Stage::Extract, "archive/zip")],
+            vec![profile("win", ".*")],
+        ));
+        f.params.detonation.pick = vec!["*.exe".into()];
+        let jobs = f.plan("archive/zip", true, None);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].kind, JobKindPlan::Host);
+    }
+
+    #[test]
+    fn picked_child_ignores_dynamic_forbidden() {
+        let mut f = Fixture::new(table(vec![], vec![profile("win", ".*")]));
+        f.params.detonation.pick = vec!["*.exe".into()];
+        f.forbidden.insert(DYNAMIC.into());
+        assert_eq!(
+            f.names("executable/windows/pe32", false),
+            Vec::<String>::new()
+        );
+        f.picked = true;
+        assert_eq!(f.names("executable/windows/pe32", false), vec!["win"]);
+    }
+
+    #[test]
+    fn picked_child_receives_launch_overrides() {
+        let mut f = Fixture::new(table(vec![], vec![profile("win", ".*")]));
+        f.params.detonation.pick = vec!["*.dll".into()];
+        f.params.detonation.package = Some("dll".into());
+        f.params.detonation.dll_function = Some("Run".into());
+        let unpicked = f.plan("executable/windows/dll32", false, None);
+        assert_eq!(unpicked[0].detonation.as_ref().unwrap().package, None);
+        f.picked = true;
+        let jobs = f.plan("executable/windows/dll32", false, None);
+        let req = jobs[0].detonation.as_ref().unwrap();
+        assert_eq!(req.package.as_deref(), Some("dll"));
+        assert_eq!(req.dll_function.as_deref(), Some("Run"));
     }
 }

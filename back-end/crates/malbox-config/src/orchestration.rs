@@ -30,6 +30,10 @@ pub struct OrchestrationConfig {
     pub max_total_bytes: u64,
     /// Larger artifacts are kept but not analysed.
     pub max_file_size: u64,
+    /// Archive siblings staged next to a detonated member, at most.
+    pub detonation_companion_max_files: u32,
+    /// Total bytes of archive siblings staged next to a detonated member, at most.
+    pub detonation_companion_max_bytes: u64,
     /// Wall-clock budget for a whole task, in seconds.
     pub task_deadline_secs: u64,
     /// Wall-clock budget for analysing one artifact, in seconds.
@@ -67,6 +71,8 @@ impl Default for OrchestrationConfig {
             max_detonations: 3,
             max_total_bytes: 2_147_483_648,
             max_file_size: 104_857_600,
+            detonation_companion_max_files: 64,
+            detonation_companion_max_bytes: 268_435_456,
             task_deadline_secs: 7200,
             max_artifact_time_secs: 1800,
             stall_check_secs: 600,

@@ -464,7 +464,7 @@ mod tests {
         assert_eq!(t.offer(update(1, 0.2), start), None);
         assert_eq!(t.offer(update(1, 0.3), start), None);
         assert_eq!(t.next_due(), Some(start + PROGRESS_INTERVAL));
-        assert!(t.take_due(start).is_empty());
+        assert_eq!(t.take_due(start), Vec::new());
         assert_eq!(t.take_due(start + PROGRESS_INTERVAL), vec![update(1, 0.3)]);
         assert_eq!(t.next_due(), None);
         assert_eq!(t.for_task(1)[&1], vec![update(1, 0.3)]);

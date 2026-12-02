@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use malbox_database::PgPool;
 use malbox_database::repositories::artifacts::{self, ArtifactEdge, TaskArtifact};
 use malbox_database::repositories::jobs::Job;
 use malbox_database::repositories::plugin_reports;
@@ -65,6 +66,23 @@ pub(crate) fn artifact_name(
     }
 }
 
+/// A task's artifacts and edges, loaded once and shared by everything one
+/// job needs from them.
+pub(crate) struct TaskGraph {
+    pub(crate) artifacts: Vec<TaskArtifact>,
+    pub(crate) edges: Vec<ArtifactEdge>,
+}
+
+impl TaskGraph {
+    pub(crate) async fn load(db: &PgPool, task_id: i32) -> Result<Self> {
+        Ok(Self {
+            artifacts: artifacts::fetch_task_artifacts_untraced(db, task_id).await?,
+            edges: artifacts::fetch_task_edges(db, task_id).await?,
+        })
+    }
+}
+
+/// [`build_job_config_with`] over a freshly loaded [`TaskGraph`].
 pub(crate) async fn build_job_config(
     core: &OrchestratorCore,
     task: &Task,
@@ -72,9 +90,25 @@ pub(crate) async fn build_job_config(
     artifact: &TaskArtifact,
     spec: Option<&AnalyzerSpec>,
 ) -> Result<HashMap<String, String>> {
+    let graph = TaskGraph::load(&core.db, task.id).await?;
+    build_job_config_with(core, task, job, artifact, spec, &graph).await
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one flat map of every job-config key; splitting it hides the full key set"
+)]
+pub(crate) async fn build_job_config_with(
+    core: &OrchestratorCore,
+    task: &Task,
+    job: &Job,
+    artifact: &TaskArtifact,
+    spec: Option<&AnalyzerSpec>,
+    graph: &TaskGraph,
+) -> Result<HashMap<String, String>> {
     let params = task_params(task);
-    let all_artifacts = artifacts::fetch_task_artifacts_untraced(&core.db, task.id).await?;
-    let edges = artifacts::fetch_task_edges(&core.db, task.id).await?;
+    let all_artifacts = &graph.artifacts;
+    let edges = &graph.edges;
     let by_id: HashMap<i64, &TaskArtifact> = all_artifacts.iter().map(|a| (a.id, a)).collect();
 
     let timeout_secs = match spec {
@@ -93,8 +127,21 @@ pub(crate) async fn build_job_config(
         i64::try_from(all_artifacts.iter().filter(|a| a.analyze).count()).unwrap_or(i64::MAX);
     let remaining = (i64::from(task.max_artifacts) - analysed).max(0);
     let max_artifacts = remaining.min(i64::from(core.settings.max_artifacts_per_job));
+    let max_file_size = if params.ignore_size {
+        u64::MAX
+    } else {
+        core.settings.max_file_size
+    };
+    let stored: u64 = all_artifacts
+        .iter()
+        .filter(|a| a.storage_path.is_some())
+        .map(|a| u64::try_from(a.size_bytes).unwrap_or(0))
+        .sum();
+    let remaining_bytes = u64::try_from(task.max_total_bytes)
+        .unwrap_or(0)
+        .saturating_sub(stored);
 
-    let lineage = ancestry(&edges, artifact.id);
+    let lineage = ancestry(edges, artifact.id);
     let ancestry_json: Vec<Value> = lineage
         .iter()
         .filter_map(|(id, relation)| {
@@ -128,7 +175,7 @@ pub(crate) async fn build_job_config(
         ),
         (
             job_config::ARTIFACT_NAME.to_string(),
-            artifact_name(task, artifact, &edges),
+            artifact_name(task, artifact, edges),
         ),
         (
             job_config::ARTIFACT_DEPTH.to_string(),
@@ -137,6 +184,14 @@ pub(crate) async fn build_job_config(
         (
             job_config::MAX_ARTIFACTS.to_string(),
             max_artifacts.to_string(),
+        ),
+        (
+            job_config::MAX_FILE_SIZE.to_string(),
+            max_file_size.to_string(),
+        ),
+        (
+            job_config::REMAINING_BYTES.to_string(),
+            remaining_bytes.to_string(),
         ),
         (
             job_config::DEEP_SCAN.to_string(),
@@ -206,7 +261,7 @@ mod tests {
             ancestry(&edges, 3),
             vec![(1, "root".to_string()), (2, "extracted".to_string())]
         );
-        assert!(ancestry(&edges, 1).is_empty());
+        assert_eq!(ancestry(&edges, 1), Vec::new());
         assert_eq!(
             earliest_parent_edge(&edges, 3).unwrap().parent_artifact_id,
             2
