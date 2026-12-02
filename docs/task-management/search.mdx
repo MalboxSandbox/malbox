@@ -21,14 +21,28 @@ Results are sorted newest first.
 
 ## Web UI
 
-Open **Search** in the sidebar.
+You can search from two places:
 
-- Pick the **Samples**, **Tasks**, or **Results** tab and type a query. Errors in the query are shown under the search box.
-- Facets next to the results show the most common values of a few fields. Click a value to add `field:"value"` to the query.
+- The search bar at the top of every page. Press `Ctrl K` or `/` to focus it. As you type, it suggests matching samples and indicators. Press `Enter` to see all results. A pasted hash that matches a sample opens its report instead.
+- **Search** in the sidebar. Its start page offers **Search by** buttons that insert a field prefix such as `network.domain:`, your recent searches, example searches, and a short syntax reference.
+
+### Results
+
+One query runs against all three indexes. The results are split into the **Samples**, **Runs** (`tasks`), and **Findings** (`results`) tabs, and each tab shows its number of matches. If the query is invalid, the error is shown in place of the results.
+
+- The filter rail next to the results lists the most common values of a few fields for the current tab. Click a value to add it as a filter, and click it again to remove it. Active filters appear above the results; remove one, or choose **Clear all**.
+- A filter on a field a tab does not have is left out of that tab's query.
+- **Edit as query** shows the search text and filters as one query that you can edit and apply.
+- Select a sample result to see a preview with its indicators. Double-click a result to open the sample's report.
 - **Load more** fetches the next 25 results.
-- On a sample page, right-click an indicator and choose **Find related samples** to open a sample search for that indicator, such as `network.domain:"evil.example"`.
 
 A banner appears while the index is being rebuilt (results may be incomplete) or when the search backend reports an error.
+
+### Indicator pages
+
+Each indicator, such as a domain, IP address, or mutex, has its own page. It shows how many samples and findings contain the indicator, how many of those samples are malicious or suspicious, when it was first and last seen, and the samples seen per day. Its tabs list the samples, the findings, and **Relations**: other indicators reported in the same samples, grouped into network, host, file, and detection indicators.
+
+To open an indicator page, pick an indicator in the top bar's suggestions, or right-click an indicator on a sample page and choose **Open indicator page**. The same menu's **Search samples with it** opens a sample search for that indicator, such as `network.domain:"evil.example"`.
 
 ## Query language
 
