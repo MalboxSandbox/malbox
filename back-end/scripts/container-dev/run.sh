@@ -197,17 +197,22 @@ build_host_plugin() {
     install -D -m 0755 "$target/x86_64-unknown-linux-gnu/release/$name" "$STATE/plugins/$name/$name"
 }
 
-# Install an example Python host plugin; its packages come from its
-# requirements.txt, installed separately.
+# Install an example Python host plugin through `malbox daemon plugin
+# install`, which creates its .venv with uv from the plugin's
+# [runtime.python] table; the Python SDK wheel is built into $STATE/python.
 install_python_plugin() {
     local name=$1
-    local example=$BACKEND/examples/plugins/$name
-    local dest=$STATE/plugins/$name
+    log "Building the Python SDK wheel"
+    (cd "$BACKEND/crates/malbox-plugin-sdk-python" &&
+        env -u PYTHONPATH -u PYTHONHOME maturin build -q --release -o "$STATE/python")
+    # The CLI reads the plugins directory from the config written later; an
+    # early copy keeps it from falling back to ~/.config.
+    [[ -f $STATE/malbox.toml ]] || write_config no
     log "Installing Python host plugin $name"
-    install -D -m 0644 "$example/plugin.toml" "$dest/plugin.toml"
-    install -D -m 0644 "$example/unpack_core.py" "$dest/unpack_core.py"
-    install -D -m 0644 "$example/requirements.txt" "$dest/requirements.txt"
-    install -D -m 0755 "$example/main.py" "$dest/main.py"
+    MALBOX_CONFIG=$STATE/malbox.toml MALBOX_PYTHON_SDK_WHEEL=$STATE/python \
+        XDG_CONFIG_HOME=$STATE/xdg/config XDG_DATA_HOME=$STATE/xdg/data \
+        XDG_CACHE_HOME=$STATE/xdg/cache XDG_STATE_HOME=$STATE/xdg/state \
+        "$MALBOX_BIN" daemon plugin install "$BACKEND/examples/plugins/$name" --force >/dev/null
 }
 
 register_image() {
@@ -327,7 +332,7 @@ provision() {
 # --- commands ---------------------------------------------------------------
 
 cmd_up() {
-    require cargo initdb pg_ctl psql createdb ansible-playbook ansible-galaxy python3 curl
+    require cargo initdb pg_ctl psql createdb ansible-playbook ansible-galaxy python3 curl uv maturin
     ansible-galaxy collection list community.docker 2>/dev/null | grep -q community.docker ||
         die "Ansible collection missing: ansible-galaxy collection install community.docker"
     mkdir -p "$STATE/images" "$STATE/plugins" "$STATE/bin"

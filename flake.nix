@@ -120,6 +120,7 @@
           # Utilities
           file
           _7zz
+          uv
           innoextract
           gnupg
 
