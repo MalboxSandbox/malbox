@@ -5,12 +5,17 @@ description = "Decrypts password-protected Office, PDF and GPG files, unwraps TN
 authors = ["Malbox Team"]
 type = "host"
 binary = "main.py"
-# Needs TaskInfo.max_file_size (plugin API 1.1).
+# Needs TaskInfo.max_file_size and [runtime.python] (plugin API 1.1).
 api = "1.1"
 
 [runtime]
 state = "persistent"
 execution = "sequential"
+
+# malbox creates .venv with uv at install time (SDK + requirements.txt) and
+# runs main.py with its interpreter.
+[runtime.python]
+requirements = "requirements.txt"
 
 [routing]
 stage = "extract"
