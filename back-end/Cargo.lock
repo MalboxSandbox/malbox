@@ -3479,6 +3479,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "malbox-extract"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "malbox-plugin-sdk",
+ "regex",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "malbox-http"
 version = "0.1.0"
 dependencies = [
@@ -3827,6 +3840,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "futures",
+ "globset",
  "hex",
  "malbox-config",
  "malbox-database",

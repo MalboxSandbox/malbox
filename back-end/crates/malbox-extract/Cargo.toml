@@ -1,0 +1,21 @@
+[package]
+name = "malbox-extract"
+version.workspace = true
+edition = "2024"
+description = "Shared building blocks for malbox extraction plugins: passwords, heuristics, naming, debloating and a limit-aware artifact sink"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+malbox-plugin-sdk = { path = "../malbox-plugin-sdk" }
+serde_json.workspace = true
+regex.workspace = true
+flate2 = "1.1"
+tempfile.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+malbox-plugin-sdk = { path = "../malbox-plugin-sdk", features = ["testkit"] }
+tokio = { workspace = true, features = ["sync"] }
