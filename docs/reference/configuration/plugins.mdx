@@ -203,6 +203,29 @@ Rules are only supported for `artifacts`, not `external_logs`.
 | `exclude` | `string[]` | `[]` | Glob patterns for files to exclude. |
 | `max_file_size` | `integer` | `52428800` (50 MiB) | Files larger than this are skipped. |
 
+### `[runtime.python]`
+
+Host plugins written in Python. With this table, `malbox daemon plugin install` creates a virtual environment in the plugin's `.venv` directory with [uv](https://docs.astral.sh/uv/), installs the Malbox Python SDK and the plugin's requirements into it, and the daemon runs the entry point with that environment's interpreter. The daemon's own Python and environment variables (`PYTHONPATH`, `PYTHONHOME`) play no part.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `requirements` | `string` | none | Requirements file installed into the environment, relative to the plugin directory. |
+| `requires_python` | `string` | `">=3.10"` | Python version request passed to uv, e.g. `">=3.11"` or `"3.12"`. |
+
+Requires plugin API 1.1 (`api = "1.1"`).
+
+```toml
+[runtime.python]
+requirements = "requirements.txt"
+```
+
+- **uv** must be on `PATH` when installing (or set `MALBOX_UV` to its path).
+- **Interpreter.** Malbox asks uv for a uv-managed Python (python-build-standalone), downloading it on first use, so PyPI wheels load regardless of how the host's Python was built. Set `UV_PYTHON_PREFERENCE` to change that, for example `system` on an offline machine.
+- **SDK wheel.** Each release ships one abi3 wheel (`malbox_plugin_sdk-<version>-cp310-abi3-manylinux_2_28_x86_64.whl`) for every Python from 3.10 up, and `malbox daemon install` (or `upgrade`) puts it in `share/malbox/python/` next to the `bin/` holding `malbox`, `~/.local/share/malbox/python/` by default; a source install builds it with `maturin` when that is on `PATH`. Plugin install looks in `MALBOX_PYTHON_SDK_WHEEL` (a file or a directory) first, then `<prefix>/share/malbox/python/` next to the `malbox` binary, then `~/.local/share/malbox/python/`, and takes the wheel matching its own version. For a development build, run `maturin build --release -o ~/.local/share/malbox/python` in `back-end/crates/malbox-plugin-sdk-python`.
+- **At run time** the daemon starts `.venv/bin/python -E -s <entry>` with `.venv/bin` first on `PATH` and `VIRTUAL_ENV` set, so command-line tools installed by the requirements are found. The entry point does not need to be executable.
+- A plugin whose `.venv` is missing is skipped at scan time; reinstall it to recreate the environment.
+- Host plugins only.
+
 ## `[routing]`
 
 Host plugins only. Decides which artifacts the plugin runs on and in which stage. Every field is optional; without the section, the plugin runs in the `static` stage on every analysed artifact. See [Orchestration](/task-management/orchestration) for how routing, stages, and caching fit together.
@@ -260,7 +283,8 @@ The daemon validates each plugin directory when scanning and registers only plug
 
 - its manifest is not valid TOML, contains unknown keys, or breaks a name, version, scope, routing, or parameter rule below;
 - its runtime settings are invalid;
-- its entry point is missing, or (for host plugins) not executable;
+- its entry point is missing, or (for host plugins without `[runtime.python]`) not executable;
+- it declares `[runtime.python]` but its `.venv` interpreter is missing;
 - a compiled binary has no embedded plugin API (not built with the malbox SDK), its `api` differs from the binary's, or a Python plugin has no `api`;
 - its plugin API is one this Malbox does not support.
 

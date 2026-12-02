@@ -9,18 +9,13 @@ import ReportsGuide from "/snippets/reports-guide.mdx"
 
 ## Getting started
 
-Install the Python SDK into your environment:
-
-```bash
-pip install malbox-plugin-sdk
-```
-
-Create a plugin directory with a `plugin.toml` manifest and a `main.py` entry script. That's it - no Rust toolchain, no compilation step per plugin.
+Create a plugin directory with a `plugin.toml` manifest, a `main.py` entry script and, if you need third-party packages, a `requirements.txt`. That's it - no Rust toolchain, no compilation step per plugin. When you install the plugin, Malbox gives it its own Python environment with the SDK and your requirements.
 
 ## Prerequisites
 
-- Python 3.10+
-- `malbox-plugin-sdk` package installed (provides the native extension module)
+- [uv](https://docs.astral.sh/uv/) on the machine that installs the plugin
+- The Malbox Python SDK wheel matching your Malbox version (see [`[runtime.python]`](/reference/configuration/plugins#runtime-python))
+- For local development and tests outside Malbox: install the same wheel into your own environment, e.g. `pip install ~/.local/share/malbox/python/malbox_plugin_sdk-*.whl`
 
 ## Project structure
 
@@ -44,14 +39,19 @@ description = "My Python analysis plugin"
 authors = ["Your Name"]
 type = "host"
 binary = "main.py"
-api = "1.0"
+api = "1.1"
 
 [runtime]
 state = "persistent"
 execution = "parallel"
+
+[runtime.python]
+requirements = "requirements.txt"
 ```
 
-The `binary` field tells the daemon which file to execute. For Python plugins this points to your entry script (which must be executable with a `#!/usr/bin/env python3` shebang).
+The `binary` field tells the daemon which file to execute. For Python plugins this points to your entry script.
+
+The `[runtime.python]` table makes Malbox create a `.venv` for the plugin at install time and run `main.py` with its interpreter. See [`[runtime.python]`](/reference/configuration/plugins#runtime-python) for the options.
 
 The `api` field is required for Python plugins: it declares the plugin API (`"MAJOR.MINOR"`) your plugin targets, and the daemon refuses to load a plugin whose API it does not support. Set it to the value of `malbox_plugin_sdk.PLUGIN_API` for the SDK version you develop against.
 
@@ -299,10 +299,10 @@ def health_check(self) -> malbox.HealthStatus:
 
 <DeployHost />
 
-Make sure `main.py` is executable (`chmod +x`) and has the correct shebang (`#!/usr/bin/env python3`). The `malbox-plugin-sdk` package must be installed in the Python environment that the shebang points to.
+Install Python plugins with `malbox daemon plugin install ./my-python-plugin`: copying the directory by hand skips creating its `.venv`, and the daemon skips a `[runtime.python]` plugin without one.
 
 <Note>
-Each Python plugin runs as its own process. The daemon spawns `main.py` directly - the OS interprets the shebang and launches Python. The SDK's native extension handles all IPC communication with the daemon.
+Each Python plugin runs as its own process: the daemon starts `.venv/bin/python -E -s main.py`, isolated from the daemon's own Python and environment. The SDK's native extension handles all IPC communication with the daemon. A plugin without `[runtime.python]` is spawned directly, so `main.py` then needs a `#!/usr/bin/env python3` shebang, the executable bit, and the SDK installed in whatever `python3` the daemon finds.
 </Note>
 
 ## Examples
@@ -313,10 +313,10 @@ See the [example plugins on GitHub](https://github.com/MalboxSandbox/malbox/tree
 
 The `host-config-extractor` example extracts malware configurations, like AssemblyLine's ConfigExtractor service. It runs community MACO, MWCP and CAPE parsers through [configextractor-py](https://github.com/CybercentreCanada/configextractor-py) on executables, installers, Java and Android packages, scripts, plain text and unknown files. Each configuration it finds becomes a report section, sets a **Malicious** verdict labelled with the malware family, and adds typed indicators: C2 URLs, IP addresses, domains, ports, emails, user agents, mutexes, pipes, file paths, registry keys, services, wallets, families and campaigns. The plugin lists connections the parser marks as decoys but does not turn them into indicators. It pushes payloads a parser returns as `unpacked` child artifacts, and other binaries as `extracted`. It lists parser errors in the report, and they do not fail the job.
 
-Install the requirements into the Python environment that runs `main.py`, next to `malbox-plugin-sdk`:
+Install it with Malbox, which creates its `.venv` with the SDK and `requirements.txt` (Python 3.10 to 3.14: configextractor-py does not run on 3.15 yet):
 
 ```bash
-pip install -r examples/plugins/host-config-extractor/requirements.txt
+malbox daemon plugin install examples/plugins/host-config-extractor
 ```
 
 Clone the parsers you want and list their directories in `MALBOX_CX_PARSER_DIRS`, separated by `:`, in the daemon's environment:
