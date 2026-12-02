@@ -79,7 +79,7 @@ Saving `identify.toml` from the UI or the API rewrites the file, so comments in 
 |----------|------|-------------|
 | `type` | string | Artifact type to assign, e.g. `archive/foo`. No whitespace. |
 | `score` | integer | Priority when several rules match. Default `0`. |
-| `applies_to` | string | Regex that must match the whole current type for the rule to apply, e.g. `executable/windows/pe(32|64)`. |
+| `applies_to` | string | Regex that must match the whole current type for the rule to apply, e.g. `executable/windows/pe(32\|64)`. |
 
 Without `applies_to`, a rule only replaces `unknown` or `text/plain`, like AssemblyLine. With it, the rule refines exactly the types it names. Among the matching rules, the one with the highest `score` wins. On a tie, the one declared first wins (stock rules, then your files in name order). Rules without a `type` are helpers, usually `private`, for other rules' conditions. A `private` rule cannot declare a `type`. A scan that takes longer than 5 seconds keeps the current type.
 
