@@ -9,6 +9,6 @@ requires-python = ">=3.10"
 description = "Malbox plugin SDK for Python - write host plugins in Python"
 
 [tool.maturin]
-features = ["pyo3/extension-module"]
+features = ["pyo3/extension-module", "pyo3/abi3-py310"]
 python-source = "python"
 module-name = "malbox_plugin_sdk._native"
