@@ -1,7 +1,7 @@
 [plugin]
 name = "host-archive-extractor"
-version = "0.1.0"
-description = "Example host plugin that extracts zip archives as child artifacts"
+version = "0.2.0"
+description = "Extracts archives, compressed streams, disk images, MSI packages and self-extracting or NSIS executables as child artifacts"
 authors = ["Malbox Team"]
 type = "host"
 
@@ -11,9 +11,26 @@ execution = "parallel"
 
 [routing]
 stage = "extract"
-accepts = "archive/zip"
+accepts = "archive/(zip|7-zip|rar|gzip|bzip2|xz|lzma|lzip|zstd|zlib|tar|cab|cpio|ar|iso|udf|vhd|vmdk|dmg|chm|arj|lzh|squashfs|nsis)|executable/windows/(pe32|pe64|dll32|dll64|dotnet)|installer/windows/msi"
+timeout = 600
 monitored_keys = ["passwords"]
 
 [parameters.passwords]
 type = "list"
 default = []
+description = "Extra passwords to try"
+
+[parameters.default_passwords]
+type = "list"
+default = ["password", "infected", "VelvetSweatshop", "/01Hannes Ruescher/01", "123", "1234", "12345", "123456", "4321", "DeskSoftBindData"]
+description = "Passwords always tried (AssemblyLine's default list)"
+
+[parameters.continue_after_extract]
+type = "bool"
+default = false
+description = "Keep analysing an archive after its contents were extracted"
+
+[parameters.sevenzip_path]
+type = "string"
+default = ""
+description = "Path to 7zz/7z; empty searches PATH for 7zz, then 7z"

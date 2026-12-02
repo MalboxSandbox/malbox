@@ -1,19 +1,35 @@
 extern crate malbox_plugin_sdk as malbox;
 
+mod cabx;
+mod msi;
+mod pe;
+mod rar;
+mod sevenz;
+mod sevenzip_cli;
+mod stream;
+mod tarx;
+#[cfg(test)]
+mod tests;
+mod zipx;
+
 use malbox::prelude::*;
+use malbox_extract::heuristics::catalog;
+use malbox_extract::passwords;
+use malbox_extract::sink::EntrySink;
 use std::fs::File;
-use std::io::Read;
-use zip::ZipArchive;
-use zip::result::ZipError;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-/// Entries larger than this (uncompressed) are listed but not extracted.
-const MAX_ENTRY_BYTES: u64 = 100 * 1024 * 1024;
-/// Extraction stops once this many bytes have been extracted in total.
-const MAX_TOTAL_BYTES: usize = 512 * 1024 * 1024;
-/// Password tried after the configured and shared ones.
-const DEFAULT_PASSWORD: &str = "infected";
+/// Longest archive comment shown in the report.
+const MAX_COMMENT: usize = 4096;
+/// Job timeout when the daemon sent none.
+const DEFAULT_TIMEOUT: u64 = 600;
+/// Time left for reporting after an external tool is killed.
+const TIMEOUT_MARGIN: u64 = 30;
 
-/// Extracts zip archives and pushes every entry as an analysed child artifact.
+/// Extracts archives, compressed streams, disk images, MSI packages and
+/// self-extracting or NSIS executables as child artifacts.
 #[malbox::host_plugin]
 struct ArchiveExtractor;
 
@@ -21,185 +37,322 @@ struct ArchiveExtractor;
 impl ArchiveExtractor {
     #[malbox::on_task]
     fn process(&self, ctx: &Context) -> Result<()> {
-        let passwords = candidate_passwords(&ctx.task());
-        let mut archive =
-            ZipArchive::new(File::open(ctx.task().sample_path())?).map_err(zip_err)?;
+        run(ctx)
+    }
+}
 
-        let mut rows = Vec::new();
-        let mut extracted = 0usize;
-        let mut any_encrypted = false;
-        let mut limit_reached = false;
-        let mut total = 0usize;
-        let mut total_bytes = 0usize;
+/// Container facts shown in the "Archive" section.
+#[derive(Debug, Default)]
+pub(crate) struct Facts {
+    pub format: Option<String>,
+    pub comment: Option<String>,
+    pub passwords: Vec<String>,
+    pub method: Option<&'static str>,
+    pub warnings: Vec<String>,
+}
 
-        for index in 0..archive.len() {
-            let (name, size, is_dir, encrypted) = match archive.by_index_raw(index) {
-                Ok(entry) => (
-                    entry.name().to_owned(),
-                    entry.size(),
-                    entry.is_dir(),
-                    entry.encrypted(),
-                ),
-                Err(e) => {
-                    total += 1;
-                    let status = format!("error: {e}");
-                    rows.push(serde_json::json!({ "name": format!("#{index}"), "size": 0, "status": status }));
-                    continue;
-                }
-            };
-            if is_dir {
-                continue;
+/// State shared by every format module during one job.
+pub(crate) struct Job<'a> {
+    pub sink: EntrySink<'a>,
+    pub passwords: Vec<String>,
+    pub facts: Facts,
+    pub sevenzip: Option<PathBuf>,
+    pub timeout: Duration,
+}
+
+impl Job<'_> {
+    /// Record that `pw` opened protected content.
+    pub fn password_worked(&mut self, pw: &str) {
+        if pw.is_empty() || self.facts.passwords.iter().any(|p| p == pw) {
+            return;
+        }
+        self.facts.passwords.push(pw.to_owned());
+        self.sink
+            .hit(catalog::PASSWORD_PROTECTED, format!("password: {pw}"));
+    }
+
+    /// Candidates for formats with slow key derivation, empty password first.
+    pub fn slow_passwords(&self) -> Vec<String> {
+        std::iter::once(String::new())
+            .chain(
+                self.passwords
+                    .iter()
+                    .take(passwords::MAX_SLOW_ATTEMPTS)
+                    .cloned(),
+            )
+            .collect()
+    }
+}
+
+/// How the input is handled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Zip,
+    SevenZ,
+    Rar,
+    Tar,
+    Stream,
+    Cab,
+    Msi,
+    Executable,
+    SevenZipCli,
+}
+
+fn kind_of(artifact_type: &str) -> Kind {
+    match artifact_type {
+        "archive/zip" => Kind::Zip,
+        "archive/7-zip" => Kind::SevenZ,
+        "archive/rar" => Kind::Rar,
+        "archive/tar" => Kind::Tar,
+        "archive/gzip" | "archive/bzip2" | "archive/xz" | "archive/lzma" | "archive/lzip"
+        | "archive/zstd" | "archive/zlib" => Kind::Stream,
+        "archive/cab" => Kind::Cab,
+        "installer/windows/msi" => Kind::Msi,
+        t if t.starts_with("executable/windows/") => Kind::Executable,
+        _ => Kind::SevenZipCli,
+    }
+}
+
+pub(crate) fn run(ctx: &Context) -> Result<()> {
+    let task = ctx.task();
+    let (artifact_type, name) = task
+        .artifact()
+        .map(|a| (a.artifact_type, a.name))
+        .unwrap_or_default();
+    let params = task.params();
+    let path = task.sample_path().to_path_buf();
+    let file_name = (!name.is_empty()).then_some(name.as_str());
+    let timeout = task
+        .config_value("analysis_timeout")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_TIMEOUT)
+        .saturating_sub(TIMEOUT_MARGIN)
+        .max(TIMEOUT_MARGIN);
+    let is_archive = artifact_type.starts_with("archive/");
+
+    let mut sink = EntrySink::new(ctx, ArtifactRelation::Extracted)?;
+    sink.set_container_archive(is_archive);
+    let mut job = Job {
+        sink,
+        passwords: passwords::candidates(&params, &task.shared(), file_name),
+        facts: Facts::default(),
+        sevenzip: sevenzip_cli::find_7zz(
+            params
+                .get("sevenzip_path")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(""),
+        ),
+        timeout: Duration::from_secs(timeout),
+    };
+    if matches!(artifact_type.as_str(), "archive/arj" | "archive/lzh") {
+        job.sink
+            .hit(catalog::UNCOMMON_FORMAT, artifact_type.clone());
+    }
+
+    let kind = kind_of(&artifact_type);
+    let native = match kind {
+        Kind::Zip => zipx::extract(&mut job, &path),
+        Kind::SevenZ => sevenz::extract(&mut job, &path),
+        Kind::Rar => rar::extract(&mut job, &path),
+        Kind::Tar => tarx::extract(&mut job, &path),
+        Kind::Stream => stream::extract(&mut job, &path, &artifact_type, &name),
+        Kind::Cab => cabx::extract(&mut job, &path),
+        Kind::Msi => msi::extract(&mut job, &path),
+        Kind::Executable => pe::extract(&mut job, &path, &name),
+        Kind::SevenZipCli => {
+            job.facts.format = Some(artifact_type.trim_start_matches("archive/").to_owned());
+            sevenzip_cli::extract(&mut job, &path, None)
+        }
+    };
+    if job.facts.method.is_none() && job.sink.total() > 0 {
+        job.facts.method = Some("native");
+    }
+    if let Err(e) = native {
+        if kind == Kind::SevenZipCli || job.sink.total() > 0 || job.sevenzip.is_none() {
+            return Err(e);
+        }
+        warn!(error = %e, "native extraction failed; falling back to 7-Zip");
+        job.facts
+            .warnings
+            .push(format!("native extraction failed ({e}); used 7-Zip"));
+        sevenzip_cli::extract(&mut job, &path, None)?;
+    }
+
+    if kind == Kind::Executable
+        && job.sink.total() == 0
+        && !job.sink.has_hits()
+        && job.facts.warnings.is_empty()
+    {
+        return Ok(());
+    }
+
+    let keep_going = params.get("continue_after_extract") == Some(&serde_json::Value::Bool(true));
+    if is_archive && job.sink.extracted() > 0 && !keep_going {
+        ctx.drop_artifact()?;
+    }
+
+    let mut report = ReportBuilder::new("host-archive-extractor", env!("CARGO_PKG_VERSION"))
+        .display_name("Archive Extractor");
+    let facts = &job.facts;
+    let mut pairs = Vec::new();
+    let mut kv = |key: &str, value: String| {
+        pairs.push(KvPair {
+            key: key.into(),
+            value,
+            mono: false,
+        });
+    };
+    if let Some(format) = &facts.format {
+        kv("format", format.clone());
+    }
+    if let Some(comment) = &facts.comment {
+        kv("comment", comment.clone());
+    }
+    if !facts.passwords.is_empty() {
+        kv("password used", facts.passwords.join(", "));
+    }
+    if let Some(method) = facts.method {
+        kv("extraction method", method.to_owned());
+    }
+    if !pairs.is_empty() || !facts.warnings.is_empty() {
+        let warnings = facts.warnings.clone();
+        report = report.section("archive", "Archive", |s| {
+            let mut s = if pairs.is_empty() { s } else { s.kv(pairs) };
+            for w in warnings {
+                s = s.callout(CalloutLevel::Warn, w);
             }
-            total += 1;
-            if !limit_reached && total_bytes >= MAX_TOTAL_BYTES {
-                info!(
-                    max_total_bytes = MAX_TOTAL_BYTES,
-                    "extraction byte budget spent; stopping extraction"
-                );
-                limit_reached = true;
-            }
-            let status = if limit_reached {
-                "limit reached".to_owned()
-            } else if size > MAX_ENTRY_BYTES {
-                "skipped (too large)".to_owned()
-            } else {
-                match read_entry(&mut archive, index, encrypted, &passwords) {
-                    Err(e) => format!("error: {e}"),
-                    Ok(EntryRead::Encrypted) => {
-                        any_encrypted = true;
-                        "encrypted".to_owned()
-                    }
-                    Ok(EntryRead::TooLarge) => "skipped (too large)".to_owned(),
-                    Ok(EntryRead::Data(buf)) => {
-                        let len = buf.len();
-                        match ctx.results().push_artifact(
-                            &name,
-                            ArtifactSource::Bytes(buf),
-                            ArtifactOpts::new(ArtifactRelation::Extracted),
-                        ) {
-                            Ok(()) => {
-                                extracted += 1;
-                                total_bytes = total_bytes.saturating_add(len);
-                                "extracted".to_owned()
-                            }
-                            Err(SdkError::ArtifactLimit { limit }) => {
-                                info!(limit, "artifact limit reached; stopping extraction");
-                                limit_reached = true;
-                                "limit reached".to_owned()
-                            }
-                            Err(e) => return Err(e),
-                        }
-                    }
+            s
+        });
+    }
+    let password_kind = IndicatorKind::custom("archive.password").map_err(io_err)?;
+    for pw in &facts.passwords {
+        report = report.indicator(
+            Indicator::new(password_kind.clone(), pw.clone()).context("archive password"),
+        );
+    }
+    let report = job.sink.finish(report).build();
+    ctx.results().push(report.into_plugin_result()?)?;
+    Ok(())
+}
+
+/// Truncate `text` to [`MAX_COMMENT`] bytes on a char boundary.
+pub(crate) fn clip_comment(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut end = text.len().min(MAX_COMMENT);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(text[..end].to_owned())
+}
+
+pub(crate) fn io_err(e: impl std::fmt::Display) -> SdkError {
+    SdkError::Io(std::io::Error::other(e.to_string()))
+}
+
+/// `YYYY-MM-DD HH:MM:SS` from an MS-DOS date/time pair (date in the high half).
+pub(crate) fn dos_datetime(v: u32) -> String {
+    let (d, t) = (v >> 16, v & 0xFFFF);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        (d >> 9) + 1980,
+        (d >> 5) & 0xF,
+        d & 0x1F,
+        t >> 11,
+        (t >> 5) & 0x3F,
+        (t & 0x1F) * 2
+    )
+}
+
+/// `YYYY-MM-DD HH:MM:SS` (UTC) from Unix seconds.
+pub(crate) fn unix_datetime(secs: u64) -> String {
+    let days = i64::try_from(secs / 86_400).unwrap_or(0);
+    let rem = secs % 86_400;
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}",
+        rem / 3600,
+        (rem / 60) % 60,
+        rem % 60
+    )
+}
+
+/// Offsets of every occurrence of `pat` in `start..end` of `file`, at most `limit`.
+pub(crate) fn find_all(
+    file: &mut File,
+    start: u64,
+    end: u64,
+    pat: &[u8],
+    limit: usize,
+) -> std::io::Result<Vec<u64>> {
+    const CHUNK: usize = 1 << 20;
+    let mut found = Vec::new();
+    let mut buf = vec![0u8; CHUNK + pat.len()];
+    let mut pos = start;
+    file.seek(SeekFrom::Start(pos))?;
+    let mut carry = 0usize;
+    while pos < end && found.len() < limit {
+        let want = usize::try_from((end - pos).min(u64::try_from(CHUNK).unwrap_or(u64::MAX)))
+            .unwrap_or(CHUNK);
+        let n = read_full(file, &mut buf[carry..carry + want])?;
+        if n == 0 {
+            break;
+        }
+        let avail = carry + n;
+        let base = pos - u64::try_from(carry).unwrap_or(0);
+        for (i, w) in buf[..avail].windows(pat.len()).enumerate() {
+            if w == pat {
+                found.push(base + u64::try_from(i).unwrap_or(0));
+                if found.len() >= limit {
+                    break;
                 }
-            };
-            rows.push(serde_json::json!({ "name": name, "size": size, "status": status }));
+            }
         }
-
-        let mut report = ReportBuilder::new("host-archive-extractor", env!("CARGO_PKG_VERSION"))
-            .display_name("Archive Extractor")
-            .summary(format!("extracted {extracted} of {total} entries"))
-            .verdict(Classification::Unknown, None, None);
-        if any_encrypted {
-            report = report.labels(["encrypted"]);
-        }
-        let report = report
-            .section("entries", "Entries", |s| {
-                s.table(
-                    [
-                        Column {
-                            key: "name".into(),
-                            label: "Name".into(),
-                            r#type: "string".into(),
-                        },
-                        Column {
-                            key: "size".into(),
-                            label: "Size".into(),
-                            r#type: "number".into(),
-                        },
-                        Column {
-                            key: "status".into(),
-                            label: "Status".into(),
-                            r#type: "string".into(),
-                        },
-                    ],
-                    rows,
-                )
-            })
-            .build();
-        ctx.results().push(report.into_plugin_result()?)?;
-        Ok(())
+        pos += u64::try_from(n).unwrap_or(0);
+        let keep = (pat.len() - 1).min(avail);
+        buf.copy_within(avail - keep..avail, 0);
+        carry = keep;
     }
+    found.dedup();
+    Ok(found)
 }
 
-/// `params.passwords`, then `shared.passwords`, then the default; deduplicated.
-fn candidate_passwords(task: &TaskInfo) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let sources = [
-        task.params().get("passwords").cloned(),
-        task.shared().get("passwords").cloned(),
-    ];
-    let listed = sources
-        .into_iter()
-        .flatten()
-        .filter_map(|v| match v {
-            serde_json::Value::Array(items) => Some(items),
-            _ => None,
-        })
-        .flatten()
-        .filter_map(|v| v.as_str().map(str::to_owned));
-    for p in listed.chain(std::iter::once(DEFAULT_PASSWORD.to_owned())) {
-        if !out.contains(&p) {
-            out.push(p);
+/// First occurrence of `pat` in `start..end` of `file`.
+pub(crate) fn find_first(
+    file: &mut File,
+    start: u64,
+    end: u64,
+    pat: &[u8],
+) -> std::io::Result<Option<u64>> {
+    Ok(find_all(file, start, end, pat, 1)?.first().copied())
+}
+
+fn read_full(file: &mut File, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut n = 0;
+    while n < buf.len() {
+        match file.read(&mut buf[n..])? {
+            0 => break,
+            k => n += k,
         }
     }
-    out
+    Ok(n)
 }
 
-/// Outcome of reading one entry.
-enum EntryRead {
-    Data(Vec<u8>),
-    /// Encrypted and no candidate password opens it.
-    Encrypted,
-    /// Decompressed past [`MAX_ENTRY_BYTES`] despite its declared size.
-    TooLarge,
-}
-
-/// Reads one entry, never buffering more than [`MAX_ENTRY_BYTES`].
-fn read_entry(
-    archive: &mut ZipArchive<File>,
-    index: usize,
-    encrypted: bool,
-    passwords: &[String],
-) -> Result<EntryRead> {
-    if !encrypted {
-        let mut entry = archive.by_index(index).map_err(zip_err)?;
-        return Ok(read_bounded(&mut entry)?.map_or(EntryRead::TooLarge, EntryRead::Data));
-    }
-    for password in passwords {
-        let mut entry = match archive.by_index_decrypt(index, password.as_bytes()) {
-            Ok(entry) => entry,
-            Err(ZipError::InvalidPassword) => continue,
-            Err(e) => return Err(zip_err(e)),
-        };
-        // ZipCrypto's header check passes for ~1/256 wrong passwords; the
-        // CRC check while reading catches those.
-        if let Ok(read) = read_bounded(&mut entry) {
-            return Ok(read.map_or(EntryRead::TooLarge, EntryRead::Data));
-        }
-    }
-    Ok(EntryRead::Encrypted)
-}
-
-/// Reads `entry` to the end; `None` once it exceeds [`MAX_ENTRY_BYTES`], so a
-/// lying declared size cannot make us buffer more than that.
-fn read_bounded(entry: &mut impl Read) -> std::io::Result<Option<Vec<u8>>> {
-    let mut buf = Vec::new();
-    entry.take(MAX_ENTRY_BYTES + 1).read_to_end(&mut buf)?;
-    Ok(u64::try_from(buf.len())
-        .is_ok_and(|n| n <= MAX_ENTRY_BYTES)
-        .then_some(buf))
-}
-
-fn zip_err(e: ZipError) -> SdkError {
-    SdkError::Io(std::io::Error::other(e))
+/// Copy `start..` of `src` into a new file at `dest`.
+pub(crate) fn copy_tail(src: &Path, start: u64, dest: &Path) -> std::io::Result<()> {
+    let mut f = File::open(src)?;
+    f.seek(SeekFrom::Start(start))?;
+    std::io::copy(&mut f, &mut File::create(dest)?)?;
+    Ok(())
 }
