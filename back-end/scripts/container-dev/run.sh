@@ -178,6 +178,8 @@ build_plugin() {
     install -D -m 0755 "$src/target/x86_64-unknown-linux-musl/release/$PLUGIN" "$STATE/plugins/$PLUGIN/$PLUGIN"
 
     build_host_plugin host-archive-extractor
+    build_host_plugin host-document-extractor
+    install_python_plugin host-python-unpacker
 }
 
 # Regular (host-side) build of an example host plugin, installed with its
@@ -187,10 +189,25 @@ build_host_plugin() {
     local example=$BACKEND/examples/plugins/$name
     local target=$STATE/build/target-$name
     log "Building host plugin $name"
-    cargo build -q --release --manifest-path "$example/Cargo.toml" \
+    # unrar_sys does not build with the dev shell's clang++ (no libc++
+    # headers); g++ builds it.
+    CXX=g++ cargo build -q --release --manifest-path "$example/Cargo.toml" \
         --target x86_64-unknown-linux-gnu --target-dir "$target"
     install -D -m 0644 "$example/plugin.toml" "$STATE/plugins/$name/plugin.toml"
     install -D -m 0755 "$target/x86_64-unknown-linux-gnu/release/$name" "$STATE/plugins/$name/$name"
+}
+
+# Install an example Python host plugin; its packages come from its
+# requirements.txt, installed separately.
+install_python_plugin() {
+    local name=$1
+    local example=$BACKEND/examples/plugins/$name
+    local dest=$STATE/plugins/$name
+    log "Installing Python host plugin $name"
+    install -D -m 0644 "$example/plugin.toml" "$dest/plugin.toml"
+    install -D -m 0644 "$example/unpack_core.py" "$dest/unpack_core.py"
+    install -D -m 0644 "$example/requirements.txt" "$dest/requirements.txt"
+    install -D -m 0755 "$example/main.py" "$dest/main.py"
 }
 
 register_image() {

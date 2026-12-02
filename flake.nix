@@ -119,6 +119,9 @@
 
           # Utilities
           file
+          _7zz
+          innoextract
+          gnupg
 
           # MinGW cross-compilation toolchain
           mingwCc.cc
