@@ -1,0 +1,24 @@
+[package]
+name = "host-document-extractor"
+version = "0.1.0"
+edition = "2024"
+description = "Extracts embedded files from email, PDF, OneNote and Office documents and decodes encoded scripts, UUE/XXE and compressed SWF"
+authors = ["Malbox Team"]
+publish = false
+
+[dependencies]
+malbox-plugin-sdk = { path = "../../../crates/malbox-plugin-sdk", features = ["host"] }
+malbox-extract = { path = "../../../crates/malbox-extract" }
+mail-parser = "1.0"
+cfb = "0.16"
+lopdf = "0.47"
+zip = { version = "9.9", default-features = false, features = ["deflate", "bzip2", "lzma", "xz", "zstd", "ppmd", "legacy-zip", "aes-crypto"] }
+flate2 = "1.1"
+liblzma = "0.4"
+regex = "1"
+serde_json = "1"
+
+[dev-dependencies]
+malbox-plugin-sdk = { path = "../../../crates/malbox-plugin-sdk", features = ["host", "testkit"] }
+tokio = { version = "1", features = ["sync"] }
+tempfile = "3"

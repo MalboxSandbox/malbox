@@ -1,0 +1,15 @@
+[plugin]
+name = "host-document-extractor"
+version = "0.1.0"
+description = "Extracts email attachments, PDF attachments, OneNote and Office embedded objects, and decodes encoded scripts, UUE/XXE and compressed SWF"
+authors = ["Malbox Team"]
+type = "host"
+
+[runtime]
+state = "ephemeral"
+execution = "parallel"
+
+[routing]
+stage = "extract"
+accepts = "document/email|document/office/email|document/pdf|document/pdf/portfolio|document/office/(onenote|word|excel|powerpoint|ole|unknown|package)|code/(vbs|vbe|javascript|wsf|hta)|archive/(audiovisual/flash|uue|xxe)"
+timeout = 300
