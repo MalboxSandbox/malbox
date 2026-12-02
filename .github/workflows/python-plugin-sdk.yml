@@ -7,6 +7,10 @@ on:
       - 'back-end/crates/malbox-plugin-sdk-python/**'
       - 'back-end/crates/malbox-plugin-sdk/**'
       - 'back-end/crates/malbox-plugin-transport/**'
+      - 'back-end/crates/malbox-plugin-registry/src/python_env.rs'
+      - 'back-end/examples/plugins/host-python-unpacker/**'
+      - 'back-end/examples/plugins/host-config-extractor/**'
+      - 'back-end/scripts/test-python-plugins.sh'
       - 'flake.nix'
       - 'flake.lock'
       - '.github/workflows/python-plugin-sdk.yml'
@@ -16,6 +20,10 @@ on:
       - 'back-end/crates/malbox-plugin-sdk-python/**'
       - 'back-end/crates/malbox-plugin-sdk/**'
       - 'back-end/crates/malbox-plugin-transport/**'
+      - 'back-end/crates/malbox-plugin-registry/src/python_env.rs'
+      - 'back-end/examples/plugins/host-python-unpacker/**'
+      - 'back-end/examples/plugins/host-config-extractor/**'
+      - 'back-end/scripts/test-python-plugins.sh'
       - 'flake.nix'
       - 'flake.lock'
       - '.github/workflows/python-plugin-sdk.yml'
@@ -61,3 +69,46 @@ jobs:
         nix develop ..#backend --command
         bash -c 'source .venv/bin/activate &&
         python -m pytest crates/malbox-plugin-sdk-python/tests/ -v'
+
+  # The release ships one abi3 wheel; check it loads on the oldest and newest
+  # supported Pythons, and that the example Python plugins pass against it in
+  # the kind of environment `malbox daemon plugin install` creates with uv.
+  abi3-wheel:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    defaults:
+      run:
+        working-directory: back-end
+    env:
+      SQLX_OFFLINE: "true"
+      UV_PYTHON_PREFERENCE: only-managed
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - uses: cachix/install-nix-action@v31
+      with:
+        extra_nix_config: |
+          experimental-features = nix-command flakes
+
+    - uses: DeterminateSystems/magic-nix-cache-action@v15
+
+    - name: Build abi3 wheel
+      run: >
+        nix develop ..#backend --command
+        maturin build --release --out dist
+        --manifest-path crates/malbox-plugin-sdk-python/Cargo.toml
+
+    - name: SDK tests on Python 3.10 and 3.15
+      run: |
+        for v in 3.10 3.15; do
+          nix develop ..#backend --command bash -c "
+            set -e
+            unset PYTHONPATH PYTHONHOME
+            export PYTHONDONTWRITEBYTECODE=1
+            uv venv -q --python $v /tmp/sdk-$v
+            uv pip install -q --python /tmp/sdk-$v/bin/python dist/*.whl pytest
+            /tmp/sdk-$v/bin/python -m pytest -q -p no:cacheprovider crates/malbox-plugin-sdk-python/tests/"
+        done
+
+    - name: Example Python plugin tests
+      run: nix develop ..#backend --command scripts/test-python-plugins.sh dist

@@ -56,6 +56,39 @@ jobs:
           back-end/malbox-v*-linux-x64.tar.gz
           back-end/malboxd-v*-linux-x64.tar.gz
 
+  build-python-sdk:
+    name: Build Python Plugin SDK wheel
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+
+    steps:
+    - uses: actions/checkout@v7
+
+    # One abi3 wheel serves every Python >= 3.10. `malbox daemon install`
+    # puts it in share/malbox/python, where `malbox daemon plugin install`
+    # finds it for plugins declaring [runtime.python].
+    - name: Build abi3 wheel (manylinux_2_28)
+      uses: PyO3/maturin-action@v1
+      env:
+        SQLX_OFFLINE: "true"
+      with:
+        target: x86_64
+        manylinux: "2_28"
+        working-directory: back-end/crates/malbox-plugin-sdk-python
+        args: --release --out dist
+        # iceoryx2 generates its POSIX bindings with bindgen, which needs libclang.
+        before-script-linux: dnf install -y clang-devel
+
+    - name: Check wheel tags
+      run: |
+        ls back-end/crates/malbox-plugin-sdk-python/dist
+        ls back-end/crates/malbox-plugin-sdk-python/dist/malbox_plugin_sdk-*-cp310-abi3-manylinux_2_28_x86_64.whl
+
+    - name: Upload artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: python-sdk-wheel
+        path: back-end/crates/malbox-plugin-sdk-python/dist/*.whl
+
   build-cpp-sdk-linux:
     name: Build C++ Plugin SDK (Linux)
     runs-on: blacksmith-4vcpu-ubuntu-2404
@@ -157,7 +190,7 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: [build-backend, build-cpp-sdk-linux, build-cpp-sdk-windows, build-frontend]
+    needs: [build-backend, build-python-sdk, build-cpp-sdk-linux, build-cpp-sdk-windows, build-frontend]
     runs-on: blacksmith-4vcpu-ubuntu-2404
 
     steps:
@@ -184,7 +217,7 @@ jobs:
     - name: Generate checksums
       run: |
         cd artifacts
-        for f in *.tar.gz; do
+        for f in *.tar.gz *.whl; do
           sha256sum "$f" > "$f.sha256"
         done
 
@@ -207,4 +240,4 @@ jobs:
           --title "${VERSION}" \
           ${PRERELEASE_FLAG} \
           --notes "${CHANGELOG}" \
-          artifacts/*.tar.gz artifacts/*.sha256
+          artifacts/*.tar.gz artifacts/*.whl artifacts/*.sha256
