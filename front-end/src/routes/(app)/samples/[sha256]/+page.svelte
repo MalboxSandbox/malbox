@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto, invalidate } from '$app/navigation';
-	import { tick } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { isJobFinished, refreshOnEvents } from '#lib/api/events.ts';
 	import {
 		formatBytes,
@@ -13,11 +13,16 @@
 		SIDEBAR_NAME_MAX
 	} from '#lib/api/format.ts';
 	import { cancelTask, getTask, rescanSample } from '#lib/api/tasks.ts';
-	import { listPlugins } from '#lib/api/plugins.ts';
+	import { listAvailablePlugins, listPlugins } from '#lib/api/plugins.ts';
 	import { isApiError } from '#lib/api/errors.ts';
 	import { reportStore, type ReportNavSub, type ReportNavView } from '#lib/stores/report.svelte.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
 	import SubmissionConfigModal from '#lib/components/SubmissionConfigModal.svelte';
+	import {
+		defaultConfig,
+		toSubmissionParams,
+		type SubmissionConfig
+	} from '#lib/submission/config.ts';
 	import RunTabStrip from '#lib/components/report/RunTabStrip.svelte';
 	import ScoreCircle from '#lib/components/report/ScoreCircle.svelte';
 	import CopyButton from '#lib/components/ui/CopyButton.svelte';
@@ -45,13 +50,7 @@
 		uniqueTtps,
 		type Stage
 	} from '#lib/report/model.ts';
-	import type {
-		Classification,
-		ChildDetonation,
-		Platform,
-		PluginType,
-		TaskReport
-	} from '#lib/api/types.ts';
+	import type { Classification, PluginType, TaskReport } from '#lib/api/types.ts';
 	import type { PageData } from './$types';
 
 	interface Props {
@@ -239,34 +238,14 @@
 		}
 	}
 
-	let rescanConfig = $state<{
-		timeout: number | null;
-		platform: Platform | null;
-		tags: string[];
-		plugins: string[];
-		machineId: number | null;
-		snapshotId: string | null;
-		priority: number;
-		vmMode: 'windows' | 'linux' | 'no-vm';
-		deepScan: boolean;
-		ignoreCache: boolean;
-		detonateChildren: ChildDetonation;
-		maxDetonations: number;
-	}>({
-		timeout: null,
-		platform: null,
-		tags: [],
-		plugins: [],
-		machineId: null,
-		snapshotId: null,
-		priority: 2,
-		vmMode: 'windows',
-		deepScan: false,
-		ignoreCache: false,
-		detonateChildren: 'extracted',
-		maxDetonations: 3
-	});
+	let rescanConfig = $state<SubmissionConfig>(defaultConfig());
 	let rescanning = $state(false);
+	let hostPlugins = $state<string[]>([]);
+	onMount(() => {
+		listAvailablePlugins(fetch)
+			.then((res) => (hostPlugins = res.host.map((p) => p.name)))
+			.catch(() => (hostPlugins = []));
+	});
 
 	async function handleRescan() {
 		if (rescanning) return;
@@ -279,13 +258,7 @@
 				...(rescanConfig.plugins.length > 0 && { plugins: rescanConfig.plugins.join(',') }),
 				...(rescanConfig.snapshotId !== null && { snapshot_id: rescanConfig.snapshotId }),
 				machine_id: rescanConfig.machineId ?? undefined,
-				params: {
-					detonate: rescanConfig.vmMode === 'no-vm' ? 'never' : 'auto',
-					detonate_children: rescanConfig.detonateChildren,
-					max_detonations: rescanConfig.maxDetonations,
-					deep_scan: rescanConfig.deepScan,
-					ignore_cache: rescanConfig.ignoreCache
-				},
+				params: toSubmissionParams(rescanConfig, hostPlugins),
 				priority: rescanConfig.priority
 			});
 			toasts.push({ kind: 'success', message: `Re-analysis task #${task_id} submitted.` });

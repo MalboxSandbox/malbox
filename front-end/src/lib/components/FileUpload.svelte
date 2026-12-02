@@ -1,14 +1,26 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { invalidate, goto } from '$app/navigation';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
-	import { createTaskFromFile, createTaskFromUrl, lookupSample } from '#lib/api/tasks.ts';
+	import {
+		createTaskFromFile,
+		createTaskFromUrl,
+		lookupSample,
+		rescanSample
+	} from '#lib/api/tasks.ts';
+	import { listAvailablePlugins } from '#lib/api/plugins.ts';
 	import { looksLikeHash, resolveHashToSample } from '#lib/api/submission.ts';
 	import { isApiError } from '#lib/api/errors.ts';
 	import { truncateMiddle } from '#lib/api/format.ts';
 	import SubmissionConfigModal from '#lib/components/SubmissionConfigModal.svelte';
-	import type { ChildDetonation, Platform } from '#lib/api/types.ts';
+	import {
+		defaultConfig,
+		toSubmissionParams,
+		type SubmissionConfig
+	} from '#lib/submission/config.ts';
+	import type { Platform } from '#lib/api/types.ts';
 
 	let activeTab = $state<'file' | 'url'>('file');
 	let urlInput = $state('');
@@ -20,37 +32,14 @@
 	let lookingUp = $state(false);
 	let lookupNotFound = $state(false);
 
-	let submissionConfig = $state<{
-		timeout: number | null;
-		platform: Platform | null;
-		tags: string[];
-		plugins: string[];
-		machineId: number | null;
-		snapshotId: string | null;
-		priority: number;
-		vmMode: 'windows' | 'linux' | 'no-vm';
-		deepScan: boolean;
-		ignoreCache: boolean;
-		detonateChildren: ChildDetonation;
-		maxDetonations: number;
-	}>(defaultConfig());
+	let submissionConfig = $state<SubmissionConfig>(defaultConfig());
+	let hostPlugins = $state<string[]>([]);
 
-	function defaultConfig() {
-		return {
-			timeout: null,
-			platform: null,
-			tags: [],
-			plugins: [],
-			machineId: null,
-			snapshotId: null,
-			priority: 2,
-			vmMode: 'windows' as const,
-			deepScan: false,
-			ignoreCache: false,
-			detonateChildren: 'extracted' as const,
-			maxDetonations: 3
-		};
-	}
+	onMount(() => {
+		listAvailablePlugins(fetch)
+			.then((res) => (hostPlugins = res.host.map((p) => p.name)))
+			.catch(() => (hostPlugins = []));
+	});
 
 	function onFileChosen(file: File | null) {
 		selectedFile = file;
@@ -98,7 +87,23 @@
 				existing = null;
 			}
 
-			if (existing && existing.task_ids.length > 0) {
+			const c = submissionConfig;
+			const fields = {
+				...(c.timeout !== null && { timeout: c.timeout }),
+				...(c.vmMode !== 'no-vm' && { platform: c.vmMode as Platform }),
+				...(c.tags.length > 0 && { tags: c.tags.join(',') }),
+				...(c.plugins.length > 0 && { plugins: c.plugins.join(',') }),
+				...(c.snapshotId !== null && { snapshot_id: c.snapshotId }),
+				machine_id: c.machineId ?? undefined,
+				params: toSubmissionParams(c, hostPlugins),
+				priority: c.priority
+			};
+			// Extraction inputs only matter on a fresh run, so a known sample is
+			// re-analysed with them instead of just being shown.
+			const extractionInputs =
+				c.passwords.length > 0 || c.pick.length > 0 || c.continueAfterExtract;
+
+			if (existing && existing.task_ids.length > 0 && !extractionInputs) {
 				selectedFile = null;
 				if (fileInput) fileInput.value = '';
 				submitting = false;
@@ -106,31 +111,10 @@
 				window.location.href = `/samples/${existing.sample.sha256}`;
 				return;
 			} else {
-				const { task_id, sha256 } = await createTaskFromFile(fetch, {
-					file: selectedFile,
-					...(submissionConfig.timeout !== null && { timeout: submissionConfig.timeout }),
-					...(submissionConfig.vmMode !== 'no-vm' && {
-						platform: submissionConfig.vmMode as Platform
-					}),
-					...(submissionConfig.tags.length > 0 && {
-						tags: submissionConfig.tags.join(',')
-					}),
-					...(submissionConfig.plugins.length > 0 && {
-						plugins: submissionConfig.plugins.join(',')
-					}),
-					...(submissionConfig.snapshotId !== null && {
-						snapshot_id: submissionConfig.snapshotId
-					}),
-					machine_id: submissionConfig.machineId ?? undefined,
-					params: {
-						detonate: submissionConfig.vmMode === 'no-vm' ? 'never' : 'auto',
-						detonate_children: submissionConfig.detonateChildren,
-						max_detonations: submissionConfig.maxDetonations,
-						deep_scan: submissionConfig.deepScan,
-						ignore_cache: submissionConfig.ignoreCache
-					},
-					priority: submissionConfig.priority
-				});
+				const { task_id, sha256 } =
+					existing && extractionInputs
+						? await rescanSample(fetch, existing.sample.id, fields)
+						: await createTaskFromFile(fetch, { file: selectedFile, ...fields });
 				toasts.push({ kind: 'success', message: `Task #${task_id} submitted.` });
 				await invalidate('malbox:tasks');
 				submissionConfig = defaultConfig();

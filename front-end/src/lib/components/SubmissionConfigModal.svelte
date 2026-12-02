@@ -4,6 +4,7 @@
 	import { icons } from '#lib/icons/index.ts';
 	import { listAvailablePlugins } from '#lib/api/plugins.ts';
 	import { listMachines, listSnapshots } from '#lib/api/machines.ts';
+	import { ARCHIVE_EXTRACTOR, type SubmissionConfig } from '#lib/submission/config.ts';
 	import type {
 		Platform,
 		AvailablePlugins,
@@ -11,21 +12,6 @@
 		Machine,
 		Snapshot
 	} from '#lib/api/types.ts';
-
-	interface SubmissionConfig {
-		timeout: number | null;
-		platform: Platform | null;
-		tags: string[];
-		plugins: string[];
-		machineId: number | null;
-		snapshotId: string | null;
-		priority: number;
-		vmMode: 'windows' | 'linux' | 'no-vm';
-		deepScan: boolean;
-		ignoreCache: boolean;
-		detonateChildren: ChildDetonation;
-		maxDetonations: number;
-	}
 
 	interface Props {
 		config: SubmissionConfig;
@@ -35,7 +21,6 @@
 		triggerIcon?: import('svelte').Snippet;
 	}
 
-	// eslint-disable-next-line svelte/no-unused-props -- platform is output-only, derived from vmMode
 	let { config, onApply, triggerLabel, triggerClass, triggerIcon }: Props = $props();
 
 	let draftTimeout = $state<number | null>(null);
@@ -49,7 +34,13 @@
 	let draftIgnoreCache = $state(false);
 	let draftDetonateChildren = $state<ChildDetonation>('extracted');
 	let draftMaxDetonations = $state(3);
+	let draftPasswords = $state<string[]>([]);
+	let draftPick = $state<string[]>([]);
+	let draftDetonateAlone = $state(false);
+	let draftContinueAfterExtract = $state(false);
 	let tagInput = $state('');
+	let passwordInput = $state('');
+	let pickInput = $state('');
 
 	let availablePlugins = $state<AvailablePlugins | null>(null);
 	let machines = $state<Machine[]>([]);
@@ -75,7 +66,15 @@
 			config.deepScan ||
 			config.ignoreCache ||
 			config.detonateChildren !== 'extracted' ||
-			config.maxDetonations !== 3
+			config.maxDetonations !== 3 ||
+			config.passwords.length > 0 ||
+			config.pick.length > 0 ||
+			config.detonateAlone ||
+			config.continueAfterExtract
+	);
+
+	const hasArchiveExtractor = $derived(
+		availablePlugins?.host.some((p) => p.name === ARCHIVE_EXTRACTOR) ?? false
 	);
 
 	const platformMachines = $derived(
@@ -109,7 +108,13 @@
 			draftIgnoreCache = config.ignoreCache;
 			draftDetonateChildren = config.detonateChildren;
 			draftMaxDetonations = config.maxDetonations;
+			draftPasswords = [...config.passwords];
+			draftPick = [...config.pick];
+			draftDetonateAlone = config.detonateAlone;
+			draftContinueAfterExtract = config.continueAfterExtract;
 			tagInput = '';
+			passwordInput = '';
+			pickInput = '';
 			loadPlugins();
 			loadAllMachines();
 		}
@@ -216,6 +221,44 @@
 		}
 	}
 
+	function addPassword() {
+		const value = passwordInput.trim();
+		if (value && !draftPasswords.includes(value)) {
+			draftPasswords = [...draftPasswords, value];
+		}
+		passwordInput = '';
+	}
+
+	function removePassword(pw: string) {
+		draftPasswords = draftPasswords.filter((p) => p !== pw);
+	}
+
+	function handlePasswordKeydown(e: KeyboardEvent) {
+		if (e.key === 'Enter' || e.key === ',') {
+			e.preventDefault();
+			addPassword();
+		}
+	}
+
+	function addPick() {
+		const value = pickInput.trim();
+		if (value && !draftPick.includes(value)) {
+			draftPick = [...draftPick, value];
+		}
+		pickInput = '';
+	}
+
+	function removePick(pattern: string) {
+		draftPick = draftPick.filter((p) => p !== pattern);
+	}
+
+	function handlePickKeydown(e: KeyboardEvent) {
+		if (e.key === 'Enter' || e.key === ',') {
+			e.preventDefault();
+			addPick();
+		}
+	}
+
 	function apply() {
 		onApply({
 			timeout: draftTimeout,
@@ -229,7 +272,11 @@
 			deepScan: draftDeepScan,
 			ignoreCache: draftIgnoreCache,
 			detonateChildren: draftDetonateChildren,
-			maxDetonations: Math.min(10, Math.max(1, Math.round(draftMaxDetonations) || 1))
+			maxDetonations: Math.min(10, Math.max(1, Math.round(draftMaxDetonations) || 1)),
+			passwords: draftPasswords,
+			pick: draftPick,
+			detonateAlone: draftDetonateAlone,
+			continueAfterExtract: draftContinueAfterExtract
 		});
 		open.set(false);
 	}
@@ -246,7 +293,13 @@
 		draftIgnoreCache = false;
 		draftDetonateChildren = 'extracted';
 		draftMaxDetonations = 3;
+		draftPasswords = [];
+		draftPick = [];
+		draftDetonateAlone = false;
+		draftContinueAfterExtract = false;
 		tagInput = '';
+		passwordInput = '';
+		pickInput = '';
 	}
 
 	const priorityLabels: { value: number; label: string }[] = [
@@ -730,6 +783,105 @@
 						/>
 						Ignore cache
 					</label>
+				</div>
+
+				<!-- Archive passwords -->
+				<div>
+					<span class="mb-1.5 block text-xs font-medium text-[var(--color-text-secondary)]"
+						>Archive passwords</span
+					>
+					<div
+						class="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-card)] px-2.5 py-1.5"
+					>
+						{#each draftPasswords as pw (pw)}
+							<span
+								class="inline-flex items-center gap-0.5 rounded-full bg-[var(--color-accent)]/15 px-2 py-0.5 text-xs font-medium text-[var(--color-text-primary)]"
+							>
+								{pw}
+								<button
+									type="button"
+									aria-label="Remove password {pw}"
+									onclick={() => removePassword(pw)}
+									class="ml-0.5 rounded-full p-0.5 transition-colors hover:bg-[var(--color-accent)]/25"
+								>
+									<svg class="size-2.5" viewBox="0 0 20 20" fill="currentColor">
+										<path
+											d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"
+										/>
+									</svg>
+								</button>
+							</span>
+						{/each}
+						<input
+							type="text"
+							bind:value={passwordInput}
+							onkeydown={handlePasswordKeydown}
+							placeholder={draftPasswords.length === 0 ? 'Type and press Enter' : ''}
+							class="min-w-[100px] flex-1 bg-transparent text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-secondary)] focus:outline-none"
+						/>
+					</div>
+				</div>
+
+				<!-- Detonate archive members -->
+				<div>
+					<span class="mb-1.5 block text-xs font-medium text-[var(--color-text-secondary)]"
+						>Detonate archive members</span
+					>
+					<div
+						class="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-card)] px-2.5 py-1.5"
+					>
+						{#each draftPick as pattern (pattern)}
+							<span
+								class="inline-flex items-center gap-0.5 rounded-full bg-[var(--color-accent)]/15 px-2 py-0.5 text-xs font-medium text-[var(--color-text-primary)]"
+							>
+								{pattern}
+								<button
+									type="button"
+									aria-label="Remove member pattern {pattern}"
+									onclick={() => removePick(pattern)}
+									class="ml-0.5 rounded-full p-0.5 transition-colors hover:bg-[var(--color-accent)]/25"
+								>
+									<svg class="size-2.5" viewBox="0 0 20 20" fill="currentColor">
+										<path
+											d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"
+										/>
+									</svg>
+								</button>
+							</span>
+						{/each}
+						<input
+							type="text"
+							bind:value={pickInput}
+							onkeydown={handlePickKeydown}
+							placeholder={draftPick.length === 0 ? '*.exe' : ''}
+							class="min-w-[100px] flex-1 bg-transparent text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-secondary)] focus:outline-none"
+						/>
+					</div>
+				</div>
+				<div class="flex flex-col gap-2">
+					<label
+						class="inline-flex cursor-pointer items-center gap-2 text-sm text-[var(--color-text-primary)]"
+					>
+						<input
+							type="checkbox"
+							checked={!draftDetonateAlone}
+							onchange={(e) => (draftDetonateAlone = !e.currentTarget.checked)}
+							class="accent-[var(--color-accent)]"
+						/>
+						Stage archive siblings next to detonated files
+					</label>
+					{#if hasArchiveExtractor}
+						<label
+							class="inline-flex cursor-pointer items-center gap-2 text-sm text-[var(--color-text-primary)]"
+						>
+							<input
+								type="checkbox"
+								bind:checked={draftContinueAfterExtract}
+								class="accent-[var(--color-accent)]"
+							/>
+							Keep analysing archives after extraction
+						</label>
+					{/if}
 				</div>
 
 				<!-- Tags input -->

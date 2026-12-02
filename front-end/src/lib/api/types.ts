@@ -227,9 +227,15 @@ export interface SubmissionParams {
 	ignore_recursion_prevention?: boolean;
 	ignore_filtering?: boolean;
 	ignore_size?: boolean;
+	detonate_alone?: boolean;
 	plugin_params?: Record<string, Record<string, unknown>>;
 	initial_data?: { passwords?: string[] };
-	detonation?: { profile?: string; package?: string; dll_function?: string };
+	detonation?: {
+		profile?: string;
+		package?: string;
+		dll_function?: string;
+		pick?: string[];
+	};
 }
 
 export interface Plugin {
