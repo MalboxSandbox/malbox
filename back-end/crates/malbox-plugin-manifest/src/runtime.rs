@@ -135,6 +135,91 @@ pub struct RuntimeConfig {
     /// Default per-task timeout in seconds; defaults to 300.
     #[serde(default)]
     pub analysis_timeout: Option<u64>,
+    /// Python environment malbox provisions for an interpreted host plugin;
+    /// `None` runs the entry point directly.
+    #[serde(default)]
+    pub python: Option<PythonConfig>,
+}
+
+/// Default Python version request for [`PythonConfig::requires_python`].
+pub const DEFAULT_REQUIRES_PYTHON: &str = ">=3.10";
+
+/// Directory, inside the plugin directory, holding the provisioned virtual
+/// environment.
+pub const PYTHON_VENV_DIR: &str = ".venv";
+
+/// `[runtime.python]`: malbox creates a virtual environment in the plugin
+/// directory at install time (with uv), installs the Python SDK and
+/// `requirements` into it, and runs the entry point with its interpreter.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PythonConfig {
+    /// Requirements file installed into the environment, relative to the
+    /// plugin directory.
+    #[serde(default)]
+    pub requirements: Option<PathBuf>,
+    /// Python version request (PEP 440 specifier, e.g. `>=3.11`); defaults to
+    /// [`DEFAULT_REQUIRES_PYTHON`].
+    #[serde(default)]
+    pub requires_python: Option<String>,
+}
+
+impl PythonConfig {
+    /// The Python version request, with the default applied.
+    pub fn requires_python(&self) -> &str {
+        self.requires_python
+            .as_deref()
+            .unwrap_or(DEFAULT_REQUIRES_PYTHON)
+    }
+
+    /// The virtual environment inside `plugin_dir`.
+    pub fn venv_dir(plugin_dir: &Path) -> PathBuf {
+        plugin_dir.join(PYTHON_VENV_DIR)
+    }
+
+    /// The virtual environment's executables directory inside `plugin_dir`.
+    pub fn bin_dir(plugin_dir: &Path) -> PathBuf {
+        Self::venv_dir(plugin_dir).join(if cfg!(windows) { "Scripts" } else { "bin" })
+    }
+
+    /// The virtual environment's interpreter inside `plugin_dir`.
+    pub fn interpreter(plugin_dir: &Path) -> PathBuf {
+        Self::bin_dir(plugin_dir).join(if cfg!(windows) {
+            "python.exe"
+        } else {
+            "python"
+        })
+    }
+
+    /// Reject settings that cannot be provisioned.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ManifestError::Invalid`] when `requirements` is absolute or
+    /// leaves the plugin directory, or `requires_python` is empty.
+    pub fn validate(&self) -> Result<(), ManifestError> {
+        if let Some(req) = &self.requirements
+            && (req.as_os_str().is_empty()
+                || req
+                    .components()
+                    .any(|c| !matches!(c, std::path::Component::Normal(_))))
+        {
+            return Err(ManifestError::Invalid(format!(
+                "runtime.python.requirements must be a relative path inside the plugin directory, got {:?}",
+                req.display().to_string()
+            )));
+        }
+        if self
+            .requires_python
+            .as_deref()
+            .is_some_and(|v| v.trim().is_empty())
+        {
+            return Err(ManifestError::Invalid(
+                "runtime.python.requires_python must not be empty".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Auto-collect section with defaults applied and relations parsed.

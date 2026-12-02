@@ -6,7 +6,7 @@ use malbox_plugin_manifest::{
     parse_manifest, validate_manifest,
 };
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn valid_manifest_toml() -> &'static str {
     r#"
@@ -252,6 +252,7 @@ fn resolve_respects_explicit_fields() {
         },
         log_filter: Some("debug".into()),
         auto_collect: AutoCollectConfig::default(),
+        python: None,
         analysis_timeout: None,
     };
     let r = ResolvedRuntimeConfig::from_raw(&raw);
@@ -326,6 +327,7 @@ fn validate_accepts_windows_paths_for_guest_plugin() {
         },
         log_filter: Some("info".into()),
         auto_collect: AutoCollectConfig::default(),
+        python: None,
         analysis_timeout: None,
     };
     let r = ResolvedRuntimeConfig::from_raw(&raw);
@@ -547,4 +549,68 @@ relation = "dropped"
 "#
     ))
     .expect("valid runtime toml")
+}
+
+fn python_manifest(plugin_type: &str, python: &str) -> String {
+    format!(
+        r#"
+[plugin]
+name = "py"
+version = "1.0.0"
+type = "{plugin_type}"
+binary = "main.py"
+api = "1.1"
+
+[runtime]
+state = "ephemeral"
+execution = "parallel"
+
+[runtime.python]
+{python}
+"#
+    )
+}
+
+#[test]
+fn runtime_python_parses_with_defaults() {
+    let f = write_toml(&python_manifest(
+        "host",
+        r#"requirements = "requirements.txt""#,
+    ));
+    let m = parse_manifest(f.path()).unwrap();
+    let python = m.runtime.python.as_ref().expect("[runtime.python]");
+    assert_eq!(
+        python.requirements.as_deref(),
+        Some(Path::new("requirements.txt"))
+    );
+    assert_eq!(
+        python.requires_python(),
+        malbox_plugin_manifest::DEFAULT_REQUIRES_PYTHON
+    );
+    assert_eq!(
+        m.python_interpreter(Path::new("/p/py")),
+        Some(PathBuf::from("/p/py/.venv/bin/python"))
+    );
+}
+
+#[test]
+fn runtime_python_rejects_requirements_outside_plugin_dir() {
+    for bad in ["/etc/req.txt", "../req.txt", "sub/../../req.txt"] {
+        let f = write_toml(&python_manifest("host", &format!("requirements = {bad:?}")));
+        let err = parse_manifest(f.path()).unwrap_err();
+        assert!(
+            err.to_string().contains("runtime.python.requirements"),
+            "{bad}: {err}"
+        );
+    }
+}
+
+#[test]
+fn runtime_python_rejected_for_guest_plugins() {
+    let f = write_toml(&python_manifest("guest", ""));
+    let err = parse_manifest(f.path()).unwrap_err();
+    assert!(
+        err.to_string().contains("only valid for host plugins"),
+        "{err}"
+    );
 }

@@ -84,6 +84,17 @@ impl PluginManifest {
     pub fn installed_entry_point(&self, plugin_dir: &Path) -> PathBuf {
         entry_point_in(plugin_dir, self.plugin.binary.as_deref(), &self.plugin.name)
     }
+
+    /// Interpreter of the virtual environment malbox provisions for this
+    /// plugin (`[runtime.python]`), inside `plugin_dir`; `None` when the entry
+    /// point runs directly.
+    #[must_use]
+    pub fn python_interpreter(&self, plugin_dir: &Path) -> Option<PathBuf> {
+        self.runtime
+            .python
+            .as_ref()
+            .map(|_| crate::runtime::PythonConfig::interpreter(plugin_dir))
+    }
 }
 
 /// Entry point named `binary`, else `fallback`, inside `dir`: the bare name if
@@ -402,6 +413,14 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), ManifestError>
     check_routing_regex("accepts", &routing.accepts)?;
     if !routing.rejects.is_empty() {
         check_routing_regex("rejects", &routing.rejects)?;
+    }
+    if let Some(python) = &manifest.runtime.python {
+        if manifest.plugin.plugin_type == PluginTypeConfig::Guest {
+            return Err(ManifestError::Invalid(
+                "[runtime.python] is only valid for host plugins".into(),
+            ));
+        }
+        python.validate()?;
     }
 
     for (name, param) in &manifest.parameters {

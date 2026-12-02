@@ -123,6 +123,7 @@ mod tests {
             paths: PathsConfig::default(),
             stash: StashConfig::default(),
             auto_collect: malbox_plugin_manifest::AutoCollectConfig::default(),
+            python: None,
         };
         PluginEntry {
             id: PluginId::new(name),

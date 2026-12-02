@@ -25,7 +25,7 @@ pub use manifest::{
     parse_manifest, parse_manifest_unchecked, validate_manifest,
 };
 pub use runtime::{
-    AutoCollectConfig, AutoCollectRuleConfig, AutoCollectSectionConfig, PathsConfig,
-    ResolvedAutoCollectRule, ResolvedAutoCollectSection, ResolvedRuntimeConfig, RuntimeConfig,
-    StashConfig,
+    AutoCollectConfig, AutoCollectRuleConfig, AutoCollectSectionConfig, DEFAULT_REQUIRES_PYTHON,
+    PYTHON_VENV_DIR, PathsConfig, PythonConfig, ResolvedAutoCollectRule,
+    ResolvedAutoCollectSection, ResolvedRuntimeConfig, RuntimeConfig, StashConfig,
 };
