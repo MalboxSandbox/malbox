@@ -1,0 +1,40 @@
+[plugin]
+name = "host-python-unpacker"
+version = "0.1.0"
+description = "Decrypts password-protected Office, PDF and GPG files, unwraps TNEF, ACE and CaRT, extracts RTF objects, and recovers AutoIt, PyInstaller and Inno Setup payloads"
+authors = ["Malbox Team"]
+type = "host"
+binary = "main.py"
+# Needs TaskInfo.max_file_size (plugin API 1.1).
+api = "1.1"
+
+[runtime]
+state = "persistent"
+execution = "sequential"
+
+[routing]
+stage = "extract"
+accepts = "document/office/passwordprotected|document/pdf/passwordprotected|document/office/rtf|archive/(tnef|ace|cart)|(gpg|pgp)/symmetric|executable/windows/(pe32|pe64|dll32|dll64)|code/a3x"
+# Must exceed the innoextract timeout (240 s) in unpack_core.py.
+timeout = 300
+monitored_keys = ["passwords"]
+
+[parameters.passwords]
+type = "list"
+default = []
+description = "Extra passwords to try"
+
+[parameters.default_passwords]
+type = "list"
+default = ["password", "infected", "VelvetSweatshop", "/01Hannes Ruescher/01", "123", "1234", "12345", "123456", "4321", "DeskSoftBindData"]
+description = "Passwords always tried (AssemblyLine's default list)"
+
+[parameters.pyinstxtractor_path]
+type = "string"
+default = ""
+description = "Path to pyinstxtractor-ng; empty searches PATH"
+
+[parameters.innoextract_path]
+type = "string"
+default = ""
+description = "Path to innoextract; empty searches PATH"

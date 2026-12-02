@@ -1,0 +1,9 @@
+msoffcrypto-tool==6.1.0
+pikepdf==10.18.3
+tnefparse==1.4.0
+acefile==0.6.14
+cart==1.2.3
+python-gnupg==0.5.7
+oletools==0.60.2
+autoit-ripper==1.2.0
+pyinstxtractor-ng==2026.7.3
