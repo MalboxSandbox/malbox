@@ -127,7 +127,7 @@ For each analysed artifact, a host plugin gets a job when:
 
 Malbox identifies every stored file (submissions and extracted children) with a pipeline modelled on AssemblyLine 4: libmagic, custom magic rules, an ordered MIME/description/extension mapping table, structural refiners (PE headers, ZIP members, OLE CLSIDs and encryption, PDF markers, JSON/CSV, URI files), YARA rules, Magika, and fallback types for untrusted MIME types. The type is stamped when the artifact is stored; rule changes affect new artifacts only. Each artifact records which stage decided its type (`identification` in `GET /v1/tasks/{id}/tree`).
 
-Common types the stock mapping table assigns, first matching row wins:
+The stock mapping table assigns these common types. The first matching row wins.
 
 | Artifact type | Detected from |
 |---------------|---------------|
