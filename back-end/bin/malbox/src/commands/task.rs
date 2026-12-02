@@ -42,6 +42,7 @@ enum TaskCommands {
                             malbox task submit malware.exe\n  \
                             malbox task submit sample.bin --platform linux --snapshot-id <uuid> --timeout 300\n  \
                             malbox task submit archive.zip --password infected --param host-archive-extractor.passwords='[\"x\"]'\n  \
+                            malbox task submit kit.zip --pick '*.exe'\n  \
                             malbox task submit doc.pdf --tags phishing campaign-2024 --priority 5")]
     Submit(Box<SubmitArgs>),
     /// Cancel a task
@@ -68,6 +69,10 @@ struct GetArgs {
 }
 
 #[derive(Parser)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is an independent clap flag"
+)]
 struct SubmitArgs {
     /// Path to the file to analyze
     file: String,
@@ -119,6 +124,15 @@ struct SubmitArgs {
     /// Password to try on encrypted content (repeatable)
     #[arg(long = "password")]
     passwords: Vec<String>,
+    /// Archive member to detonate, as a glob over its full path or base name (repeatable)
+    #[arg(long = "pick")]
+    pick: Vec<String>,
+    /// Detonate files without their archive siblings
+    #[arg(long)]
+    detonate_alone: bool,
+    /// Keep analysing archives after extraction
+    #[arg(long)]
+    continue_after_extract: bool,
     /// Plugin parameter as plugin.key=value; value is JSON or a plain string (repeatable)
     #[arg(long = "param")]
     params: Vec<String>,
@@ -422,13 +436,28 @@ fn build_params(args: &SubmitArgs) -> Result<Option<serde_json::Value>> {
             serde_json::json!({ "passwords": args.passwords }),
         );
     }
-    if !args.params.is_empty() {
-        let mut plugin_params: BTreeMap<String, serde_json::Map<String, serde_json::Value>> =
-            BTreeMap::new();
-        for raw in &args.params {
-            let (plugin, key, value) = parse_param(raw)?;
-            plugin_params.entry(plugin).or_default().insert(key, value);
-        }
+    if !args.pick.is_empty() {
+        params.insert(
+            "detonation".into(),
+            serde_json::json!({ "pick": args.pick }),
+        );
+    }
+    if args.detonate_alone {
+        params.insert("detonate_alone".into(), true.into());
+    }
+    let mut plugin_params: BTreeMap<String, serde_json::Map<String, serde_json::Value>> =
+        BTreeMap::new();
+    if args.continue_after_extract {
+        plugin_params
+            .entry("host-archive-extractor".into())
+            .or_default()
+            .insert("continue_after_extract".into(), true.into());
+    }
+    for raw in &args.params {
+        let (plugin, key, value) = parse_param(raw)?;
+        plugin_params.entry(plugin).or_default().insert(key, value);
+    }
+    if !plugin_params.is_empty() {
         params.insert("plugin_params".into(), serde_json::to_value(plugin_params)?);
     }
     Ok((!params.is_empty()).then_some(serde_json::Value::Object(params)))
@@ -562,6 +591,47 @@ mod tests {
         );
         assert!(parse_param("nokey=1").is_err());
         assert!(parse_param("p.k").is_err());
+    }
+
+    #[test]
+    fn builds_extraction_params() {
+        let args = SubmitArgs::try_parse_from([
+            "submit",
+            "kit.zip",
+            "--pick",
+            "*.exe",
+            "--detonate-alone",
+            "--continue-after-extract",
+            "--param",
+            "host-archive-extractor.passwords=[\"x\"]",
+        ])
+        .unwrap();
+        assert_eq!(
+            build_params(&args).unwrap(),
+            Some(serde_json::json!({
+                "detonation": {"pick": ["*.exe"]},
+                "detonate_alone": true,
+                "plugin_params": {"host-archive-extractor": {
+                    "continue_after_extract": true,
+                    "passwords": ["x"],
+                }},
+            }))
+        );
+
+        let args = SubmitArgs::try_parse_from([
+            "submit",
+            "kit.zip",
+            "--continue-after-extract",
+            "--param",
+            "host-archive-extractor.continue_after_extract=false",
+        ])
+        .unwrap();
+        assert_eq!(
+            build_params(&args).unwrap(),
+            Some(serde_json::json!({
+                "plugin_params": {"host-archive-extractor": {"continue_after_extract": false}},
+            }))
+        );
     }
 
     #[test]
