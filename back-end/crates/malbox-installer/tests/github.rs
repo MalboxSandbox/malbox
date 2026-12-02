@@ -95,3 +95,36 @@ fn extract_version_from_tag() {
     assert_eq!(Release::version_from_tag("v0.2.0"), "0.2.0");
     assert_eq!(Release::version_from_tag("0.2.0"), "0.2.0");
 }
+
+#[test]
+fn find_python_sdk_asset_matches_arch_and_skips_checksums() {
+    let asset = |name: &str| ReleaseAsset {
+        name: name.to_string(),
+        browser_download_url: format!("https://example.invalid/{name}"),
+        size: 1,
+    };
+    let mut release = sample_release();
+    release.assets.extend([
+        asset("malbox_plugin_sdk-0.2.0-cp310-abi3-manylinux_2_28_x86_64.whl.sha256"),
+        asset("malbox_plugin_sdk-0.2.0-cp310-abi3-manylinux_2_28_x86_64.whl"),
+        asset("malbox_plugin_sdk-0.2.0-cp310-abi3-manylinux_2_28_aarch64.whl"),
+    ]);
+    assert_eq!(
+        release
+            .find_python_sdk_asset("linux-x64")
+            .map(|a| a.name.as_str()),
+        Some("malbox_plugin_sdk-0.2.0-cp310-abi3-manylinux_2_28_x86_64.whl")
+    );
+    assert_eq!(
+        release
+            .find_python_sdk_asset("linux-arm64")
+            .map(|a| a.name.as_str()),
+        Some("malbox_plugin_sdk-0.2.0-cp310-abi3-manylinux_2_28_aarch64.whl")
+    );
+    assert!(
+        sample_release()
+            .find_python_sdk_asset("linux-x64")
+            .is_none()
+    );
+    assert!(release.find_python_sdk_asset("windows-x64").is_none());
+}

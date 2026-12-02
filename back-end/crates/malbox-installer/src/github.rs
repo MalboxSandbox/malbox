@@ -7,6 +7,9 @@ use std::time::Duration;
 
 const GITHUB_API_BASE: &str = "https://api.github.com";
 
+/// File name prefix of the Python plugin SDK wheel release asset.
+pub const PYTHON_SDK_WHEEL_PREFIX: &str = "malbox_plugin_sdk-";
+
 /// Release channel an installation tracks.
 ///
 /// Mirrors the channel choice offered by the bootstrap script: a release is
@@ -98,6 +101,22 @@ impl Release {
     pub fn find_web_asset(&self) -> Option<&ReleaseAsset> {
         let expected = format!("malbox-web-{}.tar.gz", self.tag_name);
         self.assets.iter().find(|a| a.name == expected)
+    }
+
+    /// The abi3 Python plugin SDK wheel for `arch` (`linux-x64`,
+    /// `linux-arm64`), if the release ships one.
+    #[must_use]
+    pub fn find_python_sdk_asset(&self, arch: &str) -> Option<&ReleaseAsset> {
+        let machine = match arch {
+            "linux-x64" => "x86_64",
+            "linux-arm64" => "aarch64",
+            _ => return None,
+        };
+        self.assets.iter().find(|a| {
+            a.name.starts_with(PYTHON_SDK_WHEEL_PREFIX)
+                && a.name.contains("-abi3-")
+                && a.name.ends_with(&format!("{machine}.whl"))
+        })
     }
 
     /// GitHub source tarball URL for this release's tag in `owner/repo`.

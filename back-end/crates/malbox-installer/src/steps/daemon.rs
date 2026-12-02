@@ -63,6 +63,23 @@ pub async fn execute(
                 None => observer
                     .build_output("Release has no malbox CLI asset for this platform; skipping"),
             }
+
+            match release_arch().and_then(|arch| release.find_python_sdk_asset(arch)) {
+                Some(wheel) => {
+                    let bytes = crate::steps::download_with_progress(
+                        github,
+                        release,
+                        &wheel.browser_download_url,
+                        "Python plugin SDK",
+                        observer,
+                    )
+                    .await?;
+                    install_python_sdk_wheel(&python_sdk_dir(install_dir), &wheel.name, &bytes)?;
+                }
+                None => observer.build_output(
+                    "Release has no Python plugin SDK wheel for this platform; Python plugins with [runtime.python] cannot be installed until one is provided",
+                ),
+            }
         }
         DaemonSource::Compile => {
             crate::steps::ensure_tool("cargo", "install Rust via https://rustup.rs", Step::Daemon)
@@ -114,6 +131,8 @@ pub async fn execute(
             let built = target_dir.join(&host).join("release");
             install_built(&built.join("malboxd"), &daemon_path)?;
             install_built(&built.join("malbox"), &malbox_path)?;
+
+            build_python_sdk_wheel(&source_dir, &python_sdk_dir(install_dir), observer).await?;
         }
     }
 
@@ -121,6 +140,102 @@ pub async fn execute(
     Ok(InstallResult {
         daemon: daemon_path,
         malbox: malbox_path,
+    })
+}
+
+/// Where the Python plugin SDK wheel goes for binaries installed into
+/// `install_dir`: `<install_dir>/../share/malbox/python`, one of the places
+/// `malbox daemon plugin install` looks for it.
+#[must_use]
+pub fn python_sdk_dir(install_dir: &Path) -> PathBuf {
+    install_dir
+        .parent()
+        .unwrap_or(install_dir)
+        .join("share")
+        .join("malbox")
+        .join("python")
+}
+
+/// Replace any SDK wheel in `dir` with `bytes` named `name`.
+fn install_python_sdk_wheel(dir: &Path, name: &str, bytes: &[u8]) -> crate::Result<()> {
+    if Path::new(name).file_name().and_then(|n| n.to_str()) != Some(name) {
+        return Err(InstallError::StepFailed {
+            step: Step::Daemon,
+            message: format!("unexpected Python SDK asset name {name:?}"),
+        });
+    }
+    remove_python_sdk_wheels(dir)?;
+    std::fs::write(dir.join(name), bytes)
+        .step_ctx(Step::Daemon, "failed to write the Python plugin SDK wheel")
+}
+
+/// Create `dir` and delete the SDK wheels of earlier versions from it.
+fn remove_python_sdk_wheels(dir: &Path) -> crate::Result<()> {
+    std::fs::create_dir_all(dir)
+        .step_ctx(Step::Daemon, "failed to create the Python SDK directory")?;
+    for entry in
+        std::fs::read_dir(dir).step_ctx(Step::Daemon, "failed to read the Python SDK directory")?
+    {
+        let path = entry?.path();
+        let is_wheel = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+            n.starts_with(crate::github::PYTHON_SDK_WHEEL_PREFIX)
+                && Path::new(n)
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("whl"))
+        });
+        if is_wheel {
+            std::fs::remove_file(&path)
+                .step_ctx(Step::Daemon, "failed to remove an old Python SDK wheel")?;
+        }
+    }
+    Ok(())
+}
+
+/// Build the abi3 Python plugin SDK wheel from the release source into `dir`
+/// with maturin. Without maturin the step goes on: only Python plugins with
+/// `[runtime.python]` need the wheel.
+async fn build_python_sdk_wheel(
+    source_dir: &Path,
+    dir: &Path,
+    observer: &dyn ProgressObserver,
+) -> crate::Result<()> {
+    let has_maturin = tokio::process::Command::new("maturin")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .is_ok_and(|s| s.success());
+    if !has_maturin {
+        observer.build_output(
+            "maturin not found; skipping the Python plugin SDK wheel (needed by Python plugins with [runtime.python])",
+        );
+        return Ok(());
+    }
+    observer.build_output("Building the Python plugin SDK wheel");
+    remove_python_sdk_wheels(dir)?;
+    let output = tokio::process::Command::new("maturin")
+        .args(["build", "--release", "--quiet", "--manifest-path"])
+        .arg(source_dir.join("back-end/crates/malbox-plugin-sdk-python/Cargo.toml"))
+        .arg("--out")
+        .arg(dir)
+        .env("SQLX_OFFLINE", "true")
+        .env_remove("PYTHONPATH")
+        .env_remove("PYTHONHOME")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .step_ctx(Step::Daemon, "failed to run maturin")?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(InstallError::StepFailed {
+        step: Step::Daemon,
+        message: format!(
+            "building the Python plugin SDK wheel failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
     })
 }
 
@@ -294,5 +409,48 @@ pub fn release_arch() -> Option<&'static str> {
         ("x86_64", "linux") => Some("linux-x64"),
         ("aarch64", "linux") => Some("linux-arm64"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn python_sdk_dir_is_share_next_to_bin() {
+        assert_eq!(
+            python_sdk_dir(Path::new("/home/u/.local/bin")),
+            Path::new("/home/u/.local/share/malbox/python")
+        );
+    }
+
+    #[test]
+    fn installing_a_wheel_replaces_older_ones() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let python = dir.path().join("share/malbox/python");
+        std::fs::create_dir_all(&python).expect("mkdir");
+        std::fs::write(
+            python.join("malbox_plugin_sdk-0.1.0-cp310-abi3-linux_x86_64.whl"),
+            b"old",
+        )
+        .expect("old wheel");
+        std::fs::write(python.join("notes.txt"), b"keep").expect("other file");
+
+        let name = "malbox_plugin_sdk-0.2.0-cp310-abi3-manylinux_2_28_x86_64.whl";
+        install_python_sdk_wheel(&python, name, b"new").expect("install");
+
+        let mut names: Vec<String> = std::fs::read_dir(&python)
+            .expect("read")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "malbox_plugin_sdk-0.2.0-cp310-abi3-manylinux_2_28_x86_64.whl",
+                "notes.txt"
+            ]
+        );
+        assert!(install_python_sdk_wheel(&python, "../evil.whl", b"x").is_err());
     }
 }
