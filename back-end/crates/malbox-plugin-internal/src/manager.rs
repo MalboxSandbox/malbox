@@ -543,7 +543,8 @@ async fn spawn_host_plugin(
     ipc: IpcReactorHandle,
 ) -> Result<PluginInstance> {
     ipc.open_channels(&entry.id).await?;
-    let child = tokio::process::Command::new(&entry.binary_path)
+    let interpreter = entry.manifest.python_interpreter(&entry.plugin_dir);
+    let child = plugin_command(&entry.binary_path, interpreter.as_deref())
         .env("MALBOX_PLUGIN_ID", entry.id.as_str())
         .kill_on_drop(true)
         .process_group(0)
@@ -561,4 +562,78 @@ async fn spawn_host_plugin(
         last_health_check: None,
         log_file_path: None,
     })
+}
+
+/// Python variables that would make a plugin's interpreter load the daemon's
+/// packages instead of its own environment's.
+const PYTHON_ENV_SCRUB: [&str; 3] = ["PYTHONPATH", "PYTHONHOME", "CONDA_PREFIX"];
+
+/// The command starting a host plugin: its entry point, or, with a Python
+/// environment, `<venv>/bin/python -E -s <entry>` with the environment
+/// activated (its `bin` first on `PATH`, `VIRTUAL_ENV` set) so tools the
+/// plugin runs resolve inside it too.
+fn plugin_command(
+    binary: &std::path::Path,
+    interpreter: Option<&std::path::Path>,
+) -> tokio::process::Command {
+    let Some(interpreter) = interpreter else {
+        return tokio::process::Command::new(binary);
+    };
+    let mut cmd = tokio::process::Command::new(interpreter);
+    cmd.arg("-E").arg("-s").arg(binary);
+    for var in PYTHON_ENV_SCRUB {
+        cmd.env_remove(var);
+    }
+    if let Some(bin) = interpreter.parent() {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let dirs = std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&path));
+        if let Ok(joined) = std::env::join_paths(dirs) {
+            cmd.env("PATH", joined);
+        }
+        if let Some(venv) = bin.parent() {
+            cmd.env("VIRTUAL_ENV", venv);
+        }
+    }
+    cmd
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    #[test]
+    fn compiled_plugin_runs_directly() {
+        let cmd = plugin_command(Path::new("/p/x/x"), None);
+        let std = cmd.as_std();
+        assert_eq!(std.get_program(), "/p/x/x");
+        assert_eq!(std.get_args().count(), 0);
+        assert_eq!(std.get_envs().count(), 0);
+    }
+
+    #[test]
+    fn python_plugin_runs_in_its_environment() {
+        let cmd = plugin_command(
+            Path::new("/p/py/main.py"),
+            Some(Path::new("/p/py/.venv/bin/python")),
+        );
+        let std = cmd.as_std();
+        assert_eq!(std.get_program(), "/p/py/.venv/bin/python");
+        let args: Vec<&OsStr> = std.get_args().collect();
+        assert_eq!(args, ["-E", "-s", "/p/py/main.py"]);
+        let envs: std::collections::HashMap<&OsStr, Option<&OsStr>> = std.get_envs().collect();
+        assert_eq!(envs[OsStr::new("PYTHONPATH")], None, "PYTHONPATH removed");
+        assert_eq!(envs[OsStr::new("PYTHONHOME")], None, "PYTHONHOME removed");
+        assert_eq!(
+            envs[OsStr::new("VIRTUAL_ENV")],
+            Some(OsStr::new("/p/py/.venv"))
+        );
+        let path = envs[OsStr::new("PATH")].expect("PATH set");
+        assert_eq!(
+            std::env::split_paths(path).next().as_deref(),
+            Some(Path::new("/p/py/.venv/bin")),
+            "venv bin first on PATH"
+        );
+    }
 }

@@ -97,7 +97,16 @@ impl Scanner {
         runtime_config
             .validate(plugin_type)
             .map_err(|e| invalid(format!("invalid runtime config: {e}")))?;
-        check_binary(&binary_path, plugin_type).map_err(invalid)?;
+        let interpreter = manifest.python_interpreter(dir);
+        check_binary(&binary_path, plugin_type, interpreter.as_deref()).map_err(invalid)?;
+        if let Some(interpreter) = &interpreter
+            && !interpreter.is_file()
+        {
+            return Err(invalid(format!(
+                "Python environment missing ({}); install the plugin with `malbox daemon plugin install` to create it",
+                interpreter.display()
+            )));
+        }
         let api = resolve_plugin_api(manifest.plugin.api, &binary_path)
             .map_err(|e| invalid(e.to_string()))?
             .api;
@@ -121,9 +130,14 @@ impl Scanner {
 
 /// Check that a binary exists and is executable.
 ///
-/// Guest plugins are Windows executables deployed into the VM, so only
-/// existence is verified — Unix permission bits are irrelevant.
-fn check_binary(path: &Path, plugin_type: PluginTypeConfig) -> Result<(), String> {
+/// Guest plugins are Windows executables deployed into the VM, and plugins
+/// with an `interpreter` (a Python environment) are run through it, so only
+/// existence is verified for them.
+fn check_binary(
+    path: &Path,
+    plugin_type: PluginTypeConfig,
+    interpreter: Option<&Path>,
+) -> Result<(), String> {
     if !path.exists() {
         return Err(format!("binary not found: {}", path.display()));
     }
@@ -135,7 +149,7 @@ fn check_binary(path: &Path, plugin_type: PluginTypeConfig) -> Result<(), String
         return Err(format!("binary path is not a file: {}", path.display()));
     }
 
-    if plugin_type != PluginTypeConfig::Guest {
+    if plugin_type != PluginTypeConfig::Guest && interpreter.is_none() {
         let permissions = metadata.permissions();
         if permissions.mode() & 0o111 == 0 {
             return Err(format!("binary is not executable: {}", path.display()));
@@ -431,6 +445,61 @@ execution = "exclusive"
         assert!(err.is_unusable_plugin(), "{err}");
         let entries = Scanner::new(tmp.path().to_path_buf()).scan_all().unwrap();
         assert!(entries.is_empty());
+    }
+
+    /// A Python plugin with `[runtime.python]`; its `main.py` is not executable.
+    fn python_plugin_dir(parent: &Path) -> PathBuf {
+        let dir = parent.join("py-env");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("plugin.toml"),
+            r#"
+[plugin]
+name = "py-env"
+version = "1.0.0"
+type = "host"
+binary = "main.py"
+api = "1.1"
+
+[runtime]
+state = "ephemeral"
+execution = "parallel"
+
+[runtime.python]
+requirements = "requirements.txt"
+"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("main.py"), "import malbox_plugin_sdk\n").unwrap();
+        dir
+    }
+
+    #[test]
+    fn python_plugin_without_environment_is_invalid() {
+        let tmp = TempDir::new().unwrap();
+        let dir = python_plugin_dir(tmp.path());
+        match Scanner::scan_one(&dir) {
+            Err(ScanError::Invalid { reason, .. }) => {
+                assert!(reason.contains("Python environment missing"), "{reason}");
+            }
+            other => panic!("expected Invalid, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn python_plugin_with_environment_registers() {
+        let tmp = TempDir::new().unwrap();
+        let dir = python_plugin_dir(tmp.path());
+        let interpreter = dir.join(".venv/bin/python");
+        std::fs::create_dir_all(interpreter.parent().unwrap()).unwrap();
+        std::fs::write(&interpreter, "").unwrap();
+
+        let entry = Scanner::scan_one(&dir).unwrap();
+        assert!(entry.binary_path.ends_with("main.py"));
+        assert_eq!(
+            entry.manifest.python_interpreter(&entry.plugin_dir),
+            Some(interpreter)
+        );
     }
 }
 
