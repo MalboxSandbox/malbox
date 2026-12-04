@@ -327,7 +327,7 @@ malbox daemon plugin install acme-corp/custom-plugin
 malbox daemon plugin install ./my-plugin
 ```
 
-For host plugins, `install` also downloads and checks the datasets declared in [`[data.<name>]`](/reference/configuration/plugins#data-%3Cname%3E), and pins the image of a [`[package]`](/reference/configuration/plugins#package) plugin to a digest after verifying its signature. It records both in `malbox-pins.json` in the plugin directory. Reinstall the plugin to pick up a new dataset or image.
+For host plugins, `install` also downloads and checks the datasets declared in [`[data.<name>]`](/reference/configuration/plugins#data-%3Cname%3E). For a [`[package]`](/reference/configuration/plugins#package) plugin, it verifies the image signature and pins the image to a digest. It records both in `malbox-pins.json` in the plugin directory. Reinstall the plugin to pick up a new dataset or image.
 
 #### Release selection and plugin API compatibility
 

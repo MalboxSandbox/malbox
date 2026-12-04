@@ -35,7 +35,7 @@ execution = "parallel"
 ```
 
 <Note>
-Each instance of a host plugin runs one job at a time. The daemon runs up to `instances_max` instances of a plugin at once (default `1`, see [Instance pools](#instance-pools)), whatever `execution` is set to, except that a `sequential` plugin always has a single instance. Concurrency across plugins is controlled by [`host_concurrency`](/reference/configuration/orchestration#concurrency).
+Each instance of a host plugin runs one job at a time. The daemon runs up to `instances_max` instances of a plugin at once (default `1`, see [Instance pools](#instance-pools)), whatever `execution` is set to. A `sequential` plugin is the exception: it always has a single instance. Concurrency across plugins is controlled by [`host_concurrency`](/reference/configuration/orchestration#concurrency).
 </Note>
 
 ## State management
