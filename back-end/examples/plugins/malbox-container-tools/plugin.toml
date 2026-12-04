@@ -1,0 +1,17 @@
+[plugin]
+name = "malbox-container-tools"
+version = "0.1.0"
+type = "host"
+description = "Runs off-the-shelf analysis tools in locked-down rootless containers"
+
+[runtime]
+state = "persistent"
+execution = "parallel"
+
+[routing]
+stage = "static"
+# Each tool filters by its own accepts.
+accepts = ".*"
+timeout = 1800
+# Tool files, images and datasets are not part of the cache key.
+cacheable = false

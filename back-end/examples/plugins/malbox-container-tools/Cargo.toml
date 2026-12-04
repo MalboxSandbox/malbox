@@ -1,0 +1,36 @@
+[package]
+name = "malbox-container-tools"
+version = "0.1.0"
+edition = "2024"
+description = "Runs off-the-shelf analysis tools in locked-down rootless containers"
+authors = ["Malbox Team"]
+publish = false
+
+[dependencies]
+malbox-plugin-sdk = { path = "../../../crates/malbox-plugin-sdk", features = ["host"] }
+malbox-plugin-manifest = { path = "../../../crates/malbox-plugin-manifest" }
+malbox-plugin-transport = { path = "../../../crates/malbox-plugin-transport", default-features = false }
+malbox-machinery = { path = "../../../crates/malbox-machinery" }
+malbox-provider-container = { path = "../../../crates/malbox-provider-container" }
+malbox-config = { path = "../../../crates/malbox-config" }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "macros", "sync"] }
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+regex = "1"
+reqwest = "0.13"
+sha2 = "0.11"
+hex = "0.4"
+flate2 = "1"
+tar = "0.4"
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
+nix = { version = "0.31", features = ["fs", "dir"] }
+jaq-core = "2"
+jaq-std = "2"
+jaq-json = { version = "1", features = ["serde_json"] }
+tracing = "0.1"
+
+[dev-dependencies]
+malbox-plugin-sdk = { path = "../../../crates/malbox-plugin-sdk", features = ["host", "testkit"] }

@@ -1,0 +1,11 @@
+image = "localhost/malbox-tool-capa:9.3.1"
+accepts = "executable/(windows|linux)/.*"
+command = ["capa", "--json", "--rules", "{data.rules}", "{sample}"]
+output = { from = "stdout", format = "json", filter = "capa.jq" }
+# capa is single-threaded Python: a ~20 MB PE takes about 8 minutes.
+timeout_secs = 1200
+memory_mb = 6144   # peak ~4.5 GiB on a ~20 MB PE
+
+[data.rules]
+url = "https://github.com/mandiant/capa-rules/archive/refs/tags/v9.3.1.tar.gz"
+sha256 = "ceb2c468bb30f88e339b51af097ecfb479b1479133bcff2fa3267a4b6bd501ed"

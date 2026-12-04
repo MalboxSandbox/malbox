@@ -13,6 +13,7 @@ exclude = [
     "examples/plugins/host-report-demo",
     "examples/plugins/host-archive-extractor",
     "examples/plugins/host-document-extractor",
+    "examples/plugins/malbox-container-tools",
     "xtask",
 ]
 

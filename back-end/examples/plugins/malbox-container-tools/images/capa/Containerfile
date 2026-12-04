@@ -1,0 +1,14 @@
+# capa for malbox-container-tools. Build with ./build-image.sh.
+FROM docker.io/library/debian:bookworm-slim
+
+ARG CAPA_VERSION=9.3.1
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates unzip curl \
+ && curl -fsSL -o /tmp/capa.zip \
+      "https://github.com/mandiant/capa/releases/download/v${CAPA_VERSION}/capa-v${CAPA_VERSION}-linux.zip" \
+ && unzip /tmp/capa.zip -d /usr/local/bin \
+ && chmod 0755 /usr/local/bin/capa \
+ && rm /tmp/capa.zip \
+ && apt-get purge -y --auto-remove curl unzip \
+ && rm -rf /var/lib/apt/lists/*

@@ -1,0 +1,21 @@
+# Copy this directory's files to `<directory of malbox.toml>/tools/`.
+
+# Engine socket; defaults to the rootless Podman socket.
+# socket = "unix:///run/user/1000/podman/podman.sock"
+# OCI runtime, e.g. "runsc".
+# runtime = "runsc"
+# Memory limit per container in MiB.
+# memory_mb = 1024
+# CPU limit per container.
+# cpus = 2
+# Process limit per container.
+# pids = 128
+# /tmp size per container in MiB.
+# tmp_mb = 512
+# Disk cap of one run's output directory in MiB; also caps the artifacts
+# copied out of it.
+# max_out_mb = 1024
+# Container lifetime: "task" (fresh per task) or "persistent" (reused).
+# A persistent container is shared by every task of its tool: a process one
+# task leaves behind can read the samples of later and concurrent tasks.
+# lifetime = "task"
