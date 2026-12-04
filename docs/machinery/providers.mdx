@@ -51,7 +51,7 @@ uri = "qemu:///system"
 
 The container provider runs **Linux** machines as Docker or Podman containers and supports the **Allocate**, **Snapshot**, and **GuestAccess** capabilities. It talks to the engine API over a unix socket and is enabled via the `provider-container` feature flag on the daemon. The flag is not a default feature.
 
-- **Host:** needs rootful Docker or rootful Podman, because the host cannot reach the container IPs of a rootless engine.
+- **Host:** needs rootful Docker or rootful Podman, because the host cannot reach the container IPs of a rootless engine. [Hardened mode](#hardened-mode) is the exception: it needs a rootless engine.
 - **Images:** images are `docker save` / OCI archives registered like any other image.
 - **Snapshots:** a snapshot is a committed image, and reverting recreates the container, which takes well under a second.
 - **Guest access:** GuestAccess uses the `docker-exec` transport. Relative guest paths resolve under `sample_dir`, which defaults to `/opt/malbox/samples`.
@@ -67,7 +67,29 @@ internal = false                         # true = no egress
 # runtime = "runsc"                      # default OCI runtime
 ```
 
-Per-machine `[machines.provider_config]` accepts `runtime`, `cap_add`, and `command` (a full argv that replaces the autostart command). `disk_size` is ignored.
+Per-machine `[machines.provider_config]` accepts `runtime`, `cap_add`, `command` (a full argv that replaces the autostart command), `image` (a registry image reference, pulled if missing, used instead of an image archive in `base_image`; set one or the other), and `binds` (`host:container[:opts]` bind mounts). `disk_size` is ignored.
+
+#### Hardened mode
+
+For untrusted tools, `[providers.container.hardened]` runs every machine of the provider as a locked-down container: no network, a read-only root filesystem, no capabilities, the Malbox seccomp profile, and hard memory, CPU and process limits. The engine must be rootless; with a rootful socket, the provider fails with `hardened containers need a rootless engine`. `network`, `subnet` and `internal` are ignored, and machines have no IP address.
+
+```toml
+[providers.container]
+socket = "unix:///run/user/1000/podman/podman.sock"   # rootless Podman
+
+[providers.container.hardened]
+seccomp_dir = "/home/malbox/.local/state/malbox/seccomp"   # created if missing
+pids = 128                                                # default process limit
+tmp_mb = 512                                              # default /tmp size in MiB
+```
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `seccomp_dir` | `path` | Yes | - | Directory the seccomp profile is written to. Created if missing. |
+| `pids` | `integer` | No | `128` | Process limit per container. |
+| `tmp_mb` | `integer` | No | `512` | Size of the `/tmp` tmpfs in MiB. |
+
+Per machine, `[machines.provider_config]` also accepts `pids` and `tmp_mb` to override these defaults. They are rejected without `[hardened]`. Images run in hardened mode must not declare a `VOLUME`.
 
 ## Next steps
 

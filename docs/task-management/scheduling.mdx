@@ -38,7 +38,7 @@ An actor exits when its task finishes. A later rescan of that task starts a new 
 
 Two executors pick up released jobs:
 
-- The **host executor** claims ready host jobs in priority order, up to `host_concurrency` at once. Each host plugin runs one job at a time, and a task with `max_running_jobs_per_task` running jobs waits for one to finish.
+- The **host executor** claims ready host jobs in priority order, up to `host_concurrency` at once. Each host plugin runs up to [`instances_max`](/plugin-system/configuration#instance-pools) jobs at once (one by default), and a task with `max_running_jobs_per_task` running jobs waits for one to finish.
 - The **detonation executor** scans ready detonation jobs, acquires a matching machine for each, and runs the session. At most `max_concurrent_vm_boots` machines boot at once. A job stays queued while every matching machine is busy.
 
 Each finished job is ingested: reports are stored, shared data is merged, and every other output becomes a child artifact. The executor then notifies the task's actor.

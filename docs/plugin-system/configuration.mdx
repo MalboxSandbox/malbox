@@ -11,7 +11,7 @@ Plugins can run either on the host system or inside a sandboxed (guest) environm
 
 | Type | Transport | Lifecycle | Use case |
 |------|-----------|-----------|----------|
-| **Host** | iceoryx2 IPC (shared memory) | Can persist across tasks | Analysis that needs host-level access or long-lived state (ML models, signature databases) |
+| **Host** | iceoryx2 IPC (shared memory); gRPC over a unix socket when [restricted](#isolation) | Can persist across tasks | Analysis that needs host-level access or long-lived state (ML models, signature databases) |
 | **Guest** | gRPC | Terminated with sandbox after each task | Analysis inside a VM that monitors the sample at runtime (ETW, syscall tracing) |
 
 Host plugins implement the `HostPlugin` trait with `on_task`, `on_start`, `on_stop`, `on_event`, and `health_check` handlers. Guest plugins implement the `GuestPlugin` trait with `on_start`, `on_stop`, `execute_sample`, and `health_check` handlers. In detonations run by the daemon, the daemon launches the sample after every guest plugin's `on_start` returns, so `execute_sample` is not called; see [Sample launch](/task-management/orchestration#sample-launch).
@@ -35,7 +35,7 @@ execution = "parallel"
 ```
 
 <Note>
-The daemon currently runs at most one job at a time on each host plugin, whatever `execution` is set to. Concurrency across plugins is controlled by [`host_concurrency`](/reference/configuration/orchestration#concurrency).
+Each instance of a host plugin runs one job at a time. The daemon runs up to `instances_max` instances of a plugin at once (default `1`, see [Instance pools](#instance-pools)), whatever `execution` is set to, except that a `sequential` plugin always has a single instance. Concurrency across plugins is controlled by [`host_concurrency`](/reference/configuration/orchestration#concurrency).
 </Note>
 
 ## State management
@@ -95,6 +95,37 @@ description = "Extra passwords to try"
 ```
 
 Your plugin reads the resolved values (defaults overlaid with the submission's overrides) through `params()` on the task info. See the [`[parameters]` reference](/reference/configuration/plugins#parameters).
+
+## Isolation
+
+The operator decides how each host plugin is isolated from the host, in the `[plugins]` section of `malbox.toml` (see [Plugin isolation configuration](/reference/cli/malbox-daemon#plugin-isolation-configuration)):
+
+| Isolation | How the plugin runs |
+|-----------|---------------------|
+| `privileged` (default) | A native process with the daemon user's privileges. |
+| `restricted` | A hardened rootless Podman container: no network, a read-only root filesystem, no capabilities, a Malbox seccomp profile, and memory, CPU and process limits. The plugin directory is mounted read-only at `/plugin`, and each sample is staged read-only under `/in`. The plugin talks to the daemon over gRPC on a unix socket. |
+
+A plugin always runs restricted when its manifest sets `[isolation] require = "restricted"` or ships as an image with `[package]`. Plugins declare what they need inside the container in [`[isolation]`](/reference/configuration/plugins#isolation): resource requests and the `host:port` destinations they must reach. A restricted container reaches only the destinations that both the manifest requests and the operator grants, through a proxy that Malbox passes to the plugin in `HTTPS_PROXY` and `HTTP_PROXY`.
+
+```toml
+[isolation]
+egress = ["api.example.com:443"]
+memory_mb = 2048
+```
+
+Restricted plugins run in the plugin base image (`localhost/malbox-plugin-base:1`) unless they ship their own image. Datasets declared in [`[data.<name>]`](/reference/configuration/plugins#data-%3Cname%3E) are downloaded and checked at install time, so the plugin needs no network to fetch them.
+
+## Instance pools
+
+The daemon runs every host plugin as a pool of instances, each serving one task at a time. The operator sets the pool size with `instances_min` and `instances_max`, and `recycle_after_tasks` restarts a persistent instance after that many tasks:
+
+| State | Instances |
+|-------|-----------|
+| `persistent` | At least `instances_min` (never fewer than one) kept running, up to `instances_max`. |
+| `ephemeral` | None kept running. Up to `instances_max` are started, each for a single task. |
+| `scoped` | At most one. |
+
+A plugin with `execution = "sequential"` has at most one instance.
 
 ## Event hooks
 
