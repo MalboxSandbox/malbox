@@ -143,11 +143,26 @@ mod tests {
                 routing: malbox_plugin_manifest::RoutingConfig::default(),
                 parameters: std::collections::BTreeMap::default(),
                 runtime,
+                isolation: malbox_plugin_manifest::IsolationRequest::default(),
+                package: None,
+                data: std::collections::BTreeMap::default(),
             },
             binary_path: PathBuf::from(format!("/plugins/{name}/{name}")),
             plugin_dir: PathBuf::from(format!("/plugins/{name}")),
             registered_at: SystemTime::now(),
             api: malbox_plugin_manifest::api::PLUGIN_API,
+            isolation: crate::registry::types::Isolation::Privileged,
+            launch: crate::registry::types::Launch::Process {
+                program: PathBuf::from(format!("/plugins/{name}/{name}")),
+                interpreter: None,
+            },
+            pool: crate::registry::types::PoolPolicy {
+                min: 0,
+                max: 1,
+                recycle_after: None,
+            },
+            fingerprint: String::new(),
+            pins: malbox_plugin_manifest::Pins::default(),
         }
     }
 

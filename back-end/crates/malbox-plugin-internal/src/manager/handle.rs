@@ -12,11 +12,11 @@ use malbox_plugin_transport::artifact::ArtifactMeta;
 use tokio::sync::{Mutex, oneshot};
 use tracing::{debug, instrument};
 
-use crate::manager::error::{ManagerError, Result};
-use crate::manager::instance::{PluginInstance, PluginLifecycle};
-use crate::manager::runtime::PluginRuntime;
+use crate::manager::error::Result;
+use crate::manager::instance::{PluginInstance, PluginLifecycle, StopMode, stop_instance};
+use crate::manager::pool::Pool;
 use crate::registry::manifest::PluginStateConfig;
-use crate::registry::types::{PluginEntry, PluginId};
+use crate::registry::types::{PluginEntry, PluginId, PoolPolicy};
 use crate::transport::daemon::GrpcClient;
 
 /// Format of a plugin output payload.
@@ -118,14 +118,19 @@ impl std::fmt::Debug for TaskObservers {
 /// The handle holds a reference-counted pointer to the underlying
 /// [`PluginInstance`] behind a [`tokio::sync::Mutex`], ensuring safe
 /// concurrent access to the instance state. When the worker is done with the
-/// plugin, it must call [`release`](Self::release) to transition the instance
-/// back to an appropriate lifecycle state based on its [`PluginStateConfig`].
+/// plugin, it must call [`release`](Self::release) to hand the instance back
+/// to its pool (or stop it, per the pool's recycling policy).
 pub struct PluginHandle {
     plugin_id: PluginId,
     entry: Arc<PluginEntry>,
     instance: Arc<Mutex<PluginInstance>>,
-    /// Control connection for guest plugins; `None` for host plugins.
+    /// Control connection for rpc plugins; `None` for ipc plugins.
     control_client: Option<Arc<Mutex<GrpcClient>>>,
+    /// Pool the instance belongs to; `None` for guest plugins, whose
+    /// instance the handle owns alone.
+    pool: Option<Arc<Mutex<Pool>>>,
+    /// Recycling policy of `pool`.
+    policy: PoolPolicy,
 }
 
 impl std::fmt::Debug for PluginHandle {
@@ -133,6 +138,8 @@ impl std::fmt::Debug for PluginHandle {
         f.debug_struct("PluginHandle")
             .field("plugin_id", &self.plugin_id)
             .field("has_control_client", &self.control_client.is_some())
+            .field("pooled", &self.pool.is_some())
+            .field("policy", &self.policy)
             .finish_non_exhaustive()
     }
 }
@@ -144,12 +151,16 @@ impl PluginHandle {
         entry: Arc<PluginEntry>,
         instance: Arc<Mutex<PluginInstance>>,
         control_client: Option<Arc<Mutex<GrpcClient>>>,
+        pool: Option<Arc<Mutex<Pool>>>,
     ) -> Self {
+        let policy = entry.pool;
         Self {
             plugin_id,
             entry,
             instance,
             control_client,
+            pool,
+            policy,
         }
     }
 
@@ -163,10 +174,6 @@ impl PluginHandle {
         &self.entry
     }
 
-    pub(crate) fn instance(&self) -> &Arc<Mutex<PluginInstance>> {
-        &self.instance
-    }
-
     /// Execute a task on the plugin and collect the resulting outputs.
     ///
     /// `timeout` bounds the whole execution. `observers` receive the run's
@@ -178,10 +185,20 @@ impl PluginHandle {
     /// [`ManagerError::Crashed`] if the plugin disconnects mid-task,
     /// [`ManagerError::Reported`] if the plugin reports a task error,
     /// [`ManagerError::IncompatibleApi`] if a host plugin announces an
-    /// unsupported plugin API (its process is then killed and the instance
-    /// marked failed, so it is never reused), and
+    /// unsupported plugin API (the instance is then stopped and marked
+    /// failed, so it is never reused), [`ManagerError::ProtocolViolation`]
+    /// if an rpc plugin exceeds an output limit, and
     /// [`ManagerError::ExecutionFailed`], [`ManagerError::Transport`] or
     /// [`ManagerError::Reactor`] for dispatch or transport failures.
+    ///
+    /// [`ManagerError::Timeout`]: crate::manager::error::ManagerError::Timeout
+    /// [`ManagerError::Crashed`]: crate::manager::error::ManagerError::Crashed
+    /// [`ManagerError::Reported`]: crate::manager::error::ManagerError::Reported
+    /// [`ManagerError::IncompatibleApi`]: crate::manager::error::ManagerError::IncompatibleApi
+    /// [`ManagerError::ProtocolViolation`]: crate::manager::error::ManagerError::ProtocolViolation
+    /// [`ManagerError::ExecutionFailed`]: crate::manager::error::ManagerError::ExecutionFailed
+    /// [`ManagerError::Transport`]: crate::manager::error::ManagerError::Transport
+    /// [`ManagerError::Reactor`]: crate::manager::error::ManagerError::Reactor
     #[instrument(skip_all, fields(plugin = %self.plugin_id(), task_id), err)]
     pub async fn execute_task(
         &self,
@@ -191,30 +208,11 @@ impl PluginHandle {
         timeout: Duration,
         observers: TaskObservers,
     ) -> Result<Vec<PluginOutput>> {
-        let mut instance = self.instance.lock().await;
-        let result = instance
-            .runtime
-            .execute_task(
-                &self.plugin_id,
-                &self.entry,
-                task_id,
-                sample_path,
-                config,
-                timeout,
-                observers,
-            )
-            .await;
-        if let Err(ManagerError::IncompatibleApi(_, err)) = &result {
-            if let PluginRuntime::Host(host) = &mut instance.runtime
-                && let Err(e) = host.process.kill().await
-            {
-                debug!(plugin = %self.plugin_id, error = %e, "kill failed (process likely exited)");
-            }
-            instance.lifecycle = PluginLifecycle::Failed {
-                reason: err.to_string(),
-            };
-        }
-        result
+        self.instance
+            .lock()
+            .await
+            .execute_task(task_id, sample_path, config, timeout, observers)
+            .await
     }
 
     /// Ask a guest plugin to stop observing `task_id` early. Host plugins are
@@ -222,32 +220,64 @@ impl PluginHandle {
     ///
     /// # Errors
     ///
-    /// Returns [`ManagerError::Transport`] if the `StopTask` RPC fails.
+    /// Returns [`ManagerError::Transport`](crate::manager::error::ManagerError::Transport)
+    /// if the `StopTask` RPC fails.
     pub async fn stop_task(&self, task_id: i32) -> Result<()> {
         let Some(client) = &self.control_client else {
             return Ok(());
         };
-        client
-            .lock()
-            .await
-            .stop_task(task_id)
-            .await
-            .map_err(ManagerError::Transport)?;
+        client.lock().await.stop_task(task_id).await?;
         Ok(())
     }
 
-    /// Release the plugin instance, transitioning it to the appropriate
-    /// lifecycle state based on the plugin's [`PluginStateConfig`].
+    /// Release the plugin instance after a task.
     ///
-    /// - **Persistent** plugins return to [`PluginLifecycle::Ready`] so they
-    ///   can accept new tasks immediately, unless the instance has
-    ///   [`Failed`](PluginLifecycle::Failed); a failed instance stays failed
-    ///   and is restarted by the next acquire.
-    /// - **Ephemeral** plugins are stopped and their process is killed.
-    /// - **Scoped** plugins are returned to [`PluginLifecycle::Ready`].
+    /// A pooled instance returns to [`Ready`](PluginLifecycle::Ready),
+    /// unless it failed or has served its pool's `recycle_after` tasks: then
+    /// it is stopped and leaves the pool, and the pool spawns a replacement
+    /// when needed.
+    ///
+    /// A guest instance follows its lifecycle: persistent and scoped ones
+    /// return to `Ready` unless failed, ephemeral ones are marked stopped.
     pub async fn release(self) {
+        let Some(pool) = &self.pool else {
+            self.release_unpooled().await;
+            return;
+        };
         let mut instance = self.instance.lock().await;
+        instance.tasks_served = instance.tasks_served.saturating_add(1);
+        let served = instance.tasks_served;
+        let retire = instance.lifecycle.is_retired()
+            || self.policy.recycle_after.is_some_and(|n| served >= n.get());
+        if !retire {
+            instance.lifecycle = PluginLifecycle::Ready;
+            return;
+        }
+        debug!(plugin = %self.plugin_id, tasks_served = served, "retiring plugin instance");
+        stop_instance(&mut instance, StopMode::Graceful).await;
+        drop(instance);
+        pool.lock()
+            .await
+            .instances
+            .retain(|i| !Arc::ptr_eq(i, &self.instance));
+    }
 
+    /// Kill the instance and remove it from its pool (cancellation, timeout,
+    /// crash, protocol violation). A guest instance is just released.
+    pub(crate) async fn kill(self) {
+        let Some(pool) = &self.pool else {
+            self.release_unpooled().await;
+            return;
+        };
+        stop_instance(&mut *self.instance.lock().await, StopMode::Kill).await;
+        pool.lock()
+            .await
+            .instances
+            .retain(|i| !Arc::ptr_eq(i, &self.instance));
+    }
+
+    async fn release_unpooled(&self) {
+        let mut instance = self.instance.lock().await;
         match self.entry.manifest.runtime.state {
             PluginStateConfig::Persistent | PluginStateConfig::Scoped => {
                 if !instance.lifecycle.is_failed() {
@@ -255,12 +285,6 @@ impl PluginHandle {
                 }
             }
             PluginStateConfig::Ephemeral => {
-                instance.lifecycle = PluginLifecycle::Stopping;
-
-                if let PluginRuntime::Host(ref mut host) = instance.runtime {
-                    let _ = host.process.kill().await;
-                }
-
                 instance.lifecycle = PluginLifecycle::Stopped;
             }
         }

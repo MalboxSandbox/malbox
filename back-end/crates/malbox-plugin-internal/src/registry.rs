@@ -1,6 +1,7 @@
 pub mod error;
 pub mod manifest;
 mod scanner;
+pub mod settings;
 pub mod snapshot;
 pub mod types;
 mod watcher;
@@ -8,6 +9,7 @@ mod watcher;
 use arc_swap::ArcSwap;
 use error::{RegistryError, ScanError};
 use scanner::Scanner;
+use settings::RegistrySettings;
 use snapshot::{PluginSnapshot, PluginSnapshotInner};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -67,38 +69,50 @@ impl std::fmt::Debug for PluginRegistry {
 }
 
 impl PluginRegistry {
-    /// Create the registry and scan for existing plugins. The directory is
-    /// not watched: the plugin set stays fixed, [`changed`](Self::changed)
-    /// never completes and [`apply_pending`](Self::apply_pending) is a no-op.
+    /// Create the registry and scan for existing plugins, resolving each
+    /// against `settings`. The directory is not watched: the plugin set
+    /// stays fixed, [`changed`](Self::changed) never completes and
+    /// [`apply_pending`](Self::apply_pending) is a no-op.
     ///
     /// # Errors
     ///
     /// Returns [`RegistryError::Scan`] if the plugin directory is missing or
     /// unreadable.
-    pub fn new(plugin_dir: PathBuf) -> Result<Self, RegistryError> {
-        Self::scan(plugin_dir, None)
+    pub fn new(
+        plugin_dir: PathBuf,
+        settings: Arc<RegistrySettings>,
+    ) -> Result<Self, RegistryError> {
+        Self::scan(plugin_dir, settings, None)
     }
 
     /// Create the registry, scan for existing plugins, and watch the directory
     /// so [`changed`](Self::changed) and [`apply_pending`](Self::apply_pending)
-    /// pick up plugins that are added, edited or removed later.
+    /// pick up plugins that are added, edited or removed later. Every plugin
+    /// is resolved against `settings`.
     ///
     /// # Errors
     ///
     /// Returns [`RegistryError::Scan`] if the plugin directory is missing or
     /// unreadable, or [`RegistryError::Watcher`] if the filesystem watcher
     /// cannot be started.
-    pub fn watching(plugin_dir: PathBuf) -> Result<Self, RegistryError> {
+    pub fn watching(
+        plugin_dir: PathBuf,
+        settings: Arc<RegistrySettings>,
+    ) -> Result<Self, RegistryError> {
         if !plugin_dir.is_dir() {
             return Err(ScanError::DirectoryNotFound(plugin_dir).into());
         }
         // Watch before scanning so nothing changed during the scan is missed.
         let watcher = Watcher::start(&plugin_dir)?;
-        Self::scan(plugin_dir, Some(watcher))
+        Self::scan(plugin_dir, settings, Some(watcher))
     }
 
-    fn scan(plugin_dir: PathBuf, watcher: Option<Watcher>) -> Result<Self, RegistryError> {
-        let scanner = Scanner::new(plugin_dir);
+    fn scan(
+        plugin_dir: PathBuf,
+        settings: Arc<RegistrySettings>,
+        watcher: Option<Watcher>,
+    ) -> Result<Self, RegistryError> {
+        let scanner = Scanner::new(plugin_dir, settings);
         let entries = scanner.scan_all()?;
 
         let plugins = entries
@@ -169,7 +183,7 @@ impl PluginRegistry {
                 continue;
             }
 
-            let entry = match Scanner::scan_one(&dir) {
+            let entry = match self.scanner.scan_one(&dir) {
                 Ok(entry) => entry,
                 Err(e) => {
                     // A complete plugin that cannot run must not stay
@@ -232,7 +246,7 @@ mod tests {
 name = "{name}"
 version = "1.0.0"
 type = "host"
-api = "1.0"
+api = "2.0"
 
 [runtime]
 state = "ephemeral"
@@ -252,7 +266,7 @@ execution = "parallel"
         create_plugin(tmp.path(), "plugin-a");
         create_plugin(tmp.path(), "plugin-b");
 
-        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf(), Arc::default()).unwrap();
         let snapshot = registry.snapshot();
 
         assert_eq!(snapshot.len(), 2);
@@ -263,7 +277,7 @@ execution = "parallel"
         let tmp = TempDir::new().unwrap();
         create_plugin(tmp.path(), "my-plugin");
 
-        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf(), Arc::default()).unwrap();
         let snap1 = registry.snapshot();
         let snap2 = registry.snapshot();
 
@@ -274,7 +288,7 @@ execution = "parallel"
     #[test]
     fn apply_pending_no_changes() {
         let tmp = TempDir::new().unwrap();
-        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf(), Arc::default()).unwrap();
         let diff = registry.apply_pending();
         assert!(diff.is_empty());
     }
@@ -282,7 +296,7 @@ execution = "parallel"
     #[test]
     fn apply_pending_picks_up_new_plugin() {
         let tmp = TempDir::new().unwrap();
-        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf(), Arc::default()).unwrap();
 
         assert_eq!(registry.snapshot().len(), 0);
 
@@ -298,7 +312,7 @@ execution = "parallel"
     fn apply_pending_updates_and_removes_by_directory() {
         let tmp = TempDir::new().unwrap();
         create_plugin(tmp.path(), "plugin-dir");
-        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf(), Arc::default()).unwrap();
         let before = Arc::clone(
             registry
                 .snapshot()
@@ -329,12 +343,12 @@ execution = "parallel"
     fn apply_pending_removes_plugin_rebuilt_for_unsupported_api() {
         let tmp = TempDir::new().unwrap();
         create_plugin(tmp.path(), "plugin-dir");
-        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf(), Arc::default()).unwrap();
         assert_eq!(registry.snapshot().len(), 1);
 
         let manifest = tmp.path().join("plugin-dir/plugin.toml");
         let text = std::fs::read_to_string(&manifest).unwrap();
-        std::fs::write(&manifest, text.replace(r#"api = "1.0""#, r#"api = "99.0""#)).unwrap();
+        std::fs::write(&manifest, text.replace(r#"api = "2.0""#, r#"api = "99.0""#)).unwrap();
         thread::sleep(Duration::from_millis(800));
 
         let diff = registry.apply_pending();
@@ -347,7 +361,7 @@ execution = "parallel"
     fn apply_pending_rejects_duplicate_name_from_other_directory() {
         let tmp = TempDir::new().unwrap();
         create_plugin(tmp.path(), "dup");
-        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf(), Arc::default()).unwrap();
 
         let other = tmp.path().join("other");
         std::fs::create_dir_all(&other).unwrap();
@@ -374,7 +388,7 @@ execution = "parallel"
     #[tokio::test]
     async fn changed_fires_once_a_dropped_plugin_settles() {
         let tmp = TempDir::new().unwrap();
-        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf(), Arc::default()).unwrap();
 
         create_plugin(tmp.path(), "dropped");
         tokio::time::timeout(Duration::from_secs(5), registry.changed())
@@ -389,7 +403,7 @@ execution = "parallel"
     #[tokio::test]
     async fn unwatched_registry_ignores_changes() {
         let tmp = TempDir::new().unwrap();
-        let registry = PluginRegistry::new(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::new(tmp.path().to_path_buf(), Arc::default()).unwrap();
 
         create_plugin(tmp.path(), "ignored");
         let changed = tokio::time::timeout(Duration::from_millis(800), registry.changed()).await;
@@ -400,14 +414,15 @@ execution = "parallel"
 
     #[test]
     fn new_with_nonexistent_dir_fails() {
-        let result = PluginRegistry::watching(PathBuf::from("/nonexistent/plugins"));
+        let result =
+            PluginRegistry::watching(PathBuf::from("/nonexistent/plugins"), Arc::default());
         assert!(result.is_err());
     }
 
     #[test]
     fn empty_dir_creates_empty_registry() {
         let tmp = TempDir::new().unwrap();
-        let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+        let registry = PluginRegistry::watching(tmp.path().to_path_buf(), Arc::default()).unwrap();
         assert!(registry.snapshot().is_empty());
     }
 }

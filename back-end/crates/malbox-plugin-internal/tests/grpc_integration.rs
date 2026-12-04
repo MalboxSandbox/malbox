@@ -6,16 +6,16 @@ use malbox_plugin_internal::transport::daemon::{
     GrpcClient, GuestClientTls, GuestEndpoint, LogReplay,
 };
 use malbox_plugin_internal::transport::grpc::proto;
-use malbox_plugin_internal::transport::grpc::proto::guest_plugin_service_client::GuestPluginServiceClient;
+use malbox_plugin_internal::transport::grpc::proto::plugin_service_client::PluginServiceClient;
 use malbox_plugin_internal::transport::plugin::{
-    FileChunkStream, GuestPluginService, GuestPluginServiceServer, LogEntryStream,
-    ResultChunkStream, TaskResultStream, guest_server_tls,
+    FileChunkStream, GuestAgentService, GuestAgentServiceServer, LogEntryStream, PluginService,
+    PluginServiceServer, ResultChunkStream, TaskResultStream, guest_server_tls,
 };
 use malbox_plugin_transport::api::{ApiVersion, PLUGIN_API, check_compatible};
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use tonic::{Request, Response, Status};
 
@@ -33,9 +33,8 @@ impl TestHandler {
 }
 
 #[tonic::async_trait]
-impl GuestPluginService for TestHandler {
+impl PluginService for TestHandler {
     type ExecuteTaskStream = TaskResultStream;
-    type PullFileStream = FileChunkStream;
     type StreamLogsStream = LogEntryStream;
     type PullResultStream = ResultChunkStream;
 
@@ -178,43 +177,6 @@ impl GuestPluginService for TestHandler {
         Ok(Response::new(Box::pin(stream)))
     }
 
-    async fn push_file(
-        &self,
-        _request: Request<tonic::Streaming<proto::FileChunk>>,
-    ) -> Result<Response<proto::FileTransferResponse>, Status> {
-        Ok(Response::new(proto::FileTransferResponse {
-            success: true,
-            error_message: String::new(),
-        }))
-    }
-
-    async fn pull_file(
-        &self,
-        _request: Request<proto::PullFileRequest>,
-    ) -> Result<Response<Self::PullFileStream>, Status> {
-        let stream = async_stream::stream! {
-            yield Ok(proto::FileChunk {
-                path: String::new(),
-                data: b"test file contents".to_vec(),
-                is_last: true,
-            });
-        };
-        Ok(Response::new(Box::pin(stream)))
-    }
-
-    async fn execute_command(
-        &self,
-        request: Request<proto::ExecRequest>,
-    ) -> Result<Response<proto::ExecResponse>, Status> {
-        let req = request.into_inner();
-        Ok(Response::new(proto::ExecResponse {
-            exit_code: Some(0),
-            stdout: format!("ran: {}", req.command).into_bytes(),
-            stderr: vec![],
-            pid: None,
-        }))
-    }
-
     async fn stream_logs(
         &self,
         _request: Request<proto::LogStreamRequest>,
@@ -267,6 +229,55 @@ impl GuestPluginService for TestHandler {
             }
         }
     }
+
+    async fn deliver_event(
+        &self,
+        _request: Request<proto::PluginEvent>,
+    ) -> Result<Response<proto::DeliverEventResponse>, Status> {
+        Ok(Response::new(proto::DeliverEventResponse {}))
+    }
+}
+
+#[tonic::async_trait]
+impl GuestAgentService for TestHandler {
+    type PullFileStream = FileChunkStream;
+
+    async fn push_file(
+        &self,
+        _request: Request<tonic::Streaming<proto::FileChunk>>,
+    ) -> Result<Response<proto::FileTransferResponse>, Status> {
+        Ok(Response::new(proto::FileTransferResponse {
+            success: true,
+            error_message: String::new(),
+        }))
+    }
+
+    async fn pull_file(
+        &self,
+        _request: Request<proto::PullFileRequest>,
+    ) -> Result<Response<Self::PullFileStream>, Status> {
+        let stream = async_stream::stream! {
+            yield Ok(proto::FileChunk {
+                path: String::new(),
+                data: b"test file contents".to_vec(),
+                is_last: true,
+            });
+        };
+        Ok(Response::new(Box::pin(stream)))
+    }
+
+    async fn execute_command(
+        &self,
+        request: Request<proto::ExecRequest>,
+    ) -> Result<Response<proto::ExecResponse>, Status> {
+        let req = request.into_inner();
+        Ok(Response::new(proto::ExecResponse {
+            exit_code: Some(0),
+            stdout: format!("ran: {}", req.command).into_bytes(),
+            stderr: vec![],
+            pid: None,
+        }))
+    }
 }
 
 /// A guest CA in a temporary directory.
@@ -306,10 +317,12 @@ async fn spawn_server(tls: tonic::transport::ServerTlsConfig) -> SocketAddr {
         .await
         .expect("bind ephemeral port");
     let addr = listener.local_addr().expect("listener has a local address");
+    let handler = Arc::new(TestHandler::new());
     let router = tonic::transport::Server::builder()
         .tls_config(tls)
         .expect("valid server TLS config")
-        .add_service(GuestPluginServiceServer::new(TestHandler::new()));
+        .add_service(PluginServiceServer::from_arc(Arc::clone(&handler)))
+        .add_service(GuestAgentServiceServer::from_arc(handler));
     tokio::spawn(async move {
         router
             .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
@@ -368,7 +381,7 @@ async fn mtls_rejects_client_without_certificate() {
             .tls_config(tls)?
             .connect()
             .await?;
-        GuestPluginServiceClient::new(channel)
+        PluginServiceClient::new(channel)
             .health_check(proto::HealthCheckRequest {})
             .await?;
         Ok::<_, Box<dyn std::error::Error>>(())

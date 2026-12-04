@@ -3,6 +3,7 @@
 use malbox_plugin_internal::registry::PluginRegistry;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 #[expect(
@@ -20,7 +21,7 @@ fn create_plugin(parent: &Path, name: &str) {
 name = "{name}"
 version = "1.0.0"
 type = "host"
-api = "1.0"
+api = "2.0"
 
 [runtime]
 state = "ephemeral"
@@ -41,7 +42,7 @@ fn full_lifecycle() {
     create_plugin(tmp.path(), "plugin-a");
     create_plugin(tmp.path(), "plugin-b");
 
-    let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+    let registry = PluginRegistry::watching(tmp.path().to_path_buf(), Arc::default()).unwrap();
     let snap = registry.snapshot();
     assert_eq!(snap.len(), 2);
 
@@ -70,7 +71,7 @@ fn full_lifecycle() {
 #[test]
 fn empty_directory_works() {
     let tmp = TempDir::new().unwrap();
-    let registry = PluginRegistry::watching(tmp.path().to_path_buf()).unwrap();
+    let registry = PluginRegistry::watching(tmp.path().to_path_buf(), Arc::default()).unwrap();
     assert!(registry.snapshot().is_empty());
     assert!(registry.apply_pending().is_empty());
 }

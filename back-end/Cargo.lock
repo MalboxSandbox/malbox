@@ -1715,7 +1715,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3437,6 +3437,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "malbox-container"
+version = "0.1.0"
+dependencies = [
+ "bollard",
+ "futures",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "malbox-daemon"
 version = "0.1.0"
 dependencies = [
@@ -3622,15 +3636,23 @@ version = "0.1.0"
 dependencies = [
  "arc-swap",
  "async-stream",
+ "bollard",
  "color-eyre",
  "dashmap",
+ "futures",
+ "hex",
+ "malbox-config",
+ "malbox-container",
  "malbox-pki",
  "malbox-plugin-manifest",
+ "malbox-plugin-sdk",
  "malbox-plugin-transport",
+ "nix",
  "notify",
  "prost",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -3639,6 +3661,8 @@ dependencies = [
  "toml 1.1.2+spec-1.1.0",
  "tonic",
  "tracing",
+ "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -3661,6 +3685,7 @@ dependencies = [
  "regex",
  "semver",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "toml 1.1.2+spec-1.1.0",
@@ -3674,13 +3699,16 @@ dependencies = [
  "chrono",
  "directories",
  "flate2",
+ "hex",
  "malbox-config",
+ "malbox-container",
  "malbox-installer",
  "malbox-plugin-manifest",
  "reqwest",
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -3744,6 +3772,7 @@ dependencies = [
 name = "malbox-plugin-transport"
 version = "0.1.0"
 dependencies = [
+ "hyper-util",
  "iceoryx2",
  "postcard",
  "prost",
@@ -3754,6 +3783,7 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+ "tower",
 ]
 
 [[package]]
@@ -3766,6 +3796,7 @@ dependencies = [
  "futures",
  "hex",
  "inventory",
+ "malbox-container",
  "malbox-machinery",
  "malbox-machinery-macros",
  "serde",
@@ -3775,7 +3806,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-util",
  "tracing",
  "uuid",
 ]
@@ -3831,6 +3861,16 @@ dependencies = [
  "toml 1.1.2+spec-1.1.0",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "malbox-restricted-test-plugin"
+version = "0.1.0"
+dependencies = [
+ "malbox-plugin-manifest",
+ "malbox-plugin-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5439,7 +5479,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5497,7 +5537,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6295,7 +6335,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7538,7 +7578,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

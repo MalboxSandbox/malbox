@@ -48,6 +48,8 @@ const TICK: Duration = Duration::from_millis(100);
 /// A task dispatch queued for the reactor thread.
 pub(crate) struct ExecuteRequest {
     plugin_id: PluginId,
+    /// Channel key of the instance that serves the task.
+    key: String,
     task_id: i32,
     sample_path: String,
     config: HashMap<String, String>,
@@ -57,14 +59,18 @@ pub(crate) struct ExecuteRequest {
 }
 
 /// Commands accepted by the reactor thread.
+///
+/// Channels are keyed per plugin instance (the key the instance's process
+/// gets as [`env::PLUGIN_ID`](malbox_plugin_transport::env::PLUGIN_ID)), so
+/// instances of one plugin never share iceoryx2 services.
 pub(crate) enum IpcCommand {
     ExecuteTask(ExecuteRequest),
     EmitEvent(Event),
-    /// Open a plugin's channels before its process is spawned, so the
+    /// Open an instance's channels before its process is spawned, so the
     /// daemon is subscribed when the plugin announces its API in
     /// `PluginStarted`.
     OpenChannels {
-        plugin_id: PluginId,
+        key: String,
         reply: oneshot::Sender<Result<()>>,
     },
     /// Clean up iceoryx2 resources left by dead plugin processes. Awaited by
@@ -72,9 +78,9 @@ pub(crate) enum IpcCommand {
     CleanupDeadNodes {
         reply: oneshot::Sender<()>,
     },
-    /// Drop a plugin's channels (instance removed from the registry or the
-    /// manager is shutting down). Fails any in-flight task for that plugin.
-    RemoveChannels(PluginId),
+    /// Drop an instance's channels (instance stopped or the manager is
+    /// shutting down). Fails any in-flight task on that instance.
+    RemoveChannels(String),
     Shutdown,
 }
 
@@ -99,8 +105,9 @@ impl IpcReactorHandle {
         Ok(())
     }
 
-    /// Dispatch a task to a host plugin and await its streamed outputs.
-    /// `progress` receives the plugin's progress updates on the reactor thread.
+    /// Dispatch a task to the host plugin instance whose channels are keyed
+    /// `key` and await its streamed outputs. `progress` receives the
+    /// plugin's progress updates on the reactor thread.
     ///
     /// # Errors
     ///
@@ -110,9 +117,14 @@ impl IpcReactorHandle {
     /// [`ManagerError::IncompatibleApi`] if the plugin's `PluginStarted`
     /// handshake announces an unsupported plugin API, or
     /// [`ManagerError::Reported`] if the plugin reports a task error.
-    pub async fn execute_task(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the full task dispatch context, forwarded to the reactor thread"
+    )]
+    pub(crate) async fn execute_task(
         &self,
         plugin_id: &PluginId,
+        key: &str,
         task_id: i32,
         sample_path: String,
         config: HashMap<String, String>,
@@ -122,6 +134,7 @@ impl IpcReactorHandle {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.send(IpcCommand::ExecuteTask(ExecuteRequest {
             plugin_id: plugin_id.clone(),
+            key: key.to_owned(),
             task_id,
             sample_path,
             config,
@@ -146,26 +159,27 @@ impl IpcReactorHandle {
         }
     }
 
-    /// Open the channels for `plugin_id`; call before spawning its process so
-    /// its `PluginStarted` handshake cannot be missed.
+    /// Open the channels keyed `key` for an instance of `plugin_id`; call
+    /// before spawning its process so its `PluginStarted` handshake cannot be
+    /// missed.
     ///
     /// # Errors
     ///
     /// Returns [`ManagerError::ExecutionFailed`] if the reactor is gone, or
     /// [`ManagerError::Transport`] if the channels cannot be opened.
-    pub async fn open_channels(&self, plugin_id: &PluginId) -> Result<()> {
+    pub(crate) async fn open_channels(&self, plugin_id: &PluginId, key: &str) -> Result<()> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.send(IpcCommand::OpenChannels {
-            plugin_id: plugin_id.clone(),
+            key: key.to_owned(),
             reply: reply_tx,
         })
         .map_err(|()| reactor_gone(plugin_id))?;
         reply_rx.await.map_err(|_| reactor_gone(plugin_id))?
     }
 
-    /// Drop the channels for a plugin whose instance went away.
-    pub fn remove_channels(&self, plugin_id: PluginId) {
-        let _ = self.send(IpcCommand::RemoveChannels(plugin_id));
+    /// Drop the channels keyed `key` of an instance that went away.
+    pub(crate) fn remove_channels(&self, key: String) {
+        let _ = self.send(IpcCommand::RemoveChannels(key));
     }
 
     /// Ask the reactor thread to exit. Join the handle returned by
@@ -434,6 +448,8 @@ enum TaskState {
 
 struct ActiveTask {
     plugin_id: PluginId,
+    /// Channel key of the instance serving the task.
+    key: String,
     task_id: i32,
     deadline: Instant,
     reply: oneshot::Sender<Result<Vec<PluginOutput>>>,
@@ -451,7 +467,8 @@ struct Reactor {
     node: Node<IpcService>,
     emitter: DaemonEventPublisher,
     command_rx: mpsc::UnboundedReceiver<IpcCommand>,
-    channels: HashMap<PluginId, PluginChannels>,
+    /// Open channels by instance key.
+    channels: HashMap<String, PluginChannels>,
     active: Vec<ActiveTask>,
     shutdown: bool,
 }
@@ -479,45 +496,46 @@ impl Reactor {
                     error!(error = %e, "failed to emit daemon event");
                 }
             }
-            IpcCommand::OpenChannels { plugin_id, reply } => {
-                let _ = reply.send(self.ensure_channels(&plugin_id).map(|_| ()));
+            IpcCommand::OpenChannels { key, reply } => {
+                let _ = reply.send(self.ensure_channels(&key).map(|_| ()));
             }
             IpcCommand::CleanupDeadNodes { reply } => {
                 Node::<IpcService>::try_cleanup_dead_nodes(self.node.config());
                 let _ = reply.send(());
             }
-            IpcCommand::RemoveChannels(plugin_id) => {
-                // Fail any in-flight task for this plugin before dropping ports.
+            IpcCommand::RemoveChannels(key) => {
+                // Fail any in-flight task on this instance before dropping ports.
                 let mut i = 0;
                 while i < self.active.len() {
-                    if self.active[i].plugin_id == plugin_id {
+                    if self.active[i].key == key {
                         let task = self.active.swap_remove(i);
                         let _ = task.reply.send(Err(ManagerError::ExecutionFailed(
-                            plugin_id.clone(),
+                            task.plugin_id,
                             "plugin stopped while task in flight".into(),
                         )));
                     } else {
                         i += 1;
                     }
                 }
-                self.channels.remove(&plugin_id);
+                self.channels.remove(&key);
             }
             IpcCommand::Shutdown => self.shutdown = true,
         }
     }
 
-    /// Channels for `plugin_id`, opened on first use.
-    fn ensure_channels(&mut self, plugin_id: &PluginId) -> Result<&PluginChannels> {
-        if !self.channels.contains_key(plugin_id) {
-            let channels = PluginChannels::new(&self.node, plugin_id.as_str())?;
-            self.channels.insert(plugin_id.clone(), channels);
+    /// Channels keyed `key`, opened on first use.
+    fn ensure_channels(&mut self, key: &str) -> Result<&PluginChannels> {
+        if !self.channels.contains_key(key) {
+            let channels = PluginChannels::new(&self.node, key)?;
+            self.channels.insert(key.to_owned(), channels);
         }
-        Ok(&self.channels[plugin_id])
+        Ok(&self.channels[key])
     }
 
     fn handle_execute(&mut self, req: ExecuteRequest) {
         let ExecuteRequest {
             plugin_id,
+            key,
             task_id,
             sample_path,
             config,
@@ -525,7 +543,7 @@ impl Reactor {
             progress,
             reply,
         } = req;
-        let channels = match self.ensure_channels(&plugin_id) {
+        let channels = match self.ensure_channels(&key) {
             Ok(channels) => channels,
             Err(e) => {
                 let _ = reply.send(Err(e));
@@ -549,7 +567,7 @@ impl Reactor {
             Ok(p) => p,
             Err(e) => {
                 let _ = reply.send(Err(ManagerError::ExecutionFailed(
-                    plugin_id.clone(),
+                    plugin_id,
                     format!("failed to serialize task request: {e}"),
                 )));
                 return;
@@ -587,7 +605,7 @@ impl Reactor {
             }
             Err(e) => {
                 let _ = reply.send(Err(ManagerError::ExecutionFailed(
-                    plugin_id.clone(),
+                    plugin_id,
                     format!("failed to send task request: {e}"),
                 )));
                 return;
@@ -596,6 +614,7 @@ impl Reactor {
 
         self.active.push(ActiveTask {
             plugin_id,
+            key,
             task_id,
             deadline,
             reply,
@@ -636,7 +655,7 @@ impl Reactor {
             return TaskOutcome::Finished(Err(ManagerError::Timeout(task.plugin_id.clone())));
         }
 
-        let Some(channels) = self.channels.get(&task.plugin_id) else {
+        let Some(channels) = self.channels.get(&task.key) else {
             return TaskOutcome::Finished(Err(ManagerError::ExecutionFailed(
                 task.plugin_id.clone(),
                 "plugin channels removed while task in flight".into(),
@@ -921,9 +940,10 @@ mod tests {
             .expect("isolated node")
     }
 
-    /// Reactor with `plugin_id` dispatched a task that is parked in
-    /// `WaitingReady` (no task server is connected), plus a publisher on the
-    /// plugin's event channel and the task's reply receiver.
+    /// Reactor with an instance of `plugin_id` dispatched a task that is
+    /// parked in `WaitingReady` (no task server is connected), plus a
+    /// publisher on the instance's event channel and the task's reply
+    /// receiver.
     fn parked_task(
         tag: &str,
         plugin_id: &PluginId,
@@ -932,8 +952,9 @@ mod tests {
         PluginEventPublisher,
         oneshot::Receiver<Result<Vec<PluginOutput>>>,
     ) {
+        let key = format!("{plugin_id}.0");
         let node = isolated_node(tag);
-        let publisher = PluginEventPublisher::new(&node, plugin_id.as_str()).expect("publisher");
+        let publisher = PluginEventPublisher::new(&node, &key).expect("publisher");
         let emitter = DaemonEventPublisher::new(&node).expect("emitter");
         let (_tx, command_rx) = mpsc::unbounded_channel();
         let mut reactor = Reactor {
@@ -948,6 +969,7 @@ mod tests {
         let (reply, reply_rx) = oneshot::channel();
         reactor.handle_execute(ExecuteRequest {
             plugin_id: plugin_id.clone(),
+            key,
             task_id: 1,
             sample_path: "/samples/s".into(),
             config: HashMap::new(),

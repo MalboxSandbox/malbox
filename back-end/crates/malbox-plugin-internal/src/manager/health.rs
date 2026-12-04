@@ -1,81 +1,83 @@
-//! Background loop that probes plugin liveness and updates lifecycle state.
+//! Background loop that probes idle instances, retires failed ones and tops
+//! every pool up to its minimum.
 
 use std::sync::Arc;
 use std::time::Instant;
 
-use dashmap::DashMap;
-use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio::time::Duration;
-use tokio_util::sync::CancellationToken;
 use tracing::{debug, trace, warn};
 
-use crate::manager::instance::{PluginInstance, PluginLifecycle};
-use crate::manager::runtime::PluginRuntime;
-use crate::registry::types::PluginId;
+use crate::manager::ManagerCore;
+use crate::manager::instance::{PluginLifecycle, StopMode, stop_instance};
 
-/// Spawn a task that health-checks every instance each `interval` until `token` is cancelled.
-pub(crate) fn spawn_health_check_loop(
-    instances: Arc<DashMap<PluginId, Arc<Mutex<PluginInstance>>>>,
+/// Spawn the health loop: one top-up pass right away, then every `interval`
+/// a probe of every idle instance, the removal of failed ones and a top-up,
+/// until the manager's token is cancelled.
+pub(super) fn spawn_health_check_loop(
+    core: Arc<ManagerCore>,
     interval: Duration,
-    token: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
+        core.fill_pools().await;
         loop {
             tokio::select! {
                 () = tokio::time::sleep(interval) => {}
-                () = token.cancelled() => {
+                () = core.token.cancelled() => {
                     debug!("health check loop: shutdown signal received, exiting");
                     break;
                 }
             }
-
-            for entry in instances.iter() {
-                let plugin_id = entry.key();
-                let instance_lock = entry.value();
-
-                // Use try_lock: if the lock is held, the plugin is actively
-                // executing a task (the handle holds the lock during
-                // execute_task). A contended lock means the plugin is alive
-                // by definition, so skipping is correct.
-                let Ok(mut instance) = instance_lock.try_lock() else {
-                    trace!(plugin = %plugin_id, "lock contended, skipping health check");
-                    continue;
-                };
-
-                if instance.lifecycle.is_starting() {
-                    if let PluginRuntime::Host(_) = &instance.runtime
-                        && instance.runtime.check_health().await
-                    {
-                        debug!(plugin = %plugin_id, "host plugin process alive, promoting to Ready");
-                        instance.lifecycle = PluginLifecycle::Ready;
-                    }
-                    continue;
-                }
-
-                if !instance.lifecycle.is_running() {
-                    continue;
-                }
-
-                let healthy = instance.runtime.check_health().await;
-
-                if !healthy {
-                    let kind = match &instance.runtime {
-                        PluginRuntime::Host(_) => "host",
-                        PluginRuntime::Guest(_) => "guest",
-                    };
-                    let reason = format!("{kind} plugin '{plugin_id}' failed health check");
-                    warn!(reason = %reason, "Plugin failed health check");
-                    instance.lifecycle = PluginLifecycle::Failed { reason };
-                }
-
-                instance.last_health_check = Some(Instant::now());
-            }
-
-            trace!(
-                "health check cycle complete for {} plugin(s)",
-                instances.len()
-            );
+            probe_instances(&core).await;
+            retire_failed(&core).await;
+            core.fill_pools().await;
         }
     })
+}
+
+/// Mark every idle instance that is dead or unresponsive as failed.
+async fn probe_instances(core: &ManagerCore) {
+    let mut probed = 0_usize;
+    for (plugin_id, pool) in core.pool_list() {
+        let instances = pool.lock().await.instances.clone();
+        for lock in instances {
+            // A held lock means the instance is executing or releasing a task:
+            // alive by definition, so skipping is correct.
+            let Ok(mut instance) = lock.try_lock() else {
+                trace!(plugin = %plugin_id, "instance busy, skipping health check");
+                continue;
+            };
+            if !instance.lifecycle.can_acquire() {
+                continue;
+            }
+            probed += 1;
+            let healthy =
+                instance.workload.is_alive().await && instance.channel.check_responsive().await;
+            if healthy {
+                instance.last_health_check = Some(Instant::now());
+            } else {
+                let reason = format!(
+                    "{} plugin '{plugin_id}' failed health check",
+                    instance.workload.kind()
+                );
+                warn!(reason = %reason, "Plugin failed health check");
+                instance.lifecycle = PluginLifecycle::Failed { reason };
+            }
+        }
+    }
+    trace!(probed, "health check cycle complete");
+}
+
+/// Stop and remove every failed or stopped instance not held by a task.
+async fn retire_failed(core: &ManagerCore) {
+    for (plugin_id, pool) in core.pool_list() {
+        let mut pool = pool.lock().await;
+        let retired = pool.take(|instance| instance.lifecycle.is_retired());
+        for lock in retired {
+            debug!(plugin = %plugin_id, "removing failed plugin instance");
+            // Stopped under the pool lock, so its channels are dropped before
+            // a replacement can open them.
+            stop_instance(&mut *lock.lock().await, StopMode::Kill).await;
+        }
+    }
 }

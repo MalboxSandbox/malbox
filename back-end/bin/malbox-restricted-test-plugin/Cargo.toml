@@ -1,0 +1,21 @@
+[package]
+name = "malbox-restricted-test-plugin"
+version.workspace = true
+edition = "2024"
+publish = false
+description = "Host test plugin for the restricted-runtime integration tests; not shipped"
+
+[features]
+default = ["ipc"]
+# The iceoryx2 channel of privileged plugins. The static (musl) build run in
+# restricted containers leaves it out and speaks gRPC only.
+ipc = ["malbox-plugin-sdk/host"]
+
+[dependencies]
+malbox-plugin-sdk = { path = "../../crates/malbox-plugin-sdk", features = ["host-rpc"] }
+malbox-plugin-manifest = { path = "../../crates/malbox-plugin-manifest" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

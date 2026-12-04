@@ -1,0 +1,463 @@
+//! Task dispatch and responsiveness probes over a plugin's [`Channel`].
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use prost::Message as _;
+use tokio_stream::{Stream, StreamExt as _};
+use tonic::Status;
+use tracing::{debug, info};
+
+use crate::manager::error::{ManagerError, Result};
+use crate::manager::handle::{OutputFormat, PluginOutput, TaskObservers, forward_progress};
+use crate::manager::limits::{OutputBudget, RpcLimits, sanitize_name};
+use crate::manager::workload::Channel;
+use crate::registry::types::PluginId;
+use crate::transport::daemon::GrpcClient;
+use crate::transport::grpc::conversions::artifact_meta_from_proto;
+use crate::transport::grpc::proto::{self, ResultKind};
+
+/// How long an rpc health check may take before the plugin counts as unresponsive.
+const RPC_HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+
+impl Channel {
+    /// Run one task to completion and return every output the plugin
+    /// produced. `timeout` bounds the task; rpc outputs are held to `limits`.
+    ///
+    /// # Errors
+    ///
+    /// [`ManagerError::Timeout`], [`ManagerError::Crashed`],
+    /// [`ManagerError::Reported`], [`ManagerError::IncompatibleApi`] (ipc
+    /// handshake), [`ManagerError::ProtocolViolation`] (rpc limits) and
+    /// [`ManagerError::ExecutionFailed`] for dispatch or transport failures.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the full task dispatch context; both channels need each piece"
+    )]
+    pub(crate) async fn execute_task(
+        &mut self,
+        plugin_id: &PluginId,
+        task_id: i32,
+        sample_path: &str,
+        config: HashMap<String, String>,
+        timeout: Duration,
+        observers: TaskObservers,
+        limits: &RpcLimits,
+    ) -> Result<Vec<PluginOutput>> {
+        match self {
+            Self::Ipc { reactor, key } => {
+                debug!(plugin = %plugin_id, task_id, key = %key, "executing task via IPC reactor");
+                reactor
+                    .execute_task(
+                        plugin_id,
+                        key,
+                        task_id,
+                        sample_path.to_owned(),
+                        config,
+                        timeout,
+                        observers.progress,
+                    )
+                    .await
+            }
+            Self::Rpc(client) => {
+                debug!(plugin = %plugin_id, task_id, "executing task via gRPC");
+                let mut budget = OutputBudget::new(plugin_id, limits);
+                tokio::time::timeout(timeout, async {
+                    let mut stream = client
+                        .execute_task(task_id, sample_path.to_owned(), config)
+                        .await
+                        .map_err(|e| {
+                            ManagerError::ExecutionFailed(plugin_id.clone(), e.to_string())
+                        })?;
+                    let (mut outputs, pending_refs) =
+                        collect_stream(plugin_id, &mut stream, observers, &mut budget).await?;
+                    for ref_msg in pending_refs {
+                        outputs.push(
+                            pull_result_chunks(client, plugin_id, &ref_msg, &mut budget).await?,
+                        );
+                    }
+                    Ok(outputs)
+                })
+                .await
+                .map_err(|_| ManagerError::Timeout(plugin_id.clone()))?
+            }
+        }
+    }
+
+    /// Whether the plugin answers on its channel. Always `true` for ipc,
+    /// whose liveness is the workload's concern; a health check bounded by
+    /// five seconds for rpc.
+    pub(crate) async fn check_responsive(&mut self) -> bool {
+        match self {
+            Self::Ipc { .. } => true,
+            Self::Rpc(client) => matches!(
+                tokio::time::timeout(RPC_HEALTH_TIMEOUT, client.health_check()).await,
+                Ok(Ok(_))
+            ),
+        }
+    }
+}
+
+fn output_format(format: i32) -> OutputFormat {
+    match proto::ResultFormat::try_from(format) {
+        Ok(proto::ResultFormat::Json) => OutputFormat::Json,
+        _ => OutputFormat::Bytes,
+    }
+}
+
+/// Consume an rpc task stream until the final marker, collecting inline
+/// outputs and the result refs to pull afterwards.
+async fn collect_stream<S>(
+    plugin_id: &PluginId,
+    stream: &mut S,
+    observers: TaskObservers,
+    budget: &mut OutputBudget<'_>,
+) -> Result<(Vec<PluginOutput>, Vec<proto::ResultRef>)>
+where
+    S: Stream<Item = std::result::Result<proto::TaskResult, Status>> + Unpin,
+{
+    let TaskObservers {
+        mut ready,
+        progress,
+    } = observers;
+    let mut inline_outputs: Vec<PluginOutput> = Vec::new();
+    let mut pending_refs: Vec<proto::ResultRef> = Vec::new();
+
+    loop {
+        let result = match stream.next().await {
+            Some(Ok(result)) => result,
+            Some(Err(status)) => {
+                return Err(ManagerError::ExecutionFailed(
+                    plugin_id.clone(),
+                    format!("gRPC stream error: {status}"),
+                ));
+            }
+            None => {
+                debug!(plugin = %plugin_id, "task stream ended without final marker");
+                return Err(ManagerError::Crashed(plugin_id.clone()));
+            }
+        };
+        let kind = ResultKind::try_from(result.kind).unwrap_or(ResultKind::Result);
+        let is_final = result.is_final;
+
+        match kind {
+            ResultKind::Progress => {
+                budget.check_progress(result.data.len())?;
+                forward_progress(progress.as_ref(), plugin_id, result.task_id, &result.data);
+            }
+            ResultKind::Ready => {
+                debug!(plugin = %plugin_id, task_id = result.task_id, "plugin signaled ready");
+                if let Some(tx) = ready.take() {
+                    let _ = tx.send(());
+                }
+            }
+            ResultKind::Event => {
+                debug!(plugin = %plugin_id, task_id = result.task_id, "dropping event message from task stream");
+            }
+            ResultKind::Result => {
+                info!(
+                    plugin = %plugin_id,
+                    task_id = result.task_id,
+                    result_name = %result.result_name,
+                    data_len = result.data.len(),
+                    is_final,
+                    "received inline task result"
+                );
+                if !result.result_name.is_empty() {
+                    let name = sanitize_name(&result.result_name);
+                    budget.count_output()?;
+                    budget.charge(&name, 0, result.data.len())?;
+                    inline_outputs.push(PluginOutput {
+                        format: output_format(result.format),
+                        artifact: result.artifact.as_ref().and_then(artifact_meta_from_proto),
+                        result_name: name,
+                        data: result.data,
+                    });
+                }
+            }
+            ResultKind::ResultRef => {
+                let mut ref_msg =
+                    proto::ResultRef::decode(result.data.as_slice()).map_err(|e| {
+                        ManagerError::ExecutionFailed(
+                            plugin_id.clone(),
+                            format!("failed to decode ResultRef: {e}"),
+                        )
+                    })?;
+                ref_msg.result_name = sanitize_name(&ref_msg.result_name);
+                budget.count_output()?;
+                budget.check_announced(&ref_msg.result_name, ref_msg.size_bytes)?;
+                info!(
+                    plugin = %plugin_id,
+                    task_id = result.task_id,
+                    handle = %ref_msg.handle,
+                    result_name = %ref_msg.result_name,
+                    size_bytes = ref_msg.size_bytes,
+                    "received result ref (will pull after stream completes)"
+                );
+                pending_refs.push(ref_msg);
+            }
+            ResultKind::Error => {
+                return Err(ManagerError::Reported(
+                    plugin_id.clone(),
+                    String::from_utf8_lossy(&result.data).into_owned(),
+                ));
+            }
+        }
+
+        if is_final {
+            return Ok((inline_outputs, pending_refs));
+        }
+    }
+}
+
+/// Pull one stashed result announced by a [`proto::ResultRef`], charging
+/// every chunk to `budget`. The ref's name is already sanitised.
+async fn pull_result_chunks(
+    client: &mut GrpcClient,
+    plugin_id: &PluginId,
+    ref_msg: &proto::ResultRef,
+    budget: &mut OutputBudget<'_>,
+) -> Result<PluginOutput> {
+    let mut stream = client
+        .pull_result(ref_msg.handle.clone())
+        .await
+        .map_err(|e| {
+            ManagerError::ExecutionFailed(
+                plugin_id.clone(),
+                format!(
+                    "pull_result RPC for '{}' (handle {}) failed: {}",
+                    ref_msg.result_name, ref_msg.handle, e
+                ),
+            )
+        })?;
+
+    // The announced size is a peer-chosen hint: never preallocate past the cap.
+    let capacity = ref_msg.size_bytes.min(budget.max_output_bytes());
+    let mut buf: Vec<u8> = Vec::with_capacity(usize::try_from(capacity).unwrap_or(0));
+    loop {
+        match stream.message().await {
+            Ok(Some(chunk)) => {
+                budget.charge(&ref_msg.result_name, buf.len(), chunk.data.len())?;
+                buf.extend_from_slice(&chunk.data);
+                if chunk.is_last {
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(status) => {
+                return Err(ManagerError::ExecutionFailed(
+                    plugin_id.clone(),
+                    format!(
+                        "pull_result stream error for '{}' (handle {}): {}",
+                        ref_msg.result_name, ref_msg.handle, status
+                    ),
+                ));
+            }
+        }
+    }
+
+    info!(
+        plugin = %plugin_id,
+        result_name = %ref_msg.result_name,
+        bytes = buf.len(),
+        "pulled stashed result"
+    );
+
+    Ok(PluginOutput {
+        result_name: ref_msg.result_name.clone(),
+        data: buf,
+        format: output_format(ref_msg.format),
+        artifact: ref_msg.artifact.as_ref().and_then(artifact_meta_from_proto),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport::plugin::{
+        LogEntryStream, PluginService, PluginServiceServer, ResultChunkStream, TaskResultStream,
+    };
+    use tonic::{Request, Response};
+
+    const LIMITS: RpcLimits = RpcLimits {
+        max_output_bytes: 8,
+        max_task_bytes: 12,
+        max_outputs: 4,
+        max_progress_bytes: 16,
+    };
+
+    /// A non-final inline result.
+    fn result(name: &str, data: &[u8]) -> proto::TaskResult {
+        proto::TaskResult {
+            task_id: 1,
+            result_name: name.into(),
+            data: data.to_vec(),
+            kind: ResultKind::Result.into(),
+            ..Default::default()
+        }
+    }
+
+    async fn collect(
+        messages: Vec<proto::TaskResult>,
+    ) -> Result<(Vec<PluginOutput>, Vec<proto::ResultRef>)> {
+        let id = PluginId::new("p");
+        let mut budget = OutputBudget::new(&id, &LIMITS);
+        let mut stream = tokio_stream::iter(messages.into_iter().map(Ok));
+        collect_stream(&id, &mut stream, TaskObservers::default(), &mut budget).await
+    }
+
+    #[tokio::test]
+    async fn oversized_output_is_a_protocol_violation() {
+        let err = collect(vec![result("big", &[0; 9])]).await.unwrap_err();
+        assert!(
+            matches!(&err, ManagerError::ProtocolViolation(_, m) if m == "output 'big' exceeds 8 bytes"),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn outputs_over_the_task_cap_are_a_protocol_violation() {
+        let err = collect(vec![result("a", &[0; 8]), result("b", &[0; 8])])
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, ManagerError::ProtocolViolation(_, m) if m == "task output exceeds 12 bytes"),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_announced_ref_is_a_protocol_violation() {
+        let reference = proto::ResultRef {
+            handle: "h".into(),
+            result_name: "dump".into(),
+            size_bytes: 9,
+            ..Default::default()
+        };
+        let msg = proto::TaskResult {
+            kind: ResultKind::ResultRef.into(),
+            data: reference.encode_to_vec(),
+            is_final: true,
+            ..Default::default()
+        };
+        let err = collect(vec![msg]).await.unwrap_err();
+        assert!(matches!(err, ManagerError::ProtocolViolation(..)), "{err}");
+    }
+
+    #[tokio::test]
+    async fn inline_names_are_sanitised() {
+        let last = proto::TaskResult {
+            is_final: true,
+            ..result("../x\n", b"ok")
+        };
+        let (outputs, refs) = collect(vec![last]).await.unwrap();
+        assert_eq!(refs, Vec::<proto::ResultRef>::new());
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(outputs[0].result_name, "..x");
+        assert_eq!(outputs[0].data, b"ok");
+    }
+
+    /// Announces one stashed result, then never sends a chunk of it.
+    struct StalledPull;
+
+    #[tonic::async_trait]
+    impl PluginService for StalledPull {
+        type ExecuteTaskStream = TaskResultStream;
+        type StreamLogsStream = LogEntryStream;
+        type PullResultStream = ResultChunkStream;
+
+        async fn initialize(
+            &self,
+            _: Request<proto::InitializeRequest>,
+        ) -> std::result::Result<Response<proto::InitializeResponse>, Status> {
+            Err(Status::unimplemented("initialize"))
+        }
+        async fn health_check(
+            &self,
+            _: Request<proto::HealthCheckRequest>,
+        ) -> std::result::Result<Response<proto::HealthCheckResponse>, Status> {
+            Err(Status::unimplemented("health_check"))
+        }
+        async fn shutdown(
+            &self,
+            _: Request<proto::ShutdownRequest>,
+        ) -> std::result::Result<Response<proto::ShutdownResponse>, Status> {
+            Err(Status::unimplemented("shutdown"))
+        }
+        async fn execute_task(
+            &self,
+            _: Request<proto::TaskRequest>,
+        ) -> std::result::Result<Response<Self::ExecuteTaskStream>, Status> {
+            let reference = proto::ResultRef {
+                handle: "h".into(),
+                result_name: "dump".into(),
+                ..Default::default()
+            };
+            let msg = proto::TaskResult {
+                kind: ResultKind::ResultRef.into(),
+                data: reference.encode_to_vec(),
+                is_final: true,
+                ..Default::default()
+            };
+            Ok(Response::new(Box::pin(tokio_stream::once(Ok(msg)))))
+        }
+        async fn stop_task(
+            &self,
+            _: Request<proto::StopTaskRequest>,
+        ) -> std::result::Result<Response<proto::StopTaskResponse>, Status> {
+            Err(Status::unimplemented("stop_task"))
+        }
+        async fn stream_logs(
+            &self,
+            _: Request<proto::LogStreamRequest>,
+        ) -> std::result::Result<Response<Self::StreamLogsStream>, Status> {
+            Err(Status::unimplemented("stream_logs"))
+        }
+        async fn pull_result(
+            &self,
+            _: Request<proto::PullResultRequest>,
+        ) -> std::result::Result<Response<Self::PullResultStream>, Status> {
+            Ok(Response::new(Box::pin(tokio_stream::pending())))
+        }
+        async fn deliver_event(
+            &self,
+            _: Request<proto::PluginEvent>,
+        ) -> std::result::Result<Response<proto::DeliverEventResponse>, Status> {
+            Ok(Response::new(proto::DeliverEventResponse {}))
+        }
+    }
+
+    #[tokio::test]
+    async fn stalled_result_pull_times_out() {
+        let (client_end, server_end) = tokio::net::UnixStream::pair().expect("socket pair");
+        let server = tokio::spawn(async move {
+            let incoming = tokio_stream::once(Ok::<_, std::io::Error>(server_end))
+                .chain(tokio_stream::pending());
+            tonic::transport::Server::builder()
+                .add_service(PluginServiceServer::new(StalledPull))
+                .serve_with_incoming(incoming)
+                .await
+        });
+        let client = GrpcClient::from_unix_stream(client_end)
+            .await
+            .expect("client over the socket pair");
+        let mut channel = Channel::Rpc(client);
+
+        let id = PluginId::new("p");
+        let task = channel.execute_task(
+            &id,
+            1,
+            "/sample",
+            HashMap::new(),
+            Duration::from_millis(200),
+            TaskObservers::default(),
+            &LIMITS,
+        );
+        let err = tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .expect("the task timeout bounds the result pull")
+            .unwrap_err();
+        assert!(matches!(err, ManagerError::Timeout(_)), "{err}");
+        server.abort();
+    }
+}

@@ -18,6 +18,8 @@ use tracing::{debug, error, info, trace, warn};
 use crate::registry::types::PluginId;
 use crate::transport::grpc::proto;
 
+use super::container::strip_terminal_controls;
+
 /// Spawn a background task that consumes a guest plugin's log stream.
 ///
 /// The task reads from the provided `tonic::Streaming<proto::LogEntry>`,
@@ -205,9 +207,37 @@ fn write_to_file(writer: &mut std::io::BufWriter<std::fs::File>, entry: &proto::
         format!(" {{{}}}", pairs.join(", "))
     };
 
-    let _ = writeln!(
-        writer,
-        "[{}] [{}] [{}] {}{}",
-        entry.timestamp_ns, level_str, entry.target, entry.message, fields_str
+    // Every text part is plugin-controlled: strip escape sequences and
+    // control characters so the file cannot forge lines or drive a terminal.
+    let line = strip_terminal_controls(
+        format!("[{}] {}{}", entry.target, entry.message, fields_str).as_bytes(),
     );
+    let _ = writeln!(writer, "[{}] [{}] {}", entry.timestamp_ns, level_str, line);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plugin_log_file_never_contains_escapes_or_forged_lines() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("run.log");
+        let mut writer =
+            std::io::BufWriter::new(std::fs::File::create(&path).expect("create log file"));
+        let entry = proto::LogEntry {
+            timestamp_ns: 1,
+            level: i32::from(proto::LogLevel::Warn),
+            target: "tool\x1b[2J".into(),
+            message: "\x1b[31mred\x1b[0m\n[2] [ERROR] [forged] line".into(),
+            fields: std::collections::HashMap::from([("k".into(), "v\r\x07".into())]),
+        };
+        write_to_file(&mut writer, &entry);
+        drop(writer);
+        let text = std::fs::read_to_string(&path).expect("read log file");
+        assert_eq!(
+            text, "[1] [WARN] [tool] red[2] [ERROR] [forged] line {k=v}\n",
+            "escapes and control characters must be stripped"
+        );
+    }
 }

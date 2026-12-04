@@ -65,6 +65,16 @@ pub enum ManagerError {
     /// The plugin announced a plugin API this host does not support.
     #[error("plugin '{0}' is incompatible: {1}")]
     IncompatibleApi(PluginId, #[source] IncompatibleApi),
+
+    /// The plugin broke the rpc protocol, e.g. by exceeding an output limit;
+    /// the string says how. The instance must not be reused.
+    #[error("plugin '{0}' violated the protocol: {1}")]
+    ProtocolViolation(PluginId, String),
+
+    /// The plugin must run restricted but the restricted runtime is not
+    /// usable on this host; the string says why.
+    #[error("plugin '{0}' needs the restricted runtime, which is unavailable: {1}")]
+    RuntimeUnavailable(PluginId, String),
 }
 
 /// Result alias whose error is [`ManagerError`].

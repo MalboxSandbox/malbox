@@ -9,11 +9,18 @@ host = []
 plugin = []
 
 [dependencies]
-malbox-plugin-transport = { path = "../malbox-plugin-transport", features = ["ipc", "grpc"] }
+malbox-plugin-transport = { path = "../malbox-plugin-transport", features = ["ipc", "grpc-tls"] }
 malbox-plugin-manifest = { path = "../malbox-plugin-manifest", features = ["binary"] }
+malbox-config = { path = "../malbox-config" }
+malbox-container = { path = "../malbox-container" }
+
+bollard = "0.21"
+futures.workspace = true
+uuid = { workspace = true }
 
 tokio = { workspace = true }
 tokio-util = { workspace = true }
+tokio-stream = { workspace = true }
 
 dashmap = "6"
 notify = "8.2.0"
@@ -24,16 +31,20 @@ toml.workspace = true
 prost = "0.14.3"
 tonic = "0.14.6"
 tracing.workspace = true
+nix = { version = "0.31", features = ["process", "signal", "user"] }
 
 color-eyre.workspace = true
+sha2.workspace = true
+hex.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 malbox-pki = { path = "../malbox-pki" }
 tempfile.workspace = true
 tonic = "0.14.6"
-tokio-stream = { workspace = true }
 async-stream = "0.3"
+malbox-plugin-sdk = { path = "../malbox-plugin-sdk", features = ["host"] }
+tracing-subscriber = "0.3"
 
 [lints]
 workspace = true
