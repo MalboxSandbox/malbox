@@ -12,6 +12,7 @@ use malbox_plugin_internal::registry::manifest::{
 };
 use malbox_plugin_transport::api::ApiVersion;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 pub(crate) fn router() -> Router<AppState> {
@@ -38,6 +39,16 @@ struct PluginInfo {
     plugin_dir: String,
     /// Plugin API the plugin targets.
     api: ApiVersion,
+    /// `privileged` or `restricted`; `None` for guest plugins.
+    isolation: Option<&'static str>,
+    /// Image digest pinned at install.
+    image: Option<String>,
+    /// Dataset hashes pinned at install, by dataset name.
+    datasets: BTreeMap<String, String>,
+    /// Most instances the plugin runs at once.
+    instances_max: usize,
+    /// Identity of what the plugin computes with; part of the result-cache key.
+    fingerprint: String,
 }
 
 #[derive(Deserialize)]
@@ -51,6 +62,8 @@ struct HostPluginInfo {
     version: String,
     description: Option<String>,
     execution: ExecutionContextConfig,
+    /// `privileged` or `restricted`.
+    isolation: &'static str,
 }
 
 #[derive(Serialize)]
@@ -98,6 +111,12 @@ async fn list_plugins(
             binary_path: e.binary_path.to_string_lossy().to_string(),
             plugin_dir: e.plugin_dir.to_string_lossy().to_string(),
             api: e.api,
+            isolation: (e.manifest.plugin.plugin_type == PluginTypeConfig::Host)
+                .then(|| e.isolation.as_str()),
+            image: e.pins.image.clone(),
+            datasets: e.pins.datasets.clone(),
+            instances_max: e.pool.max,
+            fingerprint: e.fingerprint.clone(),
         })
         .collect();
 
@@ -118,6 +137,7 @@ async fn available_plugins(
             version: e.manifest.plugin.version.clone(),
             description: e.manifest.plugin.description.clone(),
             execution: e.manifest.runtime.execution,
+            isolation: e.isolation.as_str(),
         })
         .collect();
 

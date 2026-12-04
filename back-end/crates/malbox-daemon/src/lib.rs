@@ -8,9 +8,10 @@ use malbox_identify::{Identifier, Reload, SourcesWatcher};
 use malbox_machinery::ProviderHandle;
 use malbox_machinery::provider::{create_provider, list_providers};
 use malbox_pki::GuestPki;
-use malbox_plugin_internal::manager::PluginManager;
 use malbox_plugin_internal::manager::ipc_reactor::{IpcReactor, IpcReactorHandle};
+use malbox_plugin_internal::manager::{PluginManager, RestrictedSettings};
 use malbox_plugin_internal::registry::PluginRegistry;
+use malbox_plugin_internal::registry::settings::RegistrySettings;
 use malbox_plugin_internal::registry::types::PluginId;
 use malbox_plugin_internal::transport::daemon::GuestClientTls;
 use malbox_resources::{MachinePool, NetworkMode, ResolvedTransport, resolve_transport};
@@ -74,8 +75,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
     // tokio::signal listeners registered earlier are silently dead.
     signal::spawn_signal_handlers(&shutdown_token);
 
-    let plugin_manager =
-        init_plugin_manager(config, &registry, &ipc, &pki, &shutdown_token).await?;
+    let plugin_manager = init_plugin_manager(config, &registry, &ipc, &pki, &shutdown_token);
 
     warn_missing_soft_deps(config);
 
@@ -228,6 +228,8 @@ fn validate_config(config: &Config) -> error::Result<()> {
 
     malbox_config::validate_search(&config.search)
         .map_err(|e| DaemonError::Configuration(format!("Invalid search config: {e}")))?;
+    malbox_config::validate_plugins(&config.plugins)
+        .map_err(|e| DaemonError::Configuration(format!("Invalid plugins config: {e}")))?;
     Ok(())
 }
 
@@ -394,10 +396,13 @@ fn init_registry(config: &Config) -> error::Result<Arc<PluginRegistry>> {
         })?;
     }
 
+    let settings = Arc::new(RegistrySettings {
+        plugins: config.plugins.clone(),
+    });
     let registry = if config.plugins.watch {
-        PluginRegistry::watching(plugin_dir.clone())
+        PluginRegistry::watching(plugin_dir.clone(), settings)
     } else {
-        PluginRegistry::new(plugin_dir.clone())
+        PluginRegistry::new(plugin_dir.clone(), settings)
     };
     let registry = Arc::new(registry.map_err(|e| {
         DaemonError::Internal(format!("Failed to initialize plugin registry: {e}"))
@@ -428,18 +433,18 @@ fn init_machine_pool(
     Ok((pki, Arc::new(pool)))
 }
 
-/// Creates the plugin manager, which spawns persistent host plugins and
-/// reaches guest plugins with the daemon's client certificate.
-async fn init_plugin_manager(
+/// Creates the plugin manager, whose health loop starts the host plugin
+/// pools; it reaches guest plugins with the daemon's client certificate.
+fn init_plugin_manager(
     config: &Config,
     registry: &Arc<PluginRegistry>,
     ipc: &IpcReactorHandle,
     guest_pki: &GuestPki,
     shutdown_token: &CancellationToken,
-) -> error::Result<Arc<PluginManager>> {
+) -> Arc<PluginManager> {
     let _span = info_span!("init.plugin_manager").entered();
     let daemon_cert = guest_pki.daemon_cert();
-    let manager = PluginManager::new(
+    Arc::new(PluginManager::new(
         Arc::clone(registry),
         ipc.clone(),
         Duration::from_secs(10),
@@ -450,10 +455,15 @@ async fn init_plugin_manager(
             &daemon_cert.cert_pem,
             &daemon_cert.key_pem,
         ),
-    )
-    .await
-    .map_err(|e| DaemonError::Internal(format!("Failed to create plugin manager: {e}")))?;
-    Ok(Arc::new(manager))
+        RestrictedSettings {
+            containers: config.plugins.containers.clone(),
+            staging_root: config.paths.data_dir.join("plugin-staging"),
+            run_root: malbox_config::storage::runtime_dir()
+                .map(|dir| dir.join("malbox").join("plugins"))
+                .map_err(|e| format!("no private runtime directory for plugin sockets: {e}")),
+            state_dir: config.paths.state_dir.clone(),
+        },
+    ))
 }
 
 /// When `plugins.watch` is set, starts a task that applies plugin directory
