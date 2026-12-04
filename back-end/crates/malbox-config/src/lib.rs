@@ -50,7 +50,10 @@ pub use orchestration::{
     DetonationProfileConfig, OrchestrationConfig, SUBMISSION_PROFILE, UNMATCHED_PROFILE,
     validate_orchestration,
 };
-pub use plugins::{PluginsConfig, RegistryConfig};
+pub use plugins::{
+    ContainersConfig, IsolationLevel, PluginDefaults, PluginOverride, PluginsConfig,
+    RegistryConfig, UserMapping, validate_plugins,
+};
 pub use providers::ProvidersConfig;
 pub use provisioning::ProvisionStep;
 pub use search::{
