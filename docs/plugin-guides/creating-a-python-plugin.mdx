@@ -301,10 +301,10 @@ def health_check(self) -> malbox.HealthStatus:
 
 <DeployHost />
 
-Install Python plugins with `malbox daemon plugin install ./my-python-plugin`: copying the directory by hand skips creating its `.venv`, and the daemon skips a `[runtime.python]` plugin without one.
+Install Python plugins with `malbox daemon plugin install ./my-python-plugin`. If you copy the directory by hand, Malbox does not create its `.venv`, and the daemon skips a `[runtime.python]` plugin without one.
 
 <Note>
-Each Python plugin runs as its own process: the daemon starts `.venv/bin/python -E -s main.py`, isolated from the daemon's own Python and environment. The SDK's native extension handles all IPC communication with the daemon. A plugin without `[runtime.python]` is spawned directly, so `main.py` then needs a `#!/usr/bin/env python3` shebang, the executable bit, and the SDK installed in whatever `python3` the daemon finds.
+Each Python plugin runs as its own process: the daemon starts `.venv/bin/python -E -s main.py`, isolated from the daemon's own Python and environment. The SDK's native extension handles all IPC communication with the daemon. The daemon spawns a plugin without `[runtime.python]` directly. In that case `main.py` needs a `#!/usr/bin/env python3` shebang, the executable bit, and the SDK installed in whatever `python3` the daemon finds.
 </Note>
 
 ## Examples
