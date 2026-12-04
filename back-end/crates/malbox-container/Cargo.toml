@@ -1,0 +1,20 @@
+[package]
+name = "malbox-container"
+version.workspace = true
+edition = "2024"
+description = "Shared container engine client used by malbox (Docker/Podman Engine API)"
+
+[dependencies]
+bollard = "0.21"
+tokio.workspace = true
+tokio-util = { workspace = true, features = ["io"] }
+futures.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
