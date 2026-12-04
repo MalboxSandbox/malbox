@@ -224,6 +224,7 @@ requirements = "requirements.txt"
 - **SDK wheel.** Each release ships one abi3 wheel (`malbox_plugin_sdk-<version>-cp310-abi3-manylinux_2_28_x86_64.whl`) for every Python from 3.10 up, and `malbox daemon install` (or `upgrade`) puts it in `share/malbox/python/` next to the `bin/` holding `malbox`, `~/.local/share/malbox/python/` by default; a source install builds it with `maturin` when that is on `PATH`. Plugin install looks in `MALBOX_PYTHON_SDK_WHEEL` (a file or a directory) first, then `<prefix>/share/malbox/python/` next to the `malbox` binary, then `~/.local/share/malbox/python/`, and takes the wheel matching its own version. For a development build, run `maturin build --release -o ~/.local/share/malbox/python` in `back-end/crates/malbox-plugin-sdk-python`.
 - **At run time** the daemon starts `.venv/bin/python -E -s <entry>` with `.venv/bin` first on `PATH` and `VIRTUAL_ENV` set, so command-line tools installed by the requirements are found. The entry point does not need to be executable.
 - A plugin whose `.venv` is missing is skipped at scan time; reinstall it to recreate the environment.
+- **Restricted isolation.** When rootless Podman and the plugin base image are available, install also builds a second environment, `.venv-oci`, inside the base image, which the plugin uses when it runs [restricted](/plugin-system/configuration#isolation). Without them, install skips it, and the plugin can only run privileged until you reinstall it. For a plugin that requires restricted isolation, a failed build fails the install.
 - Host plugins only.
 
 ## `[routing]`
@@ -277,6 +278,64 @@ Declares result entries that this plugin may produce. Each key under `[results]`
 | `display_name` | `string` | No | Human-readable name for display in the UI. |
 | `render` | `string` | No | Rendering hint for the frontend (e.g. `"json"`). |
 
+## `[isolation]`
+
+Host plugins only. States what the plugin asks of its sandbox when it runs [restricted](/plugin-system/configuration#isolation). The operator's `[plugins]` settings in `malbox.toml` decide the effective isolation and cap every limit.
+
+```toml
+[isolation]
+require = "restricted"
+egress = ["api.example.com:443"]
+memory_mb = 2048
+cpus = 1
+pids = 64
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `require` | `string` | none | `"restricted"`: the plugin only runs in a restricted container, whatever the operator's default. Without it, the operator chooses. |
+| `egress` | `string[]` | `[]` | Outbound `host:port` destinations the plugin needs when restricted. The host is a DNS name or an IPv4 address. A destination is only reachable when the operator also grants it in `[plugins.overrides.<name>] egress`. |
+| `memory_mb` | `integer` | `[plugins.containers] memory_mb` | Memory limit in MiB. Must be at least 1. |
+| `cpus` | `integer` | `[plugins.containers] cpus` | CPU limit. Must be at least 1. |
+| `pids` | `integer` | `[plugins.containers] pids` | Process limit. Must be at least 1. |
+
+A request above the operator's cap is lowered to the cap, and the daemon logs a warning that names the field.
+
+## `[package]`
+
+Host plugins only. The plugin ships as an OCI image instead of an entry point in its directory. A plugin with `[package]` always runs restricted, must declare `[plugin] api`, and cannot use `[runtime.python]`.
+
+```toml
+[package]
+image = "ghcr.io/acme/my-tool:1.4"
+signature = { key = "cosign.pub" }
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `image` | `string` | Yes | Image reference. `malbox daemon plugin install` pins it to a digest, and the daemon always runs that digest. |
+| `signature` | `table` | No | Signature the image must carry, verified with [cosign](https://github.com/sigstore/cosign) at install time. Set either `key` (a public key file, relative to the plugin directory) or both `identity` and `issuer` (keyless certificate identity and OIDC issuer). |
+
+`cosign` must be on `PATH` (or set `MALBOX_COSIGN` to its path) when a signature is declared or the operator sets `[plugins.containers] require_signatures = true`. Without a verified signature, such an install fails.
+
+## `[data.<name>]`
+
+Host plugins only. Each table declares a dataset, such as a rule set or model, that `malbox daemon plugin install` downloads, checks and unpacks into `malbox-data/<name>/` in the plugin directory. The name may only contain `A-Z`, `a-z`, `0-9`, `_` and `-`.
+
+```toml
+[data.rules]
+url = "https://example.com/rules-2026.12.tar.gz"
+sha256 = "<64 lowercase hex characters>"
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `url` | `string` | required | Download URL. Must start with `https://`. |
+| `sha256` | `string` | required | Expected SHA-256 of the download, 64 lowercase hex characters. The install fails on a mismatch. |
+| `archive` | `string` | `"tar.gz"` | `"tar.gz"` unpacks a gzip-compressed tarball; `"none"` stores the file as is. |
+
+The daemon passes the plugin directory in `MALBOX_PLUGIN_DIR` (`/plugin` inside a restricted container). In Rust, `malbox_plugin_sdk::data_dir("<name>")` returns a dataset's directory. The install records the image digest and dataset hashes in `malbox-pins.json`. Together with the plugin version, they form the plugin's fingerprint, which is part of the [result cache](/task-management/orchestration#result-cache) key.
+
 ## Validation
 
 The daemon validates each plugin directory when scanning and registers only plugins that pass every check. It skips every other directory and logs a warning that names the reason. A skipped plugin never appears in `malbox plugin list`, `GET /v1/plugins` or plugin selection in the web UI. A plugin is skipped when:
@@ -285,6 +344,8 @@ The daemon validates each plugin directory when scanning and registers only plug
 - its runtime settings are invalid;
 - its entry point is missing, or (for host plugins without `[runtime.python]`) not executable;
 - it declares `[runtime.python]` but its `.venv` interpreter is missing;
+- it uses `[isolation]`, `[package]` or `[data]` as a guest plugin, breaks a rule in those sections, or has a dataset or (with `[package]`) an image digest that was not pinned at install;
+- it must run restricted (`[isolation] require` or `[package]`) but `[plugins.overrides.<name>]` sets `isolation = "privileged"`;
 - a compiled binary has no embedded plugin API (not built with the malbox SDK), its `api` differs from the binary's, or a Python plugin has no `api`;
 - its plugin API is one this Malbox does not support.
 
