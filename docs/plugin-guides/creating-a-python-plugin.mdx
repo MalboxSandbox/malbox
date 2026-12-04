@@ -139,6 +139,8 @@ task = ctx.task()
 task.job_id        # int | None
 task.artifact      # dict | None - keys: id, sha256, artifact_type, name, depth
 task.deep_scan     # bool - the submitter asked for a deeper scan
+task.max_file_size    # int | None - largest artifact size the daemon analyses
+task.remaining_bytes  # int | None - bytes this task may still store
 task.ancestry      # list[dict] - {sha256, artifact_type, relation}, root first
 task.shared        # dict - task-wide data written by earlier plugins
 task.params        # dict - [parameters] defaults plus submission overrides

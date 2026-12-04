@@ -188,9 +188,24 @@ The daemon, not the guest plugins, launches the sample. It waits (up to 60 secon
 | Linux | `python` | `python3 <file>` | `code/python` |
 | Linux | `open` | `xdg-open <file>` | Everything else |
 
-Override the package and DLL export for the submitted sample with `params.detonation.package` and `params.detonation.dll_function`. Inside the guest, the file keeps its sanitised name, and Malbox appends the usual extension for its type (for example `.exe` or `.docx`) when the name lacks it.
+Override the package and DLL export for the submitted sample with `params.detonation.package` and `params.detonation.dll_function`. Inside the guest, the file keeps its sanitised name, and Malbox appends the usual extension for its type (for example `.exe` or `.docx`) when the name lacks it. A file extracted from an archive keeps its path inside the archive, up to its last eight directories and 160 characters.
 
 When the detonation timeout (`timeout_secs` of the profile, or the submission's `timeout`) passes, the daemon tells each guest plugin to stop and collects its results.
+
+### Archive siblings
+
+When Malbox detonates a file that was extracted from an archive, it copies the other files extracted from the same archive into the guest first, at their paths inside the archive. A sample that loads a DLL or reads a configuration file shipped next to it then finds it. At most `detonation_companion_max_files` siblings and `detonation_companion_max_bytes` in total are copied (see [`[orchestration]`](/reference/configuration/orchestration#archive-siblings)). Set `params.detonate_alone` to detonate each file without its siblings.
+
+### Picking archive members
+
+`params.detonation.pick` lists glob patterns for the archive members to detonate, such as `*.exe` or `bin/loader.dll`. Each pattern is matched case-insensitively against a member's full path in the archive and against its file name. With `pick` set:
+
+- The submitted archive itself is not detonated.
+- Every member that matches gets a detonation job, ahead of other candidates in the [detonation budget](#detonation-budget), even when recursion prevention would block it. A picked member that matches no detonation profile and no explicit machine still gets a job, which fails as unserviceable.
+- The submission's explicit machine, `timeout` and `plugins`, and its `detonation.profile`, `package` and `dll_function`, apply to the picked members.
+- Other child artifacts are not detonated. Their detonation jobs are `skipped` with the message `not selected by params.detonation.pick`.
+
+`pick` takes at most 32 patterns and cannot be combined with `detonate = "never"` or `detonate_children = "none"`. If the submitted file extracts no members, nothing is detonated and the daemon logs a warning.
 
 ### Detonation budget
 
@@ -257,11 +272,13 @@ Submissions accept an optional `params` object. From the CLI, use the [`malbox t
 | `ignore_recursion_prevention` | `bool` | `false` | Ignore plugin `recursion_prevention` lists. |
 | `ignore_filtering` | `bool` | `false` | Skip `filter`-stage plugins and ignore `drop_artifact()` requests. |
 | `ignore_size` | `bool` | `false` | Analyse artifacts above `max_file_size`. |
+| `detonate_alone` | `bool` | `false` | Detonate each file without copying its [archive siblings](#archive-siblings) into the guest. |
 | `plugin_params` | `object` | `{}` | Plugin parameter overrides, keyed by plugin then parameter name. Each parameter must be declared in the plugin's [`[parameters]`](/reference/configuration/plugins#parameters) with a matching type. |
 | `initial_data.passwords` | `string[]` | `[]` | Passwords for encrypted content, placed in shared data under `passwords`. |
 | `detonation.profile` | `string` | - | Detonation profile to use for the submitted sample. |
 | `detonation.package` | `string` | type default | [Launch package](#sample-launch) for the submitted sample. |
 | `detonation.dll_function` | `string` | `DllMain` | Export to call with the `dll` package. |
+| `detonation.pick` | `string[]` | `[]` | Glob patterns for the archive members to detonate instead of the submitted file. See [Picking archive members](#picking-archive-members). |
 
 Invalid values are rejected with HTTP 422 and a per-field message, for example `{"params.max_depth": ["must be at most 6"]}`.
 

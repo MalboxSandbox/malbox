@@ -142,6 +142,8 @@ The daemon describes the current job in the task config. Read it with `ctx.task(
 | `malbox.job_id`, `malbox.artifact_id` | Decimal IDs |
 | `malbox.artifact_sha256`, `malbox.artifact_type`, `malbox.artifact_name`, `malbox.artifact_depth` | The artifact being analysed |
 | `malbox.deep_scan` | `true` or `false` |
+| `malbox.max_file_size` | Decimal: largest artifact size in bytes the daemon analyses |
+| `malbox.remaining_bytes` | Decimal: bytes this task may still store |
 | `malbox.shared` | JSON object of task-wide shared data |
 | `malbox.ancestry` | JSON array of `{sha256, artifact_type, relation}`, root first |
 | `malbox.params` | JSON object of resolved `[parameters]` |
