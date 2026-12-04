@@ -30,9 +30,12 @@ You can search from two places:
 
 One query runs against all three indexes. The results are split into the **Samples**, **Runs** (`tasks`), and **Findings** (`results`) tabs, and each tab shows its number of matches. If the query is invalid, the error is shown in place of the results.
 
-- The filter rail next to the results lists the most common values of a few fields for the current tab. Click a value to add it as a filter, and click it again to remove it. Active filters appear above the results; remove one, or choose **Clear all**.
+- The filter rail next to the results lists the most common values of each [facetable field](#fields) of the current tab, with **Verdict** first, and how many results have each value. Click a value to add it as a filter, and click it again to remove it. Several values of one field match any of them. A field's counts ignore that field's own picks, so you still see the other values you could add.
+- The date filter keeps results from the **Last 24 hours**, **Last 7 days**, or **Last 30 days**. It is labelled **First seen** on **Samples**, **Created** on **Runs**, and **Found** on **Findings**. Where the tab has a score, enter a **Min** and **Max** to filter on a score range.
+- **Indicators** groups indicator kinds into **Network**, **Host**, **Files and hashes**, **Detections**, **Attribution**, and **Other**. Open a kind to see its most common values and pick them like any other value.
+- **Add a filter** filters on any other field by an exact value, such as a hash.
+- Active filters appear above the results, such as `Verdict is any of Malicious, Suspicious` or `Score ≥ 80`. Remove one, or choose **Clear all**.
 - A filter on a field a tab does not have is left out of that tab's query.
-- **Edit as query** shows the search text and filters as one query that you can edit and apply.
 - Select a sample result to see a preview with its indicators. Double-click a result to open the sample's report.
 - **Load more** fetches the next 25 results.
 
