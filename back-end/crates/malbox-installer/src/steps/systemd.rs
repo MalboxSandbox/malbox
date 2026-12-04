@@ -385,18 +385,20 @@ fn resolve_bin(name: &str) -> crate::Result<PathBuf> {
 }
 
 async fn run_systemctl(args: &[&str]) -> crate::Result<()> {
+    run_systemctl_for(Step::Systemd, args).await
+}
+
+/// Runs `systemctl args…`, attributing failures to `step`.
+pub(crate) async fn run_systemctl_for(step: Step, args: &[&str]) -> crate::Result<()> {
     let status = tokio::process::Command::new("systemctl")
         .args(args)
         .status()
         .await
-        .step_ctx(
-            Step::Systemd,
-            &format!("systemctl {} failed", args.join(" ")),
-        )?;
+        .step_ctx(step, &format!("systemctl {} failed", args.join(" ")))?;
 
     if !status.success() {
         return Err(InstallError::StepFailed {
-            step: Step::Systemd,
+            step,
             message: format!("systemctl {} exited with non-zero status", args.join(" ")),
         });
     }

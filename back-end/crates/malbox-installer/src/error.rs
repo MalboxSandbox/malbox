@@ -15,18 +15,21 @@ pub enum Step {
     OpenSearch,
     /// Generate the default daemon configuration.
     Config,
+    /// Enable the Podman API socket and build the restricted plugin base image.
+    PluginRuntime,
     /// Install systemd user services.
     Systemd,
 }
 
 impl Step {
     /// Install steps in execution order.
-    pub const ORDER: [Step; 6] = [
+    pub const ORDER: [Step; 7] = [
         Step::Daemon,
         Step::Frontend,
         Step::Postgres,
         Step::OpenSearch,
         Step::Config,
+        Step::PluginRuntime,
         Step::Systemd,
     ];
 
@@ -52,6 +55,7 @@ impl std::fmt::Display for Step {
             Step::Postgres => write!(f, "postgres"),
             Step::OpenSearch => write!(f, "opensearch"),
             Step::Config => write!(f, "config"),
+            Step::PluginRuntime => write!(f, "plugin-runtime"),
             Step::Systemd => write!(f, "systemd"),
         }
     }

@@ -38,6 +38,7 @@ pub fn step_label(step: Step) -> &'static str {
         Step::Postgres => "Setting up PostgreSQL",
         Step::OpenSearch => "Setting up search backend",
         Step::Config => "Generating default configuration",
+        Step::PluginRuntime => "Setting up the restricted plugin runtime",
         Step::Systemd => "Configuring systemd user services",
     }
 }

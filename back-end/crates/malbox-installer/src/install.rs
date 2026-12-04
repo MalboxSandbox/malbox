@@ -309,24 +309,15 @@ async fn run_steps(
     .await?;
 
     let config_path = config_dir.join("malbox.toml");
-    if should_run(Step::Config) {
-        observe(
-            Step::Config,
-            observer,
-            crate::steps::config::execute(
-                &config_dir,
-                &config.providers,
-                &manifest.postgres.url,
-                &manifest.frontend.path,
-                &crate::steps::config::search_config_from(&manifest.search),
-                &crate::steps::config::storage_config_from(&manifest.storage),
-                observer,
-            )
-            .await,
-        )?;
-        manifest.mark_step_completed(Step::Config);
-        manifest.save(manifest_path)?;
-    }
+    run_setup_steps(
+        config,
+        &mut manifest,
+        manifest_path,
+        &config_dir,
+        &should_run,
+        observer,
+    )
+    .await?;
 
     let unit = observe(
         Step::Systemd,
@@ -359,6 +350,47 @@ async fn run_steps(
     manifest.save(manifest_path)?;
 
     Ok(manifest)
+}
+
+/// The configuration and restricted plugin runtime steps, recording each in
+/// the manifest once it ran.
+async fn run_setup_steps(
+    config: &InstallConfig,
+    manifest: &mut Manifest,
+    manifest_path: &Path,
+    config_dir: &Path,
+    should_run: &(dyn Fn(Step) -> bool + Sync),
+    observer: &dyn ProgressObserver,
+) -> crate::Result<()> {
+    if should_run(Step::Config) {
+        observe(
+            Step::Config,
+            observer,
+            crate::steps::config::execute(
+                config_dir,
+                &config.providers,
+                &manifest.postgres.url,
+                &manifest.frontend.path,
+                &crate::steps::config::search_config_from(&manifest.search),
+                &crate::steps::config::storage_config_from(&manifest.storage),
+                observer,
+            )
+            .await,
+        )?;
+        manifest.mark_step_completed(Step::Config);
+        manifest.save(manifest_path)?;
+    }
+
+    if should_run(Step::PluginRuntime) {
+        observe(
+            Step::PluginRuntime,
+            observer,
+            crate::steps::plugin_runtime::execute(observer).await,
+        )?;
+        manifest.mark_step_completed(Step::PluginRuntime);
+        manifest.save(manifest_path)?;
+    }
+    Ok(())
 }
 
 /// The managed-service steps (`PostgreSQL`, search backend), recording their

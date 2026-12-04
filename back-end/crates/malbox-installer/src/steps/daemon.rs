@@ -15,8 +15,8 @@ pub struct InstallResult {
     pub malbox: PathBuf,
 }
 
-/// Installs `malboxd` and `malbox` into `install_dir`, downloading prebuilt archives or
-/// building the release source with `features`.
+/// Installs `malboxd` and `malbox` into `install_dir`,
+/// downloading prebuilt archives or building the release source with `features`.
 ///
 /// # Errors
 ///
