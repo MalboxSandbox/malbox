@@ -50,7 +50,7 @@ We chose the IPC approach over more traditional approaches for several reasons:
 
 Plugins and Malbox agree on a **plugin API version** (`MAJOR.MINOR`). It covers everything a plugin binary depends on: the IPC and gRPC protocols, the `plugin.toml` schema, the report schema and the C ABI. Additive changes bump the minor version; breaking changes bump the major. A Malbox build accepts plugins with the same major version, from its oldest supported minor up to its own.
 
-You don't write the version yourself for compiled plugins. The Rust and C++ SDKs embed the API they were built against in a `.malbox` section of the plugin binary. Malbox reads it from there without running the plugin (guest plugins are Windows executables a Linux host can't run). Python plugins have no compiled binary, so they declare it in `plugin.toml` as `api = "1.0"`; the SDK exposes the current value as `malbox_plugin_sdk.PLUGIN_API`.
+You don't write the version yourself for compiled plugins. The Rust and C++ SDKs embed the API they were built against in a `.malbox` section of the plugin binary. Malbox reads it from there without running the plugin (guest plugins are Windows executables a Linux host can't run). Python plugins have no compiled binary, so they declare it in `plugin.toml` as `api = "2.0"`; the SDK exposes the current value as `malbox_plugin_sdk.PLUGIN_API`.
 
 An incompatible plugin is rejected as early as possible:
 

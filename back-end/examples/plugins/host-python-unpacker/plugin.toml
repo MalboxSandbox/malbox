@@ -6,7 +6,7 @@ authors = ["Malbox Team"]
 type = "host"
 binary = "main.py"
 # Needs TaskInfo.max_file_size and [runtime.python] (plugin API 1.1).
-api = "1.1"
+api = "2.0"
 
 [runtime]
 state = "persistent"
