@@ -8,6 +8,7 @@ pub mod api;
 pub mod artifact;
 #[cfg(feature = "grpc")]
 pub mod daemon;
+pub mod env;
 pub mod error;
 #[cfg(feature = "grpc")]
 pub mod grpc;

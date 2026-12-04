@@ -1,17 +1,24 @@
-//! gRPC client for connecting to guest plugins running inside VMs.
+//! gRPC client for the plugin service.
 //!
-//! The daemon uses `GrpcClient` to call RPC methods on the plugin's gRPC server.
-//! Every connection is mutual TLS: the daemon presents its client certificate
-//! and accepts only a server certificate issued by the guest CA for the
-//! machine it is connecting to. All methods are async.
+//! The daemon uses `GrpcClient` to call RPC methods on a plugin's gRPC server:
+//! guest plugins inside VMs over mutual TLS (the daemon presents its client
+//! certificate and accepts only a server certificate issued by the guest CA
+//! for the machine it is connecting to), and restricted host plugins over the
+//! one unix-socket connection they dialled. All methods are async.
 
 use crate::api::PLUGIN_API;
 use crate::error::{Result, TransportError};
-use crate::grpc::proto;
-use crate::grpc::proto::guest_plugin_service_client::GuestPluginServiceClient;
+use crate::grpc::proto::guest_agent_service_client::GuestAgentServiceClient;
+use crate::grpc::proto::plugin_service_client::PluginServiceClient;
+use crate::grpc::{MAX_MESSAGE_BYTES, conversions, proto};
+use crate::messages::events::Event;
 use std::collections::HashMap;
+#[cfg(feature = "grpc-tls")]
 use std::net::SocketAddr;
-use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
+use std::sync::{Arc, Mutex, PoisonError};
+#[cfg(feature = "grpc-tls")]
+use tonic::transport::{Certificate, ClientTlsConfig, Identity};
+use tonic::transport::{Channel, Endpoint};
 
 /// Whether a guest plugin should finish in-flight work before shutting down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,12 +52,14 @@ pub enum ExecMode {
 
 /// The daemon's mutual-TLS credentials for guest plugin connections: the
 /// guest CA it verifies servers against and the client identity it presents.
+#[cfg(feature = "grpc-tls")]
 #[derive(Clone)]
 pub struct GuestClientTls {
     ca: Certificate,
     identity: Identity,
 }
 
+#[cfg(feature = "grpc-tls")]
 impl GuestClientTls {
     /// Build from PEM: the guest CA certificate, the daemon client
     /// certificate, and its private key. Parsed when a connection is made.
@@ -66,6 +75,7 @@ impl GuestClientTls {
     }
 }
 
+#[cfg(feature = "grpc-tls")]
 impl std::fmt::Debug for GuestClientTls {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GuestClientTls").finish_non_exhaustive()
@@ -74,6 +84,7 @@ impl std::fmt::Debug for GuestClientTls {
 
 /// Where a guest plugin listens, and the DNS name its server certificate
 /// must carry.
+#[cfg(feature = "grpc-tls")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuestEndpoint {
     /// Guest IP and plugin port.
@@ -82,13 +93,24 @@ pub struct GuestEndpoint {
     pub server_name: String,
 }
 
-/// Daemon-side gRPC client wrapping the generated tonic stub.
-#[derive(Debug)]
+/// Daemon-side gRPC client wrapping the generated tonic stubs.
+///
+/// Cloning is cheap and shares the underlying connection.
+#[derive(Debug, Clone)]
 pub struct GrpcClient {
-    inner: GuestPluginServiceClient<tonic::transport::Channel>,
+    plugin: PluginServiceClient<Channel>,
+    agent: GuestAgentServiceClient<Channel>,
 }
 
 impl GrpcClient {
+    fn from_channel(ch: Channel) -> Self {
+        Self {
+            plugin: PluginServiceClient::new(ch.clone())
+                .max_decoding_message_size(MAX_MESSAGE_BYTES),
+            agent: GuestAgentServiceClient::new(ch).max_decoding_message_size(MAX_MESSAGE_BYTES),
+        }
+    }
+
     /// Connect to a guest plugin over mutual TLS.
     ///
     /// # Errors
@@ -97,6 +119,7 @@ impl GrpcClient {
     /// parse, the connection cannot be established, or the TLS handshake
     /// fails (e.g. the server certificate is not from the guest CA or not
     /// issued for `endpoint.server_name`).
+    #[cfg(feature = "grpc-tls")]
     pub async fn connect(endpoint: &GuestEndpoint, tls: &GuestClientTls) -> Result<Self> {
         let config = ClientTlsConfig::new()
             .ca_certificate(tls.ca.clone())
@@ -108,9 +131,48 @@ impl GrpcClient {
             .connect()
             .await
             .map_err(TransportError::GrpcTransport)?;
-        Ok(Self {
-            inner: GuestPluginServiceClient::new(channel),
-        })
+        Ok(Self::from_channel(channel))
+    }
+
+    /// Build a client over an already-connected unix stream (the connection a
+    /// restricted plugin dialled).
+    ///
+    /// The stream is used exactly once: if the connection drops, tonic cannot
+    /// reconnect anywhere else and every later call fails.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError::GrpcTransport`] if the HTTP/2 handshake fails.
+    pub async fn from_unix_stream(stream: tokio::net::UnixStream) -> Result<Self> {
+        let slot = Arc::new(Mutex::new(Some(stream)));
+        let channel = Endpoint::from_static("http://malbox-plugin.invalid")
+            .connect_with_connector(tower::service_fn(move |_: tonic::transport::Uri| {
+                let taken = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+                async move {
+                    taken.map(hyper_util::rt::TokioIo::new).ok_or_else(|| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::NotConnected,
+                            "plugin connection already used",
+                        )
+                    })
+                }
+            }))
+            .await
+            .map_err(TransportError::GrpcTransport)?;
+        Ok(Self::from_channel(channel))
+    }
+
+    /// Deliver a system-wide event to the plugin's `on_event` hook.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError::GrpcStatus`] if the RPC fails.
+    pub async fn deliver_event(&mut self, event: &Event) -> Result<()> {
+        self.plugin
+            .deliver_event(conversions::event_to_proto(event))
+            .await
+            .map_err(TransportError::GrpcStatus)?;
+        Ok(())
     }
 
     /// Send an `InitializeRequest` announcing [`PLUGIN_API`] and return the response.
@@ -130,7 +192,7 @@ impl GrpcClient {
             host_api_minor: u32::from(PLUGIN_API.minor),
         };
         let response = self
-            .inner
+            .plugin
             .initialize(request)
             .await
             .map_err(TransportError::GrpcStatus)?;
@@ -154,7 +216,7 @@ impl GrpcClient {
             config,
         };
         let response = self
-            .inner
+            .plugin
             .execute_task(request)
             .await
             .map_err(TransportError::GrpcStatus)?;
@@ -168,7 +230,7 @@ impl GrpcClient {
     /// Returns [`TransportError::GrpcStatus`] if the RPC fails.
     pub async fn stop_task(&mut self, task_id: i32) -> Result<proto::StopTaskResponse> {
         let response = self
-            .inner
+            .plugin
             .stop_task(proto::StopTaskRequest { task_id })
             .await
             .map_err(TransportError::GrpcStatus)?;
@@ -182,7 +244,7 @@ impl GrpcClient {
     /// Returns [`TransportError::GrpcStatus`] if the RPC fails.
     pub async fn health_check(&mut self) -> Result<proto::HealthCheckResponse> {
         let response = self
-            .inner
+            .plugin
             .health_check(proto::HealthCheckRequest {})
             .await
             .map_err(TransportError::GrpcStatus)?;
@@ -199,7 +261,7 @@ impl GrpcClient {
             graceful: matches!(mode, ShutdownMode::Graceful),
         };
         let response = self
-            .inner
+            .plugin
             .shutdown(request)
             .await
             .map_err(TransportError::GrpcStatus)?;
@@ -231,7 +293,7 @@ impl GrpcClient {
             .collect::<Vec<_>>();
 
         let response = self
-            .inner
+            .agent
             .push_file(tokio_stream::iter(chunks))
             .await
             .map_err(TransportError::GrpcStatus)?;
@@ -253,7 +315,7 @@ impl GrpcClient {
             path: source.to_string(),
         };
         let mut stream = self
-            .inner
+            .agent
             .pull_file(request)
             .await
             .map_err(TransportError::GrpcStatus)?
@@ -287,7 +349,7 @@ impl GrpcClient {
             include_buffered: matches!(replay, LogReplay::IncludeBuffered),
         };
         let response = self
-            .inner
+            .plugin
             .stream_logs(request)
             .await
             .map_err(TransportError::GrpcStatus)?;
@@ -309,7 +371,7 @@ impl GrpcClient {
     ) -> Result<tonic::Streaming<proto::ResultChunk>> {
         let request = proto::PullResultRequest { handle };
         let response = self
-            .inner
+            .plugin
             .pull_result(request)
             .await
             .map_err(TransportError::GrpcStatus)?;
@@ -339,7 +401,7 @@ impl GrpcClient {
             background: matches!(mode, ExecMode::Background),
         };
         let response = self
-            .inner
+            .agent
             .execute_command(request)
             .await
             .map_err(TransportError::GrpcStatus)?;
@@ -350,6 +412,121 @@ impl GrpcClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugin::{
+        LogEntryStream, PluginService, PluginServiceServer, ResultChunkStream, TaskResultStream,
+    };
+    use tokio_stream::StreamExt as _;
+    use tonic::{Request, Response, Status};
+
+    /// Answers health checks; every other RPC is unimplemented.
+    struct HealthOnly;
+
+    #[tonic::async_trait]
+    impl PluginService for HealthOnly {
+        type ExecuteTaskStream = TaskResultStream;
+        type StreamLogsStream = LogEntryStream;
+        type PullResultStream = ResultChunkStream;
+
+        async fn initialize(
+            &self,
+            _: Request<proto::InitializeRequest>,
+        ) -> std::result::Result<Response<proto::InitializeResponse>, Status> {
+            Err(Status::unimplemented("initialize"))
+        }
+        async fn health_check(
+            &self,
+            _: Request<proto::HealthCheckRequest>,
+        ) -> std::result::Result<Response<proto::HealthCheckResponse>, Status> {
+            Ok(Response::new(proto::HealthCheckResponse {
+                ready: true,
+                reason: String::new(),
+            }))
+        }
+        async fn shutdown(
+            &self,
+            _: Request<proto::ShutdownRequest>,
+        ) -> std::result::Result<Response<proto::ShutdownResponse>, Status> {
+            Err(Status::unimplemented("shutdown"))
+        }
+        async fn execute_task(
+            &self,
+            _: Request<proto::TaskRequest>,
+        ) -> std::result::Result<Response<Self::ExecuteTaskStream>, Status> {
+            Err(Status::unimplemented("execute_task"))
+        }
+        async fn stop_task(
+            &self,
+            _: Request<proto::StopTaskRequest>,
+        ) -> std::result::Result<Response<proto::StopTaskResponse>, Status> {
+            Err(Status::unimplemented("stop_task"))
+        }
+        async fn stream_logs(
+            &self,
+            _: Request<proto::LogStreamRequest>,
+        ) -> std::result::Result<Response<Self::StreamLogsStream>, Status> {
+            Err(Status::unimplemented("stream_logs"))
+        }
+        async fn pull_result(
+            &self,
+            _: Request<proto::PullResultRequest>,
+        ) -> std::result::Result<Response<Self::PullResultStream>, Status> {
+            Err(Status::unimplemented("pull_result"))
+        }
+        async fn deliver_event(
+            &self,
+            _: Request<proto::PluginEvent>,
+        ) -> std::result::Result<Response<proto::DeliverEventResponse>, Status> {
+            Ok(Response::new(proto::DeliverEventResponse {}))
+        }
+    }
+
+    #[tokio::test]
+    async fn unix_stream_client_never_reconnects() {
+        let (client_end, server_end) = tokio::net::UnixStream::pair().expect("socket pair");
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let incoming = tokio_stream::once(Ok::<_, std::io::Error>(server_end))
+                .chain(tokio_stream::pending());
+            tonic::transport::Server::builder()
+                .add_service(PluginServiceServer::new(HealthOnly))
+                .serve_with_incoming_shutdown(incoming, async {
+                    let _ = stop_rx.await;
+                })
+                .await
+        });
+
+        let mut client = GrpcClient::from_unix_stream(client_end)
+            .await
+            .expect("client over the socket pair");
+        let health = client.health_check().await.expect("health check over unix");
+        assert!(health.ready);
+        client
+            .deliver_event(&Event::TaskCreated { task_id: 7 })
+            .await
+            .expect("deliver_event over unix");
+
+        stop_tx.send(()).expect("server still running");
+        server
+            .await
+            .expect("server task")
+            .expect("server shut down cleanly");
+
+        // The connection is gone: the first call fails on the dead
+        // connection, and the reconnect it triggers finds the stream taken.
+        client
+            .health_check()
+            .await
+            .expect_err("call after the plugin hung up must fail");
+        let err = client
+            .health_check()
+            .await
+            .expect_err("a reconnect must fail too");
+        let text = format!("{err:?}");
+        assert!(
+            text.contains("plugin connection already used"),
+            "unexpected error: {text}"
+        );
+    }
 
     // Compile-time check: pull_result exists with the expected signature.
     fn _pull_result_signature_compiles(client: &mut GrpcClient) {

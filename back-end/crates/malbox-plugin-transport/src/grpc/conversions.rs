@@ -71,9 +71,89 @@ pub fn event_to_task_result(task_id: i32, event: &Event) -> proto::TaskResult {
     }
 }
 
+/// Convert an internal `Event` into the `DeliverEvent` request message.
+///
+/// The associated id is the variant's `task_id`, `plugin_id` or `sample_id`,
+/// and `0` for system events.
+#[must_use]
+pub fn event_to_proto(event: &Event) -> proto::PluginEvent {
+    use proto::EventKind as K;
+    let (kind, associated_id) = match *event {
+        Event::TaskCreated { task_id } => (K::TaskCreated, task_id),
+        Event::TaskStarting { task_id } => (K::TaskStarting, task_id),
+        Event::TaskCompleted { task_id } => (K::TaskCompleted, task_id),
+        Event::TaskFailed { task_id } => (K::TaskFailed, task_id),
+        Event::TaskCanceled { task_id } => (K::TaskCanceled, task_id),
+        Event::PluginStarted { plugin_id } => (K::PluginStarted, plugin_id),
+        Event::PluginStopped { plugin_id } => (K::PluginStopped, plugin_id),
+        Event::SampleStarted { sample_id } => (K::SampleStarted, sample_id),
+        Event::SampleStopped { sample_id } => (K::SampleStopped, sample_id),
+        Event::SampleResultProduced { sample_id } => (K::SampleResultProduced, sample_id),
+        Event::DaemonShutdown => (K::DaemonShutdown, 0),
+        Event::ConfigReloaded => (K::ConfigReloaded, 0),
+    };
+    proto::PluginEvent {
+        kind: kind.into(),
+        associated_id,
+    }
+}
+
+/// Convert a `DeliverEvent` request message; `None` for an unknown kind.
+#[must_use]
+pub fn event_from_proto(event: &proto::PluginEvent) -> Option<Event> {
+    use proto::EventKind as K;
+    let id = event.associated_id;
+    Some(match K::try_from(event.kind).ok()? {
+        K::TaskCreated => Event::TaskCreated { task_id: id },
+        K::TaskStarting => Event::TaskStarting { task_id: id },
+        K::TaskCompleted => Event::TaskCompleted { task_id: id },
+        K::TaskFailed => Event::TaskFailed { task_id: id },
+        K::TaskCanceled => Event::TaskCanceled { task_id: id },
+        K::PluginStarted => Event::PluginStarted { plugin_id: id },
+        K::PluginStopped => Event::PluginStopped { plugin_id: id },
+        K::SampleStarted => Event::SampleStarted { sample_id: id },
+        K::SampleStopped => Event::SampleStopped { sample_id: id },
+        K::SampleResultProduced => Event::SampleResultProduced { sample_id: id },
+        K::DaemonShutdown => Event::DaemonShutdown,
+        K::ConfigReloaded => Event::ConfigReloaded,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_proto_roundtrip_every_variant() {
+        let events = [
+            Event::TaskCreated { task_id: 1 },
+            Event::TaskStarting { task_id: 2 },
+            Event::TaskCompleted { task_id: 3 },
+            Event::TaskFailed { task_id: 4 },
+            Event::TaskCanceled { task_id: 5 },
+            Event::PluginStarted { plugin_id: 6 },
+            Event::PluginStopped { plugin_id: 7 },
+            Event::SampleStarted { sample_id: 8 },
+            Event::SampleStopped { sample_id: 9 },
+            Event::SampleResultProduced { sample_id: 10 },
+            Event::DaemonShutdown,
+            Event::ConfigReloaded,
+        ];
+        for event in events {
+            let wire = event_to_proto(&event);
+            assert_eq!(event_from_proto(&wire), Some(event));
+        }
+        assert_eq!(
+            event_to_proto(&Event::DaemonShutdown).associated_id,
+            0,
+            "system events carry no id"
+        );
+        let unknown = proto::PluginEvent {
+            kind: 99,
+            associated_id: 1,
+        };
+        assert_eq!(event_from_proto(&unknown), None);
+    }
 
     #[test]
     fn event_to_task_result_task() {

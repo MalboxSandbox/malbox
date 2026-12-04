@@ -9,7 +9,9 @@ mod server;
 
 pub use emitter::GrpcEmitter;
 pub use receiver::GrpcReceiver;
+#[cfg(feature = "grpc-tls")]
+pub use server::guest_server_tls;
 pub use server::{
-    FileChunkStream, GuestPluginService, GuestPluginServiceServer, LogEntryStream,
-    ResultChunkStream, TaskResultStream, guest_server_tls,
+    FileChunkStream, GuestAgentService, GuestAgentServiceServer, LogEntryStream, PluginService,
+    PluginServiceServer, ResultChunkStream, TaskResultStream,
 };

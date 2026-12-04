@@ -2,30 +2,37 @@ syntax = "proto3";
 
 package malbox.plugin;
 
-// Guest plugin service — implemented by the plugin inside the VM,
-// called by the daemon from the host.
-service GuestPluginService {
+// Plugin service: implemented by every plugin that talks gRPC (guest plugins
+// inside a VM, restricted host plugins inside a container), called by the
+// daemon.
+service PluginService {
   // Lifecycle management
   rpc Initialize(InitializeRequest) returns (InitializeResponse);
   rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
   rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
 
-  // Task execution — daemon sends task, guest streams results back
+  // Task execution: daemon sends a task, the plugin streams results back
   rpc ExecuteTask(TaskRequest) returns (stream TaskResult);
-
-  // Guest access — file transfer and command execution on guest OS
-  rpc PushFile(stream FileChunk) returns (FileTransferResponse);
-  rpc PullFile(PullFileRequest) returns (stream FileChunk);
-  rpc ExecuteCommand(ExecRequest) returns (ExecResponse);
-
-  // Log streaming — daemon pulls logs from guest plugin
-  rpc StreamLogs(LogStreamRequest) returns (stream LogEntry);
-
-  // Large result transfer — daemon pulls stashed results by opaque handle
-  rpc PullResult(PullResultRequest) returns (stream ResultChunk);
 
   // Ask a running task to stop observing early (detonation cancel / timeout).
   rpc StopTask(StopTaskRequest) returns (StopTaskResponse);
+
+  // Log streaming: daemon pulls logs from the plugin
+  rpc StreamLogs(LogStreamRequest) returns (stream LogEntry);
+
+  // Large result transfer: daemon pulls stashed results by opaque handle
+  rpc PullResult(PullResultRequest) returns (stream ResultChunk);
+
+  // System-wide event delivered to the plugin's on_event hook.
+  rpc DeliverEvent(PluginEvent) returns (DeliverEventResponse);
+}
+
+// Guest agent service: file transfer and command execution on the guest OS.
+// Served only by guest plugins.
+service GuestAgentService {
+  rpc PushFile(stream FileChunk) returns (FileTransferResponse);
+  rpc PullFile(PullFileRequest) returns (stream FileChunk);
+  rpc ExecuteCommand(ExecRequest) returns (ExecResponse);
 }
 
 // --- Lifecycle messages ---
@@ -118,6 +125,8 @@ enum ResultKind {
   RESULT_KIND_READY = 2;
   RESULT_KIND_RESULT_REF = 3;
   RESULT_KIND_EVENT = 4;
+  // The task failed: data is a UTF-8 error message and is_final is true.
+  RESULT_KIND_ERROR = 5;
 }
 
 // Large-result reference: carried in TaskResult.data when kind=RESULT_KIND_RESULT_REF.
@@ -138,6 +147,32 @@ message ResultChunk {
   uint32 index = 2;
   bool is_last = 3;
 }
+
+// --- Event messages ---
+
+// Numbered like the IPC EventKind (malbox_plugin_transport::ipc::EventKind).
+enum EventKind {
+  EVENT_KIND_TASK_CREATED = 0;
+  EVENT_KIND_TASK_STARTING = 1;
+  EVENT_KIND_TASK_COMPLETED = 2;
+  EVENT_KIND_TASK_FAILED = 3;
+  EVENT_KIND_TASK_CANCELED = 4;
+  EVENT_KIND_PLUGIN_STARTED = 10;
+  EVENT_KIND_PLUGIN_STOPPED = 11;
+  EVENT_KIND_SAMPLE_STARTED = 20;
+  EVENT_KIND_SAMPLE_STOPPED = 21;
+  EVENT_KIND_SAMPLE_RESULT_PRODUCED = 22;
+  EVENT_KIND_DAEMON_SHUTDOWN = 30;
+  EVENT_KIND_CONFIG_RELOADED = 31;
+}
+
+message PluginEvent {
+  EventKind kind = 1;
+  // task_id, plugin_id or sample_id depending on kind; 0 for system events.
+  int32 associated_id = 2;
+}
+
+message DeliverEventResponse {}
 
 // --- Guest access messages ---
 

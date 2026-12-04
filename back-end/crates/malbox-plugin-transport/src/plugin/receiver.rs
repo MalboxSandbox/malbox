@@ -35,7 +35,7 @@ impl TransportReceiver for GrpcReceiver {
 
     fn wait_blocking(&self) -> Result<Event> {
         Err(TransportError::Grpc(
-            "GrpcReceiver does not support polling; use the GuestPluginService model".into(),
+            "GrpcReceiver does not support polling; use the PluginService model".into(),
         ))
     }
 

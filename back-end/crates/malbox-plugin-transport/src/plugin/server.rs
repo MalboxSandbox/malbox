@@ -1,13 +1,15 @@
-//! Stream type aliases and re-exports for the guest plugin gRPC service.
+//! Stream type aliases and re-exports for the plugin gRPC services.
 
 use crate::grpc::proto;
 use std::pin::Pin;
 use tonic::Status;
+#[cfg(feature = "grpc-tls")]
 use tonic::transport::{Certificate, Identity, ServerTlsConfig};
 
-pub use crate::grpc::proto::guest_plugin_service_server::{
-    GuestPluginService, GuestPluginServiceServer,
+pub use crate::grpc::proto::guest_agent_service_server::{
+    GuestAgentService, GuestAgentServiceServer,
 };
+pub use crate::grpc::proto::plugin_service_server::{PluginService, PluginServiceServer};
 
 /// The stream type returned from the `execute_task` RPC method.
 pub type TaskResultStream =
@@ -30,6 +32,7 @@ pub type ResultChunkStream =
 ///
 /// The PEM is parsed when the config is applied to a server
 /// (`Server::builder().tls_config(..)`), which fails on invalid input.
+#[cfg(feature = "grpc-tls")]
 pub fn guest_server_tls(
     ca_pem: impl AsRef<[u8]>,
     cert_pem: impl AsRef<[u8]>,

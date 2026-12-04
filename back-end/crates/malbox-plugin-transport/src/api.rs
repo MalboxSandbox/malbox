@@ -76,10 +76,10 @@ impl<'de> Deserialize<'de> for ApiVersion {
 }
 
 /// The plugin API this build of malbox (daemon, CLI and SDK alike) implements.
-pub const PLUGIN_API: ApiVersion = ApiVersion::new(1, 1);
+pub const PLUGIN_API: ApiVersion = ApiVersion::new(2, 0);
 
 /// Oldest plugin API, within [`PLUGIN_API`]'s major, this host still accepts.
-pub const PLUGIN_API_MIN_SUPPORTED: ApiVersion = ApiVersion::new(1, 0);
+pub const PLUGIN_API_MIN_SUPPORTED: ApiVersion = ApiVersion::new(2, 0);
 
 const _: () = assert!(
     PLUGIN_API_MIN_SUPPORTED.major == PLUGIN_API.major
