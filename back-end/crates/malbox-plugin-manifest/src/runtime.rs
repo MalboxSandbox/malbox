@@ -148,6 +148,10 @@ pub const DEFAULT_REQUIRES_PYTHON: &str = ">=3.10";
 /// environment.
 pub const PYTHON_VENV_DIR: &str = ".venv";
 
+/// Directory, inside the plugin directory, holding the virtual environment
+/// created inside the plugin base image for restricted runs.
+pub const PYTHON_OCI_VENV_DIR: &str = ".venv-oci";
+
 /// `[runtime.python]`: malbox creates a virtual environment in the plugin
 /// directory at install time (with uv), installs the Python SDK and
 /// `requirements` into it, and runs the entry point with its interpreter.
@@ -191,6 +195,15 @@ impl PythonConfig {
         })
     }
 
+    /// Interpreter of the container virtual environment
+    /// ([`PYTHON_OCI_VENV_DIR`]) inside `plugin_dir`, as seen on the host.
+    pub fn oci_interpreter(&self, plugin_dir: &Path) -> PathBuf {
+        plugin_dir
+            .join(PYTHON_OCI_VENV_DIR)
+            .join("bin")
+            .join("python")
+    }
+
     /// Reject settings that cannot be provisioned.
     ///
     /// # Errors
@@ -199,10 +212,7 @@ impl PythonConfig {
     /// leaves the plugin directory, or `requires_python` is empty.
     pub fn validate(&self) -> Result<(), ManifestError> {
         if let Some(req) = &self.requirements
-            && (req.as_os_str().is_empty()
-                || req
-                    .components()
-                    .any(|c| !matches!(c, std::path::Component::Normal(_))))
+            && !is_relative_inside(req)
         {
             return Err(ManifestError::Invalid(format!(
                 "runtime.python.requirements must be a relative path inside the plugin directory, got {:?}",
@@ -220,6 +230,15 @@ impl PythonConfig {
         }
         Ok(())
     }
+}
+
+/// Whether `path` is a non-empty relative path made only of normal components,
+/// i.e. cannot leave the directory it is joined onto.
+pub(crate) fn is_relative_inside(path: &Path) -> bool {
+    !path.as_os_str().is_empty()
+        && path
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
 /// Auto-collect section with defaults applied and relations parsed.

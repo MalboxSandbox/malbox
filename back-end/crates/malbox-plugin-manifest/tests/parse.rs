@@ -120,7 +120,7 @@ execution = "parallel"
 
 #[test]
 fn parse_accepts_supported_api() {
-    let f = write_toml(&manifest_with_plugin_lines(r#"api = "1.1""#));
+    let f = write_toml(&manifest_with_plugin_lines(r#"api = "2.0""#));
     let m = parse_manifest(f.path()).unwrap();
     assert_eq!(m.plugin.api, Some(malbox_plugin_manifest::api::PLUGIN_API));
 }
@@ -147,14 +147,14 @@ fn parse_rejects_unknown_keys() {
 #[test]
 fn parse_reports_unsupported_api_before_unknown_keys() {
     let f = write_toml(&manifest_with_plugin_lines(
-        "api = \"2.0\"\nfuture_key = true",
+        "api = \"3.0\"\nfuture_key = true",
     ));
     let err = parse_manifest(f.path()).unwrap_err();
     match err {
         ManifestError::UnsupportedApi(incompatible) => {
             assert_eq!(
                 incompatible.plugin,
-                malbox_plugin_manifest::api::ApiVersion::new(2, 0)
+                malbox_plugin_manifest::api::ApiVersion::new(3, 0)
             );
             assert!(incompatible.to_string().contains("upgrade malbox"));
         }
@@ -559,7 +559,7 @@ name = "py"
 version = "1.0.0"
 type = "{plugin_type}"
 binary = "main.py"
-api = "1.1"
+api = "2.0"
 
 [runtime]
 state = "ephemeral"
@@ -613,4 +613,174 @@ fn runtime_python_rejected_for_guest_plugins() {
         err.to_string().contains("only valid for host plugins"),
         "{err}"
     );
+}
+
+const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+#[test]
+fn parses_restricted_image_manifest() {
+    let toml_str = format!(
+        r#"
+[plugin]
+name = "capa"
+version = "9.3.1"
+type = "host"
+description = "Mandiant capa capability detection"
+
+[runtime]
+state = "persistent"
+execution = "parallel"
+
+[routing]
+stage = "static"
+accepts = "executable/(windows|linux)/.*"
+timeout = 300
+
+[isolation]
+require = "restricted"
+memory_mb = 2048
+
+[package]
+image = "localhost/malbox-tool-capa:9.3.1"
+
+[data.rules]
+url = "https://github.com/mandiant/capa-rules/archive/refs/tags/v9.3.1.tar.gz"
+sha256 = "{SHA}"
+"#
+    );
+    let m = parse_str(&toml_str, "").unwrap();
+    assert_eq!(
+        m.isolation.require,
+        Some(malbox_plugin_manifest::RequiredIsolation::Restricted)
+    );
+    assert_eq!(m.isolation.memory_mb, Some(2048));
+    assert_eq!(
+        m.package.as_ref().unwrap().image,
+        "localhost/malbox-tool-capa:9.3.1"
+    );
+    let rules = &m.data["rules"];
+    assert_eq!(rules.sha256, SHA);
+    assert_eq!(rules.archive, malbox_plugin_manifest::DatasetArchive::TarGz);
+}
+
+#[test]
+fn oci_interpreter_lives_in_venv_oci() {
+    let m = parse_str("[runtime.python]\n", HOST_HEAD).unwrap();
+    let python = m.runtime.python.unwrap();
+    assert_eq!(
+        python.oci_interpreter(Path::new("/p")),
+        PathBuf::from("/p/.venv-oci/bin/python")
+    );
+}
+
+#[test]
+fn rejects_host_only_sections_on_guests() {
+    let guest = HOST_HEAD.replace("type = \"host\"", "type = \"guest\"");
+    let msg = "[isolation], [package] and [data] are only valid for host plugins";
+    for extra in [
+        "[isolation]\ncpus = 1\n".to_string(),
+        "[package]\nimage = \"x\"\n".to_string(),
+        format!("[data.d]\nurl = \"https://x\"\nsha256 = \"{SHA}\"\n"),
+    ] {
+        assert_invalid(parse_str(&extra, &guest), msg);
+    }
+}
+
+#[test]
+fn rejects_bad_package() {
+    assert_invalid(
+        parse_str("[runtime.python]\n[package]\nimage = \"x\"\n", HOST_HEAD),
+        "plugins packaged as an image cannot use [runtime.python]",
+    );
+    assert_invalid(
+        parse_str("[package]\nimage = \"\"\n", HOST_HEAD),
+        "[package] image must not be empty",
+    );
+    let sig_msg = "[package] signature needs either key or identity + issuer";
+    for sig in [
+        "{}",
+        "{ identity = \"i\" }",
+        "{ key = \"k.pub\", issuer = \"o\" }",
+    ] {
+        assert_invalid(
+            parse_str(
+                &format!("[package]\nimage = \"x\"\nsignature = {sig}\n"),
+                HOST_HEAD,
+            ),
+            sig_msg,
+        );
+    }
+    for sig in [
+        "{ key = \"k.pub\" }",
+        "{ identity = \"i\", issuer = \"o\" }",
+    ] {
+        parse_str(
+            &format!("[package]\nimage = \"x\"\nsignature = {sig}\n"),
+            HOST_HEAD,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn rejects_bad_egress() {
+    assert_invalid(
+        parse_str("[isolation]\negress = [\"example.com\"]\n", HOST_HEAD),
+        "invalid egress entry 'example.com': ",
+    );
+    parse_str(
+        "[isolation]\negress = [\"example.com:443\", \"10.1.2.3:80\"]\n",
+        HOST_HEAD,
+    )
+    .unwrap();
+}
+
+#[test]
+fn rejects_bad_datasets() {
+    let ds = |name: &str, url: &str, sha: &str| {
+        parse_str(
+            &format!("[data.\"{name}\"]\nurl = \"{url}\"\nsha256 = \"{sha}\"\n"),
+            HOST_HEAD,
+        )
+    };
+    assert_invalid(
+        ds("a b", "https://x", SHA),
+        "dataset 'a b': name must match [A-Za-z0-9_-]+",
+    );
+    assert_invalid(
+        ds("d", "https://x", &SHA.to_uppercase()),
+        "dataset 'd': sha256 must be 64 lowercase hex characters",
+    );
+    assert_invalid(
+        ds("d", "https://x", &SHA[1..]),
+        "dataset 'd': sha256 must be 64 lowercase hex characters",
+    );
+    assert_invalid(
+        ds("d", "http://x", SHA),
+        "dataset 'd': url must start with https://",
+    );
+    let m = parse_str(
+        &format!("[data.d]\nurl = \"https://x/f.bin\"\nsha256 = \"{SHA}\"\narchive = \"none\"\n"),
+        HOST_HEAD,
+    )
+    .unwrap();
+    assert_eq!(
+        m.data["d"].archive,
+        malbox_plugin_manifest::DatasetArchive::None
+    );
+}
+
+#[test]
+fn rejects_zero_isolation_limits() {
+    for field in ["memory_mb", "cpus", "pids"] {
+        assert_invalid(
+            parse_str(&format!("[isolation]\n{field} = 0\n"), HOST_HEAD),
+            &format!("[isolation] {field} must be at least 1"),
+        );
+    }
+    parse_str(
+        "[isolation]\nmemory_mb = 1\ncpus = 1\npids = 1\n",
+        HOST_HEAD,
+    )
+    .unwrap();
 }

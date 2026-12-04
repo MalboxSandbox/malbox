@@ -1,6 +1,7 @@
 //! `plugin.toml` schema types and structural validation.
 
 use crate::error::ManifestError;
+use crate::isolation::{DatasetConfig, IsolationRequest, PackageConfig, parse_egress};
 use crate::runtime::RuntimeConfig;
 use malbox_plugin_transport::api::{ApiVersion, check_compatible};
 
@@ -28,6 +29,15 @@ pub struct PluginManifest {
     /// User-tunable parameters with typed defaults, keyed by parameter name.
     #[serde(default)]
     pub parameters: BTreeMap<String, ParameterConfig>,
+    /// Sandbox requirements of a host plugin.
+    #[serde(default)]
+    pub isolation: IsolationRequest,
+    /// OCI image the host plugin ships as.
+    #[serde(default)]
+    pub package: Option<PackageConfig>,
+    /// Datasets downloaded and pinned at install time, keyed by name.
+    #[serde(default)]
+    pub data: BTreeMap<String, DatasetConfig>,
 }
 
 /// Core plugin metadata.
@@ -364,7 +374,8 @@ fn check_routing_regex(field: &str, expr: &str) -> Result<(), ManifestError> {
 ///
 /// Returns [`ManifestError::Invalid`] for an empty or malformed name, a non-semver
 /// version, a scoped plugin without `[scope]`, invalid routing (dynamic stage,
-/// routing on a guest, bad regex), or a badly named or mistyped parameter.
+/// routing on a guest, bad regex), a badly named or mistyped parameter, or an
+/// inconsistent `[isolation]`, `[package]` or `[data]` section.
 pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), ManifestError> {
     if manifest.plugin.name.is_empty() {
         return Err(ManifestError::Invalid(
@@ -436,6 +447,82 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), ManifestError>
         }
     }
 
+    validate_host_sections(manifest)?;
+    Ok(())
+}
+
+fn invalid(message: impl Into<String>) -> ManifestError {
+    ManifestError::Invalid(message.into())
+}
+
+/// `[isolation]`, `[package]` and `[data]` rules, and which sections combine.
+fn validate_host_sections(manifest: &PluginManifest) -> Result<(), ManifestError> {
+    if manifest.plugin.plugin_type == PluginTypeConfig::Guest
+        && (manifest.isolation != IsolationRequest::default()
+            || manifest.package.is_some()
+            || !manifest.data.is_empty())
+    {
+        return Err(invalid(
+            "[isolation], [package] and [data] are only valid for host plugins",
+        ));
+    }
+    if let Some(package) = &manifest.package {
+        if manifest.runtime.python.is_some() {
+            return Err(invalid(
+                "plugins packaged as an image cannot use [runtime.python]",
+            ));
+        }
+        if package.image.trim().is_empty() {
+            return Err(invalid("[package] image must not be empty"));
+        }
+        if let Some(sig) = &package.signature {
+            let by_key = sig.key.is_some() && sig.identity.is_none() && sig.issuer.is_none();
+            let keyless = sig.key.is_none() && sig.identity.is_some() && sig.issuer.is_some();
+            if !by_key && !keyless {
+                return Err(invalid(
+                    "[package] signature needs either key or identity + issuer",
+                ));
+            }
+        }
+    }
+    let limits = [
+        ("memory_mb", manifest.isolation.memory_mb),
+        ("cpus", manifest.isolation.cpus),
+        ("pids", manifest.isolation.pids),
+    ];
+    if let Some((name, _)) = limits.iter().find(|(_, v)| *v == Some(0)) {
+        return Err(invalid(format!("[isolation] {name} must be at least 1")));
+    }
+    for e in &manifest.isolation.egress {
+        parse_egress(e)
+            .map_err(|reason| invalid(format!("invalid egress entry '{e}': {reason}")))?;
+    }
+    for (n, ds) in &manifest.data {
+        if n.is_empty()
+            || !n
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return Err(invalid(format!(
+                "dataset '{n}': name must match [A-Za-z0-9_-]+"
+            )));
+        }
+        if ds.sha256.len() != 64
+            || !ds
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(invalid(format!(
+                "dataset '{n}': sha256 must be 64 lowercase hex characters"
+            )));
+        }
+        if !ds.url.starts_with("https://") {
+            return Err(invalid(format!(
+                "dataset '{n}': url must start with https://"
+            )));
+        }
+    }
     Ok(())
 }
 

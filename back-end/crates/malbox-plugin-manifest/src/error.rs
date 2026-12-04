@@ -26,4 +26,12 @@ pub enum ManifestError {
     #[error("unsupported manifest: {0}")]
     /// `[plugin] api` names a plugin API this build of malbox does not support.
     UnsupportedApi(#[from] IncompatibleApi),
+    #[error("bad pins record {path}: {reason}", path = path.display())]
+    /// The `malbox-pins.json` record could not be read or is malformed.
+    Pins {
+        /// Path of the pins record.
+        path: PathBuf,
+        /// What went wrong.
+        reason: String,
+    },
 }
