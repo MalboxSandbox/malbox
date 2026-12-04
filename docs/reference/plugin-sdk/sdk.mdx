@@ -58,6 +58,8 @@ ArtifactOpts::new(ArtifactRelation::Extracted)  // analyze: relation default
 | `job_id()` | `Option<i64>` | Orchestrator job ID. |
 | `artifact()` | `Option<ArtifactInfo>` | The artifact being analysed: `id`, `sha256`, `artifact_type`, `name`, `depth`. |
 | `deep_scan()` | `bool` | Whether the submitter asked for a deep scan. |
+| `max_file_size()` | `Option<u64>` | Largest artifact size in bytes the daemon analyses. `u64::MAX` when the submission set `ignore_size`. |
+| `remaining_bytes()` | `Option<u64>` | Bytes this task may still store before it reaches `max_total_bytes`. |
 | `ancestry()` | `Vec<AncestryEntry>` | Ancestors (`sha256`, `artifact_type`, `relation`), root first, excluding the current artifact. |
 | `shared()` | `serde_json::Map<String, Value>` | Task-wide shared data written by earlier plugins. |
 | `indicators()` | `Vec<Indicator>` | Indicators from earlier reports on this artifact and its ancestors. Only sent to plugins with `uses_indicators = true`. |
@@ -821,6 +823,8 @@ Obtained via `ctx.task()`. Only valid during the handler scope.
 | `job_id` | `int \| None` | Orchestrator job ID |
 | `artifact` | `dict \| None` | The artifact being analysed: `id`, `sha256`, `artifact_type`, `name`, `depth` |
 | `deep_scan` | `bool` | Whether the submitter asked for a deep scan |
+| `max_file_size` | `int \| None` | Largest artifact size in bytes the daemon analyses |
+| `remaining_bytes` | `int \| None` | Bytes this task may still store |
 | `ancestry` | `list[dict]` | Ancestors (`sha256`, `artifact_type`, `relation`), root first |
 | `shared` | `dict` | Task-wide shared data written by earlier plugins |
 | `params` | `dict` | Resolved `[parameters]` |

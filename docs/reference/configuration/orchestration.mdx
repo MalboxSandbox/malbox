@@ -21,6 +21,8 @@ max_artifacts_per_job = 1000
 max_detonations = 3
 max_total_bytes = 2147483648
 max_file_size = 104857600
+detonation_companion_max_files = 64
+detonation_companion_max_bytes = 268435456
 task_deadline_secs = 7200
 max_artifact_time_secs = 1800
 stall_check_secs = 600
@@ -49,6 +51,15 @@ These are the defaults for every task. A submission can lower them through its [
 | `max_file_size` | `integer` | `104857600` (100 MiB) | Artifacts larger than this are kept but not analysed (`too_large`). |
 | `task_deadline_secs` | `integer` | `7200` | Wall-clock limit for a task. When it passes, every unfinished job is canceled and the task completes as partial. |
 | `max_artifact_time_secs` | `integer` | `1800` | Time limit for one artifact's jobs, counted from when its jobs are planned. When it passes, the artifact is canceled; its children continue. |
+
+### Archive siblings
+
+Before detonating a file extracted from an archive, Malbox copies the other files extracted from the same archive into the guest. These keys cap what it copies for one detonation. Submissions cannot change them. See [Archive siblings](/task-management/orchestration#archive-siblings).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `detonation_companion_max_files` | `integer` | `64` | Maximum number of sibling files copied next to a detonated file. |
+| `detonation_companion_max_bytes` | `integer` | `268435456` (256 MiB) | Maximum total size of the sibling files copied next to a detonated file. A sibling that would exceed it is left out. |
 
 ### Retries and re-runs
 
