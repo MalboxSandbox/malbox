@@ -17,11 +17,13 @@ pub(crate) struct ScanFlags {
     pub(crate) ignore_filtering: bool,
 }
 
-/// Lowercase hex SHA-256 over everything that influences a host job's output.
+/// Lowercase hex SHA-256 over everything that influences a host job's output:
+/// the artifact, the plugin and its fingerprint, the parameters and the scan
+/// switches.
 pub(crate) fn cache_key(
     artifact_sha256: &str,
     plugin: &str,
-    plugin_version: &str,
+    fingerprint: &str,
     params: &Map<String, Value>,
     flags: ScanFlags,
 ) -> String {
@@ -32,7 +34,7 @@ pub(crate) fn cache_key(
     let sorted: BTreeMap<&String, &Value> = params.iter().collect();
     let params = serde_json::to_string(&sorted).unwrap_or_default();
     let input = format!(
-        "v1|{artifact_sha256}|{plugin}|{plugin_version}|{params}|deep_scan={deep_scan}|ignore_filtering={ignore_filtering}"
+        "v2|{artifact_sha256}|{plugin}|{fingerprint}|{params}|deep_scan={deep_scan}|ignore_filtering={ignore_filtering}"
     );
     hex::encode(Sha256::digest(input.as_bytes()))
 }
@@ -66,16 +68,16 @@ mod tests {
     #[test]
     fn key_is_stable() {
         let p = map(&json!({"a": 1}));
-        let k1 = cache_key("abc", "zip", "1.0.0", &p, PLAIN);
-        let k2 = cache_key("abc", "zip", "1.0.0", &p, PLAIN);
+        let k1 = cache_key("abc", "zip", "fp-1", &p, PLAIN);
+        let k2 = cache_key("abc", "zip", "fp-1", &p, PLAIN);
         assert_eq!(k1, k2);
         assert_eq!(k1.len(), 64);
         assert!(
             k1.chars()
                 .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
         );
-        assert_ne!(k1, cache_key("abc", "zip", "1.0.1", &p, PLAIN));
-        assert_ne!(k1, cache_key("abc", "zip", "1.0.0", &p, DEEP));
+        assert_ne!(k1, cache_key("abc", "zip", "fp-2", &p, PLAIN));
+        assert_ne!(k1, cache_key("abc", "zip", "fp-1", &p, DEEP));
     }
 
     #[test]

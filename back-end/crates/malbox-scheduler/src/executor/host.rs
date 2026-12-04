@@ -1,7 +1,7 @@
-//! Host job executor: claims ready host jobs up to `host_concurrency`, one
-//! per host plugin at a time.
+//! Host job executor: claims ready host jobs up to `host_concurrency`, and
+//! per host plugin up to the runner's capacity for it.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,11 +19,20 @@ use crate::runner::{HostJobRequest, HostJobRunner, JobRunError, PluginOutputs};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
-type BusyPlugins = Arc<Mutex<HashSet<String>>>;
+/// Running jobs per analyzer.
+type BusyPlugins = Arc<Mutex<HashMap<String, usize>>>;
 
-fn busy_lock(busy: &BusyPlugins) -> std::sync::MutexGuard<'_, HashSet<String>> {
+fn busy_lock(busy: &BusyPlugins) -> std::sync::MutexGuard<'_, HashMap<String, usize>> {
     busy.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Analyzers already running as many jobs as the runner can take.
+fn saturated(busy: &HashMap<String, usize>, runner: &dyn HostJobRunner) -> Vec<String> {
+    busy.iter()
+        .filter(|(analyzer, running)| **running >= runner.capacity(analyzer))
+        .map(|(analyzer, _)| analyzer.clone())
+        .collect()
 }
 
 pub(crate) async fn run(shared: Arc<Shared>, runner: Arc<dyn HostJobRunner>) {
@@ -45,12 +54,12 @@ pub(crate) async fn run(shared: Arc<Shared>, runner: Arc<dyn HostJobRunner>) {
         while inflight.try_join_next().is_some() {}
 
         while inflight.len() < concurrency && !shared.token.is_cancelled() {
-            let busy_list: Vec<String> = busy_lock(&busy).iter().cloned().collect();
+            let busy_list = saturated(&busy_lock(&busy), &*runner);
             match jobs::claim_host_job(&shared.core.db, &busy_list, per_task).await {
                 Ok(Some(job)) => {
                     debug!(job_id = job.id, analyzer = %job.analyzer, "claimed host job");
                     shared.live.publish(LiveEvent::job(&job));
-                    busy_lock(&busy).insert(job.analyzer.clone());
+                    *busy_lock(&busy).entry(job.analyzer.clone()).or_default() += 1;
                     inflight.spawn(run_one(
                         Arc::clone(&shared),
                         Arc::clone(&runner),
@@ -75,7 +84,15 @@ async fn run_one(shared: Arc<Shared>, runner: Arc<dyn HostJobRunner>, job: Job, 
     execute(&shared, &*runner, job).await;
     shared.running.remove(job_id);
     shared.live.forget_job(job_id);
-    busy_lock(&busy).remove(&analyzer);
+    {
+        let mut busy = busy_lock(&busy);
+        if let Some(running) = busy.get_mut(&analyzer) {
+            *running = running.saturating_sub(1);
+            if *running == 0 {
+                busy.remove(&analyzer);
+            }
+        }
+    }
     shared.executors.host_notify().notify_one();
 }
 
@@ -152,4 +169,38 @@ async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
     });
     let cache_spec = (!cap_reached).then_some(&spec);
     finish_job(shared, task, job, artifact, cache_spec, result).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runner::JobRunError;
+    use async_trait::async_trait;
+    use malbox_plugin_internal::manager::handle::PluginOutput;
+    use tokio_util::sync::CancellationToken;
+
+    struct TwoSlots;
+
+    #[async_trait]
+    impl HostJobRunner for TwoSlots {
+        async fn run(
+            &self,
+            _req: HostJobRequest,
+            _cancel: CancellationToken,
+        ) -> Result<Vec<PluginOutput>, JobRunError> {
+            unreachable!("only the capacity is queried")
+        }
+
+        fn capacity(&self, _analyzer: &str) -> usize {
+            2
+        }
+    }
+
+    #[test]
+    fn analyzer_is_excluded_only_at_capacity() {
+        let mut busy = HashMap::from([("yara".to_owned(), 1)]);
+        assert_eq!(saturated(&busy, &TwoSlots), Vec::<String>::new());
+        busy.insert("yara".to_owned(), 2);
+        assert_eq!(saturated(&busy, &TwoSlots), ["yara"]);
+    }
 }

@@ -727,7 +727,7 @@ impl TaskActor {
             (JobKindPlan::Host, Some(spec)) if is_cacheable(spec, &self.params) => Some(cache_key(
                 sha256,
                 &spec.name,
-                &spec.version,
+                &spec.fingerprint,
                 &resolve_plugin_params(spec, &self.params),
                 ScanFlags {
                     deep_scan: self.params.deep_scan,

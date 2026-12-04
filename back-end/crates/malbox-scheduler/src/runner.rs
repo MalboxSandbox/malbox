@@ -102,6 +102,11 @@ pub trait HostJobRunner: Send + Sync {
         req: HostJobRequest,
         cancel: CancellationToken,
     ) -> Result<Vec<PluginOutput>, JobRunError>;
+
+    /// How many jobs of `analyzer` may run at once. Defaults to one.
+    fn capacity(&self, _analyzer: &str) -> usize {
+        1
+    }
 }
 
 /// Everything a detonation runner needs to run one detonation job.
@@ -188,10 +193,7 @@ pub(crate) struct PluginManagerHostRunner {
 
 impl PluginManagerHostRunner {
     async fn kill(&self, handle: PluginHandle) {
-        let plugin = handle.plugin_id().clone();
-        if let Err(e) = self.manager.kill_handle(handle).await {
-            warn!(%plugin, error = %e, "failed to kill plugin");
-        }
+        self.manager.kill_handle(handle).await;
     }
 }
 
@@ -216,7 +218,11 @@ impl HostJobRunner for PluginManagerHostRunner {
                         () = cancel.cancelled() => return Err(JobRunError::Canceled),
                     }
                 }
-                Err(e @ (ManagerError::PluginNotFound(_) | ManagerError::IncompatibleApi(..))) => {
+                Err(
+                    e @ (ManagerError::PluginNotFound(_)
+                    | ManagerError::IncompatibleApi(..)
+                    | ManagerError::RuntimeUnavailable(..)),
+                ) => {
                     return Err(JobRunError::Nonrecoverable(e.to_string()));
                 }
                 Err(e) => return Err(JobRunError::Recoverable(e.to_string())),
@@ -249,6 +255,10 @@ impl HostJobRunner for PluginManagerHostRunner {
                 self.kill(handle).await;
                 Err(JobRunError::Recoverable(e.to_string()))
             }
+            Some(Err(e @ ManagerError::ProtocolViolation(..))) => {
+                self.kill(handle).await;
+                Err(JobRunError::Nonrecoverable(e.to_string()))
+            }
             Some(Err(
                 e @ (ManagerError::Reported(..)
                 | ManagerError::PluginNotFound(_)
@@ -262,6 +272,10 @@ impl HostJobRunner for PluginManagerHostRunner {
                 Err(JobRunError::Recoverable(e.to_string()))
             }
         }
+    }
+
+    fn capacity(&self, analyzer: &str) -> usize {
+        self.manager.capacity(&PluginId::new(analyzer))
     }
 }
 
@@ -487,7 +501,8 @@ fn guest_outputs(
                 ManagerError::Timeout(_) => JobRunError::Timeout(e.to_string()),
                 ManagerError::Reported(..)
                 | ManagerError::PluginNotFound(_)
-                | ManagerError::IncompatibleApi(..) => JobRunError::Nonrecoverable(e.to_string()),
+                | ManagerError::IncompatibleApi(..)
+                | ManagerError::ProtocolViolation(..) => JobRunError::Nonrecoverable(e.to_string()),
                 ManagerError::Transport(_) | ManagerError::Crashed(_) => {
                     JobRunError::MachineLost(e.to_string())
                 }

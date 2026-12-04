@@ -18,8 +18,9 @@ use crate::error::SchedulerError;
 pub struct AnalyzerSpec {
     /// Plugin name; also the job's `analyzer`.
     pub name: String,
-    /// Plugin version, part of the result-cache key.
-    pub version: String,
+    /// Plugin fingerprint (version, pinned image, pinned datasets), part of
+    /// the result-cache key.
+    pub fingerprint: String,
     /// Pipeline stage the plugin runs in.
     pub stage: Stage,
     /// Category used by recursion prevention to forbid plugins on descendants.
@@ -149,7 +150,7 @@ impl RoutingTable {
                         .timeout
                         .unwrap_or(entry.runtime_config.analysis_timeout);
                     analyzers.push(AnalyzerSpec {
-                        version: manifest.plugin.version.clone(),
+                        fingerprint: entry.fingerprint.clone(),
                         stage: routing.stage,
                         category: routing.category().to_string(),
                         accepts,

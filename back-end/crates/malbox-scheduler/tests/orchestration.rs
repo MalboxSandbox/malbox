@@ -345,7 +345,7 @@ fn shared(value: &serde_json::Value) -> PluginOutput {
 fn spec(name: &str, stage: Stage, accepts: &str) -> AnalyzerSpec {
     AnalyzerSpec {
         name: name.into(),
-        version: "1.0.0".into(),
+        fingerprint: "fp-1".into(),
         stage,
         category: stage.as_str().into(),
         accepts: anchored(accepts).unwrap(),
