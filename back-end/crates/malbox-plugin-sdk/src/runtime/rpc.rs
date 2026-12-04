@@ -1,0 +1,683 @@
+//! Shared gRPC server core of the plugin runtimes.
+//!
+//! [`PluginServiceImpl`] implements the `PluginService` RPCs (lifecycle, task
+//! execution, logs, stashed results, events) once for every runtime that
+//! speaks gRPC: guest plugins in a VM and restricted host plugins in a
+//! container. What differs between them - how a task runs and how a sample
+//! path is resolved - sits behind [`TaskDriver`]. [`GuestAgentImpl`] serves
+//! the guest-only file and command RPCs.
+
+use crate::context::ResultSender;
+use crate::context::message::{ResultFormat, ResultKind, TaskResultMessage};
+use crate::error::{Result, SdkError};
+use crate::health::HealthStatus;
+use crate::log::{LogBus, LogEntry};
+use crate::plugin_info::embedded_api;
+use crate::stash::{ResultStash, StashConfig};
+
+use malbox_plugin_transport::api::ApiVersion;
+use malbox_plugin_transport::grpc::conversions::event_from_proto;
+use malbox_plugin_transport::grpc::{MAX_MESSAGE_BYTES, proto};
+use malbox_plugin_transport::messages::events::Event;
+use malbox_plugin_transport::plugin::{
+    LogEntryStream, PluginService, PluginServiceServer, ResultChunkStream, TaskResultStream,
+};
+
+use prost::Message;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use tokio::sync::{mpsc, oneshot};
+use tokio_stream::wrappers::ReceiverStream;
+use tonic::{Request, Response, Status};
+use tracing::{error, info, warn};
+
+/// Stop signals for running tasks, keyed by task id.
+pub(crate) type StopRegistry = Mutex<HashMap<i32, std::sync::mpsc::Sender<()>>>;
+
+/// Proto sender of a task's result stream.
+pub(crate) type ProtoSender = mpsc::Sender<std::result::Result<proto::TaskResult, Status>>;
+
+/// Everything a [`TaskDriver`] needs to run one task.
+pub(crate) struct TaskRun {
+    pub task_id: i32,
+    pub sample_path: PathBuf,
+    pub config: HashMap<String, String>,
+    /// Ordered result channel; the relay forwards it onto the proto stream.
+    pub result_tx: ResultSender,
+    /// Direct access to the proto stream (READY signals, transport events).
+    pub proto_tx: ProtoSender,
+    /// Fires when the daemon calls `StopTask` for this task.
+    pub stop_rx: std::sync::mpsc::Receiver<()>,
+    pub stash: Arc<ResultStash>,
+}
+
+/// The runtime-specific half of a gRPC plugin server.
+pub(crate) trait TaskDriver: Send + Sync + 'static {
+    /// Current plugin health.
+    fn health(&self) -> HealthStatus;
+    /// Map the sample path the daemon sent to a path on this side.
+    fn resolve_sample(&self, path: &str) -> PathBuf;
+    /// Run one task to completion, ending its result stream with a final
+    /// message. Blocking.
+    fn run_task(&self, run: TaskRun);
+    /// Hand a daemon event to the plugin. Blocking.
+    fn deliver_event(&self, event: Event);
+}
+
+/// Create the result stash, clearing orphans from a prior crashed run, and
+/// spawn the background TTL sweeper for entries the daemon never pulled.
+///
+/// Must be called inside a tokio runtime.
+pub(crate) fn start_stash(dir: &Path, config: StashConfig) -> Result<Arc<ResultStash>> {
+    if let Err(e) = ResultStash::sweep_orphans_on_startup(dir) {
+        warn!(error = %e, "failed to sweep result stash orphans on startup");
+    }
+    let stash_config = StashConfig {
+        threshold_bytes: inline_threshold(config.threshold_bytes),
+        ..config
+    };
+    let stash = Arc::new(
+        ResultStash::new(dir.to_path_buf(), stash_config)
+            .map_err(|e| SdkError::Init(format!("failed to create stash: {e}")))?,
+    );
+
+    let sweep_stash = Arc::clone(&stash);
+    let sweep_interval = sweep_stash.config().ttl / 2;
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(sweep_interval);
+        // Skip the immediate first tick.
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            let n = sweep_stash.sweep_expired();
+            if n > 0 {
+                warn!(
+                    reclaimed = n,
+                    "TTL sweep reclaimed stale result stash entries"
+                );
+            }
+        }
+    });
+    Ok(stash)
+}
+
+/// Cap the configured stash threshold so an inline result always fits one
+/// gRPC message: the daemon rejects messages above [`MAX_MESSAGE_BYTES`], and
+/// half of it leaves ample room for the result name, artifact metadata and
+/// protobuf framing.
+fn inline_threshold(configured: usize) -> usize {
+    configured.min(MAX_MESSAGE_BYTES / 2)
+}
+
+/// Convert a [`TaskResultMessage`] to the protobuf `TaskResult` representation.
+pub(crate) fn message_to_proto(msg: TaskResultMessage) -> proto::TaskResult {
+    let artifact = msg.artifact.map(proto::ArtifactMeta::from);
+    match msg.kind {
+        ResultKind::ResultRef => {
+            let ref_msg = proto::ResultRef {
+                handle: msg.stash_handle,
+                result_name: msg.result_name,
+                format: result_format_to_proto(msg.stash_format).into(),
+                size_bytes: msg.stash_size,
+                artifact,
+            };
+            proto::TaskResult {
+                task_id: msg.task_id,
+                result_name: String::new(),
+                data: ref_msg.encode_to_vec(),
+                format: proto::ResultFormat::Unspecified.into(),
+                is_final: msg.is_final,
+                kind: proto::ResultKind::ResultRef.into(),
+                artifact: None,
+            }
+        }
+        ResultKind::Progress => proto::TaskResult {
+            task_id: msg.task_id,
+            result_name: msg.result_name,
+            data: msg.data,
+            format: result_format_to_proto(msg.format).into(),
+            is_final: msg.is_final,
+            kind: proto::ResultKind::Progress.into(),
+            artifact: None,
+        },
+        ResultKind::Result => proto::TaskResult {
+            task_id: msg.task_id,
+            result_name: msg.result_name,
+            data: msg.data,
+            format: result_format_to_proto(msg.format).into(),
+            is_final: msg.is_final,
+            kind: proto::ResultKind::Result.into(),
+            artifact,
+        },
+        ResultKind::Error => proto::TaskResult {
+            task_id: msg.task_id,
+            result_name: String::new(),
+            data: msg.data,
+            format: proto::ResultFormat::Unspecified.into(),
+            is_final: true,
+            kind: proto::ResultKind::Error.into(),
+            artifact: None,
+        },
+    }
+}
+
+fn result_format_to_proto(format: ResultFormat) -> proto::ResultFormat {
+    match format {
+        ResultFormat::Json => proto::ResultFormat::Json,
+        ResultFormat::Bytes => proto::ResultFormat::Bytes,
+        ResultFormat::Unspecified => proto::ResultFormat::Unspecified,
+    }
+}
+
+/// Queue the end-of-stream marker behind every result already pushed.
+///
+/// It goes through the result channel (not straight onto the proto stream)
+/// so the relay forwards it only after all earlier results.
+pub(crate) fn send_final_marker(task_id: i32, result_tx: &ResultSender) {
+    let final_marker = TaskResultMessage {
+        task_id,
+        result_name: String::new(),
+        data: Vec::new(),
+        format: ResultFormat::Unspecified,
+        is_final: true,
+        kind: ResultKind::Result,
+        stash_handle: String::new(),
+        stash_format: ResultFormat::Unspecified,
+        stash_size: 0,
+        artifact: None,
+    };
+    if result_tx.send(final_marker).is_err() {
+        error!(task_id, "Failed to queue final marker");
+    }
+}
+
+/// Convert a SDK [`LogEntry`] to the protobuf [`LogEntry`](proto::LogEntry) representation.
+fn log_entry_to_proto(entry: LogEntry) -> proto::LogEntry {
+    proto::LogEntry {
+        timestamp_ns: entry.timestamp_ns,
+        level: i32::from(entry.level),
+        target: entry.target,
+        message: entry.message,
+        fields: entry.fields,
+    }
+}
+
+/// Check that the host's announced plugin API can serve this plugin: same
+/// major, and at least the plugin's minor.
+///
+/// # Errors
+///
+/// Returns a message naming both versions when the host cannot serve the plugin.
+fn check_host_api(host: ApiVersion, plugin: ApiVersion) -> std::result::Result<(), String> {
+    if host.major == plugin.major && host.minor >= plugin.minor {
+        Ok(())
+    } else {
+        Err(format!(
+            "plugin targets plugin API {plugin}, but the host announced plugin API {host}"
+        ))
+    }
+}
+
+/// `PluginService` implementation shared by every gRPC runtime.
+pub(crate) struct PluginServiceImpl<D: TaskDriver> {
+    driver: Arc<D>,
+    log_bus: Arc<LogBus>,
+    stash: Arc<ResultStash>,
+    stops: Arc<StopRegistry>,
+    shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+impl<D: TaskDriver> PluginServiceImpl<D> {
+    /// Create the service; `shutdown_tx` fires on a `Shutdown` RPC or a
+    /// `DaemonShutdown` event.
+    pub(crate) fn new(
+        driver: Arc<D>,
+        log_bus: Arc<LogBus>,
+        stash: Arc<ResultStash>,
+        shutdown_tx: oneshot::Sender<()>,
+    ) -> Self {
+        Self {
+            driver,
+            log_bus,
+            stash,
+            stops: Arc::new(Mutex::new(HashMap::new())),
+            shutdown_tx: Mutex::new(Some(shutdown_tx)),
+        }
+    }
+
+    /// Wrap the service in its tonic server with the shared message limit.
+    pub(crate) fn into_server(self) -> PluginServiceServer<Self> {
+        PluginServiceServer::new(self).max_decoding_message_size(MAX_MESSAGE_BYTES)
+    }
+
+    fn fire_shutdown(&self) {
+        if let Some(tx) = self
+            .shutdown_tx
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            let _ = tx.send(());
+        }
+    }
+}
+
+#[tonic::async_trait]
+impl<D: TaskDriver> PluginService for PluginServiceImpl<D> {
+    type ExecuteTaskStream = TaskResultStream;
+    type StreamLogsStream = LogEntryStream;
+    type PullResultStream = ResultChunkStream;
+
+    // -- Lifecycle --------------------------------------------------------
+
+    async fn initialize(
+        &self,
+        request: Request<proto::InitializeRequest>,
+    ) -> std::result::Result<Response<proto::InitializeResponse>, Status> {
+        let plugin_api = embedded_api();
+        let error_message = check_host_api(request.get_ref().host_api(), plugin_api)
+            .err()
+            .unwrap_or_default();
+        Ok(Response::new(proto::InitializeResponse {
+            success: error_message.is_empty(),
+            error_message,
+            plugin_api_major: u32::from(plugin_api.major),
+            plugin_api_minor: u32::from(plugin_api.minor),
+        }))
+    }
+
+    async fn health_check(
+        &self,
+        _request: Request<proto::HealthCheckRequest>,
+    ) -> std::result::Result<Response<proto::HealthCheckResponse>, Status> {
+        let driver = Arc::clone(&self.driver);
+        let (ready, reason) = tokio::task::spawn_blocking(move || {
+            let status = driver.health();
+            (status.is_ready(), status.reason().to_owned())
+        })
+        .await
+        .unwrap_or((false, "health check panicked".to_string()));
+        Ok(Response::new(proto::HealthCheckResponse { ready, reason }))
+    }
+
+    async fn shutdown(
+        &self,
+        _request: Request<proto::ShutdownRequest>,
+    ) -> std::result::Result<Response<proto::ShutdownResponse>, Status> {
+        self.fire_shutdown();
+        Ok(Response::new(proto::ShutdownResponse {
+            acknowledged: true,
+        }))
+    }
+
+    // -- Task execution ---------------------------------------------------
+
+    async fn execute_task(
+        &self,
+        request: Request<proto::TaskRequest>,
+    ) -> std::result::Result<Response<Self::ExecuteTaskStream>, Status> {
+        const TASK_CHANNEL_CAPACITY: usize = 32;
+        let req = request.into_inner();
+        let (proto_tx, proto_rx) = mpsc::channel(TASK_CHANNEL_CAPACITY);
+        let (result_tx, mut result_rx) = mpsc::unbounded_channel::<TaskResultMessage>();
+        let task_id = req.task_id;
+
+        // Relay: convert internal messages to proto and forward to tonic stream
+        let relay_tx: ProtoSender = proto_tx.clone();
+        tokio::spawn(async move {
+            while let Some(msg) = result_rx.recv().await {
+                let is_final = msg.is_final;
+                if relay_tx.send(Ok(message_to_proto(msg))).await.is_err() || is_final {
+                    break;
+                }
+            }
+        });
+
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+        self.stops
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(task_id, stop_tx);
+
+        let run = TaskRun {
+            task_id,
+            sample_path: self.driver.resolve_sample(&req.sample_path),
+            config: req.config,
+            result_tx,
+            proto_tx,
+            stop_rx,
+            stash: Arc::clone(&self.stash),
+        };
+        let driver = Arc::clone(&self.driver);
+        let stops = Arc::clone(&self.stops);
+        tokio::task::spawn_blocking(move || {
+            driver.run_task(run);
+            stops
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&task_id);
+        });
+
+        let stream: TaskResultStream = Box::pin(ReceiverStream::new(proto_rx));
+        Ok(Response::new(stream))
+    }
+
+    async fn stop_task(
+        &self,
+        request: Request<proto::StopTaskRequest>,
+    ) -> std::result::Result<Response<proto::StopTaskResponse>, Status> {
+        let task_id = request.into_inner().task_id;
+        // Acknowledged only when a running task still listens for the signal;
+        // drivers that cannot stop a task drop the receiver up front.
+        let acknowledged = self
+            .stops
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&task_id)
+            .is_some_and(|tx| tx.send(()).is_ok());
+        info!(task_id, acknowledged, "StopTask received");
+        Ok(Response::new(proto::StopTaskResponse { acknowledged }))
+    }
+
+    // -- Log streaming ----------------------------------------------------
+
+    async fn stream_logs(
+        &self,
+        request: Request<proto::LogStreamRequest>,
+    ) -> std::result::Result<Response<Self::StreamLogsStream>, Status> {
+        let req = request.into_inner();
+        let log_bus = Arc::clone(&self.log_bus);
+        let s = async_stream::stream! {
+            if req.include_buffered {
+                for entry in log_bus.drain_atomic() {
+                    yield Ok(log_entry_to_proto(entry));
+                }
+            }
+            loop {
+                let entries = log_bus.recv_atomic().await;
+                if entries.is_empty() { break; }
+                for entry in entries {
+                    yield Ok(log_entry_to_proto(entry));
+                }
+            }
+        };
+        Ok(Response::new(Box::pin(s)))
+    }
+
+    // -- Large result pull ------------------------------------------------
+
+    async fn pull_result(
+        &self,
+        request: Request<proto::PullResultRequest>,
+    ) -> std::result::Result<Response<Self::PullResultStream>, Status> {
+        let req = request.into_inner();
+        let entry = self
+            .stash
+            .take(&req.handle)
+            .ok_or_else(|| Status::not_found(format!("stash handle not found: {}", req.handle)))?;
+        let file = tokio::fs::File::open(&entry.path)
+            .await
+            .map_err(|e| Status::internal(format!("failed to open stashed result: {e}")))?;
+        let s = async_stream::stream! {
+            use tokio::io::AsyncReadExt;
+            let mut file = file;
+            const READ_BUF_SIZE: usize = 64 * 1024;
+            let mut buf = vec![0u8; READ_BUF_SIZE];
+            let mut index: u32 = 0;
+            loop {
+                let n = match file.read(&mut buf).await {
+                    Ok(n) => n,
+                    Err(e) => {
+                        yield Err(tonic::Status::internal(format!("read error: {e}")));
+                        ResultStash::cleanup_after_pull(&entry);
+                        return;
+                    }
+                };
+                if n == 0 {
+                    yield Ok(proto::ResultChunk { data: vec![], index, is_last: true });
+                    break;
+                }
+                yield Ok(proto::ResultChunk { data: buf[..n].to_vec(), index, is_last: false });
+                index += 1;
+            }
+            ResultStash::cleanup_after_pull(&entry);
+        };
+        Ok(Response::new(Box::pin(s)))
+    }
+
+    // -- Events -----------------------------------------------------------
+
+    async fn deliver_event(
+        &self,
+        request: Request<proto::PluginEvent>,
+    ) -> std::result::Result<Response<proto::DeliverEventResponse>, Status> {
+        let event = event_from_proto(request.get_ref())
+            .ok_or_else(|| Status::invalid_argument("unknown event kind"))?;
+        if event == Event::DaemonShutdown {
+            self.fire_shutdown();
+        } else {
+            let driver = Arc::clone(&self.driver);
+            tokio::task::spawn_blocking(move || driver.deliver_event(event))
+                .await
+                .map_err(|e| Status::internal(format!("event handler failed: {e}")))?;
+        }
+        Ok(Response::new(proto::DeliverEventResponse {}))
+    }
+}
+
+#[cfg(feature = "guest")]
+pub(crate) use agent::GuestAgentImpl;
+
+/// Guest-only file transfer and command execution.
+#[cfg(feature = "guest")]
+mod agent {
+    use super::super::guest::files;
+    use malbox_plugin_transport::grpc::proto;
+    use malbox_plugin_transport::plugin::{FileChunkStream, GuestAgentService};
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+    use tonic::{Request, Response, Status};
+    use tracing::{info, warn};
+
+    /// Default foreground `ExecuteCommand` timeout.
+    const DEFAULT_EXEC_TIMEOUT_MS: u64 = 60_000;
+
+    /// `GuestAgentService` implementation: pushes samples into `sample_dir`,
+    /// pulls files from `artifact_dir`, runs commands.
+    pub(crate) struct GuestAgentImpl {
+        pub(crate) sample_dir: PathBuf,
+        pub(crate) artifact_dir: PathBuf,
+    }
+
+    /// Run a foreground command, killing it after `timeout`.
+    fn run_foreground(
+        mut cmd: std::process::Command,
+        timeout: Duration,
+    ) -> std::io::Result<proto::ExecResponse> {
+        use std::io::Read;
+        use std::process::Stdio;
+
+        let mut child = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let pid = child.id();
+        let read_all = |pipe: Option<Box<dyn Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                if let Some(mut p) = pipe {
+                    let _ = p.read_to_end(&mut buf);
+                }
+                buf
+            })
+        };
+        let stdout = read_all(
+            child
+                .stdout
+                .take()
+                .map(|p| -> Box<dyn Read + Send> { Box::new(p) }),
+        );
+        let stderr = read_all(
+            child
+                .stderr
+                .take()
+                .map(|p| -> Box<dyn Read + Send> { Box::new(p) }),
+        );
+
+        let deadline = std::time::Instant::now() + timeout;
+        let exit_code = loop {
+            if let Some(status) = child.try_wait()? {
+                break status.code();
+            }
+            if std::time::Instant::now() >= deadline {
+                warn!(pid, "command timed out, killing");
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+
+        Ok(proto::ExecResponse {
+            exit_code,
+            stdout: stdout.join().unwrap_or_default(),
+            stderr: stderr.join().unwrap_or_default(),
+            pid: Some(pid),
+        })
+    }
+
+    #[tonic::async_trait]
+    impl GuestAgentService for GuestAgentImpl {
+        type PullFileStream = FileChunkStream;
+
+        // -- File transfer ------------------------------------------------
+
+        async fn push_file(
+            &self,
+            request: Request<tonic::Streaming<proto::FileChunk>>,
+        ) -> std::result::Result<Response<proto::FileTransferResponse>, Status> {
+            let mut streaming = request.into_inner();
+            let mut dest = String::new();
+            let mut data = Vec::new();
+            while let Some(chunk) = streaming
+                .message()
+                .await
+                .map_err(|e| Status::internal(format!("stream error: {e}")))?
+            {
+                if dest.is_empty() {
+                    dest.clone_from(&chunk.path);
+                }
+                data.extend_from_slice(&chunk.data);
+            }
+            match files::push_file(&self.sample_dir, &dest, data).await {
+                Ok(()) => Ok(Response::new(proto::FileTransferResponse {
+                    success: true,
+                    error_message: String::new(),
+                })),
+                Err(error_message) => Ok(Response::new(proto::FileTransferResponse {
+                    success: false,
+                    error_message,
+                })),
+            }
+        }
+
+        async fn pull_file(
+            &self,
+            request: Request<proto::PullFileRequest>,
+        ) -> std::result::Result<Response<Self::PullFileStream>, Status> {
+            let req = request.into_inner();
+            match files::pull_file(&self.artifact_dir, &req.path).await {
+                Ok(data) => {
+                    const FILE_CHUNK_SIZE: usize = 64 * 1024;
+                    let path = req.path;
+                    let chunks: Vec<std::result::Result<proto::FileChunk, Status>> = data
+                        .chunks(FILE_CHUNK_SIZE)
+                        .enumerate()
+                        .map(|(i, chunk)| {
+                            let remaining = data.len() - (i * FILE_CHUNK_SIZE) - chunk.len();
+                            Ok(proto::FileChunk {
+                                path: path.clone(),
+                                data: chunk.to_vec(),
+                                is_last: remaining == 0,
+                            })
+                        })
+                        .collect();
+                    let stream: Self::PullFileStream = Box::pin(tokio_stream::iter(chunks));
+                    Ok(Response::new(stream))
+                }
+                Err(e) => Err(Status::internal(e)),
+            }
+        }
+
+        // -- Command execution --------------------------------------------
+
+        async fn execute_command(
+            &self,
+            request: Request<proto::ExecRequest>,
+        ) -> std::result::Result<Response<proto::ExecResponse>, Status> {
+            let req = request.into_inner();
+            let cwd = match req.cwd.as_deref() {
+                None => self.sample_dir.clone(),
+                Some(c) if Path::new(c).is_absolute() => PathBuf::from(c),
+                Some(c) => {
+                    files::resolve_path(&self.sample_dir, c).map_err(Status::invalid_argument)?
+                }
+            };
+
+            let mut cmd = std::process::Command::new(&req.command);
+            cmd.args(&req.args).current_dir(&cwd).envs(&req.env);
+
+            if req.background {
+                let mut child = cmd.spawn().map_err(|e| {
+                    Status::internal(format!("failed to spawn {}: {e}", req.command))
+                })?;
+                let pid = child.id();
+                info!(command = %req.command, pid, "Spawned background command");
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return Ok(Response::new(proto::ExecResponse {
+                    exit_code: None,
+                    stdout: vec![],
+                    stderr: vec![],
+                    pid: Some(pid),
+                }));
+            }
+
+            let timeout = Duration::from_millis(req.timeout_ms.unwrap_or(DEFAULT_EXEC_TIMEOUT_MS));
+            let command = req.command.clone();
+            let resp = tokio::task::spawn_blocking(move || run_foreground(cmd, timeout))
+                .await
+                .map_err(|e| Status::internal(format!("command task failed: {e}")))?
+                .map_err(|e| Status::internal(format!("failed to run {command}: {e}")))?;
+            Ok(Response::new(resp))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_MESSAGE_BYTES, check_host_api, inline_threshold};
+    use malbox_plugin_transport::api::ApiVersion;
+
+    #[test]
+    fn inline_threshold_stays_below_message_limit() {
+        assert_eq!(inline_threshold(1024), 1024);
+        assert!(inline_threshold(usize::MAX) < MAX_MESSAGE_BYTES);
+        assert!(inline_threshold(MAX_MESSAGE_BYTES) < MAX_MESSAGE_BYTES);
+    }
+
+    #[test]
+    fn host_api_must_share_major_and_not_be_older() {
+        let plugin = ApiVersion::new(1, 2);
+        assert!(check_host_api(ApiVersion::new(1, 2), plugin).is_ok());
+        assert!(check_host_api(ApiVersion::new(1, 3), plugin).is_ok());
+        let err = check_host_api(ApiVersion::new(1, 1), plugin).unwrap_err();
+        assert!(err.contains("1.2") && err.contains("1.1"), "{err}");
+        assert!(check_host_api(ApiVersion::new(2, 2), plugin).is_err());
+        assert!(check_host_api(ApiVersion::new(0, 0), plugin).is_err());
+    }
+}

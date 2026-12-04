@@ -1,10 +1,11 @@
-//! Disk-backed result stash for large guest-plugin results.
+//! Disk-backed result stash for large gRPC-plugin results.
 //!
 //! Large results (above a configurable threshold) are written to a temp
 //! file under `<work_dir>/_stash/`, keyed by an opaque handle. The daemon
 //! pulls them via the `PullResult` gRPC RPC. SDK-written temp files are
-//! deleted after a successful pull; plugin-owned files (from
-//! `PluginResult::File`) are referenced by path and left alone.
+//! deleted after a successful pull. File results (`PluginResult::File`) are
+//! either referenced by path and left alone, or, with
+//! [`StashConfig::own_files`], linked or copied into the stash at push time.
 
 use crate::error::{Result, SdkError};
 use std::collections::HashMap;
@@ -37,7 +38,7 @@ pub(crate) struct StashEntry {
     )]
     pub format: StashFormat,
     pub size_bytes: u64,
-    /// True for SDK-written temp files (deleted after pull). False for
+    /// True for files in the stash directory (deleted after pull). False for
     /// `PluginResult::File` references (left alone).
     pub sdk_owned: bool,
     pub task_id: i32,
@@ -45,12 +46,17 @@ pub(crate) struct StashEntry {
 }
 
 /// Controls when results are stashed to disk and how long they live.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct StashConfig {
     /// Results above this many bytes go to disk + ref. Below stays inline.
     pub threshold_bytes: usize,
     /// Maximum age of an un-pulled entry before the TTL sweep reclaims it.
     pub ttl: Duration,
+    /// Take a copy of file results at push time (hard link, falling back to a
+    /// copy) instead of referencing the plugin's path. The plugin may then
+    /// delete or replace the file once the push returns; it must not modify
+    /// it in place.
+    pub own_files: bool,
 }
 
 impl Default for StashConfig {
@@ -58,6 +64,7 @@ impl Default for StashConfig {
         Self {
             threshold_bytes: 1024 * 1024, // 1 MB
             ttl: Duration::from_mins(2),
+            own_files: false,
         }
     }
 }
@@ -116,8 +123,9 @@ impl ResultStash {
         Ok(handle)
     }
 
-    /// Insert a reference to an existing file (plugin-owned). The file is
-    /// not copied or touched, and is never deleted by the stash.
+    /// Insert a file result. With [`StashConfig::own_files`] the file is
+    /// hard-linked (or copied) into the stash directory and deleted after the
+    /// pull; otherwise it is referenced by path, never copied or deleted.
     pub(crate) fn insert_file(
         &self,
         task_id: i32,
@@ -127,12 +135,21 @@ impl ResultStash {
     ) -> Result<Handle> {
         let size_bytes = std::fs::metadata(&path).map_err(SdkError::Io)?.len();
         let handle = uuid::Uuid::new_v4().to_string();
+        let (path, sdk_owned) = if self.config.own_files {
+            let owned = self.stash_dir.join(format!("{handle}.bin"));
+            if std::fs::hard_link(&path, &owned).is_err() {
+                std::fs::copy(&path, &owned).map_err(SdkError::Io)?;
+            }
+            (owned, true)
+        } else {
+            (path, false)
+        };
         let entry = StashEntry {
             path,
             result_name,
             format,
             size_bytes,
-            sdk_owned: false,
+            sdk_owned,
             task_id,
             created_at: Instant::now(),
         };
@@ -306,6 +323,32 @@ mod tests {
     }
 
     #[test]
+    fn insert_file_with_own_files_survives_source_deletion() {
+        let dir = tempfile::tempdir().unwrap();
+        let plugin_file = dir.path().join("artifact.bin");
+        std::fs::write(&plugin_file, b"hello world").unwrap();
+
+        let stash = ResultStash::new(
+            dir.path().join("_stash"),
+            StashConfig {
+                own_files: true,
+                ..StashConfig::default()
+            },
+        )
+        .unwrap();
+        let handle = stash
+            .insert_file(7, "cap".into(), StashFormat::Bytes, plugin_file.clone())
+            .unwrap();
+        std::fs::remove_file(&plugin_file).unwrap();
+
+        let entry = stash.take(&handle).unwrap();
+        assert!(entry.sdk_owned);
+        assert_eq!(std::fs::read(&entry.path).unwrap(), b"hello world");
+        ResultStash::cleanup_after_pull(&entry);
+        assert!(!entry.path.exists());
+    }
+
+    #[test]
     fn sweep_task_removes_all_entries_for_task() {
         let (_dir, stash) = temp_stash();
         let h1 = stash
@@ -333,6 +376,7 @@ mod tests {
             StashConfig {
                 threshold_bytes: 1024,
                 ttl: Duration::from_millis(1),
+                own_files: false,
             },
         )
         .unwrap();

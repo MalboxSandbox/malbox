@@ -236,6 +236,7 @@ fn surface() -> String {
         &[
             "src/lib.rs",
             "src/api.rs",
+            "src/env.rs",
             "src/artifact.rs",
             "src/job_config.rs",
             "src/messages/events.rs",
@@ -260,7 +261,7 @@ fn surface() -> String {
     );
     rust_items(
         "malbox-plugin-manifest",
-        &["src/manifest.rs", "src/runtime.rs"],
+        &["src/manifest.rs", "src/runtime.rs", "src/isolation.rs"],
         Structs::Include,
         &mut out,
     );

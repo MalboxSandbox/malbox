@@ -3,8 +3,9 @@
 //! [`ResultSink`] is the plugin-facing API for sending results back to
 //! the daemon. Small results travel inline on the control stream; large
 //! ones are stashed to disk and replaced with a reference the daemon pulls
-//! separately (guest plugins only). Without a stash (host plugins), file
-//! results are read and sent inline, up to [`HOST_FILE_RESULT_MAX_BYTES`].
+//! separately (gRPC plugins: guest and restricted host). Without a stash
+//! (privileged host plugins), file results are read and sent inline, up to
+//! [`HOST_FILE_RESULT_MAX_BYTES`].
 
 use crate::artifact::{ArtifactMeta, ArtifactOpts, ArtifactRelation, ArtifactSource};
 use crate::error::{Result, SdkError};
@@ -16,7 +17,7 @@ use std::sync::atomic::Ordering;
 use super::message::{ResultFormat, ResultKind, TaskResultMessage};
 use super::{ContextInner, ResultSender, lock_or_err};
 
-#[cfg(feature = "guest")]
+#[cfg(feature = "rpc")]
 use crate::stash::StashFormat;
 
 /// Largest file result sent inline when no stash is available.
@@ -43,9 +44,11 @@ impl ResultSink<'_> {
     /// Push a single result back to the daemon.
     ///
     /// Small results (below the stash threshold) travel inline on the
-    /// control stream. Large byte/JSON payloads are written to the disk
-    /// stash and replaced with a reference marker that the daemon pulls
-    /// via the `PullResult` RPC (guest plugins only).
+    /// control stream. Large byte/JSON payloads and file results are put in
+    /// the disk stash and replaced with a reference marker that the daemon
+    /// pulls via the `PullResult` RPC (gRPC plugins only). Restricted host
+    /// plugins stash a copy of a file result, so the file may be deleted once
+    /// the push returns; guest plugins must keep it until the task ends.
     ///
     /// # Errors
     ///
@@ -242,7 +245,7 @@ impl ResultSink<'_> {
         Ok(self.inline_message(name, data, format))
     }
 
-    #[cfg(feature = "guest")]
+    #[cfg(feature = "rpc")]
     fn classify_and_build(&self, result: PluginResult) -> Result<TaskResultMessage> {
         let Some(stash) = self.inner.stash.as_ref() else {
             return match classify_result(result) {
@@ -288,7 +291,7 @@ impl ResultSink<'_> {
         }
     }
 
-    #[cfg(not(feature = "guest"))]
+    #[cfg(not(feature = "rpc"))]
     fn classify_and_build(&self, result: PluginResult) -> Result<TaskResultMessage> {
         match classify_result(result) {
             Classified::Inline { name, data, format } => {
@@ -345,7 +348,7 @@ pub(crate) fn classify_result(result: PluginResult) -> Classified {
     }
 }
 
-#[cfg(feature = "guest")]
+#[cfg(feature = "rpc")]
 fn result_format_to_stash(format: ResultFormat) -> StashFormat {
     match format {
         ResultFormat::Json => StashFormat::Json,
@@ -353,7 +356,7 @@ fn result_format_to_stash(format: ResultFormat) -> StashFormat {
     }
 }
 
-#[cfg(feature = "guest")]
+#[cfg(feature = "rpc")]
 fn build_ref_message(
     task_id: i32,
     handle: String,
@@ -395,7 +398,7 @@ mod tests {
             HashMap::new(),
             noop_emitter(),
             None,
-            #[cfg(feature = "guest")]
+            #[cfg(feature = "rpc")]
             None,
         );
         let result = ctx.results().push(PluginResult::bytes("x", vec![1, 2]));
@@ -414,7 +417,7 @@ mod tests {
             HashMap::new(),
             noop_emitter(),
             Some(tx),
-            #[cfg(feature = "guest")]
+            #[cfg(feature = "rpc")]
             None,
         );
 
@@ -429,7 +432,7 @@ mod tests {
         assert!(!msg.is_final);
     }
 
-    #[cfg(feature = "guest")]
+    #[cfg(feature = "rpc")]
     #[test]
     fn push_large_bytes_goes_to_stash_and_emits_ref() {
         use crate::stash::{ResultStash, StashConfig};
@@ -441,6 +444,7 @@ mod tests {
                 StashConfig {
                     threshold_bytes: 10,
                     ttl: std::time::Duration::from_mins(1),
+                    own_files: false,
                 },
             )
             .unwrap(),
@@ -468,7 +472,7 @@ mod tests {
         assert_eq!(msg.stash_size, 64);
     }
 
-    #[cfg(feature = "guest")]
+    #[cfg(feature = "rpc")]
     #[test]
     fn push_small_bytes_stays_inline() {
         use crate::stash::{ResultStash, StashConfig};
@@ -480,6 +484,7 @@ mod tests {
                 StashConfig {
                     threshold_bytes: 1024,
                     ttl: std::time::Duration::from_mins(1),
+                    own_files: false,
                 },
             )
             .unwrap(),
@@ -505,7 +510,7 @@ mod tests {
         assert_eq!(msg.data, vec![1, 2, 3]);
     }
 
-    #[cfg(feature = "guest")]
+    #[cfg(feature = "rpc")]
     #[test]
     fn push_file_variant_always_goes_to_stash() {
         use crate::stash::{ResultStash, StashConfig};
@@ -520,6 +525,7 @@ mod tests {
                 StashConfig {
                     threshold_bytes: 1024 * 1024,
                     ttl: std::time::Duration::from_mins(1),
+                    own_files: false,
                 },
             )
             .unwrap(),
@@ -544,6 +550,44 @@ mod tests {
         assert!(plugin_file.exists());
     }
 
+    #[cfg(feature = "rpc")]
+    #[test]
+    fn owned_file_result_can_be_deleted_after_push() {
+        use crate::stash::{ResultStash, StashConfig};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let plugin_file = tmp.path().join("artifact.bin");
+        std::fs::write(&plugin_file, b"plugin-owned").unwrap();
+
+        let stash = Arc::new(
+            ResultStash::new(
+                tmp.path().join("_stash"),
+                StashConfig {
+                    own_files: true,
+                    ..StashConfig::default()
+                },
+            )
+            .unwrap(),
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let ctx = Context::new(
+            9,
+            PathBuf::new(),
+            HashMap::new(),
+            noop_emitter(),
+            Some(tx),
+            Some(Arc::clone(&stash)),
+        );
+
+        ctx.results().push_file("cap", &plugin_file).unwrap();
+        std::fs::remove_file(&plugin_file).unwrap();
+
+        let msg = rx.try_recv().unwrap();
+        assert_eq!(msg.kind, ResultKind::ResultRef);
+        let entry = stash.take(&msg.stash_handle).unwrap();
+        assert_eq!(std::fs::read(&entry.path).unwrap(), b"plugin-owned");
+    }
+
     #[test]
     fn close_result_channel_makes_push_fail() {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
@@ -553,7 +597,7 @@ mod tests {
             HashMap::new(),
             noop_emitter(),
             Some(tx),
-            #[cfg(feature = "guest")]
+            #[cfg(feature = "rpc")]
             None,
         );
 
@@ -581,7 +625,7 @@ mod tests {
             HashMap::new(),
             noop_emitter(),
             Some(tx),
-            #[cfg(feature = "guest")]
+            #[cfg(feature = "rpc")]
             None,
         );
 
@@ -610,7 +654,7 @@ mod tests {
             config,
             noop_emitter(),
             Some(tx),
-            #[cfg(feature = "guest")]
+            #[cfg(feature = "rpc")]
             None,
         );
         (ctx, rx)

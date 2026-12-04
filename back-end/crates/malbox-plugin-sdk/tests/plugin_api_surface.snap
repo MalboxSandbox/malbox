@@ -1,4 +1,4 @@
-plugin_api = 1.1
+plugin_api = 2.0
 malbox-plugin-transport/src/lib.rs: pub const REPORT_RESULT_NAME : & str = "report" ;
 malbox-plugin-transport/src/lib.rs: pub const SHARED_RESULT_NAME : & str = "malbox.shared" ;
 malbox-plugin-transport/src/lib.rs: pub const DROP_RESULT_NAME : & str = "malbox.drop" ;
@@ -12,6 +12,17 @@ malbox-plugin-transport/src/api.rs::info_record: pub const MAGIC : [u8 ; 4] = * 
 malbox-plugin-transport/src/api.rs::info_record: pub const RECORD_FORMAT : u16 = 1 ;
 malbox-plugin-transport/src/api.rs::info_record: pub const RECORD_LEN : usize = 16 ;
 malbox-plugin-transport/src/api.rs::info_record: # [derive (Debug , Clone , PartialEq , Eq , thiserror :: Error)] # [non_exhaustive] pub enum DecodeError { # [error ("not a malbox plugin info record")] NotARecord , # [error ("unsupported plugin info record format {0} (upgrade malbox)")] UnsupportedFormat (u16) , }
+malbox-plugin-transport/src/env.rs: pub const PLUGIN_ID : & str = "MALBOX_PLUGIN_ID" ;
+malbox-plugin-transport/src/env.rs: pub const PLUGIN_CHANNEL : & str = "MALBOX_PLUGIN_CHANNEL" ;
+malbox-plugin-transport/src/env.rs: pub const PLUGIN_SOCKET : & str = "MALBOX_PLUGIN_SOCKET" ;
+malbox-plugin-transport/src/env.rs: pub const PLUGIN_DIR : & str = "MALBOX_PLUGIN_DIR" ;
+malbox-plugin-transport/src/env.rs: pub const LOG_FILTER : & str = "MALBOX_LOG_FILTER" ;
+malbox-plugin-transport/src/env.rs: pub const STASH_DIR : & str = "MALBOX_STASH_DIR" ;
+malbox-plugin-transport/src/env.rs: pub const STASH_THRESHOLD_BYTES : & str = "MALBOX_STASH_THRESHOLD_BYTES" ;
+malbox-plugin-transport/src/env.rs: pub const STASH_TTL_SECS : & str = "MALBOX_STASH_TTL_SECS" ;
+malbox-plugin-transport/src/env.rs: pub const EGRESS_SOCKET : & str = "MALBOX_EGRESS_SOCKET" ;
+malbox-plugin-transport/src/env.rs: pub const EGRESS_FORWARDER_PORT : u16 = 3128 ;
+malbox-plugin-transport/src/env.rs: pub const DATA_DIR_NAME : & str = "malbox-data" ;
 malbox-plugin-transport/src/artifact.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Hash)] # [repr (u8)] # [non_exhaustive] pub enum ArtifactRelation { Root = 0 , Extracted = 1 , Dropped = 2 , Unpacked = 3 , Memdump = 4 , Downloaded = 5 , Pcap = 6 , Output = 7 , }
 malbox-plugin-transport/src/artifact.rs: # [derive (Debug , Clone , PartialEq , Eq , thiserror :: Error)] # [error ("unknown artifact relation {0}")] pub struct UnknownArtifactRelation (String) ;
 malbox-plugin-transport/src/artifact.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq)] pub struct ArtifactMeta { pub relation : ArtifactRelation , pub analyze : bool , pub allow_dynamic_recursion : bool , }
@@ -66,7 +77,7 @@ malbox-plugin-transport/src/ipc/daemon_notify.rs: # [derive (Debug , Clone , Cop
 malbox-plugin-transport/src/ipc/reactor_wakeup.rs: const REACTOR_WAKEUP_SERVICE_NAME : & str = "malbox/daemon/reactor-wakeup" ;
 malbox-plugin-transport/src/ipc/reactor_wakeup.rs: const MAX_NOTIFIERS : usize = 2 ;
 malbox-plugin-transport/src/ipc/reactor_wakeup.rs: const MAX_LISTENERS : usize = 2 ;
-malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct PluginManifest { pub plugin : PluginInfo , # [serde (default)] pub scope : Option < ScopeConfig > , # [serde (default)] pub results : HashMap < String , ResultConfig > , pub runtime : RuntimeConfig , # [serde (default)] pub routing : RoutingConfig , # [serde (default)] pub parameters : BTreeMap < String , ParameterConfig > , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct PluginManifest { pub plugin : PluginInfo , # [serde (default)] pub scope : Option < ScopeConfig > , # [serde (default)] pub results : HashMap < String , ResultConfig > , pub runtime : RuntimeConfig , # [serde (default)] pub routing : RoutingConfig , # [serde (default)] pub parameters : BTreeMap < String , ParameterConfig > , # [serde (default)] pub isolation : IsolationRequest , # [serde (default)] pub package : Option < PackageConfig > , # [serde (default)] pub data : BTreeMap < String , DatasetConfig > , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct PluginInfo { pub name : String , pub version : String , # [serde (default)] pub description : Option < String > , # [serde (default)] pub authors : Vec < String > , # [serde (rename = "type")] pub plugin_type : PluginTypeConfig , # [serde (default)] pub binary : Option < String > , # [serde (default)] pub api : Option < ApiVersion > , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Serialize , Deserialize)] # [serde (rename_all = "lowercase")] pub enum PluginTypeConfig { Host , Guest , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Serialize , Deserialize)] # [serde (rename_all = "lowercase")] pub enum PluginStateConfig { Persistent , Ephemeral , Scoped , }
@@ -87,11 +98,18 @@ malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone , Default , Dese
 malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct RuntimeConfig { pub state : PluginStateConfig , pub execution : ExecutionContextConfig , # [serde (default)] pub port : Option < u16 > , # [serde (default)] pub paths : PathsConfig , # [serde (default)] pub stash : StashConfig , # [serde (default)] pub log_filter : Option < String > , # [serde (default)] pub auto_collect : AutoCollectConfig , # [serde (default)] pub analysis_timeout : Option < u64 > , # [serde (default)] pub python : Option < PythonConfig > , }
 malbox-plugin-manifest/src/runtime.rs: pub const DEFAULT_REQUIRES_PYTHON : & str = ">=3.10" ;
 malbox-plugin-manifest/src/runtime.rs: pub const PYTHON_VENV_DIR : & str = ".venv" ;
+malbox-plugin-manifest/src/runtime.rs: pub const PYTHON_OCI_VENV_DIR : & str = ".venv-oci" ;
 malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone , Default , Deserialize)] # [serde (deny_unknown_fields)] pub struct PythonConfig { # [serde (default)] pub requirements : Option < PathBuf > , # [serde (default)] pub requires_python : Option < String > , }
 malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone)] pub struct ResolvedAutoCollectSection { pub enabled : bool , pub include : Vec < String > , pub exclude : Vec < String > , pub max_file_size : u64 , pub rules : Vec < ResolvedAutoCollectRule > , rule_errors : Vec < String > , }
 malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone)] pub struct ResolvedAutoCollectRule { pub include : Vec < String > , pub exclude : Vec < String > , pub relation : ArtifactRelation , pub analyze : bool , }
 malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone)] pub struct ResolvedRuntimeConfig { pub state : PluginStateConfig , pub execution : ExecutionContextConfig , pub port : u16 , pub sample_dir : PathBuf , pub artifact_dir : PathBuf , pub stash_dir : PathBuf , pub log_dir : PathBuf , pub external_log_dir : PathBuf , pub stash_threshold_bytes : usize , pub stash_ttl_secs : u64 , pub log_filter : String , pub analysis_timeout : u64 , pub auto_collect_artifacts : ResolvedAutoCollectSection , pub auto_collect_external_logs : ResolvedAutoCollectSection , }
 malbox-plugin-manifest/src/runtime.rs: const DEFAULT_AUTO_COLLECT_MAX_FILE_SIZE : u64 = 50 * 1024 * 1024 ;
+malbox-plugin-manifest/src/isolation.rs: # [derive (Debug , Clone , Default , PartialEq , Eq , Deserialize)] # [serde (deny_unknown_fields)] pub struct IsolationRequest { # [serde (default)] pub require : Option < RequiredIsolation > , # [serde (default)] pub egress : Vec < String > , # [serde (default)] pub memory_mb : Option < u32 > , # [serde (default)] pub cpus : Option < u32 > , # [serde (default)] pub pids : Option < u32 > , }
+malbox-plugin-manifest/src/isolation.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Deserialize)] # [serde (rename_all = "lowercase")] # [non_exhaustive] pub enum RequiredIsolation { Restricted , }
+malbox-plugin-manifest/src/isolation.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct PackageConfig { pub image : String , # [serde (default)] pub signature : Option < SignatureConfig > , }
+malbox-plugin-manifest/src/isolation.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct SignatureConfig { # [serde (default)] pub key : Option < PathBuf > , # [serde (default)] pub identity : Option < String > , # [serde (default)] pub issuer : Option < String > , }
+malbox-plugin-manifest/src/isolation.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct DatasetConfig { pub url : String , pub sha256 : String , # [serde (default)] pub archive : DatasetArchive , }
+malbox-plugin-manifest/src/isolation.rs: # [derive (Debug , Clone , Copy , Default , PartialEq , Eq , Deserialize)] pub enum DatasetArchive { # [default] # [serde (rename = "tar.gz")] TarGz , # [serde (rename = "none")] None , }
 malbox-plugin-sdk-cpp/src/error.rs: pub unsafe extern "C" fn malbox_last_error (out_message : * mut * const c_char) -> i32
 malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_clone (ctx : * const MalboxContext) -> * mut MalboxContext
 malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_drop (ctx : * mut MalboxContext)
@@ -138,17 +156,20 @@ malbox-plugin-sdk-cpp/src/ffi_events/types.rs: # [repr (i32)] # [derive (Debug ,
 malbox-plugin-sdk-cpp/src/ffi_events/types.rs: # [repr (C)] # [derive (Debug , Clone , Copy)] pub struct MalboxEvent { pub tag : MalboxEventTag , pub id : i32 , }
 proto: syntax = "proto3";
 proto: package malbox.plugin;
-proto: service GuestPluginService {
+proto: service PluginService {
 proto: rpc Initialize(InitializeRequest) returns (InitializeResponse);
 proto: rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
 proto: rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
 proto: rpc ExecuteTask(TaskRequest) returns (stream TaskResult);
+proto: rpc StopTask(StopTaskRequest) returns (StopTaskResponse);
+proto: rpc StreamLogs(LogStreamRequest) returns (stream LogEntry);
+proto: rpc PullResult(PullResultRequest) returns (stream ResultChunk);
+proto: rpc DeliverEvent(PluginEvent) returns (DeliverEventResponse);
+proto: }
+proto: service GuestAgentService {
 proto: rpc PushFile(stream FileChunk) returns (FileTransferResponse);
 proto: rpc PullFile(PullFileRequest) returns (stream FileChunk);
 proto: rpc ExecuteCommand(ExecRequest) returns (ExecResponse);
-proto: rpc StreamLogs(LogStreamRequest) returns (stream LogEntry);
-proto: rpc PullResult(PullResultRequest) returns (stream ResultChunk);
-proto: rpc StopTask(StopTaskRequest) returns (StopTaskResponse);
 proto: }
 proto: message InitializeRequest {
 proto: int32 plugin_id = 1;
@@ -221,6 +242,7 @@ proto: RESULT_KIND_PROGRESS = 1;
 proto: RESULT_KIND_READY = 2;
 proto: RESULT_KIND_RESULT_REF = 3;
 proto: RESULT_KIND_EVENT = 4;
+proto: RESULT_KIND_ERROR = 5;
 proto: }
 proto: message ResultRef {
 proto: string handle = 1;
@@ -237,6 +259,25 @@ proto: bytes data = 1;
 proto: uint32 index = 2;
 proto: bool is_last = 3;
 proto: }
+proto: enum EventKind {
+proto: EVENT_KIND_TASK_CREATED = 0;
+proto: EVENT_KIND_TASK_STARTING = 1;
+proto: EVENT_KIND_TASK_COMPLETED = 2;
+proto: EVENT_KIND_TASK_FAILED = 3;
+proto: EVENT_KIND_TASK_CANCELED = 4;
+proto: EVENT_KIND_PLUGIN_STARTED = 10;
+proto: EVENT_KIND_PLUGIN_STOPPED = 11;
+proto: EVENT_KIND_SAMPLE_STARTED = 20;
+proto: EVENT_KIND_SAMPLE_STOPPED = 21;
+proto: EVENT_KIND_SAMPLE_RESULT_PRODUCED = 22;
+proto: EVENT_KIND_DAEMON_SHUTDOWN = 30;
+proto: EVENT_KIND_CONFIG_RELOADED = 31;
+proto: }
+proto: message PluginEvent {
+proto: EventKind kind = 1;
+proto: int32 associated_id = 2;
+proto: }
+proto: message DeliverEventResponse {}
 proto: message FileChunk {
 proto: string path = 1;
 proto: bytes data = 2;

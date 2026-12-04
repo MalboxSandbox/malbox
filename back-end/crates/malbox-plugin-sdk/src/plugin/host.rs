@@ -118,7 +118,7 @@ mod tests {
             HashMap::new(),
             noop_emitter(),
             Some(tx),
-            #[cfg(feature = "guest")]
+            #[cfg(feature = "rpc")]
             None,
         );
 

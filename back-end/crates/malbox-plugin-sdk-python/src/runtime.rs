@@ -1,6 +1,5 @@
 use crate::plugin::PythonPlugin;
 use malbox_plugin_sdk::meta::{ExecutionContext, PluginMeta, PluginState};
-use malbox_plugin_sdk::runtime::host::HostRuntime;
 use pyo3::prelude::*;
 
 /// Start the plugin runtime. Blocks until the daemon signals shutdown.
@@ -24,24 +23,11 @@ pub(crate) fn run(
         .with_state(PluginState::Persistent)
         .with_execution(ExecutionContext::Parallel);
 
-    malbox_plugin_sdk::internal::init_tracing("info", None);
-
     let python_plugin = PythonPlugin::new(plugin);
 
     // Detach from the interpreter (releasing the GIL) while the Rust runtime
     // runs the blocking event loop. PythonPlugin's trait methods re-attach
     // when dispatching back into Python handler code.
-    py.detach(|| {
-        let runtime = HostRuntime::new(python_plugin, meta).map_err(|e| {
-            pyo3::exceptions::PyRuntimeError::new_err(format!("Failed to initialize runtime: {e}"))
-        })?;
-
-        runtime.run().map_err(|e| {
-            pyo3::exceptions::PyRuntimeError::new_err(format!("Runtime error: {e}"))
-        })?;
-
-        Ok::<_, PyErr>(())
-    })?;
-
-    Ok(())
+    py.detach(|| malbox_plugin_sdk::run_host(python_plugin, meta))
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Runtime error: {e}")))
 }

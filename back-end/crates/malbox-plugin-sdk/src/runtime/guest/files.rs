@@ -6,7 +6,7 @@
 use std::path::{Component, Path, PathBuf};
 
 /// Push file contents into the work directory under `dest`.
-pub(super) async fn push_file(
+pub(crate) async fn push_file(
     work_dir: &Path,
     dest: &str,
     data: Vec<u8>,
@@ -23,7 +23,7 @@ pub(super) async fn push_file(
 }
 
 /// Read a file from the work directory.
-pub(super) async fn pull_file(
+pub(crate) async fn pull_file(
     work_dir: &Path,
     source: &str,
 ) -> std::result::Result<Vec<u8>, String> {
@@ -37,7 +37,7 @@ pub(super) async fn pull_file(
 ///
 /// - Absolute paths are rejected.
 /// - `..` components that would escape `work_dir` are rejected.
-pub(super) fn resolve_path(
+pub(crate) fn resolve_path(
     work_dir: &Path,
     relative: &str,
 ) -> std::result::Result<PathBuf, String> {

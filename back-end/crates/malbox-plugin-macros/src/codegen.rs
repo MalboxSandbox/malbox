@@ -24,12 +24,9 @@ pub(crate) fn generate_main(
     match kind {
         PluginKind::Host => quote! {
             fn main() {
-                malbox_plugin_sdk::internal::init_tracing("info", None);
                 let plugin = #plugin_init;
                 let meta = #struct_name::__malbox_meta();
-                let runtime = malbox_plugin_sdk::runtime::host::HostRuntime::new(plugin, meta)
-                    .expect("failed to initialize host plugin runtime");
-                runtime.run().expect("host plugin runtime error");
+                malbox_plugin_sdk::run_host(plugin, meta).expect("host plugin runtime error");
             }
         },
         PluginKind::Guest => quote! {

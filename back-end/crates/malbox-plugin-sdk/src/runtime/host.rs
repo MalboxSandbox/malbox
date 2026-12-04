@@ -84,8 +84,12 @@ impl<P: HostPlugin> HostRuntime<P> {
             .create::<IpcService>()
             .map_err(|e| SdkError::Init(format!("Failed to create IPC node: {e}")))?;
 
-        let plugin_id = std::env::var("MALBOX_PLUGIN_ID")
-            .map_err(|_| SdkError::Init("MALBOX_PLUGIN_ID environment variable not set".into()))?;
+        let plugin_id = std::env::var(malbox_plugin_transport::env::PLUGIN_ID).map_err(|_| {
+            SdkError::Init(format!(
+                "{} environment variable not set",
+                malbox_plugin_transport::env::PLUGIN_ID
+            ))
+        })?;
 
         let task_server = TaskServer::new(&node, &plugin_id)
             .map_err(|e| SdkError::Init(format!("Failed to create task server: {e}")))?;
@@ -245,7 +249,6 @@ impl<P: HostPlugin> HostRuntime<P> {
             request.config,
             emitter,
             Some(result_tx),
-            #[cfg(feature = "guest")]
             None,
         );
 
@@ -316,6 +319,13 @@ fn forward_result_to_ipc(active_request: &ActiveTaskRequest, msg: &TaskResultMes
                 _ => IpcResultFormat::Bytes,
             },
         ),
+        MsgResultKind::Error => {
+            debug!(
+                task_id = msg.task_id,
+                "task errors are reported through ResponseKind::Error on the ipc channel, skipping"
+            );
+            return;
+        }
         MsgResultKind::ResultRef => {
             debug!(
                 task_id = msg.task_id,

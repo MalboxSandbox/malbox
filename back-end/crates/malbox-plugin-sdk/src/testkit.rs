@@ -25,7 +25,7 @@ impl Context {
             HashMap::new(),
             emitter,
             None,
-            #[cfg(feature = "guest")]
+            #[cfg(feature = "rpc")]
             None,
         )
     }
@@ -42,7 +42,7 @@ impl Context {
             HashMap::new(),
             emitter,
             Some(tx),
-            #[cfg(feature = "guest")]
+            #[cfg(feature = "rpc")]
             None,
         )
     }
@@ -61,7 +61,7 @@ impl Context {
             config,
             emitter,
             result_tx,
-            #[cfg(feature = "guest")]
+            #[cfg(feature = "rpc")]
             None,
         )
     }

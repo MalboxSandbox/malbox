@@ -5,16 +5,14 @@
 //! results back over an mpsc channel. Auto-collection of artifacts and
 //! external logs is handled after `on_stop`.
 
-use crate::context::message::{ResultFormat, ResultKind, TaskResultMessage};
 use crate::context::{Context, ResultSender};
-use crate::log::LogEntry;
 use crate::plugin::guest::{GuestPlugin, LaunchResult};
+use crate::runtime::rpc::send_final_marker;
 use crate::stash::ResultStash;
 use malbox_plugin_transport::grpc::proto;
 use malbox_plugin_transport::job_config;
 use malbox_plugin_transport::plugin::GrpcEmitter;
 use malbox_plugin_transport::traits::TransportEmitter;
-use prost::Message;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -42,79 +40,6 @@ pub(super) struct TaskExecution {
     pub auto_collect_artifacts: AutoCollectSection,
     pub auto_collect_external_logs: AutoCollectSection,
     pub default_timeout: u64,
-}
-
-/// Convert a [`TaskResultMessage`] to the protobuf `TaskResult` representation.
-pub(super) fn message_to_proto(msg: TaskResultMessage, _stash: &ResultStash) -> proto::TaskResult {
-    let artifact = msg.artifact.map(proto::ArtifactMeta::from);
-    match msg.kind {
-        ResultKind::ResultRef => {
-            let ref_msg = proto::ResultRef {
-                handle: msg.stash_handle,
-                result_name: msg.result_name,
-                format: result_format_to_proto(msg.stash_format).into(),
-                size_bytes: msg.stash_size,
-                artifact,
-            };
-            proto::TaskResult {
-                task_id: msg.task_id,
-                result_name: String::new(),
-                data: ref_msg.encode_to_vec(),
-                format: proto::ResultFormat::Unspecified.into(),
-                is_final: msg.is_final,
-                kind: proto::ResultKind::ResultRef.into(),
-                artifact: None,
-            }
-        }
-        ResultKind::Progress => proto::TaskResult {
-            task_id: msg.task_id,
-            result_name: msg.result_name,
-            data: msg.data,
-            format: result_format_to_proto(msg.format).into(),
-            is_final: msg.is_final,
-            kind: proto::ResultKind::Progress.into(),
-            artifact: None,
-        },
-        ResultKind::Result => proto::TaskResult {
-            task_id: msg.task_id,
-            result_name: msg.result_name,
-            data: msg.data,
-            format: result_format_to_proto(msg.format).into(),
-            is_final: msg.is_final,
-            kind: proto::ResultKind::Result.into(),
-            artifact,
-        },
-    }
-}
-
-fn result_format_to_proto(format: ResultFormat) -> proto::ResultFormat {
-    match format {
-        ResultFormat::Json => proto::ResultFormat::Json,
-        ResultFormat::Bytes => proto::ResultFormat::Bytes,
-        ResultFormat::Unspecified => proto::ResultFormat::Unspecified,
-    }
-}
-
-/// Queue the end-of-stream marker behind every result already pushed.
-///
-/// It goes through the result channel (not straight onto the proto stream)
-/// so the relay forwards it only after all earlier results.
-fn send_final_marker(task_id: i32, result_tx: &ResultSender) {
-    let final_marker = TaskResultMessage {
-        task_id,
-        result_name: String::new(),
-        data: Vec::new(),
-        format: ResultFormat::Unspecified,
-        is_final: true,
-        kind: ResultKind::Result,
-        stash_handle: String::new(),
-        stash_format: ResultFormat::Unspecified,
-        stash_size: 0,
-        artifact: None,
-    };
-    if result_tx.send(final_marker).is_err() {
-        error!(task_id, "Failed to queue final marker");
-    }
 }
 
 fn send_ready(
@@ -281,15 +206,4 @@ pub(super) fn guest_linear_task<P: GuestPlugin>(plugin: &P, exec: TaskExecution)
     }
 
     send_final_marker(task_id, &result_tx);
-}
-
-/// Convert a SDK [`LogEntry`] to the protobuf [`LogEntry`](proto::LogEntry) representation.
-pub(super) fn log_entry_to_proto(entry: LogEntry) -> proto::LogEntry {
-    proto::LogEntry {
-        timestamp_ns: entry.timestamp_ns,
-        level: i32::from(entry.level),
-        target: entry.target,
-        message: entry.message,
-        fields: entry.fields,
-    }
 }

@@ -27,6 +27,8 @@ pub enum ResultKind {
     ResultRef,
     /// A progress update (not a final result).
     Progress,
+    /// The task failed; `data` is the UTF-8 error message and `is_final` is set.
+    Error,
 }
 
 /// Transport-agnostic result message sent from [`ResultSink`](super::ResultSink)

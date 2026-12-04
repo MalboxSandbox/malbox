@@ -24,7 +24,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use tracing::{info, warn};
 
-#[cfg(feature = "guest")]
+#[cfg(feature = "rpc")]
 use crate::stash::ResultStash;
 
 #[derive(Serialize)]
@@ -46,7 +46,7 @@ pub(super) struct ContextInner {
     pub config: HashMap<String, String>,
     pub emitter: Arc<dyn TransportEmitter + Send + Sync>,
     pub result_tx: Mutex<Option<ResultSender>>,
-    #[cfg(feature = "guest")]
+    #[cfg(feature = "rpc")]
     pub stash: Option<Arc<ResultStash>>,
     pub claimed_paths: Mutex<HashSet<PathBuf>>,
     /// Analysed artifacts pushed so far (checked against `malbox.max_artifacts`).
@@ -84,14 +84,14 @@ impl Context {
     ///
     /// Used by the runtime; downstream test code should use
     /// [`Context::test_new`](crate::testkit) under the `testkit` feature.
-    #[cfg(any(test, feature = "host", feature = "guest", feature = "testkit"))]
+    #[cfg(any(test, feature = "rpc", feature = "testkit"))]
     pub(crate) fn new(
         task_id: i32,
         sample_path: PathBuf,
         config: HashMap<String, String>,
         emitter: Arc<dyn TransportEmitter + Send + Sync>,
         result_tx: Option<ResultSender>,
-        #[cfg(feature = "guest")] stash: Option<Arc<ResultStash>>,
+        #[cfg(feature = "rpc")] stash: Option<Arc<ResultStash>>,
     ) -> Self {
         Self {
             inner: Arc::new(ContextInner {
@@ -100,7 +100,7 @@ impl Context {
                 config,
                 emitter,
                 result_tx: Mutex::new(result_tx),
-                #[cfg(feature = "guest")]
+                #[cfg(feature = "rpc")]
                 stash,
                 claimed_paths: Mutex::new(HashSet::new()),
                 analysed_pushes: AtomicU64::new(0),
@@ -238,8 +238,8 @@ impl Context {
     ///
     /// Called by the runtime after `on_stop` to signal end-of-task.
     #[cfg_attr(
-        not(any(test, feature = "host")),
-        expect(dead_code, reason = "only the host runtime closes the channel")
+        not(any(test, feature = "host-rpc")),
+        expect(dead_code, reason = "only the host runtimes close the channel")
     )]
     pub(crate) fn close_result_channel(&self) {
         if let Ok(mut guard) = self.inner.result_tx.lock() {
@@ -464,7 +464,7 @@ mod tests {
             config,
             noop_emitter(),
             None,
-            #[cfg(feature = "guest")]
+            #[cfg(feature = "rpc")]
             None,
         );
         assert_eq!(ctx.task().id(), 7);
@@ -487,7 +487,7 @@ mod tests {
                 config,
                 noop_emitter(),
                 None,
-                #[cfg(feature = "guest")]
+                #[cfg(feature = "rpc")]
                 None,
             )
         };
@@ -516,7 +516,7 @@ mod tests {
             config,
             noop_emitter(),
             None,
-            #[cfg(feature = "guest")]
+            #[cfg(feature = "rpc")]
             None,
         );
         assert_eq!(

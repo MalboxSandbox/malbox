@@ -4,8 +4,9 @@
 //!
 //! Plugins come in two flavors:
 //!
-//! - **Host plugins** run on the daemon and communicate over IPC. Mark your
-//!   struct with [`#[malbox::host_plugin]`](macro@host_plugin).
+//! - **Host plugins** run on the daemon host, either as a native process over
+//!   IPC or in a restricted container over gRPC. Mark your struct with
+//!   [`#[malbox::host_plugin]`](macro@host_plugin).
 //! - **Guest plugins** run inside a sandboxed environment and communicate over gRPC.
 //!   Mark your struct with [`#[malbox::guest_plugin]`](macro@guest_plugin).
 //!
@@ -45,6 +46,7 @@ pub mod context;
 pub mod error;
 pub mod health;
 pub mod meta;
+pub mod paths;
 pub mod plugin;
 pub mod plugin_info;
 pub mod report;
@@ -55,7 +57,7 @@ pub mod runtime;
 pub mod internal;
 #[doc(hidden)]
 pub mod log;
-#[cfg(feature = "guest")]
+#[cfg(feature = "rpc")]
 pub(crate) mod stash;
 
 #[cfg(any(test, feature = "testkit"))]
@@ -90,9 +92,12 @@ pub use context::{AncestryEntry, ArtifactInfo, Context, ResultSink, TaskInfo};
 pub use error::{Result, SdkError};
 pub use health::HealthStatus;
 pub use meta::{ExecutionContext, PluginMeta, PluginState};
+pub use paths::{data_dir, plugin_dir};
 pub use plugin::{GuestPlugin, HostPlugin, LaunchResult, Plugin};
 pub use report::{
     CustomKind, IndicatorKind, IndicatorKindError, REPORT_RESULT_NAME, Report, ReportBuilder,
     SCHEMA_VERSION, SectionBuilder, Verdict,
 };
 pub use result::PluginResult;
+#[cfg(feature = "host-rpc")]
+pub use runtime::run_host;
