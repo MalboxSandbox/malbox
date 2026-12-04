@@ -11,7 +11,7 @@ use malbox_machinery::{Machine, MachineId, Snapshot, SnapshotId, SnapshotInfo};
 use tracing::info;
 
 use crate::error::{status, tolerate};
-use crate::spec::{create_body, read_spec};
+use crate::spec::read_spec;
 use crate::{
     ContainerError, ContainerProvider, LABEL_MACHINE, LABEL_SNAPSHOT_NAME, SNAPSHOT_REPO,
     container_name,
@@ -97,7 +97,7 @@ impl ContainerProvider {
         let info = docker.inspect_container(&cname, None).await?;
         let labels = info.config.and_then(|c| c.labels).unwrap_or_default();
         let spec = read_spec(&labels)?;
-        let body = create_body(&spec, &snapshot.0, &self.config.network)?;
+        let body = self.body(&spec, &snapshot.0).await?;
 
         // Hold the allocation lock so no new machine takes the IP while the
         // container is briefly absent.

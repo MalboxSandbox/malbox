@@ -16,6 +16,9 @@ struct ExecTransportConfig {
     /// Base directory for relative guest paths.
     #[serde(default = "default_sample_dir")]
     sample_dir: String,
+    /// Cap on each of stdout and stderr of one exec, in bytes.
+    #[serde(default)]
+    max_output_bytes: Option<u64>,
 }
 
 fn default_sample_dir() -> String {
@@ -42,6 +45,7 @@ impl ContainerProvider {
             docker: self.docker().await?.clone(),
             container: container_name(machine.id()),
             sample_dir: config.sample_dir,
+            max_output: config.max_output_bytes,
         })
     }
 }

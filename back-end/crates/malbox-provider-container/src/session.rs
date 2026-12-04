@@ -21,6 +21,8 @@ pub(crate) struct ContainerSession {
     pub(crate) docker: Docker,
     pub(crate) container: String,
     pub(crate) sample_dir: String,
+    /// Cap on each of stdout and stderr of one exec, in bytes.
+    pub(crate) max_output: Option<u64>,
 }
 
 /// Resolve a guest path: absolute paths stay, relative ones join `sample_dir`.
@@ -160,6 +162,7 @@ impl ContainerSession {
 
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
+        let max_output = self.max_output;
         let drain = async {
             while let Some(chunk) = output.try_next().await? {
                 match chunk {
@@ -167,8 +170,14 @@ impl ContainerSession {
                     LogOutput::StdErr { message } => stderr.extend_from_slice(&message),
                     LogOutput::StdIn { .. } | LogOutput::Console { .. } => {}
                 }
+                if let Some(limit) = max_output {
+                    let longest = u64::try_from(stdout.len().max(stderr.len())).unwrap_or(u64::MAX);
+                    if longest > limit {
+                        return Err(ContainerError::OutputLimit { limit });
+                    }
+                }
             }
-            Ok::<_, bollard::errors::Error>(())
+            Ok::<_, ContainerError>(())
         };
         match opts.timeout {
             Some(duration) => tokio::time::timeout(duration, drain).await.map_err(|_| {

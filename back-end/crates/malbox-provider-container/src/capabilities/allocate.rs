@@ -16,21 +16,25 @@ use tracing::{debug, info, warn};
 
 use crate::error::tolerate;
 use crate::network::pick_ip;
-use crate::spec::{ContainerSpec, create_body, read_spec};
+use crate::spec::{ContainerSpec, read_spec};
 use crate::{
     ContainerError, ContainerOverrides, ContainerProvider, LABEL_MACHINE, container_name,
     managed_filter, validate_name,
 };
 
-/// Runtime machine handle with its endpoint set.
-fn machine_handle(id: &str, ip: Ipv4Addr) -> Machine {
+/// Runtime machine handle, with its endpoint set when it has an IP.
+fn machine_handle(id: &str, ip: Option<Ipv4Addr>) -> Machine {
     let mut machine = Machine::new(MachineId(id.to_string()));
-    machine.set_endpoint(Some(MachineEndpoint {
+    machine.set_endpoint(ip.map(|ip| endpoint(id, ip)));
+    machine
+}
+
+fn endpoint(id: &str, ip: Ipv4Addr) -> MachineEndpoint {
+    MachineEndpoint {
         address: ip.into(),
         id: id.to_string(),
         platform: Platform::Linux,
-    }));
-    machine
+    }
 }
 
 fn map_state(state: Option<ContainerSummaryStateEnum>) -> MachineState {
@@ -47,6 +51,43 @@ fn map_state(state: Option<ContainerSummaryStateEnum>) -> MachineState {
 }
 
 impl ContainerProvider {
+    /// The image a machine runs: its archive loaded, or its registry
+    /// reference pulled and pinned. Hardened images must declare no volumes.
+    async fn machine_image(
+        &self,
+        archive: Option<&str>,
+        reference: Option<&str>,
+    ) -> Result<String, ContainerError> {
+        let image = match (archive, reference) {
+            (Some(_), Some(_)) => {
+                return Err(ContainerError::Config(
+                    "set either base_image or provider_config image, not both".to_string(),
+                ));
+            }
+            (None, None) => {
+                return Err(ContainerError::Config(
+                    "container machines need base_image (an image archive) or provider_config image (a registry reference)"
+                        .to_string(),
+                ));
+            }
+            (Some(archive), None) => self.ensure_image(archive).await?,
+            (None, Some(reference)) => {
+                malbox_container::Engine::from_docker(self.docker().await?.clone())
+                    .ensure_image(reference)
+                    .await?
+            }
+        };
+        if self.config.hardened.is_some() {
+            let volumes = malbox_container::image::volumes(self.docker().await?, &image).await?;
+            if !volumes.is_empty() {
+                return Err(ContainerError::Config(format!(
+                    "image {image} declares VOLUME {volumes:?}; hardened containers cannot run images with volumes"
+                )));
+            }
+        }
+        Ok(image)
+    }
+
     async fn create_machine(
         &self,
         params: &CreateMachineParams,
@@ -68,11 +109,15 @@ impl ContainerProvider {
             None => ContainerOverrides::default(),
         };
 
-        let archive = params.base_image.as_deref().ok_or_else(|| {
-            ContainerError::Config("container machines require an image archive".to_string())
-        })?;
-        let image = self.ensure_image(archive).await?;
-
+        let hardened = self.config.hardened.as_ref();
+        if hardened.is_none() && (overrides.pids.is_some() || overrides.tmp_mb.is_some()) {
+            return Err(ContainerError::Config(
+                "pids and tmp_mb need [hardened]".to_string(),
+            ));
+        }
+        let image = self
+            .machine_image(params.base_image.as_deref(), overrides.image.as_deref())
+            .await?;
         let docker = self.docker().await?;
         let cname = container_name(&MachineId(params.name.clone()));
 
@@ -89,22 +134,29 @@ impl ContainerProvider {
             "Ignoring disk_size_mb; container storage quotas need overlay2 on xfs+pquota"
         );
 
-        let _guard = self.alloc_lock.lock().await;
-        let containers = docker
-            .list_containers(Some(ListContainersOptions {
-                all: true,
-                filters: Some(managed_filter()),
-                ..Default::default()
-            }))
-            .await?;
-        let taken: HashSet<Ipv4Addr> = containers
-            .iter()
-            .filter_map(|c| c.labels.as_ref())
-            .filter_map(|labels| read_spec(labels).ok())
-            .map(|spec| spec.ip)
-            .collect();
-        let ip = pick_ip(self.subnet, &taken)
-            .ok_or_else(|| ContainerError::Config("subnet exhausted".to_string()))?;
+        // Network machines hold the allocation lock until their container
+        // (and so their IP) exists.
+        let (_guard, ip) = if hardened.is_some() {
+            (None, None)
+        } else {
+            let guard = self.alloc_lock.lock().await;
+            let containers = docker
+                .list_containers(Some(ListContainersOptions {
+                    all: true,
+                    filters: Some(managed_filter()),
+                    ..Default::default()
+                }))
+                .await?;
+            let taken: HashSet<Ipv4Addr> = containers
+                .iter()
+                .filter_map(|c| c.labels.as_ref())
+                .filter_map(|labels| read_spec(labels).ok())
+                .filter_map(|spec| spec.ip)
+                .collect();
+            let ip = pick_ip(self.subnet, &taken)
+                .ok_or_else(|| ContainerError::Config("subnet exhausted".to_string()))?;
+            (Some(guard), Some(ip))
+        };
 
         let spec = ContainerSpec {
             name: params.name.clone(),
@@ -114,6 +166,9 @@ impl ContainerProvider {
             runtime: overrides.runtime.or_else(|| self.config.runtime.clone()),
             cap_add: overrides.cap_add,
             command: overrides.command,
+            binds: overrides.binds,
+            pids: hardened.map(|h| overrides.pids.unwrap_or(h.pids)),
+            tmp_mb: hardened.map(|h| overrides.tmp_mb.unwrap_or(h.tmp_mb)),
         };
         docker
             .create_container(
@@ -121,10 +176,10 @@ impl ContainerProvider {
                     name: Some(cname.clone()),
                     ..Default::default()
                 }),
-                create_body(&spec, &image, &self.config.network)?,
+                self.body(&spec, &image).await?,
             )
             .await?;
-        info!(container = %cname, %ip, %image, runtime = ?spec.runtime, "Container created");
+        info!(container = %cname, ip = ?ip, %image, runtime = ?spec.runtime, "Container created");
 
         Ok(machine_handle(&params.name, ip))
     }
@@ -216,11 +271,7 @@ impl ContainerProvider {
                 let mut machine = Machine::new(MachineId(id.clone()));
                 machine.set_state(map_state(c.state));
                 match read_spec(&labels) {
-                    Ok(spec) => machine.set_endpoint(Some(MachineEndpoint {
-                        address: spec.ip.into(),
-                        id,
-                        platform: Platform::Linux,
-                    })),
+                    Ok(spec) => machine.set_endpoint(spec.ip.map(|ip| endpoint(&id, ip))),
                     Err(e) => warn!(machine = %id, error = %e, "Container has no usable spec"),
                 }
                 Some(machine)
@@ -241,11 +292,7 @@ impl ContainerProvider {
         };
         let labels = info.config.and_then(|c| c.labels).unwrap_or_default();
         let spec = read_spec(&labels)?;
-        Ok(Some(MachineEndpoint {
-            address: spec.ip.into(),
-            id: machine.id().0.clone(),
-            platform: Platform::Linux,
-        }))
+        Ok(spec.ip.map(|ip| endpoint(&machine.id().0, ip)))
     }
 }
 
@@ -292,5 +339,50 @@ impl Allocate for ContainerProvider {
             container: container_name(machine.id()),
             engine_host: self.config.socket.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use malbox_machinery::Arch;
+    use malbox_machinery::provider::TomlValue;
+
+    fn table(entries: &[(&str, TomlValue)]) -> TomlValue {
+        let mut value = TomlValue::from(std::collections::BTreeMap::<String, TomlValue>::new());
+        let table = value.as_table_mut().expect("a table");
+        for (key, entry) in entries {
+            table.insert((*key).to_string(), entry.clone());
+        }
+        value
+    }
+
+    #[tokio::test]
+    async fn conflicting_image_sources_are_rejected() {
+        // Never dialed: the conflict is rejected before any engine call.
+        let socket = tempfile::NamedTempFile::new().unwrap();
+        let provider = ContainerProvider::new(&table(&[(
+            "socket",
+            TomlValue::String(format!("unix://{}", socket.path().display())),
+        )]))
+        .unwrap();
+        let params = CreateMachineParams {
+            name: "conflict".to_string(),
+            platform: Platform::Linux,
+            arch: Arch::X64,
+            cpus: 1,
+            memory_mb: 256,
+            disk_size_mb: 0,
+            base_image: Some("/images/alpine.tar".to_string()),
+            provider_config: Some(table(&[(
+                "image",
+                TomlValue::String("docker.io/library/alpine:3.20".into()),
+            )])),
+        };
+        let err = provider.create_machine(&params).await.unwrap_err();
+        assert!(
+            matches!(&err, ContainerError::Config(m) if m.contains("not both")),
+            "{err}"
+        );
     }
 }

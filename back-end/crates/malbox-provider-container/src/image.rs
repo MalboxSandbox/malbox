@@ -2,8 +2,7 @@
 
 use std::time::UNIX_EPOCH;
 
-use bollard::query_parameters::{ImportImageOptions, TagImageOptions};
-use futures::TryStreamExt;
+use bollard::query_parameters::TagImageOptions;
 use sha2::{Digest, Sha256};
 use tracing::info;
 
@@ -42,25 +41,8 @@ impl ContainerProvider {
         }
 
         info!(archive = %path, %reference, "Loading image archive");
-        let file = tokio::fs::File::open(path).await?;
-        let body = bollard::body_try_stream(tokio_util::io::ReaderStream::new(file));
-        let mut events = docker.import_image(ImportImageOptions::default(), body, None);
-
-        let mut lines = Vec::new();
-        while let Some(event) = events.try_next().await? {
-            if let Some(detail) = event.error_detail {
-                return Err(ContainerError::Image(
-                    detail
-                        .message
-                        .unwrap_or_else(|| "image load failed".to_string()),
-                ));
-            }
-            if let Some(line) = event.stream {
-                lines.push(line);
-            }
-        }
-
-        let loaded = parse_loaded(&lines)?;
+        let loaded =
+            malbox_container::image::import_archive(docker, std::path::Path::new(path)).await?;
         docker
             .tag_image(
                 &loaded,
@@ -72,56 +54,5 @@ impl ContainerProvider {
             .await?;
         info!(%loaded, %reference, "Image archive loaded");
         Ok(reference)
-    }
-}
-
-/// Extract the single loaded image from `docker load` output lines.
-pub(crate) fn parse_loaded(lines: &[String]) -> Result<String, ContainerError> {
-    let loaded: Vec<&str> = lines
-        .iter()
-        .map(|line| line.trim())
-        .filter_map(|line| {
-            line.strip_prefix("Loaded image: ")
-                .or_else(|| line.strip_prefix("Loaded image ID: "))
-        })
-        .map(str::trim)
-        .collect();
-
-    match loaded.as_slice() {
-        [image] => Ok((*image).to_string()),
-        _ => Err(ContainerError::Image(
-            "archive must contain exactly one image".to_string(),
-        )),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn lines(items: &[&str]) -> Vec<String> {
-        items.iter().map(ToString::to_string).collect()
-    }
-
-    #[test]
-    fn parses_tagged_image() {
-        assert_eq!(
-            parse_loaded(&lines(&["Loaded image: alpine:3.20\n"])).unwrap(),
-            "alpine:3.20"
-        );
-    }
-
-    #[test]
-    fn parses_image_id() {
-        assert_eq!(
-            parse_loaded(&lines(&["progress", "Loaded image ID: sha256:ab\n"])).unwrap(),
-            "sha256:ab"
-        );
-    }
-
-    #[test]
-    fn rejects_zero_or_multiple_images() {
-        assert!(parse_loaded(&lines(&["nothing here"])).is_err());
-        assert!(parse_loaded(&lines(&["Loaded image: a:1\n", "Loaded image: b:2\n"])).is_err());
     }
 }

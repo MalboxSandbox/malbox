@@ -1,6 +1,9 @@
 use std::time::Duration;
 use thiserror::Error;
 
+use malbox_container::EngineError;
+pub(crate) use malbox_container::error::{status, tolerate};
+
 /// Error type for container provider operations.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -34,24 +37,31 @@ pub enum ContainerError {
         /// How long the operation was allowed to run.
         duration: Duration,
     },
+    /// An exec's output outgrew its cap.
+    #[error("command output exceeded {limit} bytes")]
+    OutputLimit {
+        /// The cap, in bytes.
+        limit: u64,
+    },
 }
 
-/// HTTP status code of an engine error response, if it is one.
-pub(crate) fn status(e: &bollard::errors::Error) -> Option<u16> {
-    match e {
-        bollard::errors::Error::DockerResponseServerError { status_code, .. } => Some(*status_code),
-        _ => None,
-    }
-}
-
-/// Map engine responses with one of `codes` to `Ok(None)`.
-pub(crate) fn tolerate<T>(
-    result: Result<T, bollard::errors::Error>,
-    codes: &[u16],
-) -> Result<Option<T>, ContainerError> {
-    match result {
-        Ok(v) => Ok(Some(v)),
-        Err(e) if status(&e).is_some_and(|s| codes.contains(&s)) => Ok(None),
-        Err(e) => Err(e.into()),
+impl From<EngineError> for ContainerError {
+    fn from(e: EngineError) -> Self {
+        match e {
+            EngineError::Docker(e) => Self::Docker(e),
+            EngineError::Config(m) => Self::Config(m),
+            EngineError::Image(m) => Self::Image(m),
+            EngineError::Io(e) => Self::Io(e),
+            EngineError::Json(e) => Self::Json(e),
+            EngineError::Timeout {
+                operation,
+                duration,
+            } => Self::Timeout {
+                operation,
+                duration,
+            },
+            // `EngineError` is non-exhaustive; future variants surface as text.
+            other => Self::Config(other.to_string()),
+        }
     }
 }
