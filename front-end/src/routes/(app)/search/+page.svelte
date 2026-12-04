@@ -5,17 +5,17 @@
 	import { isApiError } from '#lib/api/errors.ts';
 	import { formatBytes, taskStatusLabel, truncateMiddle } from '#lib/api/format.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
-	import { groupFilters, searchHref, type Filter } from '#lib/search/query.ts';
+	import { groupFilters, isComparison, searchHref, type Filter } from '#lib/search/query.ts';
 	import { sampleNames, shortHash, displayName } from '#lib/search/names.ts';
 	import { recentSearches } from '#lib/search/history.svelte.ts';
 	import { relativeTime } from '#lib/search/time.ts';
 	import {
-		FACETS,
 		INDICES,
 		TAB_LABELS,
 		fieldLabel,
 		totalLabel,
-		valueLabel
+		valueLabel,
+		rangeLabel
 	} from '#lib/search/tabs.ts';
 	import FacetRail from '#lib/components/search/FacetRail.svelte';
 	import SamplePreview from '#lib/components/search/SamplePreview.svelte';
@@ -78,8 +78,6 @@
 	let loadingMore = $state(false);
 	let extraNames = $state<Map<string, string>>(new Map());
 	let selected = $state(0);
-	let editing = $state(false);
-	let draft = $state('');
 
 	$effect(() => {
 		extraItems = [];
@@ -87,13 +85,28 @@
 		nextCursor = data.page?.next_cursor ?? null;
 		hasMore = data.page?.has_more ?? false;
 		selected = 0;
-		editing = false;
 	});
 
 	const items = $derived(data.page ? [...data.page.items, ...extraItems] : []);
 	const nameOf = (sha: string | null | undefined) =>
 		sha ? (data.names.get(sha) ?? extraNames.get(sha)) : undefined;
-	const groups = $derived(groupFilters(data.filters));
+	// One chip per field for exact values ("Verdict is any of …"), one per range.
+	const chips = $derived([
+		...groupFilters(data.filters.filter((f) => !isComparison(f))).map((g) => ({
+			key: `eq:${g.field}`,
+			field: fieldLabel(g.field, data.index),
+			op: g.values.length > 1 ? 'is any of' : 'is',
+			value: g.values.map((v) => valueLabel(g.field, v)).join(', '),
+			label: fieldLabel(g.field, data.index),
+			remove: () => go(data.filters.filter((f) => f.field !== g.field || isComparison(f)))
+		})),
+		...data.filters.filter(isComparison).map((f) => ({
+			key: `range:${f.field}:${f.value}`,
+			...rangeLabel(f, data.index),
+			label: fieldLabel(f.field, data.index),
+			remove: () => go(data.filters.filter((x) => x !== f))
+		}))
+	]);
 
 	interface Row {
 		key: string;
@@ -164,15 +177,14 @@
 		go(data.filters.filter((f) => f.field !== field));
 	}
 
-	function startEditing() {
-		draft = data.queries[data.index] || data.text;
-		editing = true;
+	function setRanges(field: string, values: string[]) {
+		const kept = data.filters.filter((f) => f.field !== field || !isComparison(f));
+		go([...kept, ...values.map((value) => ({ field, value }))]);
 	}
 
-	function applyDraft(e: SubmitEvent) {
-		e.preventDefault();
-		recentSearches.add(draft);
-		go([], data.index, draft);
+	function addFilter(field: string, value: string) {
+		if (data.filters.some((f) => f.field === field && f.value === value)) return;
+		go([...data.filters, { field, value }]);
 	}
 
 	async function loadMore() {
@@ -341,62 +353,21 @@
 					{/if}
 				</h1>
 				<span class="text-[13px] text-[var(--color-text-secondary)]">{summary}</span>
-				<button
-					type="button"
-					onclick={() => (editing ? (editing = false) : startEditing())}
-					aria-pressed={editing}
-					class="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)] {editing
-						? 'bg-[var(--color-bg-card)] text-[var(--color-text-primary)]'
-						: 'text-[var(--color-text-secondary)]'}"
-				>
-					<svg
-						class="h-3.5 w-3.5"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6" /></svg
-					>
-					Edit as query
-				</button>
 			</div>
 
-			{#if editing}
-				<form onsubmit={applyDraft} class="flex gap-2">
-					<label for="raw-query" class="sr-only">Query</label>
-					<input
-						id="raw-query"
-						bind:value={draft}
-						spellcheck="false"
-						class="h-9 min-w-0 flex-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 text-[13px] text-[var(--color-text-primary)] focus:border-[var(--color-accent)] focus:outline-none"
-					/>
-					<button
-						type="submit"
-						class="h-9 rounded-lg bg-[var(--color-accent)] px-3 text-[13px] font-medium text-white transition-colors hover:bg-[var(--color-accent-hover)]"
-						>Apply</button
-					>
-				</form>
-			{/if}
-
-			{#if groups.length > 0}
+			{#if chips.length > 0}
 				<div class="flex flex-wrap items-center gap-1.5">
-					{#each groups as g (g.field)}
+					{#each chips as c (c.key)}
 						<span
 							class="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md bg-[var(--color-bg-card)] pl-2 pr-0.5 text-[13px]"
 						>
-							<span class="text-[var(--color-text-secondary)]">{fieldLabel(g.field)}</span>
-							<span class="text-[var(--color-text-secondary)]"
-								>{g.values.length > 1 ? 'is any of' : 'is'}</span
-							>
-							<span class="font-medium text-[var(--color-text-primary)]"
-								>{g.values.map((v) => valueLabel(g.field, v)).join(', ')}</span
-							>
+							<span class="text-[var(--color-text-secondary)]">{c.field}</span>
+							<span class="text-[var(--color-text-secondary)]">{c.op}</span>
+							<span class="font-medium text-[var(--color-text-primary)]">{c.value}</span>
 							<button
 								type="button"
-								aria-label="Remove {fieldLabel(g.field)} filter"
-								onclick={() => clearField(g.field)}
+								aria-label="Remove {c.label} filter"
+								onclick={c.remove}
 								class="inline-flex h-[22px] w-[22px] items-center justify-center rounded text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-border)] hover:text-[var(--color-text-primary)]"
 							>
 								<svg
@@ -424,12 +395,17 @@
 		<div class="flex flex-wrap items-start gap-6">
 			<div class="min-w-0 flex-[1_1_200px] lg:max-w-[232px]">
 				<FacetRail
-					fields={FACETS[data.index]}
+					index={data.index}
+					fields={data.capabilities.indices[data.index]}
 					facets={data.facets?.facets ?? {}}
 					filters={data.filters}
+					query={data.queries[data.index] ?? ''}
+					text={data.text}
 					windowDays={data.facets?.window_days ?? data.capabilities.facet_window_days}
 					onToggle={toggle}
 					onClear={clearField}
+					onRanges={setRanges}
+					onAdd={addFilter}
 				/>
 			</div>
 

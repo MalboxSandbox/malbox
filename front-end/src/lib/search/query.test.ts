@@ -5,6 +5,8 @@ import {
 	clause,
 	detectHash,
 	detectIndicator,
+	facetQuery,
+	facetRequests,
 	indicatorHref,
 	indicatorQuery,
 	parseFilters,
@@ -83,6 +85,59 @@ describe('buildQuery', () => {
 		expect(buildQuery('', f, new Set(['verdict', 'status']))).toBe(
 			'(verdict:"malicious" OR verdict:"suspicious")'
 		);
+	});
+});
+
+describe('range filters', () => {
+	it('keeps ranges unquoted and ANDs them', () => {
+		expect(
+			buildQuery('', [
+				{ field: 'score', value: '>=50' },
+				{ field: 'score', value: '<=80' },
+				{ field: 'created', value: '>now-7d' },
+				{ field: 'verdict', value: 'malicious' }
+			])
+		).toBe('verdict:"malicious" AND score:>=50 AND score:<=80 AND created:>now-7d');
+	});
+
+	it('quotes values that only look like ranges', () => {
+		expect(buildQuery('', [{ field: 'label', value: '>bad value' }])).toBe('label:">bad value"');
+	});
+});
+
+describe('facet counts', () => {
+	const filters = [
+		{ field: 'type', value: 'text/plain' },
+		{ field: 'verdict', value: 'malicious' },
+		{ field: 'score', value: '>=50' }
+	];
+
+	it('counts a group without its own picks but with every other filter', () => {
+		expect(facetQuery('cdn', filters, 'type')).toBe('(cdn) AND verdict:"malicious" AND score:>=50');
+		expect(facetQuery('cdn', filters, 'plugin')).toBe(
+			'(cdn) AND type:"text/plain" AND verdict:"malicious" AND score:>=50'
+		);
+		expect(facetQuery('', [{ field: 'type', value: 'x' }], 'type')).toBe('*');
+	});
+
+	it('shares a request between groups counted the same way', () => {
+		const reqs = facetRequests('', filters, ['verdict', 'type', 'plugin', 'source']);
+		expect(reqs).toEqual([
+			{ q: 'type:"text/plain" AND score:>=50', fields: ['verdict'] },
+			{ q: 'verdict:"malicious" AND score:>=50', fields: ['type'] },
+			{
+				q: 'type:"text/plain" AND verdict:"malicious" AND score:>=50',
+				fields: ['plugin', 'source']
+			}
+		]);
+	});
+
+	it('splits large groups to the per-request limit', () => {
+		const many = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+		expect(facetRequests('', [], many).map((r) => r.fields)).toEqual([
+			['a', 'b', 'c', 'd', 'e'],
+			['f', 'g']
+		]);
 	});
 });
 

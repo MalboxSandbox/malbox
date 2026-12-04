@@ -1,8 +1,8 @@
 import { getSearchCapabilities, search, searchFacets } from '#lib/api/search.ts';
 import { isApiError } from '#lib/api/errors.ts';
-import { buildQuery, parseFilters } from '#lib/search/query.ts';
+import { buildQuery, facetRequests, parseFilters } from '#lib/search/query.ts';
 import { sampleNames } from '#lib/search/names.ts';
-import { FACETS, INDICES, type TabTotal } from '#lib/search/tabs.ts';
+import { INDICES, PRELOADED_INDICATORS, railFacetFields, type TabTotal } from '#lib/search/tabs.ts';
 import type { FacetResponse, SearchIndex, SearchPage } from '#lib/api/types.ts';
 import type { PageLoad } from './$types';
 
@@ -55,20 +55,39 @@ export const load: PageLoad = async ({ fetch, depends, url }) => {
 	}
 
 	try {
-		const [page, facets] = await Promise.all([
+		// Counts for every regular field, plus the most used indicator kinds. Each
+		// group is counted without its own picks so its other values stay listed;
+		// groups counted the same way share a request (up to 5 fields each).
+		const fields = capabilities.indices[index];
+		const names = new Set(fields.map((f) => f.name));
+		const facetFields = [
+			...railFacetFields(fields),
+			...PRELOADED_INDICATORS.filter((k) => names.has(k))
+		];
+		const [page, facetParts] = await Promise.all([
 			search<unknown>(fetch, index, { q: queries[index], limit: 25 }),
-			searchFacets(fetch, index, { q: queries[index], fields: FACETS[index], size: 8 })
+			Promise.all(
+				facetRequests(text, filters, facetFields, names).map((r) =>
+					searchFacets(fetch, index, { q: r.q, fields: r.fields, size: 8 }).catch(
+						(): FacetResponse => ({ facets: {}, window_days: null })
+					)
+				)
+			)
 		]);
+		const facets: FacetResponse = {
+			facets: Object.assign({}, ...facetParts.map((f) => f.facets)),
+			window_days: facetParts.find((f) => f.window_days !== null)?.window_days ?? null
+		};
 		const shas = (page.items as { sha256?: string | null }[]).flatMap((h) =>
 			index !== 'tasks' && h.sha256 ? [h.sha256] : []
 		);
-		const [rest, names] = await Promise.all([others, sampleNames(fetch, shas)]);
+		const [rest, sampleNameMap] = await Promise.all([others, sampleNames(fetch, shas)]);
 		return {
 			...empty,
 			queries,
 			page,
 			facets,
-			names,
+			names: sampleNameMap,
 			totals: { ...Object.fromEntries(rest), [index]: page.total },
 			landing: false
 		};

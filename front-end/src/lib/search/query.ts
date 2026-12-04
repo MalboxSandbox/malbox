@@ -46,20 +46,37 @@ export function groupFilters(filters: Filter[]): { field: string; values: string
 	return groups;
 }
 
+// A range value such as `>=80` or `>now-7d`, sent unquoted.
+const COMPARISON = /^(>=|<=|>|<)[^\s"()]+$/;
+
+/** Whether a filter is a range (`score:>=80`) rather than an exact value. */
+export function isComparison(f: Filter): boolean {
+	return COMPARISON.test(f.value);
+}
+
+/** The clause for one filter: ranges unquoted, exact values quoted. */
+export function filterClause(f: Filter): string {
+	return isComparison(f) ? `${f.field}:${f.value}` : clause(f.field, f.value);
+}
+
 /**
- * The query sent for one index: the typed text AND every filter group (values
- * of one field are ORed). Filters on fields the index lacks are left out, so
- * the same refinements can be applied to every result tab.
+ * The query sent for one index: the typed text AND every filter. Exact values
+ * of one field are ORed; ranges are ANDed (`score:>=50 AND score:<=80`).
+ * Filters on fields the index lacks are left out, so the same refinements can
+ * be applied to every result tab.
  */
 export function buildQuery(text: string, filters: Filter[], fields?: ReadonlySet<string>): string {
 	const parts: string[] = [];
-	const groups = groupFilters(filters).filter((g) => !fields || fields.has(g.field));
+	const kept = filters.filter((f) => !fields || fields.has(f.field));
+	const groups = groupFilters(kept.filter((f) => !isComparison(f)));
+	const ranges = kept.filter(isComparison);
 	const t = text.trim();
-	if (t) parts.push(groups.length > 0 ? `(${t})` : t);
+	if (t) parts.push(groups.length + ranges.length > 0 ? `(${t})` : t);
 	for (const g of groups) {
 		const clauses = g.values.map((v) => clause(g.field, v));
 		parts.push(clauses.length > 1 ? `(${clauses.join(' OR ')})` : clauses[0]);
 	}
+	for (const r of ranges) parts.push(filterClause(r));
 	return parts.join(' AND ');
 }
 
@@ -185,4 +202,44 @@ export function indicatorQuery(kind: string, value: string, index: SearchIndex):
 /** Whether a kind has an indicator page: an ontology kind or an ATT&CK technique. */
 export function isPivotKind(kind: string): boolean {
 	return kind === 'ttp' || KIND_SET.has(kind);
+}
+
+/**
+ * The query to count one filter group's values with: everything except that
+ * group's own picks. Picking `type:text/plain` then still lists every other
+ * type with its count, while the other filters keep narrowing the counts.
+ */
+export function facetQuery(
+	text: string,
+	filters: Filter[],
+	field: string,
+	fields?: ReadonlySet<string>
+): string {
+	const others = filters.filter((f) => f.field !== field || isComparison(f));
+	return buildQuery(text, others, fields) || '*';
+}
+
+/**
+ * Facet requests for `facetFields`: fields counted with the same query share a
+ * request, at most `perRequest` fields each (the API takes 5).
+ */
+export function facetRequests(
+	text: string,
+	filters: Filter[],
+	facetFields: string[],
+	fields?: ReadonlySet<string>,
+	perRequest = 5
+): { q: string; fields: string[] }[] {
+	const byQuery = new Map<string, string[]>();
+	for (const field of facetFields) {
+		const q = facetQuery(text, filters, field, fields);
+		byQuery.set(q, [...(byQuery.get(q) ?? []), field]);
+	}
+	const out: { q: string; fields: string[] }[] = [];
+	for (const [q, group] of byQuery) {
+		for (let i = 0; i < group.length; i += perRequest) {
+			out.push({ q, fields: group.slice(i, i + perRequest) });
+		}
+	}
+	return out;
 }
