@@ -57,16 +57,18 @@ impl Command for UpdateCommand {
                 );
                 continue;
             }
-            let options = UpdateOptions {
-                mode: if self.force {
-                    UpdateMode::Force
-                } else {
-                    UpdateMode::IfNewer
-                },
-                channel: self.release_flags.channel(),
-                api_check: self.release_flags.api_check(),
-            };
-            match update_plugin(name, &lockfile, &client, plugins_dir, &platform, options).await {
+            let options = self.update_options();
+            match update_plugin(
+                name,
+                &lockfile,
+                &client,
+                plugins_dir,
+                &platform,
+                options,
+                &plugins_config.containers,
+            )
+            .await
+            {
                 Ok(outcome) if outcome.updated => {
                     println!(
                         "  {:<20} {} \u{2192} {}   updated",
@@ -101,6 +103,7 @@ impl Command for UpdateCommand {
                                 mode: UpdateMode::Force,
                                 ..options
                             },
+                            &plugins_config.containers,
                         )
                         .await
                         {
@@ -145,6 +148,19 @@ impl UpdateCommand {
             Ok(vec![name.clone()])
         } else {
             Ok(lockfile.plugins.keys().cloned().collect())
+        }
+    }
+
+    /// Update options from the command-line flags.
+    fn update_options(&self) -> UpdateOptions {
+        UpdateOptions {
+            mode: if self.force {
+                UpdateMode::Force
+            } else {
+                UpdateMode::IfNewer
+            },
+            channel: self.release_flags.channel(),
+            api_check: self.release_flags.api_check(),
         }
     }
 }

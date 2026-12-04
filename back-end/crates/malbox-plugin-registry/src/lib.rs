@@ -3,6 +3,8 @@
 
 /// HTTP client and on-disk cache for registry index files.
 pub mod client;
+/// Datasets, image pins and container Python environments of host plugins.
+pub mod container_assets;
 /// Detection of registry dependencies that installed plugins do not satisfy.
 pub mod deps;
 /// Registry error type and plugin name validation.

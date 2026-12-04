@@ -220,6 +220,7 @@ impl Command for InstallCommand {
             plugins_dir,
             existing,
             options.api_check,
+            &plugins_config.containers,
             &renderer,
         )
         .await

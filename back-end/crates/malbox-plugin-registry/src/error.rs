@@ -190,6 +190,43 @@ pub enum RegistryError {
         /// `[plugin] version` from the fetched manifest.
         manifest_version: String,
     },
+
+    /// A downloaded dataset did not match the hash its manifest declares.
+    #[error("dataset '{name}' checksum mismatch: expected sha256 {expected}, got {actual}")]
+    DatasetChecksum {
+        /// Dataset name from `[data.<name>]`.
+        name: String,
+        /// SHA-256 declared in the manifest.
+        expected: String,
+        /// SHA-256 of the download.
+        actual: String,
+    },
+
+    /// The container engine (rootless Podman) could not be used.
+    #[error("container engine error: {0}")]
+    Engine(String),
+
+    /// The image must be signature-verified but cannot be.
+    #[error(
+        "image {image} must be signature-verified but has no verifiable signature: declare [package] signature on a registry image, or unset [plugins.containers] require_signatures"
+    )]
+    SignatureRequired {
+        /// Image reference from `[package] image`.
+        image: String,
+    },
+
+    /// cosign rejected the image signature.
+    #[error("signature verification failed for image {image}: {stderr}")]
+    SignatureInvalid {
+        /// Image reference from `[package] image`.
+        image: String,
+        /// cosign's error output.
+        stderr: String,
+    },
+
+    /// A container-side install step failed.
+    #[error("{0}")]
+    StepFailed(String),
 }
 
 /// Result alias using [`RegistryError`].

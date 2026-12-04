@@ -24,6 +24,8 @@ fn sample_lockfile() -> Lockfile {
             commit: None,
             path: None,
             api: Some(ApiVersion::new(1, 0)),
+            image: Some("ghcr.io/x/yara@sha256:00".to_string()),
+            datasets: [("rules".to_string(), "ab".repeat(32))].into(),
         },
     );
     Lockfile { plugins }
@@ -48,6 +50,8 @@ fn round_trip() {
 
     let plugin = &loaded.plugins["yara-scanner"];
     assert_eq!(plugin.api, Some(ApiVersion::new(1, 0)));
+    assert_eq!(plugin.image.as_deref(), Some("ghcr.io/x/yara@sha256:00"));
+    assert_eq!(plugin.datasets["rules"], "ab".repeat(32));
     assert_eq!(plugin.version, "0.1.0");
     assert_eq!(plugin.repository, "malbox-plugins/yara-scanner");
     assert!(matches!(plugin.source, InstallSource::Registry));
@@ -103,6 +107,8 @@ fn insert_and_remove() {
             commit: None,
             path: None,
             api: None,
+            image: None,
+            datasets: std::collections::BTreeMap::new(),
         },
     );
     assert_eq!(lockfile.plugins.len(), 1);
@@ -142,6 +148,8 @@ fn branch_pin_round_trips() {
             commit: Some("a1b2c3d4e5f6".to_string()),
             path: None,
             api: None,
+            image: None,
+            datasets: std::collections::BTreeMap::new(),
         },
     );
     Lockfile { plugins }.write(&path).unwrap();

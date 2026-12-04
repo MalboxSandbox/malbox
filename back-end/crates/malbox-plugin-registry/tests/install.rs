@@ -68,7 +68,7 @@ fn write_script_plugin(dir: &Path, version: &str, api: Option<&str>) {
 async fn installed_plugins_dir(tmp: &TempDir) -> std::path::PathBuf {
     let plugins_dir = tmp.path().join("plugins");
     let good = tmp.path().join("good");
-    write_script_plugin(&good, "1.0.0", Some("1.0"));
+    write_script_plugin(&good, "1.0.0", Some("2.0"));
     let installed = install_from_local(
         &good,
         "py-plugin",
@@ -80,7 +80,7 @@ async fn installed_plugins_dir(tmp: &TempDir) -> std::path::PathBuf {
     .expect("compatible plugin installs");
     assert_eq!(
         installed.api.map(|a| a.to_string()).as_deref(),
-        Some("1.0"),
+        Some("2.0"),
         "recorded API"
     );
     plugins_dir
@@ -125,6 +125,7 @@ async fn ignore_api_installs_incompatible_plugin() {
     let checks = StageChecks {
         expected_version: None,
         api_check: ApiCheck::Enforce,
+        ..StageChecks::default()
     };
     let err = install_from_local(&future, "py-plugin", &plugins_dir, &checks, &NullObserver)
         .await
@@ -138,6 +139,7 @@ async fn ignore_api_installs_incompatible_plugin() {
     let checks = StageChecks {
         expected_version: None,
         api_check: ApiCheck::Ignore,
+        ..StageChecks::default()
     };
     let installed = install_from_local(&future, "py-plugin", &plugins_dir, &checks, &NullObserver)
         .await
@@ -154,10 +156,11 @@ async fn release_version_must_match_manifest() {
     let plugins_dir = installed_plugins_dir(&tmp).await;
 
     let mislabeled = tmp.path().join("mislabeled");
-    write_script_plugin(&mislabeled, "1.1.0", Some("1.0"));
+    write_script_plugin(&mislabeled, "1.1.0", Some("2.0"));
     let checks = StageChecks {
         expected_version: Some("1.2.0".into()),
         api_check: ApiCheck::Ignore,
+        ..StageChecks::default()
     };
     let err = install_from_local(
         &mislabeled,

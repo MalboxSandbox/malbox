@@ -162,7 +162,7 @@ async fn run_uv<'a>(
 
 /// The SDK wheel for this malbox version, searched in [`SDK_WHEEL_ENV`],
 /// `<exe dir>/../share/malbox/python` and `<data dir>/python`.
-fn find_sdk_wheel(plugin: &str) -> Result<PathBuf> {
+pub(crate) fn find_sdk_wheel(plugin: &str) -> Result<PathBuf> {
     let version = env!("CARGO_PKG_VERSION");
     let mut dirs = Vec::new();
     if let Some(path) = std::env::var_os(SDK_WHEEL_ENV).map(PathBuf::from) {

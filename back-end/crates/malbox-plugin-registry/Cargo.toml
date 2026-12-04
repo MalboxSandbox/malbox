@@ -7,6 +7,9 @@ edition = "2024"
 malbox-installer = { path = "../malbox-installer" }
 malbox-config = { path = "../malbox-config" }
 malbox-plugin-manifest = { path = "../malbox-plugin-manifest", features = ["binary"] }
+malbox-container = { path = "../malbox-container" }
+sha2 = { workspace = true }
+hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

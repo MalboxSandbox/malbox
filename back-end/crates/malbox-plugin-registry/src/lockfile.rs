@@ -1,7 +1,7 @@
 use crate::error::{RegistryError, Result};
 use malbox_plugin_manifest::api::ApiVersion;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 /// Contents of `plugins.lock`: every plugin installed through the registry tooling.
@@ -62,6 +62,12 @@ pub struct LockedPlugin {
     /// Plugin API the installed plugin targets; `None` only when it was
     /// installed with `--ignore-api` and its API could not be read.
     pub api: Option<ApiVersion>,
+    /// Digest-pinned image of a plugin packaged as an image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// SHA-256 of each installed dataset, keyed by dataset name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub datasets: BTreeMap<String, String>,
 }
 
 /// Where an installed plugin came from.

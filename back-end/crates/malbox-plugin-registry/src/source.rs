@@ -1,6 +1,7 @@
 use crate::error::{RegistryError, Result};
 use crate::install::{
-    InstalledPlugin, StageChecks, load_manifest, replace_installed, verify_staged_plugin,
+    InstalledPlugin, StageChecks, load_manifest, prepare_staged, replace_installed,
+    verify_staged_plugin,
 };
 use crate::resolve::SourceRef;
 use malbox_installer::progress::ProgressObserver;
@@ -251,7 +252,7 @@ async fn build_and_stage(
     let verified = verify_staged_plugin(&staging_plugin, checks)
         .inspect_err(|e| observer.step_failed("Validating plugin manifest", &e.to_string()))?;
     observer.step_completed("Validating plugin manifest", "");
-    crate::python_env::provision(&staging_plugin, verified.manifest(), observer).await?;
+    let pins = prepare_staged(&staging_plugin, &verified, checks, observer).await?;
 
     observer.step_started("Installing to plugins directory");
     let dest = plugins_dir.join(plugin_name);
@@ -259,7 +260,7 @@ async fn build_and_stage(
         .inspect_err(|e| observer.step_failed("Installing to plugins directory", &e.to_string()))?;
     observer.step_completed("Installing to plugins directory", "");
 
-    Ok(verified.into_installed(dest))
+    Ok(verified.into_installed(dest, pins))
 }
 
 // Task 2: Streaming command execution
@@ -545,6 +546,8 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> Result<()> {
                 || name_str == "__pycache__"
                 || name_str == "target"
                 || name_str == ".venv"
+                || name_str == ".venv-oci"
+                || name_str == "malbox-data"
                 || name_str == "node_modules"
             {
                 continue;
@@ -682,7 +685,7 @@ async fn copy_prebuilt_local(
     let verified = verify_staged_plugin(&staging_plugin, checks)
         .inspect_err(|e| observer.step_failed("Validating plugin manifest", &e.to_string()))?;
     observer.step_completed("Validating plugin manifest", "");
-    crate::python_env::provision(&staging_plugin, verified.manifest(), observer).await?;
+    let pins = prepare_staged(&staging_plugin, &verified, checks, observer).await?;
 
     observer.step_started("Installing to plugins directory");
     let dest = plugins_dir.join(plugin_name);
@@ -690,5 +693,5 @@ async fn copy_prebuilt_local(
         .inspect_err(|e| observer.step_failed("Installing to plugins directory", &e.to_string()))?;
     observer.step_completed("Installing to plugins directory", "");
 
-    Ok(verified.into_installed(dest))
+    Ok(verified.into_installed(dest, pins))
 }

@@ -7,6 +7,7 @@ use crate::resolve::{
     ApiCheck, Platform, PluginSpecifier, RefSelector, RequestedStrategy, ResolveOptions,
     SpecifierSource,
 };
+use malbox_config::plugins::ContainersConfig;
 use malbox_installer::Channel;
 use malbox_installer::github::GitHubClient;
 use malbox_installer::progress::NullObserver;
@@ -184,6 +185,7 @@ pub async fn update_plugin(
     plugins_dir: &std::path::Path,
     platform: &Platform,
     options: UpdateOptions,
+    containers: &ContainersConfig,
 ) -> Result<UpdateOutcome> {
     let locked = lockfile
         .plugins
@@ -252,6 +254,7 @@ pub async fn update_plugin(
         plugins_dir,
         ExistingInstall::Replace,
         options.api_check,
+        containers,
         &NullObserver,
     )
     .await?;
