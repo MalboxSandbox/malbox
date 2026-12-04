@@ -121,6 +121,7 @@
           file
           _7zz
           uv
+          cosign
           innoextract
           gnupg
 
