@@ -17,7 +17,6 @@ malbox-plugin-sdk = { path = "../malbox-plugin-sdk" }
 malbox-plugin-transport = { path = "../malbox-plugin-transport" }
 malbox-scheduler = { path = "../malbox-scheduler" }
 malbox-search = { path = "../malbox-search" }
-malbox-tracing = { path = "../malbox-tracing" }
 tokio = { workspace = true }
 tokio-util = { workspace = true, features = ["io"] }
 serde = { workspace = true }
@@ -27,7 +26,6 @@ thiserror = { workspace = true }
 uuid.workspace = true
 futures = { workspace = true }
 axum = { version = "0.8.9", features = ["multipart"] }
-axum-macros = "0.5.1"
 axum_typed_multipart = "0.16.6"
 dotenvy = "0.15.7"
 sqlx = { workspace = true }

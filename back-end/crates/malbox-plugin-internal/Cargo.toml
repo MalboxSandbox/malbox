@@ -33,7 +33,6 @@ tonic = "0.14.6"
 tracing.workspace = true
 nix = { version = "0.31", features = ["process", "signal", "user"] }
 
-color-eyre.workspace = true
 sha2.workspace = true
 hex.workspace = true
 thiserror.workspace = true

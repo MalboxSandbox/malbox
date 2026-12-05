@@ -353,17 +353,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "axum-macros"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7aa268c23bfbbd2c4363b9cd302a4f504fb2a9dfe7e3451d66f35dd392e20aca"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
 name = "axum-server"
 version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3481,7 +3470,6 @@ dependencies = [
 name = "malbox-database"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "malbox-config",
  "serde",
  "serde_json",
@@ -3510,7 +3498,6 @@ name = "malbox-http"
 version = "0.1.0"
 dependencies = [
  "axum",
- "axum-macros",
  "axum-server",
  "axum_typed_multipart",
  "base64 0.22.1",
@@ -3525,7 +3512,6 @@ dependencies = [
  "malbox-resources",
  "malbox-scheduler",
  "malbox-search",
- "malbox-tracing",
  "malbox-utils",
  "serde",
  "serde_json",
@@ -3600,10 +3586,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "inventory",
- "malbox-config",
  "serde",
- "serde_json",
- "thiserror 2.0.21",
  "toml 1.1.2+spec-1.1.0",
 ]
 
@@ -3637,7 +3620,6 @@ dependencies = [
  "arc-swap",
  "async-stream",
  "bollard",
- "color-eyre",
  "dashmap",
  "futures",
  "hex",
@@ -3746,7 +3728,6 @@ dependencies = [
 name = "malbox-plugin-sdk-cpp"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "cbindgen",
  "malbox-plugin-sdk",
  "malbox-plugin-transport",
