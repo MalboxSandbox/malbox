@@ -14,7 +14,8 @@ use malbox_plugin_sdk::report::{
     ArtifactRef, Block, Indicator, IndicatorKind, PluginInfo, Report, SCHEMA_VERSION, Section, Ttp,
 };
 use malbox_utils::BlobStore;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use serde_json::value::RawValue;
 
 use crate::http::dto::{Aggregate, PluginReportView};
@@ -168,7 +169,8 @@ pub(crate) fn build_plugin_report_envelope(report: &PluginReport) -> serde_json:
 // ---------------------------------------------------------------------------
 
 /// Read a plugin's full report JSON from the blob store key `report_path`,
-/// validated as a [`Report`] and kept as the stored bytes.
+/// validated as a [`Report`] and reshaped by `shape`. A [`ReportShape::Full`]
+/// report is kept as the stored bytes.
 ///
 /// `Ok(None)` when the blob is missing or not a valid report, so the caller
 /// can synthesize one.
@@ -176,10 +178,12 @@ pub(crate) fn build_plugin_report_envelope(report: &PluginReport) -> serde_json:
 /// # Errors
 ///
 /// Returns [`Error::ServiceUnavailable`] when the blob backend fails, so
-/// clients do not cache a synthesized stand-in for a report that exists.
+/// clients do not cache a synthesized stand-in for a report that exists, and
+/// [`Error::Internal`] when a reshaped report fails to encode.
 async fn load_full_report(
     blobs: &BlobStore,
     report_path: &str,
+    shape: ReportShape<'_>,
 ) -> Result<Option<Box<RawValue>>, Error> {
     let bytes = match blobs.get_report(report_path).await {
         Ok(Some(bytes)) => bytes,
@@ -191,6 +195,21 @@ async fn load_full_report(
             ));
         }
     };
+    if !matches!(shape, ReportShape::Full) {
+        let mut value = match serde_json::from_slice::<Value>(&bytes) {
+            Ok(value) => value,
+            Err(e) => {
+                tracing::warn!(key = report_path, error = %e, "stored plugin report is not valid JSON; synthesizing");
+                return Ok(None);
+            }
+        };
+        if let Err(e) = Report::deserialize(&value) {
+            tracing::warn!(key = report_path, error = %e, "stored plugin report is not valid JSON; synthesizing");
+            return Ok(None);
+        }
+        shape.apply(&mut value);
+        return to_raw(&value).map(Some);
+    }
     if let Err(e) = serde_json::from_slice::<Report>(&bytes) {
         tracing::warn!(key = report_path, error = %e, "stored plugin report is not valid JSON; synthesizing");
         return Ok(None);
@@ -204,6 +223,81 @@ async fn load_full_report(
             tracing::warn!(key = report_path, error = %e, "stored plugin report is not valid JSON; synthesizing");
             Ok(None)
         }
+    }
+}
+
+/// Encode a synthesized `report`, reshaped by `shape`.
+///
+/// # Errors
+///
+/// Returns [`Error::Internal`] when the report fails to encode.
+fn encode_report(report: &Report, shape: ReportShape<'_>) -> Result<Box<RawValue>, Error> {
+    if matches!(shape, ReportShape::Full) {
+        return to_raw(report);
+    }
+    let mut value = serde_json::to_value(report)
+        .map_err(|e| Error::Internal(format!("failed to encode plugin report: {e}")))?;
+    shape.apply(&mut value);
+    to_raw(&value)
+}
+
+/// How a full report is reshaped before a response embeds it.
+#[derive(Clone, Copy, Debug)]
+enum ReportShape<'a> {
+    /// The report as stored.
+    Full,
+    /// Only the outline blocks of every section, recursively (see
+    /// [`outline_sections`]).
+    Outline,
+    /// Only the top-level sections with one of the given ids.
+    Sections(&'a [&'a str]),
+}
+
+impl ReportShape<'_> {
+    /// Reshape the JSON of a valid [`Report`] in place.
+    fn apply(self, report: &mut Value) {
+        let Some(sections) = report.get_mut("sections").and_then(Value::as_array_mut) else {
+            return;
+        };
+        match self {
+            Self::Full => {}
+            Self::Outline => outline_sections(sections),
+            Self::Sections(ids) => sections.retain(|section| {
+                section
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| ids.contains(&id))
+            }),
+        }
+    }
+}
+
+/// Keep only the outline blocks of every section and, recursively, of its
+/// `children`; a section that lost blocks gets `"omitted_blocks": <count>`.
+fn outline_sections(sections: &mut [Value]) {
+    for section in sections.iter_mut().filter_map(Value::as_object_mut) {
+        if let Some(blocks) = section.get_mut("blocks").and_then(Value::as_array_mut) {
+            let before = blocks.len();
+            blocks.retain(is_outline_block);
+            let omitted = before - blocks.len();
+            if omitted > 0 {
+                section.insert("omitted_blocks".to_string(), omitted.into());
+            }
+        }
+        if let Some(children) = section.get_mut("children").and_then(Value::as_array_mut) {
+            outline_sections(children);
+        }
+    }
+}
+
+/// Whether an outline keeps `block`: callouts, images, and process trees.
+fn is_outline_block(block: &Value) -> bool {
+    match block.get("type").and_then(Value::as_str) {
+        Some("callout" | "image") => true,
+        Some("tree") => block
+            .get("style")
+            .is_none_or(|style| style.as_str() == Some("process")),
+        _ => false,
     }
 }
 
@@ -338,6 +432,10 @@ pub(crate) enum ReportDetail {
     Summary,
     /// Every plugin's full report with sections (`include=sections`).
     Sections,
+    /// Every plugin's full report with only the outline blocks of each
+    /// section (`include=outline`): callouts, images, and process trees, a
+    /// section that lost blocks carrying `omitted_blocks`.
+    Outline,
 }
 
 impl ReportDetail {
@@ -345,14 +443,16 @@ impl ReportDetail {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::UnprocessableEntity`] for any value but `sections`.
+    /// Returns [`Error::UnprocessableEntity`] for any value but `sections` or
+    /// `outline`.
     pub(crate) fn from_include(include: Option<&str>) -> Result<Self, Error> {
         match include {
             None => Ok(Self::Summary),
             Some("sections") => Ok(Self::Sections),
+            Some("outline") => Ok(Self::Outline),
             Some(_) => Err(Error::unprocessable_entity([(
                 "include",
-                "must be 'sections'",
+                "must be 'sections' or 'outline'",
             )])),
         }
     }
@@ -368,17 +468,22 @@ struct PluginSource<'a> {
 }
 
 impl PluginSource<'_> {
-    /// The full report as the per-plugin endpoints return it, and whether it
-    /// was synthesized: the stored blob, else one synthesized from the emitted
-    /// artifacts; `None` when the plugin failed without a report.
+    /// The full report as the per-plugin endpoints return it, reshaped by
+    /// `shape`, and whether it was synthesized: the stored blob, else one
+    /// synthesized from the emitted artifacts; `None` when the plugin failed
+    /// without a report.
     ///
     /// # Errors
     ///
     /// Returns [`Error::ServiceUnavailable`] when the blob backend fails and
-    /// [`Error::Internal`] when a synthesized report fails to encode.
-    async fn full_report(&self, blobs: &BlobStore) -> Result<(Option<Box<RawValue>>, bool), Error> {
+    /// [`Error::Internal`] when a report fails to encode.
+    async fn full_report(
+        &self,
+        blobs: &BlobStore,
+        shape: ReportShape<'_>,
+    ) -> Result<(Option<Box<RawValue>>, bool), Error> {
         let stored = match self.row {
-            Some(row) => load_full_report(blobs, &row.report_path).await?,
+            Some(row) => load_full_report(blobs, &row.report_path, shape).await?,
             None if self.failed => return Ok((None, false)),
             None => None,
         };
@@ -386,7 +491,7 @@ impl PluginSource<'_> {
             return Ok((Some(raw), false));
         }
         let report = synthesize_report(self.plugin_name, &self.edges);
-        Ok((Some(to_raw(&report)?), true))
+        Ok((Some(encode_report(&report, shape)?), true))
     }
 
     /// The plugin's view at `detail`, its artifacts linked under `task_id`.
@@ -409,7 +514,8 @@ impl PluginSource<'_> {
                     .transpose()?,
                 false,
             ),
-            ReportDetail::Sections => self.full_report(blobs).await?,
+            ReportDetail::Sections => self.full_report(blobs, ReportShape::Full).await?,
+            ReportDetail::Outline => self.full_report(blobs, ReportShape::Outline).await?,
         };
         Ok(PluginReportView {
             plugin_name: self.plugin_name.to_string(),
@@ -454,8 +560,9 @@ async fn plugin_jobs_and_edges(
 /// Plugin views for one artifact, derived from its jobs: one view per host
 /// job, and per detonation job one view per guest plugin with a report plus,
 /// once the job has finished, a failed view for every guest plugin it ran
-/// without producing one. At [`ReportDetail::Sections`] each view carries the
-/// full report the per-plugin endpoint returns, read with bounded concurrency.
+/// without producing one. At [`ReportDetail::Sections`] and
+/// [`ReportDetail::Outline`] each view carries the full report the per-plugin
+/// endpoint returns (outlined at `Outline`), read with bounded concurrency.
 ///
 /// # Errors
 ///
@@ -537,8 +644,9 @@ where
 /// Plugin views of a sample rollup, one per latest report row, each naming the
 /// task that produced it. The rows come from each plugin's latest finished
 /// run, so each view equals `GET /v1/tasks/{source_task_id}/report/plugins/{plugin}?artifact_id=...`
-/// for that run (at [`ReportDetail::Sections`], with the full report and
-/// emitted artifacts) and may differ from the sample per-plugin endpoint
+/// for that run (at [`ReportDetail::Sections`] and [`ReportDetail::Outline`],
+/// with the full or outlined report and emitted artifacts) and may differ
+/// from the sample per-plugin endpoint
 /// while a rescan is running. Jobs and edges are fetched up front; only the
 /// blob reads run with bounded concurrency.
 ///
@@ -554,7 +662,9 @@ pub(crate) async fn sample_plugin_views(
 ) -> Result<Vec<PluginReportView>, Error> {
     let (jobs_by_task, edges_by_job) = match detail {
         ReportDetail::Summary => (HashMap::new(), HashMap::new()),
-        ReportDetail::Sections => sample_jobs_and_edges(pool, reports).await.map_err(db_err)?,
+        ReportDetail::Sections | ReportDetail::Outline => {
+            sample_jobs_and_edges(pool, reports).await.map_err(db_err)?
+        }
     };
     let views: Vec<_> = sample_sources(reports, &jobs_by_task, &edges_by_job)
         .into_iter()
@@ -623,18 +733,20 @@ fn sample_sources<'a>(
 
 /// Single-plugin view for one artifact: the full report (or a synthesized one)
 /// plus the plugin's emitted artifacts. `None` when the plugin never ran on it.
+/// With `sections`, the report keeps only the top-level sections with those
+/// ids.
 ///
 /// # Errors
 ///
-/// Returns [`Error::Internal`] on a database failure or when a synthesized
-/// report fails to encode, and [`Error::ServiceUnavailable`] when the blob
-/// backend fails.
+/// Returns [`Error::Internal`] on a database failure or when a report fails
+/// to encode, and [`Error::ServiceUnavailable`] when the blob backend fails.
 pub(crate) async fn single_plugin_view(
     pool: &PgPool,
     blobs: &BlobStore,
     task_id: i32,
     artifact_id: i64,
     plugin_name: &str,
+    sections: Option<&[&str]>,
 ) -> Result<Option<SinglePluginView>, Error> {
     let (jobs, edges) = plugin_jobs_and_edges(pool, task_id, artifact_id, plugin_name)
         .await
@@ -646,13 +758,14 @@ pub(crate) async fn single_plugin_view(
         return Ok(None);
     }
 
+    let shape = sections.map_or(ReportShape::Full, ReportShape::Sections);
     let source = PluginSource {
         plugin_name,
         row: row.as_ref(),
         failed: row.is_none() && jobs.iter().all(|j| job_failed_for_plugin(j, plugin_name)),
         edges,
     };
-    let (report, synthesized) = source.full_report(blobs).await?;
+    let (report, synthesized) = source.full_report(blobs, shape).await?;
     Ok(Some(SinglePluginView {
         report,
         synthesized,
@@ -841,7 +954,7 @@ mod tests {
     }
 
     #[test]
-    fn include_accepts_only_sections() {
+    fn include_accepts_only_sections_or_outline() {
         assert_eq!(
             ReportDetail::from_include(None).unwrap(),
             ReportDetail::Summary
@@ -850,7 +963,11 @@ mod tests {
             ReportDetail::from_include(Some("sections")).unwrap(),
             ReportDetail::Sections
         );
-        for bad in ["", "Sections", "sections,raw", "raw"] {
+        assert_eq!(
+            ReportDetail::from_include(Some("outline")).unwrap(),
+            ReportDetail::Outline
+        );
+        for bad in ["", "Sections", "Outline", "sections,raw", "raw"] {
             assert!(
                 matches!(
                     ReportDetail::from_include(Some(bad)),
@@ -933,6 +1050,151 @@ mod tests {
         assert!(failed.failed);
         assert!(!failed.synthesized);
         assert!(failed.report.is_none());
+    }
+
+    /// A stored report with every outline-relevant block kind, a nested
+    /// child section, and sections from two sources.
+    fn shaped_report() -> serde_json::Value {
+        let report = serde_json::json!({
+            "schema_version": 3,
+            "plugin": {"id": "bundle", "version": "1.0.0"},
+            "summary": "kept",
+            "sections": [
+                {
+                    "id": "overview",
+                    "title": "Overview",
+                    "blocks": [
+                        {"type": "callout", "level": "note", "text": "c"},
+                        {"type": "table", "columns": [{"key": "k", "label": "K"}], "rows": [{"k": 1}]},
+                        {"type": "image", "artifact": "shot.png"},
+                        {"type": "tree", "nodes": [{"label": "p"}]},
+                        {"type": "tree", "nodes": [{"label": "p"}], "style": "process"},
+                        {"type": "tree", "nodes": [{"label": "d"}], "style": "plain"},
+                    ],
+                    "source": "capa",
+                    "children": [{
+                        "id": "overview-child",
+                        "title": "Child",
+                        "blocks": [
+                            {"type": "markdown", "text": "m"},
+                            {"type": "callout", "level": "note", "text": "c"},
+                        ],
+                        "children": [{
+                            "id": "overview-grandchild",
+                            "title": "Grandchild",
+                            "blocks": [{"type": "markdown", "text": "m"}],
+                        }],
+                    }],
+                },
+                {
+                    "id": "clean",
+                    "title": "Clean",
+                    "blocks": [{"type": "callout", "level": "note", "text": "c"}],
+                    "source": "floss",
+                },
+                {"id": "unsourced", "title": "Unsourced", "blocks": []},
+            ],
+            "views": [{"id": "behavior", "title": "Behavior"}],
+        });
+        Report::deserialize(&report).expect("fixture is a valid report");
+        report
+    }
+
+    #[tokio::test]
+    async fn outline_keeps_callouts_images_and_process_trees() {
+        let dir = tempfile::tempdir().unwrap();
+        let blobs = BlobStore::local(dir.path()).unwrap();
+        let mut row = make_report("bundle", None, None, &[], &[]);
+        row.report_path = blobs
+            .put_report(
+                1,
+                1,
+                "bundle",
+                serde_json::to_vec(&shaped_report()).unwrap().into(),
+            )
+            .await
+            .unwrap();
+
+        let view = PluginSource {
+            plugin_name: "bundle",
+            row: Some(&row),
+            failed: false,
+            edges: vec![],
+        }
+        .into_view(&blobs, 1, ReportDetail::Outline, None)
+        .await
+        .unwrap();
+        assert!(!view.synthesized);
+        let report: serde_json::Value = serde_json::from_str(view.report.unwrap().get()).unwrap();
+
+        assert_eq!(report["summary"], "kept");
+        assert_eq!(report["views"][0]["id"], "behavior");
+        let overview = &report["sections"][0];
+        let kept: Vec<_> = overview["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(kept, ["callout", "image", "tree", "tree"]);
+        assert!(
+            overview["blocks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|b| b.get("style").is_none_or(|s| s == "process"))
+        );
+        assert_eq!(overview["omitted_blocks"], 2);
+
+        let child = &overview["children"][0];
+        assert_eq!(child["blocks"].as_array().unwrap().len(), 1);
+        assert_eq!(child["omitted_blocks"], 1);
+        let grandchild = &child["children"][0];
+        assert_eq!(grandchild["blocks"], serde_json::json!([]));
+        assert_eq!(grandchild["omitted_blocks"], 1);
+
+        assert!(report["sections"][1].get("omitted_blocks").is_none());
+        assert!(report["sections"][2].get("omitted_blocks").is_none());
+    }
+
+    #[tokio::test]
+    async fn sections_filter_keeps_only_named_top_level_sections() {
+        let dir = tempfile::tempdir().unwrap();
+        let blobs = BlobStore::local(dir.path()).unwrap();
+        let mut row = make_report("bundle", None, None, &[], &[]);
+        row.report_path = blobs
+            .put_report(
+                1,
+                1,
+                "bundle",
+                serde_json::to_vec(&shaped_report()).unwrap().into(),
+            )
+            .await
+            .unwrap();
+        let source = PluginSource {
+            plugin_name: "bundle",
+            row: Some(&row),
+            failed: false,
+            edges: vec![],
+        };
+
+        let (report, synthesized) = source
+            .full_report(&blobs, ReportShape::Sections(&["overview", "unsourced"]))
+            .await
+            .unwrap();
+        assert!(!synthesized);
+        let report: serde_json::Value = serde_json::from_str(report.unwrap().get()).unwrap();
+        let mut expected = shaped_report();
+        expected["sections"].as_array_mut().unwrap().remove(1);
+        assert_eq!(report, expected);
+
+        let (report, _) = source
+            .full_report(&blobs, ReportShape::Sections(&["none"]))
+            .await
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_str(report.unwrap().get()).unwrap();
+        assert_eq!(report["sections"], serde_json::json!([]));
+        assert_eq!(report["summary"], "kept");
     }
 
     fn make_job(id: i64, task_id: i32, artifact_id: i64, kind: &str, analyzer: &str) -> Job {

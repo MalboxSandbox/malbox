@@ -30,8 +30,10 @@ pub(crate) fn router() -> Router<AppState> {
 }
 
 #[derive(Deserialize)]
-struct ArtifactQuery {
+struct PluginReportQuery {
     artifact_id: Option<i64>,
+    /// Keep only the report's top-level sections with these comma-separated ids.
+    sections: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -64,6 +66,7 @@ async fn resolve_artifact(
     Ok(artifact)
 }
 
+// GET /v1/tasks/{id}/report[?artifact_id=][&include=sections|outline]
 async fn get_task_report(
     State(state): State<AppState>,
     Path(task_id): Path<i32>,
@@ -105,10 +108,11 @@ async fn get_task_report(
     }))
 }
 
+// GET /v1/tasks/{id}/report/plugins/{plugin_name}[?artifact_id=][&sections=a,b]
 async fn get_plugin_report(
     State(state): State<AppState>,
     Path((task_id, plugin_name)): Path<(i32, String)>,
-    Query(q): Query<ArtifactQuery>,
+    Query(q): Query<PluginReportQuery>,
 ) -> Result<Json<SinglePluginReportResponse>> {
     fetch_task(&state.pool, task_id)
         .await
@@ -118,12 +122,14 @@ async fn get_plugin_report(
         .await?
         .ok_or(Error::NotFound)?;
 
+    let sections: Option<Vec<&str>> = q.sections.as_deref().map(|s| s.split(',').collect());
     let view = single_plugin_view(
         &state.pool,
         &state.blobs,
         task_id,
         artifact.id,
         &plugin_name,
+        sections.as_deref(),
     )
     .await?
     .ok_or(Error::NotFound)?;

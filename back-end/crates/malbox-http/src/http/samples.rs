@@ -198,7 +198,13 @@ struct ReportQuery {
     include: Option<String>,
 }
 
-// GET /v1/samples/{sha256}/report[?include=sections] - per-plugin-latest rollup
+#[derive(Deserialize)]
+struct PluginReportQuery {
+    /// Keep only the report's top-level sections with these comma-separated ids.
+    sections: Option<String>,
+}
+
+// GET /v1/samples/{sha256}/report[?include=sections|outline] - per-plugin-latest rollup
 async fn get_sample_report(
     State(state): State<AppState>,
     Path(sha256): Path<String>,
@@ -225,10 +231,11 @@ async fn get_sample_report(
     }))
 }
 
-// GET /v1/samples/{sha256}/report/plugins/{plugin_name}
+// GET /v1/samples/{sha256}/report/plugins/{plugin_name}[?sections=a,b]
 async fn get_sample_plugin_report(
     State(state): State<AppState>,
     Path((sha256, plugin_name)): Path<(String, String)>,
+    Query(q): Query<PluginReportQuery>,
 ) -> Result<Json<SinglePluginReportResponse>> {
     let sample = fetch_sample_by_hash(&state.pool, "sha256", &sha256)
         .await
@@ -240,12 +247,14 @@ async fn get_sample_plugin_report(
         .map_err(|e| Error::Internal(e.to_string()))?
         .ok_or(Error::NotFound)?;
 
+    let sections: Option<Vec<&str>> = q.sections.as_deref().map(|s| s.split(',').collect());
     let view = single_plugin_view(
         &state.pool,
         &state.blobs,
         task_id,
         pr.artifact_id,
         &plugin_name,
+        sections.as_deref(),
     )
     .await?
     .ok_or(Error::NotFound)?;
