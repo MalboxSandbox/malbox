@@ -455,7 +455,19 @@ mod tests {
 
     #[test]
     fn daemon_event_broadcast() {
-        let node = NodeBuilder::new().create::<IpcServiceType>().expect("node");
+        // The daemon event service is machine-wide and admits one publisher,
+        // which a daemon or another crate's reactor tests may hold: use a
+        // namespace of our own.
+        let default = NodeBuilder::new().create::<IpcServiceType>().expect("node");
+        let mut config = default.config().clone();
+        config.global.prefix = format!("mbxt{}ev_", std::process::id())
+            .as_str()
+            .try_into()
+            .expect("valid prefix");
+        let node = NodeBuilder::new()
+            .config(&config)
+            .create::<IpcServiceType>()
+            .expect("isolated node");
 
         let publisher = DaemonEventPublisher::new(&node).expect("pub");
         let sub1 = DaemonEventSubscriber::new(&node).expect("sub1");
