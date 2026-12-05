@@ -76,7 +76,14 @@ jobs:
         working-directory: back-end/crates/malbox-plugin-sdk-python
         args: --release --out dist
         # iceoryx2 generates its POSIX bindings with bindgen, which needs libclang.
-        before-script-linux: dnf install -y clang-devel
+        # malbox-plugin-transport's gRPC build script needs protoc; the distro
+        # package (3.5) predates proto3 `optional`, so fetch the upstream release.
+        before-script-linux: |
+          dnf install -y clang-devel unzip
+          curl -sSfL -o /tmp/protoc.zip \
+            https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-x86_64.zip
+          unzip -q -o /tmp/protoc.zip -d /usr/local bin/protoc 'include/*'
+          protoc --version
 
     - name: Check wheel tags
       run: |
