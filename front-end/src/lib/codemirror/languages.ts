@@ -35,6 +35,9 @@ const LANG_LOADERS: Record<string, LanguageLoader> = {
 		import('@codemirror/legacy-modes/mode/shell').then((m) => StreamLanguage.define(m.shell)),
 	csharp: () =>
 		import('@codemirror/legacy-modes/mode/clike').then((m) => StreamLanguage.define(m.csharp)),
+	vb: () => import('@codemirror/legacy-modes/mode/vb').then((m) => StreamLanguage.define(m.vb)),
+	vbscript: () =>
+		import('@codemirror/legacy-modes/mode/vbscript').then((m) => StreamLanguage.define(m.vbScript)),
 	yara: () =>
 		import('@codemirror/legacy-modes/mode/simple-mode').then((m) =>
 			StreamLanguage.define(
@@ -80,8 +83,14 @@ const ALIASES: Record<string, string> = {
 	pl: 'perl',
 	yml: 'yaml',
 	yar: 'yara',
-	assembly: 'shellscript'
+	assembly: 'shellscript',
+	vba: 'vb',
+	vbnet: 'vb',
+	vbs: 'vbscript'
 };
+
+/** Languages shown as plain text, without highlighting. */
+const PLAIN = new Set(['text', 'plain', 'plaintext', 'txt']);
 
 const cache = new Map<string, Extension>();
 
@@ -93,6 +102,7 @@ function resolve(lang: string): string | null {
 }
 
 export async function loadLanguage(lang: string): Promise<Extension | null> {
+	if (PLAIN.has(lang.toLowerCase())) return null;
 	const resolved = resolve(lang);
 	if (!resolved) return null;
 

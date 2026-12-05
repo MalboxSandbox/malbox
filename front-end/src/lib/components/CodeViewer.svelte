@@ -2,7 +2,13 @@
 	import { openSearchPanel } from '@codemirror/search';
 	import CodeMirrorEditor from '#lib/components/CodeMirrorEditor.svelte';
 	import CopyButton from '#lib/components/ui/CopyButton.svelte';
-	import { HashIcon, WrapTextIcon, SearchIcon } from '@lucide/svelte';
+	import {
+		HashIcon,
+		WrapTextIcon,
+		SearchIcon,
+		ChevronsUpDownIcon,
+		ChevronsDownUpIcon
+	} from '@lucide/svelte';
 
 	interface Props {
 		code: string;
@@ -13,6 +19,8 @@
 
 	let showLineNumbers = $state(true);
 	let wordWrap = $state(false);
+	/** Show the whole text instead of capping its height at `maxHeight`. */
+	let expanded = $state(false);
 	let editorRef: ReturnType<typeof CodeMirrorEditor> | undefined = $state();
 
 	function handleSearch() {
@@ -63,6 +71,23 @@
 			>
 				<SearchIcon class="size-3.5" />
 			</button>
+			{#if maxHeight !== 'none'}
+				<button
+					type="button"
+					class="rounded p-1 transition-colors {expanded
+						? 'text-[var(--color-accent)]'
+						: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
+					onclick={() => (expanded = !expanded)}
+					title={expanded ? 'Collapse height' : 'Expand to full height'}
+					aria-pressed={expanded}
+				>
+					{#if expanded}
+						<ChevronsDownUpIcon class="size-3.5" />
+					{:else}
+						<ChevronsUpDownIcon class="size-3.5" />
+					{/if}
+				</button>
+			{/if}
 			<CopyButton value={code} size="sm" />
 		</div>
 	</div>
@@ -76,7 +101,7 @@
 			readonly
 			{showLineNumbers}
 			lineWrapping={wordWrap}
-			maxHeight={maxHeight === 'none' ? undefined : maxHeight}
+			maxHeight={maxHeight === 'none' || expanded ? undefined : maxHeight}
 		/>
 	</div>
 </div>
