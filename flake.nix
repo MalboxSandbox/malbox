@@ -93,8 +93,8 @@
           flex
           bison
           dtc
-          llvm_18
-          clang_18
+          llvm
+          clang
           protoc-gen-rust
           protobuf
 
@@ -144,8 +144,8 @@
         LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
         BINDGEN_EXTRA_CLANG_ARGS = ''-I"${pkgs.glibc.dev}/include"'';
         LD_LIBRARY_PATH = lib.makeLibraryPath [
-          pkgs.llvm_18
-          pkgs.clang_18
+          pkgs.llvm
+          pkgs.clang
           pkgs.libclang.lib
           pkgs.libvirt
         ];
