@@ -315,7 +315,7 @@ See the [example plugins on GitHub](https://github.com/MalboxSandbox/malbox/tree
 
 The `host-config-extractor` example extracts malware configurations, like AssemblyLine's ConfigExtractor service. It runs community MACO, MWCP and CAPE parsers through [configextractor-py](https://github.com/CybercentreCanada/configextractor-py) on executables, installers, Java and Android packages, scripts, plain text and unknown files. Each configuration it finds becomes a report section, sets a **Malicious** verdict labelled with the malware family, and adds typed indicators: C2 URLs, IP addresses, domains, ports, emails, user agents, mutexes, pipes, file paths, registry keys, services, wallets, families and campaigns. The plugin lists connections the parser marks as decoys but does not turn them into indicators. It pushes payloads a parser returns as `unpacked` child artifacts, and other binaries as `extracted`. It lists parser errors in the report, and they do not fail the job.
 
-Install it with Malbox, which creates its `.venv` with the SDK and `requirements.txt` (Python 3.10 to 3.14: configextractor-py does not run on 3.15 yet):
+Install it with Malbox, which creates its `.venv` with the SDK and `requirements.txt` (Python 3.11 to 3.14: maco needs 3.11, and configextractor-py does not run on 3.15 yet):
 
 ```bash
 malbox daemon plugin install examples/plugins/host-config-extractor
