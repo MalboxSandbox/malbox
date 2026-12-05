@@ -61,6 +61,147 @@ The overall threat assessment attached to a report.
 | `confidence` | `Confidence` | No | Assessment reliability |
 | `labels` | `string[]` | No | Free-form tags (e.g. `trojan`, `ransomware`, `packed`) |
 
+### Sources
+
+A plugin that bundles several tools can list each one as a source in the report's `sources` array. Each source shows as its own row in the score breakdown, and sections name the source they come from. The report's top-level `verdict` stays the aggregate.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `id` | `string` | Yes | Identifier that sections refer to, unique in the report |
+| `display_name` | `string` | No | Human-friendly name; `id` is shown when absent |
+| `version` | `string` | No | Version of the tool |
+| `summary` | `string` | No | Short summary of this tool's findings |
+| `verdict` | `Verdict` | No | This tool's own verdict |
+| `failed` | `bool` | No | The tool failed and its findings are missing (default `false`) |
+
+### Section
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `id` | `string` | Yes | Section identifier, used for anchors; unique in the report, nested sections included |
+| `title` | `string` | Yes | Section title |
+| `blocks` | `Block[]` | No | Ordered presentation blocks |
+| `source` | `string` | No | `id` of the source this section comes from |
+| `collapsed` | `bool` | No | Start the section collapsed, for bulky detail such as full string listings (default `false`) |
+| `view` | `string` | No | `id` of the [view](#views) that shows this section instead of the Static or Dynamic analysis tab |
+| `topic` | `string` | No | What the section is about; see [Topics](#topics) |
+| `children` | `Section[]` | No | Nested sections, shown after the blocks and indented under this section in the sidebar |
+
+`source`, `view` and `topic` are read on top-level sections only; nested sections belong to their parent's.
+
+<Tabs>
+  <Tab title="Rust">
+    ```rust
+    let report = ReportBuilder::new("static-bundle", "1.0.0")
+        .source(ReportSource::new("capa").display_name("capa").version("7.0"))
+        .source(ReportSource::new("floss").failed())
+        .section("capa-rules", "Matched rules", |s| {
+            s.source("capa")
+                .topic("capabilities")
+                .collapsed()
+                .markdown("...")
+                .subsection("capa-rules-anti", "Anti-analysis", |c| c.markdown("..."))
+        })
+        .build();
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    report = malbox.ReportBuilder("static-bundle", "1.0.0")
+    report.source(malbox.ReportSource("capa", display_name="capa", version="7.0"))
+    report.source(malbox.ReportSource("floss", failed=True))
+    report.section(
+        "capa-rules", "Matched rules", [malbox.Block.markdown("...")],
+        source="capa", topic="capabilities", collapsed=True,
+        children=[
+            malbox.Section("capa-rules-anti", "Anti-analysis", [malbox.Block.markdown("...")]),
+        ],
+    )
+    ```
+  </Tab>
+  <Tab title="C++">
+    ```cpp
+    Report r = ReportBuilder("static-bundle", "1.0.0")
+        .source(ReportSource("capa").with_display_name("capa").with_version("7.0"))
+        .source(ReportSource("floss").with_failed())
+        .section("capa-rules", "Matched rules", [](SectionBuilder& s) {
+            s.source("capa").topic("capabilities").collapsed().markdown("...")
+                .subsection("capa-rules-anti", "Anti-analysis", [](SectionBuilder& c) {
+                    c.markdown("...");
+                });
+        })
+        .build();
+    ```
+  </Tab>
+</Tabs>
+
+### Topics
+
+A results tab (Static analysis, Dynamic analysis, or a [view](#views)) is one page of topics, each holding every plugin's sections about it, so the imports from one tool sit next to the imports from another. A section names its topic in `topic`. Topics appear in the order below. Any other value becomes a topic of its own, labelled with the value (`my_findings` shows as "My findings") and placed after the well-known topics, before Diagnostics. A section without a topic goes under its source's name, or its plugin's.
+
+| Topic | Label | For |
+|-------|-------|-----|
+| `summary` | File summary | What the file is: format, type, hashes, size, compile time, headline facts about it as a whole |
+| `detections` | Detections | Signature and rule matches (YARA, packer/compiler detections, AV labels), heuristic findings and anomalies |
+| `capabilities` | Capabilities | What the code can do, inferred statically: capabilities, MITRE ATT&CK, Malware Behavior Catalog |
+| `structure` | File structure | Headers, sections, segments, data directories, entry point, load config, TLS, debug info, document and container structure |
+| `imports` | Imports & libraries | Imports, exports, linked libraries, notable APIs, recognised library functions |
+| `code` | Code & scripts | Macros, JavaScript, actions and automatic triggers, decompiled or disassembled code |
+| `strings` | Strings | Extracted, decoded or deobfuscated strings |
+| `embedded` | Embedded content | Resources, attachments, embedded files and objects, archive members, overlays, extracted artifacts |
+| `packing` | Packing & obfuscation | Packers, protectors, entropy, compression and encryption |
+| `metadata` | Metadata | EXIF tags, document properties, version info, email addresses |
+| `signatures` | Signatures & certificates | Code signing, certificates, email authentication (SPF, DKIM, DMARC) |
+| `network` | Network | URLs, domains, IPs, connections, DNS, HTTP |
+| `processes` | Processes | Process tree, process creation, injection |
+| `filesystem` | File system | Files created, modified or deleted |
+| `registry` | Registry | Registry activity |
+| `memory` | Memory | Memory dumps, injected regions, configs extracted from memory |
+| `behavior` | Behavior | General runtime behavior, timelines, behavioral signatures |
+| `diagnostics` | Diagnostics | About the analysis rather than the sample: parser warnings, tool messages, skipped inputs, tool failures |
+
+Sections from every plugin sit side by side under a topic, so title a section for what it shows, not "Overview" or "Results": "PE file" under File summary, "String extraction" under Strings. A tool's summary of its own run (its version, settings, run time, counts) goes in the topic of what the tool looks at, titled for that, such as "String extraction" for a string extractor, rather than in `summary`. The plugin's name is shown beside each section, so titles need not repeat it.
+
+### Views
+
+A plugin can add tabs of its own to the report page, next to Overview, Static analysis and the others, by listing them in the report's `views` array. A section joins a view by naming it in `view`. A view shows only when at least one section joins it. Views appear after Dynamic analysis; past three, the extra ones move into a "More" menu.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `id` | `string` | Yes | Identifier that sections refer to, unique in the report |
+| `title` | `string` | Yes | Tab label |
+| `icon` | `string` | No | Sidebar icon: `overview`, `file`, `activity`, `files`, `target`, `info`, `layers`, `list`, `code`, `globe` or `shield`; any other value, or none, shows `layers` |
+
+<Tabs>
+  <Tab title="Rust">
+    ```rust
+    let report = ReportBuilder::new("net-capture", "1.0.0")
+        .view(ReportView::new("network", "Network").icon("globe"))
+        .section("dns", "DNS queries", |s| s.view("network").table(columns, rows))
+        .build();
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    report = malbox.ReportBuilder("net-capture", "1.0.0")
+    report.view(malbox.ReportView("network", "Network", icon="globe"))
+    report.section("dns", "DNS queries", [table], view="network")
+    ```
+  </Tab>
+  <Tab title="C++">
+    ```cpp
+    Report r = ReportBuilder("net-capture", "1.0.0")
+        .view(ReportView("network", "Network").with_icon("globe"))
+        .section("dns", "DNS queries", [&](SectionBuilder& s) {
+            s.view("network").block(table);
+        })
+        .build();
+    ```
+  </Tab>
+</Tabs>
+
+`views`, `view` and `children` were added in report schema version 3 (plugin API 2.1).
+
 ### Indicator
 
 An indicator of compromise (IOC) observed during analysis.
@@ -144,7 +285,7 @@ Report sections contain an ordered list of typed blocks for frontend rendering. 
 | Block | Description |
 |-------|-------------|
 | Markdown | Markdown-rendered text |
-| Callout | Callout box with level: `info`, `success`, `warn`, or `error` |
+| Callout | Callout box with level `info`, `success`, `warn`, `error`, or `note` (see [Callout levels](#callout-levels)) |
 | Heading | Section heading (level 1-6) |
 | Divider | Horizontal rule |
 | Kv | Key-value definition list |
@@ -156,9 +297,65 @@ Report sections contain an ordered list of typed blocks for frontend rendering. 
 | Download | Download link for an artifact |
 | Iocs | Formatted indicator of compromise list |
 | Ttps | Formatted MITRE ATT&CK technique list |
-| Tree | Collapsible hierarchy (process trees, file structures) |
+| Tree | Collapsible hierarchy, drawn as a process tree or a plain hierarchy (see [Tree styles](#tree-styles)) |
 | Timeline | Chronological event timeline |
 | Graph | Node-and-edge graph (network diagrams, call graphs) |
+
+### Callout levels
+
+The UI treats callout levels as signals about the sample. Use `note` for remarks about the analysis itself.
+
+| Level | Meaning |
+|-------|---------|
+| `error` | Malicious finding |
+| `warn` | Suspicious finding |
+| `info`, `success` | Informational |
+| `note` | Not a signal. Use it for tool problems, truncated output, checks that could not run, and other caveats |
+
+<Tabs>
+  <Tab title="Rust">
+    ```rust
+    s.callout(CalloutLevel::Note, "Output truncated to 10,000 strings")
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    malbox.Block.callout("note", "Output truncated to 10,000 strings")
+    ```
+  </Tab>
+  <Tab title="C++">
+    ```cpp
+    s.callout(CalloutLevel::Note, "Output truncated to 10,000 strings");
+    ```
+  </Tab>
+</Tabs>
+
+### Tree styles
+
+The Tree block's optional `style` field selects how nodes are drawn.
+
+| Style | Description |
+|-------|-------------|
+| `process` (default) | Process tree: `(PID n)` and `[tag]` in labels are parsed, and leaf children are shown as activity chips of their parent |
+| `plain` | Generic hierarchy: every node is a row that expands when it has children, and labels are shown as given. `meta` opens in the inspector, and `meta.technique` is still rendered as an ATT&CK link |
+
+<Tabs>
+  <Tab title="Rust">
+    ```rust
+    s.tree_styled(TreeStyle::Plain, nodes)
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    malbox.Block.tree(nodes, style="plain")
+    ```
+  </Tab>
+  <Tab title="C++">
+    ```cpp
+    s.tree(nodes, TreeStyle::Plain);
+    ```
+  </Tab>
+</Tabs>
 
 ## Block helper types
 
@@ -180,7 +377,19 @@ Used by the Table block.
 |-------|------|---------|-------------|
 | `key` | `string` | - | JSON key for row lookup |
 | `label` | `string` | - | Column header text |
-| `type` | `string` | `"string"` | Type hint: `string`, `number`, `bool`, `datetime` |
+| `type` | `string` | `"string"` | How cells are displayed and sorted; see [Column types](#column-types) |
+
+#### Column types
+
+| Type | Description |
+|------|-------------|
+| `string` | Plain text (default) |
+| `number` | Numeric value, sorted numerically |
+| `bool` | Boolean value |
+| `datetime` | ISO 8601 timestamp, displayed in UTC with seconds (e.g. `2026-12-05 08:34:26 UTC`) |
+| `mono` | Monospace text for hashes and paths |
+| `hex` | `0x…` strings, monospace, sorted numerically and right-aligned |
+| `link` | http(s) reference rendered as an external link. Only for trusted references such as documentation, never for indicators. Values that are not http(s) URLs render as text |
 
 ### TreeNode
 

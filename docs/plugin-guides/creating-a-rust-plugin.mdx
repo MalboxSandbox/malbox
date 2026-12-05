@@ -172,8 +172,8 @@ let report = ReportBuilder::new("my-plugin", "0.1.0")
     .summary("Analysis complete")
     .verdict(Classification::Malicious, Some(85), Some(Confidence::High))
     .indicator(Indicator::new(IndicatorKind::HashSha256, "abc123..."))
-    .section("overview", "Overview", |s| {
-        s.markdown("Found malicious indicators")
+    .section("findings", "Findings", |s| {
+        s.topic("detections").markdown("Found malicious indicators")
     })
     .build();
 
@@ -405,8 +405,8 @@ let report = ReportBuilder::new("my-plugin", "0.1.0")
     .summary("Analysis complete")
     .verdict(Classification::Malicious, Some(85), Some(Confidence::High))
     .indicator(Indicator::new(IndicatorKind::HashSha256, "abc123..."))
-    .section("overview", "Overview", |s| {
-        s.markdown("Found malicious indicators")
+    .section("findings", "Findings", |s| {
+        s.topic("detections").markdown("Found malicious indicators")
     })
     .build();
 

@@ -393,7 +393,8 @@ A structured result envelope with semantic metadata and a presentation layer for
 ```cpp
 enum class Classification { Clean, Suspicious, Malicious, Unknown };
 enum class Confidence { Low, Medium, High };
-enum class CalloutLevel { Info, Success, Warn, Error };
+enum class CalloutLevel { Info, Success, Warn, Error, Note };
+enum class TreeStyle { Process, Plain };
 enum class IndicatorKind {
     HashMd5, HashSha1, HashSha256, HashSha512,
     HashSsdeep, HashTlsh, NetworkIpv4, NetworkIpv6,
@@ -476,7 +477,7 @@ using Block = std::variant<
 | `BlockDownload` | `artifact`, `label` |
 | `BlockIocs` | `items` (`std::vector<Indicator>`) |
 | `BlockTtps` | `items` (`std::vector<Ttp>`) |
-| `BlockTree` | `nodes` (`std::vector<TreeNode>`) |
+| `BlockTree` | `nodes` (`std::vector<TreeNode>`), `style` (`TreeStyle`, default `Process`) |
 | `BlockTimeline` | `events` (`std::vector<TimelineEvent>`) |
 | `BlockGraph` | `nodes`, `edges` |
 
@@ -489,6 +490,25 @@ struct TreeNode { std::string label; std::vector<TreeNode> children; std::string
 struct TimelineEvent { std::string ts; std::string label; std::optional<std::string> severity; std::string meta_json; };
 struct GraphNode { std::string id; std::string label; std::string meta_json; };
 struct GraphEdge { std::string from; std::string to; std::optional<std::string> label; };
+struct ReportSource {  // one bundled tool; see results reference "Sources"
+    std::string id;
+    std::optional<std::string> display_name, version, summary;
+    std::optional<Verdict> verdict;
+    bool failed = false;
+    explicit ReportSource(std::string id);
+    ReportSource& with_display_name(std::string n);
+    ReportSource& with_version(std::string v);
+    ReportSource& with_summary(std::string s);
+    ReportSource& with_verdict(Classification c, std::optional<uint8_t> score = {}, std::optional<Confidence> conf = {});
+    ReportSource& with_failed();
+};
+struct ReportView {  // a tab the plugin adds; see results reference "Views"
+    std::string id;
+    std::string title;
+    std::optional<std::string> icon;
+    ReportView(std::string id, std::string title);
+    ReportView& with_icon(std::string name);
+};
 ```
 
 ### ReportBuilder
@@ -507,6 +527,8 @@ public:
     ReportBuilder& indicator(Indicator i);
     ReportBuilder& ttp(Ttp t);
     ReportBuilder& artifact(ArtifactRef a);
+    ReportBuilder& source(ReportSource s);
+    ReportBuilder& view(ReportView v);
     ReportBuilder& raw(std::string pre_encoded_json);
     ReportBuilder& section(SectionBuilder sb);
 
@@ -540,9 +562,17 @@ public:
     SectionBuilder& download(std::string artifact, std::string label);
     SectionBuilder& iocs(std::vector<Indicator> items);
     SectionBuilder& ttps(std::vector<Ttp> items);
-    SectionBuilder& tree(std::vector<TreeNode> nodes);
+    SectionBuilder& tree(std::vector<TreeNode> nodes, TreeStyle style = TreeStyle::Process);
     SectionBuilder& timeline(std::vector<TimelineEvent> events);
     SectionBuilder& graph(std::vector<GraphNode> nodes, std::vector<GraphEdge> edges);
+
+    SectionBuilder& source(std::string id);  // id of a ReportSource
+    SectionBuilder& collapsed();             // start the section collapsed
+    SectionBuilder& view(std::string id);    // id of a ReportView
+    SectionBuilder& topic(std::string id);   // see results reference "Topics"
+
+    template <typename F>                    // nested section; fn(SectionBuilder&)
+    SectionBuilder& subsection(std::string id, std::string title, F&& fn);
 
     Section build();
 };
@@ -918,7 +948,9 @@ report = malbox.ReportBuilder(plugin_id: str, plugin_version: str)
 | `indicator(ind: Indicator)` | Add an IOC |
 | `ttp(ttp: Ttp)` | Add a MITRE ATT&CK technique |
 | `artifact(art: ArtifactRef)` | Reference a sibling result |
-| `section(id, title, blocks: list[Block])` | Add a presentation section |
+| `source(src: ReportSource)` | Add a bundled tool as a [source](/reference/plugin-sdk/results#sources) |
+| `view(view: ReportView)` | Add a tab of the plugin's own to the report page; see [Views](/reference/plugin-sdk/results#views) |
+| `section(id, title, blocks: list[Block], source?, collapsed?, view?, topic?, children?)` | Add a presentation section; `source` names a `ReportSource` id, `collapsed=True` starts it collapsed, `view` names a `ReportView` id, `topic` names a [topic](/reference/plugin-sdk/results#topics), `children` is a list of nested `Section`s |
 | `raw(value: Any)` | Attach raw JSON data |
 | `build() -> PluginResult` | Finalize and return as a pushable result |
 
@@ -954,7 +986,7 @@ malbox.ArtifactRef(result_name: str, kind: str, description: str | None = None)
 | Constructor | Description |
 |-------------|-------------|
 | `Block.markdown(text)` | Markdown-rendered text |
-| `Block.callout(level, text)` | Callout box (`"info"`, `"success"`, `"warn"`, `"error"`) |
+| `Block.callout(level, text)` | Callout box (`"info"`, `"success"`, `"warn"`, `"error"`, `"note"`) |
 | `Block.heading(level, text)` | Heading (level 1-6) |
 | `Block.divider()` | Horizontal rule |
 | `Block.kv(pairs: list[KvPair])` | Key-value pairs |
@@ -966,7 +998,7 @@ malbox.ArtifactRef(result_name: str, kind: str, description: str | None = None)
 | `Block.download(artifact, label)` | Download link for artifact |
 | `Block.iocs(items: list[Indicator])` | IOC display |
 | `Block.ttps(items: list[Ttp])` | TTP display |
-| `Block.tree(nodes: list[TreeNode])` | Tree view |
+| `Block.tree(nodes: list[TreeNode], style?)` | Tree view; `style` is `"process"` (default) or `"plain"` |
 | `Block.timeline(events: list[TimelineEvent])` | Timeline |
 | `Block.graph(nodes, edges)` | Graph visualization |
 
@@ -974,11 +1006,18 @@ malbox.ArtifactRef(result_name: str, kind: str, description: str | None = None)
 
 ```python
 malbox.KvPair(key: str, value: str, mono: bool = False)
-malbox.Column(key: str, label: str, type: str = "string")
+malbox.Column(key: str, label: str, type: str = "string")  # string, number, bool, datetime, mono, hex, link
 malbox.TreeNode(label: str, children: list[TreeNode] | None = None, meta: Any = None)
 malbox.TimelineEvent(ts: str, label: str, severity: str | None = None, meta: Any = None)
 malbox.GraphNode(id: str, label: str, meta: Any = None)
 malbox.GraphEdge(from_node: str, to_node: str, label: str | None = None)
+malbox.ReportSource(id: str, display_name: str | None = None, version: str | None = None,
+                    summary: str | None = None, verdict: Classification | None = None,
+                    score: int | None = None, confidence: Confidence | None = None,
+                    failed: bool = False)
+malbox.ReportView(id: str, title: str, icon: str | None = None)
+malbox.Section(id: str, title: str, blocks: list[Block], collapsed: bool = False,
+               children: list[Section] | None = None)  # nested section, for `section(children=...)`
 ```
 
 ## Logging

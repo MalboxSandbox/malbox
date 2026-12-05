@@ -39,7 +39,7 @@ description = "My Python analysis plugin"
 authors = ["Your Name"]
 type = "host"
 binary = "main.py"
-api = "2.0"
+api = "2.1"
 
 [runtime]
 state = "persistent"
@@ -201,13 +201,13 @@ report.verdict(
     confidence=malbox.Confidence.High,
 )
 report.indicator(malbox.Indicator("hash.sha256", "abc123..."))
-report.section("overview", "Overview", [
+report.section("findings", "Findings", [
     malbox.Block.markdown("Found malicious indicators"),
     malbox.Block.kv([
         malbox.KvPair("Verdict", "Malicious"),
         malbox.KvPair("Score", "85/100"),
     ]),
-])
+], topic="detections")
 ctx.results().push(report.build())
 ```
 

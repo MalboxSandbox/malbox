@@ -3,6 +3,26 @@ title: "Changelog"
 description: "Release notes for Malbox covering new features, plugin SDK updates, CLI changes, UI improvements, and bug fixes shipped each week."
 ---
 
+<Update label="Unreleased" tags={["release"]}>
+
+## New features
+
+- **Report sources.** A plugin that bundles several tools can list each one as a source with its own version, summary, verdict, and failed flag, and tag sections with the source they come from. Sections can also start collapsed. Available in the Rust (`ReportSource`, `SectionBuilder::source`, `SectionBuilder::collapsed`), Python (`malbox.ReportSource`, `section(..., source=, collapsed=)`), and C++ (`ReportSource`, `SectionBuilder::source`, `SectionBuilder::collapsed`) SDKs. See [Sources](/reference/plugin-sdk/results#sources).
+- **`note` callouts.** The new `note` callout level is for remarks about the analysis itself, such as a tool failure or truncated output. Unlike `error` (malicious), `warn` (suspicious), and `info`/`success` (informational), it is not a signal. See [Callout levels](/reference/plugin-sdk/results#callout-levels).
+- **Plain trees.** Tree blocks take a `style`: `process` (default) or `plain`, a generic hierarchy that shows labels as given. Use `tree_styled(TreeStyle::Plain, ...)` in Rust, `Block.tree(nodes, style="plain")` in Python, or `tree(nodes, TreeStyle::Plain)` in C++. See [Tree styles](/reference/plugin-sdk/results#tree-styles).
+- **Column types.** Table columns document the `mono`, `hex`, and `link` types next to `string`, `number`, `bool`, and `datetime`. See [Column types](/reference/plugin-sdk/results#column-types).
+- **Nested sections.** A report section can hold `children`, nested sections shown after its blocks and indented under it in the sidebar. Use `SectionBuilder::subsection` in Rust and C++, or `section(..., children=[malbox.Section(...)])` in Python. See [Section](/reference/plugin-sdk/results#section).
+- **Plugin views.** A plugin can add tabs of its own to the report page with the report's `views` and each section's `view`. Use `ReportView` with `ReportBuilder::view` and `SectionBuilder::view` in Rust and C++, or `malbox.ReportView` with `view(...)` and `section(..., view=)` in Python. See [Views](/reference/plugin-sdk/results#views).
+- **Results by topic.** The Static analysis, Dynamic analysis, and plugin tabs are one scrollable page of topics, such as File summary, Detections, Imports & libraries, Strings, or Network, each holding every plugin's sections about it. Sections set their `topic` with `SectionBuilder::topic` in Rust and C++, or `section(..., topic=)` in Python; ones without a topic are grouped under their plugin's or source's name. The sidebar lists the topics and, for the topic in view, its sections and nested sections. Plugins and sources that didn't finish are listed at the top. The page loads report outlines and fetches each section's full content when it comes into view, instead of every plugin's full report. See [Topics](/reference/plugin-sdk/results#topics).
+- **Report outlines and section filters.** `GET /v1/tasks/{id}/report` and `GET /v1/samples/{sha256}/report` accept `include=outline`, and the per-plugin report endpoints accept `sections`. See [Per-artifact control](/task-management/orchestration#per-artifact-control).
+
+## Breaking changes
+
+- **Report schema version 3, plugin API 2.1.** Reports gain `views`, `view`, `topic`, and `children`, and the SDKs write `schema_version` 3. Hosts still ingest version 2 reports. Plugins built with this SDK need a host on plugin API 2.1 or later. Python plugins now declare `api = "2.1"` in `plugin.toml`.
+- **Section titles of `malbox-container-tools`.** Section titles no longer start with the tool name (`capa: Capabilities` is now `Capabilities`), since the tool is named beside each section. Each section now has a `topic`, and each tool's "Overview" section is titled for what it shows: "PE file", "ELF file", "Email message", "Document" and "PDF document" under File summary, "Capability summary", "File identification", "Metadata summary", "String extraction", "UPX packing" and "YARA scan" under their topics. Section ids are unchanged.
+
+</Update>
+
 <Update label="November 29, 2026" tags={["release"]}>
 
 This release fixes a batch of long-standing bugs and closes three gaps. Guest plugins now talk to the daemon over mutual TLS, the web UI updates live instead of polling, and report pages load in two requests. The `[http]` settings now take effect, plugins reload without a daemon restart, samples get ssdeep digests again, and Windows provisioning no longer uses built-in credentials. Read the breaking changes below before upgrading: existing guest plugin snapshots must be re-provisioned.
