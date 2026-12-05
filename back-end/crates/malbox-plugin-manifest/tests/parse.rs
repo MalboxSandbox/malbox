@@ -364,7 +364,7 @@ fn resolve_auto_collect_defaults() {
     let r = ResolvedRuntimeConfig::from_raw(&raw);
     assert!(r.auto_collect_artifacts.enabled);
     assert_eq!(r.auto_collect_artifacts.include, vec!["**/*"]);
-    assert!(r.auto_collect_artifacts.exclude.is_empty());
+    assert_eq!(r.auto_collect_artifacts.exclude, Vec::<String>::new());
     assert_eq!(r.auto_collect_artifacts.max_file_size, 50 * 1024 * 1024);
     assert!(r.auto_collect_external_logs.enabled);
 }

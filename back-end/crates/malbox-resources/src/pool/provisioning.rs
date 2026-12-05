@@ -147,8 +147,7 @@ impl MachinePool {
 
         let ip_str = machine
             .endpoint()
-            .map(|ep| ep.address.to_string())
-            .unwrap_or_default();
+            .map_or_default(|ep| ep.address.to_string());
 
         machinery::set_machine_provider_info(
             &self.db,
@@ -238,8 +237,7 @@ impl MachinePool {
 
         let ip_str = machine
             .endpoint()
-            .map(|ep| ep.address.to_string())
-            .unwrap_or_default();
+            .map_or_default(|ep| ep.address.to_string());
 
         machinery::set_machine_provider_info(
             &self.db,

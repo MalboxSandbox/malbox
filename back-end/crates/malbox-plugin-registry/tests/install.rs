@@ -51,9 +51,7 @@ fn validate_missing_manifest() {
 /// Write a prebuilt Python plugin (no build system) declaring `api`, if any.
 fn write_script_plugin(dir: &Path, version: &str, api: Option<&str>) {
     std::fs::create_dir_all(dir).expect("create plugin dir");
-    let api_line = api
-        .map(|api| format!("api = \"{api}\"\n"))
-        .unwrap_or_default();
+    let api_line = api.map_or_default(|api| format!("api = \"{api}\"\n"));
     std::fs::write(
         dir.join("plugin.toml"),
         format!(

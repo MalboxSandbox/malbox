@@ -79,7 +79,7 @@ async fn register_image(
         .await
         .map_err(|e| Error::Internal(format!("Failed to create images directory: {e}")))?;
 
-    let filename = format!("{}.{}", &request.name, &format);
+    let filename = format!("{}.{}", request.name, format);
     let dest = images_dir.join(&filename);
 
     info!(

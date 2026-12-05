@@ -178,6 +178,6 @@ mod tests {
 
         let listener = PluginWakeupListener::new(&node, "test-empty").expect("listener");
         let kinds = listener.drain().expect("drain");
-        assert!(kinds.is_empty());
+        assert_eq!(kinds, Vec::<NotifyKind>::new());
     }
 }

@@ -424,7 +424,7 @@ async fn client_rejects_server_issued_for_other_machine() {
     let err = health(&endpoint(addr, MACHINE), &pki.client_tls())
         .await
         .expect_err("server cert for another machine was accepted");
-    assert!(!err.is_empty());
+    assert_ne!(err, "");
 }
 
 #[tokio::test]

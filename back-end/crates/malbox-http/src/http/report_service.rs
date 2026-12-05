@@ -1032,7 +1032,7 @@ mod tests {
         assert_eq!(children(&sources[0]), vec![100]);
         assert_eq!(sources[1].plugin_name, "guest");
         assert_eq!(children(&sources[1]), vec![200]);
-        assert!(children(&sources[2]).is_empty());
+        assert_eq!(children(&sources[2]), Vec::<i64>::new());
 
         let summary = sample_sources(&reports, &HashMap::new(), &HashMap::new());
         assert!(summary.iter().all(|s| s.edges.is_empty()));

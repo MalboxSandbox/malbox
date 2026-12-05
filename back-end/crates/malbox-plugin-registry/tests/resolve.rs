@@ -57,8 +57,8 @@ fn parse_empty_is_error() {
 #[test]
 fn current_platform_is_valid() {
     let p = Platform::current();
-    assert!(!p.arch.is_empty());
-    assert!(!p.os.is_empty());
+    assert_ne!(p.arch, "");
+    assert_ne!(p.os, "");
 }
 
 #[test]

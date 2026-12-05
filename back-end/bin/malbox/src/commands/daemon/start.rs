@@ -15,6 +15,7 @@ pub(crate) struct StartArgs {
 }
 
 impl Command for StartArgs {
+    #[expect(clippy::unused_async_trait_impl, reason = "synchronous command")]
     async fn execute(self, _ctx: &Context) -> Result<()> {
         let malboxd = find_malboxd()?;
         let err = exec(&malboxd, &["--log-level", &self.log_level]);

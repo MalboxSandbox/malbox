@@ -34,8 +34,7 @@ fn free_port() -> u16 {
 fn unique(prefix: &str) -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or_default();
+        .map_or_default(|d| d.subsec_nanos());
     format!("{prefix}-{}-{nanos}", std::process::id())
 }
 

@@ -51,7 +51,7 @@ mod tests {
     fn health_status_ready() {
         let status = HealthStatus::ready();
         assert!(status.is_ready());
-        assert!(status.reason().is_empty());
+        assert_eq!(status.reason(), "");
     }
 
     #[test]

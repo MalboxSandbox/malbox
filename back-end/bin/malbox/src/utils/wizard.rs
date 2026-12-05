@@ -240,8 +240,7 @@ async fn prompt_opensearch_cluster(current: Option<&SearchManifest>) -> Result<S
                 .with_initial_text(
                     current
                         .and_then(|c| c.ca_cert.as_ref())
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default(),
+                        .map_or_default(|p| p.display().to_string()),
                 )
                 .allow_empty(true)
                 .interact_text()?;

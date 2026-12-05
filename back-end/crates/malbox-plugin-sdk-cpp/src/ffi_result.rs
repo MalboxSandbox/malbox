@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(rc, 0);
         let results = b.take();
         match &results[0] {
-            PluginResult::Bytes { data, .. } => assert!(data.is_empty()),
+            PluginResult::Bytes { data, .. } => assert_eq!(data, b""),
             _ => panic!(),
         }
     }

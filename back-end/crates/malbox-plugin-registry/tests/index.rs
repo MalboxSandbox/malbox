@@ -134,7 +134,7 @@ fn parse_plugin_metadata_minimal() {
     }"#;
     let meta = PluginMetadata::from_json(json.as_bytes(), "simple-plugin").unwrap();
     assert_eq!(meta.name, "simple-plugin");
-    assert!(meta.authors.is_empty());
+    assert_eq!(meta.authors, Vec::<String>::new());
     assert!(meta.license.is_none());
     assert!(meta.requires.is_empty());
 }

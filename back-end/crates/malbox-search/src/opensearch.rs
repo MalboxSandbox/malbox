@@ -661,8 +661,7 @@ impl SearchBackend for OpenSearchBackend {
             let buckets = resp
                 .aggregations
                 .remove(&format!("f{i}"))
-                .map(|b| b.buckets)
-                .unwrap_or_default();
+                .map_or_default(|b| b.buckets);
             facets.insert(
                 field.name.to_string(),
                 buckets
@@ -698,8 +697,7 @@ impl SearchBackend for OpenSearchBackend {
         let buckets = resp
             .aggregations
             .remove("h")
-            .map(|b| b.buckets)
-            .unwrap_or_default()
+            .map_or_default(|b| b.buckets)
             .into_iter()
             .map(|b| {
                 let start = b

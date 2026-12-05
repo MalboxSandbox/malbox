@@ -625,10 +625,9 @@ async fn trigger_updates_flow_through() {
         search_ids(&svc, SearchIndex::Results, "summary:beacon").await,
         vec![fx.report_a]
     );
-    assert!(
-        search_ids(&svc, SearchIndex::Results, "summary:command")
-            .await
-            .is_empty()
+    assert_eq!(
+        search_ids(&svc, SearchIndex::Results, "summary:command").await,
+        Vec::<i64>::new()
     );
     assert_eq!(
         search_ids(&svc, SearchIndex::Samples, "evil.example").await,

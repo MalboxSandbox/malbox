@@ -117,7 +117,7 @@ impl ResultSink<'_> {
         let limit = self.max_artifacts();
         self.inner
             .analysed_pushes
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| match limit {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| match limit {
                 Some(limit) if count >= limit => None,
                 _ => Some(count + 1),
             })
@@ -468,7 +468,7 @@ mod tests {
         assert_eq!(msg.task_id, 7);
         assert_eq!(msg.kind, ResultKind::ResultRef);
         assert_eq!(msg.result_name, "big");
-        assert!(!msg.stash_handle.is_empty());
+        assert_ne!(msg.stash_handle, "");
         assert_eq!(msg.stash_size, 64);
     }
 

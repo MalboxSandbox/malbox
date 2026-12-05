@@ -251,10 +251,10 @@ fn active_lines(
         Some((_, _, label)) if !label.is_empty() => format!(
             "  {} {} {}",
             palette.accent.apply_to(num),
-            &step.label,
+            step.label,
             palette.dim.apply_to(label),
         ),
-        _ => format!("  {} {}", palette.accent.apply_to(num), &step.label),
+        _ => format!("  {} {}", palette.accent.apply_to(num), step.label),
     };
     lines.push(line);
 

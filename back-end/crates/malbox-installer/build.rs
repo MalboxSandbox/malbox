@@ -33,8 +33,7 @@ fn main() {
     let defaults: Vec<&str> = features
         .get("default")
         .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
-        .unwrap_or_default();
+        .map_or_default(|arr| arr.iter().filter_map(|v| v.as_str()).collect());
 
     let mut entries: Vec<Entry> = features
         .keys()

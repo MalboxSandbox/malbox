@@ -686,7 +686,7 @@ mod tests {
         let result = unsafe { convert_meta(&meta) };
         assert!(result.is_ok());
         let plugin_meta = result.unwrap();
-        assert!(plugin_meta.description().is_empty());
+        assert_eq!(plugin_meta.description(), "");
         assert_eq!(plugin_meta.name(), "plugin");
     }
 }

@@ -103,8 +103,8 @@ fn manifest_pre_channel_schema_loads() {
 
     let loaded = Manifest::load(&path).unwrap();
     assert_eq!(loaded.channel, Channel::Nightly);
-    assert!(loaded.daemon.provisioners.is_empty());
-    assert!(loaded.daemon.features.is_empty());
+    assert_eq!(loaded.daemon.provisioners, Vec::<String>::new());
+    assert_eq!(loaded.daemon.features, Vec::<String>::new());
 }
 
 /// Manifests written before search/storage choices existed load with the

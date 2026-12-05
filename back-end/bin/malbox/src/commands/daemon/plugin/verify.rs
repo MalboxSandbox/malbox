@@ -16,6 +16,7 @@ pub(crate) struct VerifyCommand {
 }
 
 impl Command for VerifyCommand {
+    #[expect(clippy::unused_async_trait_impl, reason = "synchronous command")]
     async fn execute(self, ctx: &Context) -> Result<()> {
         let report = verify_plugin(&self.path);
         match ctx.format {

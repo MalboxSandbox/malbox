@@ -113,7 +113,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let watcher = Watcher::start(tmp.path()).unwrap();
         let changes = watcher.drain_pending();
-        assert!(changes.is_empty());
+        assert_eq!(changes, Vec::<PathBuf>::new());
     }
 
     #[test]
@@ -140,10 +140,10 @@ mod tests {
         thread::sleep(Duration::from_millis(800));
 
         let first = watcher.drain_pending();
-        assert!(!first.is_empty());
+        assert_ne!(first, Vec::<PathBuf>::new());
 
         let second = watcher.drain_pending();
-        assert!(second.is_empty());
+        assert_eq!(second, Vec::<PathBuf>::new());
     }
 
     #[test]

@@ -12,8 +12,8 @@ mod types;
 ///
 /// `PLUGIN_API` is the plugin API (`"MAJOR.MINOR"`) this SDK implements; a
 /// Python plugin declares it as `[plugin] api` in its `plugin.toml`.
-#[pymodule]
-fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+#[pymodule(name = "_native")]
+fn native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add(
         "PLUGIN_API",
         malbox_plugin_sdk::plugin_info::embedded_api().to_string(),

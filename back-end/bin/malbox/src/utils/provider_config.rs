@@ -40,12 +40,11 @@ impl ProvidersEdit {
             .get("providers")
             .and_then(|p| p.get("enabled"))
             .and_then(|e| e.as_array())
-            .map(|arr| {
+            .map_or_default(|arr| {
                 arr.iter()
                     .filter_map(|v| v.as_str().map(str::to_string))
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     pub(crate) fn default_provider(&self) -> Option<String> {

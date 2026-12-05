@@ -267,7 +267,7 @@ mod tests {
         let handle = stash
             .insert_bytes(1, "r".into(), StashFormat::Bytes, &[1, 2, 3])
             .unwrap();
-        assert!(!handle.is_empty());
+        assert_ne!(handle, "");
         let entry = stash.take(&handle).expect("entry should exist");
         assert_eq!(entry.size_bytes, 3);
         assert!(entry.sdk_owned);

@@ -156,7 +156,7 @@ pub(crate) fn auto_collect(
         }
 
         let result_name = if result_prefix.is_empty() {
-            rel_str.clone()
+            rel_str
         } else {
             format!("{result_prefix}/{rel_str}")
         };

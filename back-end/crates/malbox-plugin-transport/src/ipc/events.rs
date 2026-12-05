@@ -428,7 +428,7 @@ mod tests {
         assert_eq!(ev.header.event_type, u16::from(EventKind::PluginStarted));
         assert_eq!(ev.header.source_plugin_id, 5);
         assert_eq!(ev.header.associated_id, 42);
-        assert!(ev.payload.is_empty());
+        assert_eq!(ev.payload, b"");
     }
 
     #[test]

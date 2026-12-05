@@ -129,7 +129,7 @@ async fn select_machine(api: &ApiClient) -> Result<i32> {
         .iter()
         .map(|m| {
             let status = display_json(&m.status);
-            let id = m.id.map(|i| i.to_string()).unwrap_or_default();
+            let id = m.id.map_or_default(|i| i.to_string());
             format!("{} ({}) [{}]", m.name, id, status)
         })
         .collect();
@@ -166,7 +166,7 @@ async fn list(api: &ApiClient) -> Result<()> {
     for m in &machines {
         let status = display_json(&m.status);
         table.add_row(vec![
-            m.id.map(|id| id.to_string()).unwrap_or_default(),
+            m.id.map_or_default(|id| id.to_string()),
             m.name.clone(),
             display_json(&m.platform),
             display_json(&m.arch),
@@ -273,7 +273,7 @@ fn print_machine(m: &malbox_cli_common::api::machines::Machine) {
 
     let mut detail = Detail::new();
     detail
-        .field("ID", m.id.map(|id| id.to_string()).unwrap_or_default())
+        .field("ID", m.id.map_or_default(|id| id.to_string()))
         .field("Name", &m.name)
         .field("Platform", display_json(&m.platform))
         .field("Arch", display_json(&m.arch))
