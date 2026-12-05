@@ -57,7 +57,7 @@
 {:else if block.type === 'ttps'}
 	<Ttps items={block.items} />
 {:else if block.type === 'tree'}
-	<Tree nodes={block.nodes} />
+	<Tree nodes={block.nodes} style={block.style} />
 {:else if block.type === 'timeline'}
 	<Timeline events={block.events} />
 {:else if block.type === 'graph'}
