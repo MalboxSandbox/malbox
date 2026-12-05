@@ -34,10 +34,10 @@
       # Windows cross-compilation packages
       # dontDisableStatic preserves the .a static archives needed by the linker.
       # See: https://discourse.nixos.org/t/statically-linked-mingw-binaries/38395/3
-      mingwCrt = pkgs.pkgsCross.mingwW64.windows.mingw_w64.overrideAttrs {
+      mingwCrt = pkgs.pkgsCross.mingw-msvcrt-x86_64.windows.mingw_w64.overrideAttrs {
         dontDisableStatic = true;
       };
-      mingwPthreadsWin = pkgs.pkgsCross.mingwW64.windows.pthreads.overrideAttrs {
+      mingwPthreadsWin = pkgs.pkgsCross.mingw-msvcrt-x86_64.windows.pthreads.overrideAttrs {
         dontDisableStatic = true;
       };
 
@@ -48,8 +48,8 @@
         ${pkgs.stdenv.cc.bintools}/bin/ar crs $out/lib/libpthread.a
       '';
 
-      mingwMcfgthreads = pkgs.pkgsCross.mingwW64.windows.mcfgthreads;
-      mingwCc = pkgs.pkgsCross.mingwW64.stdenv.cc;
+      mingwMcfgthreads = pkgs.pkgsCross.mingw-msvcrt-x86_64.windows.mcfgthreads;
+      mingwCc = pkgs.pkgsCross.mingw-msvcrt-x86_64.stdenv.cc;
 
       rustToolchain = pkgs.rust-bin.stable.latest.default.override {
         extensions = [
@@ -154,6 +154,13 @@
         LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
         DATABASE_URL = "postgres://postgres@localhost:5432/malbox";
         CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = "${mingwCc}/bin/${mingwCc.targetPrefix}gcc";
+        # The shell's CC/CXX is the host clang; cc-rs builds (e.g. aws-lc-sys) for the
+        # Windows target need the MinGW compilers and archiver instead, plus the
+        # winpthreads headers (sched.h) the MCF-thread toolchain doesn't ship.
+        CC_x86_64_pc_windows_gnu = "${mingwCc}/bin/${mingwCc.targetPrefix}gcc";
+        CXX_x86_64_pc_windows_gnu = "${mingwCc}/bin/${mingwCc.targetPrefix}g++";
+        AR_x86_64_pc_windows_gnu = "${mingwCc.bintools}/bin/${mingwCc.targetPrefix}ar";
+        CFLAGS_x86_64_pc_windows_gnu = "-I${mingwPthreadsWin}/include";
         CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS = "-L native=${mingwCrt}/lib -L native=${mingwPthreadsWin}/lib -L native=${mingwPthreads}/lib -L native=${mingwMcfgthreads}/lib";
         MINGW_LIB_PATH = "${mingwCrt}/lib:${mingwMcfgthreads}/lib:${mingwPthreadsWin}/lib";
         MINGW_INCLUDE_PATH = "${mingwMcfgthreads.dev}/include";
