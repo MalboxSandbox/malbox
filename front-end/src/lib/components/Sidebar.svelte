@@ -25,6 +25,15 @@
 	// sections (entries without a link) scroll the page and follow it.
 	const activeView = $derived(samplePage?.views.find((v) => v.active) ?? null);
 	const dynamicSections = $derived(activeView?.subs.filter((s) => !s.href) ?? []);
+	// Entries listed under another one (a topic's sections) show only while
+	// that entry or one of its own is the section in view.
+	const activeGroup = $derived.by(() => {
+		const current = activeView?.subs.find((s) => s.id === activeSectionId);
+		return current ? (current.group ?? current.id) : null;
+	});
+	const shownSubs = $derived(
+		activeView?.subs.filter((s) => !s.group || s.group === activeGroup) ?? []
+	);
 
 	let activeSectionId = $state('');
 
@@ -219,6 +228,7 @@
 					<ScoreCircle
 						score={samplePage.score}
 						classification={samplePage.classification}
+						analyzing={samplePage.analyzing}
 						size={36}
 						showLabel={false}
 					/>
@@ -242,6 +252,7 @@
 					<ScoreCircle
 						score={samplePage.score}
 						classification={samplePage.classification}
+						analyzing={samplePage.analyzing}
 						size={36}
 						showLabel={false}
 					/>
@@ -286,14 +297,34 @@
 								aria-hidden="true"
 								class="absolute left-[31px] top-0 bottom-1.5 w-px bg-[var(--color-border)]"
 							></span>
-							{#each view.subs as sub (sub.id)}
+							{#each shownSubs as sub (sub.id)}
 								{@const on = sub.href ? !!sub.current : activeSectionId === sub.id}
 								{@const cls = `relative flex h-8 items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium transition-colors ${
-									on
+									on && !sub.depth
 										? 'bg-[var(--color-bg-card)] text-[var(--color-text-primary)]'
-										: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+										: on || activeGroup === sub.id
+											? 'text-[var(--color-text-primary)]'
+											: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
 								} ${sub.dimmed ? 'opacity-70' : ''}`}
 								{@const indent = `margin-left: ${52 + (sub.depth ?? 0) * 16}px`}
+								{#snippet connector()}
+									{#if sub.depth}
+										<span
+											aria-hidden="true"
+											class="absolute -left-0.5 w-1.5 rounded-bl-md border-b-2 border-l-2 border-[var(--color-border)]
+												{sub.firstChild ? '-top-1.5 h-[22px]' : '-top-[18px] h-[34px]'}"
+										></span>
+									{/if}
+								{/snippet}
+								{#snippet meta()}
+									{#if sub.meta}
+										<span
+											class="text-xs font-normal {sub.tone === 'danger'
+												? 'text-red-300'
+												: 'text-[var(--color-text-secondary)]'}">{sub.meta}</span
+										>
+									{/if}
+								{/snippet}
 								{#if sub.href}
 									<a
 										href={sub.href}
@@ -301,19 +332,9 @@
 										style={indent}
 										aria-current={on ? 'page' : undefined}
 									>
-										{#if sub.depth}
-											<span
-												aria-hidden="true"
-												class="absolute -left-0.5 w-1.5 rounded-bl-md border-b-2 border-l-2 border-[var(--color-border)]
-													{sub.firstChild ? '-top-1.5 h-[22px]' : '-top-[18px] h-[34px]'}"
-											></span>
-										{/if}
+										{@render connector()}
 										<span class="min-w-0 flex-1 truncate">{sub.label}</span>
-										{#if sub.meta}
-											<span class="text-xs font-normal text-[var(--color-text-secondary)]"
-												>{sub.meta}</span
-											>
-										{/if}
+										{@render meta()}
 										{#if sub.icon}
 											<span
 												class="flex size-[18px] shrink-0 items-center justify-center rounded-md {sub.iconTone ??
@@ -338,15 +359,11 @@
 										onclick={() => scrollToSection(sub.id)}
 										class="{cls} w-auto text-left"
 										style={indent}
+										title={sub.label}
 									>
+										{@render connector()}
 										<span class="min-w-0 flex-1 truncate">{sub.label}</span>
-										{#if sub.meta}
-											<span
-												class="text-xs font-normal {sub.tone === 'danger'
-													? 'text-red-300'
-													: 'text-[var(--color-text-secondary)]'}">{sub.meta}</span
-											>
-										{/if}
+										{@render meta()}
 									</button>
 								{/if}
 							{/each}

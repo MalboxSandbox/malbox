@@ -5,9 +5,13 @@ import type {
 	Indicator,
 	PluginReportView,
 	PluginType,
+	Report,
+	ReportSource,
+	Section,
 	TaskTree,
 	Ttp
 } from '#lib/api/types.ts';
+import { LAST_TOPIC, TOPICS, topicLabel, topicRank } from './topics.ts';
 import { kindCategory } from '#lib/indicators/kinds.ts';
 
 /**
@@ -25,6 +29,11 @@ export function pluginLabel(p: PluginReportView): string {
 export function pluginSource(p: PluginReportView): string {
 	const version = p.report?.plugin.version;
 	return version ? `${pluginLabel(p)} v${version}` : pluginLabel(p);
+}
+
+/** A sub-analyzer's name as people read it. */
+export function sourceLabel(s: ReportSource): string {
+	return s.display_name || s.id;
 }
 
 /**
@@ -64,81 +73,227 @@ export function sectionAnchor(pluginName: string, sectionId: string): string {
 	return `${pluginName}-${sectionId}`.replace(/[^A-Za-z0-9_-]+/g, '-');
 }
 
-/** One section of one plugin's report, as an analysis tab shows it. */
+/** The tab id of a view a plugin added to the report (`Report.views`). */
+export function pluginTabId(pluginName: string, viewId: string): string {
+	return `p:${pluginName}:${viewId}`;
+}
+
+/** Whether a section, or one nested in it, has anything to show. */
+function hasContent(s: Section): boolean {
+	return (
+		(s.blocks ?? []).length > 0 ||
+		(s.omitted_blocks ?? 0) > 0 ||
+		(s.children ?? []).some(hasContent)
+	);
+}
+
+/**
+ * The tab a plugin's top-level section goes in: the view it names when the
+ * report declares that view, else the plugin's stage.
+ */
+function sectionTab(pluginName: string, s: Section, report: Report, stage: Stage): string {
+	return s.view != null && (report.views ?? []).some((v) => v.id === s.view)
+		? pluginTabId(pluginName, s.view)
+		: stage;
+}
+
+/** A view a plugin added to the report, shown as a tab of its own. */
+export interface PluginTab {
+	id: string;
+	label: string;
+	/** Icon name the plugin asked for, if any. */
+	icon: string | null;
+	pluginName: string;
+}
+
+/**
+ * The views plugins added, in plugin order then report order. A view that no
+ * section with content joins is left out, and so is a repeated view id.
+ */
+export function pluginTabs(plugins: PluginReportView[]): PluginTab[] {
+	const out: PluginTab[] = [];
+	for (const p of plugins) {
+		if (p.synthesized || !p.report) continue;
+		const used = new Set((p.report.sections ?? []).filter(hasContent).map((s) => s.view));
+		const seen = new Set<string>();
+		for (const v of p.report.views ?? []) {
+			if (seen.has(v.id) || !used.has(v.id)) continue;
+			seen.add(v.id);
+			out.push({
+				id: pluginTabId(p.plugin_name, v.id),
+				label: v.title,
+				icon: v.icon ?? null,
+				pluginName: p.plugin_name
+			});
+		}
+	}
+	return out;
+}
+
+/** One section of one plugin's report, as a tab shows it. */
 export interface ReportSectionView {
+	/** The section's id in its report. */
+	id: string;
 	/** Element id, unique on the page. */
 	anchor: string;
 	title: string;
 	pluginName: string;
+	/** The plugin (and source) that produced it, for the chip beside the title. */
 	source: string;
+	/** Who produced it, briefly: the source, else the plugin. */
+	by: string;
+	/** The section starts collapsed. */
+	collapsed: boolean;
 	blocks: Block[];
+	/** Blocks an outline report left out: the full report has more to show. */
+	omitted: number;
+	/** Nested sections with content, shown after the blocks. */
+	children: ReportSectionView[];
 	/** Files the plugin produced, for image and download blocks. */
 	artifacts: ArtifactLink[];
 }
 
-/** A plugin whose job failed, shown as an empty state in its tab. */
-export interface FailedPluginView {
+/** One topic of a tab: every plugin's sections about it. */
+export interface TopicView {
+	id: string;
+	/** Element id, unique on the page. */
 	anchor: string;
-	pluginName: string;
 	label: string;
-	source: string;
+	sections: ReportSectionView[];
 }
 
-export interface StageContent {
-	sections: ReportSectionView[];
-	failed: FailedPluginView[];
+/** A plugin, or one source of a bundling plugin, that produced no results. */
+export interface FailedView {
+	key: string;
+	pluginName: string;
+	label: string;
+	/** What it said about the failure, if anything. */
+	summary: string | null;
+}
+
+export interface TabContent {
+	topics: TopicView[];
+	failed: FailedView[];
+}
+
+type SectionOwner = Pick<ReportSectionView, 'pluginName' | 'source' | 'by' | 'artifacts'>;
+
+/**
+ * Section `s` of the plugin `owner` describes, as a tab shows it; also turns
+ * a full report's section into the view of its outline (`owner`).
+ */
+export function sectionView(owner: SectionOwner, s: Section): ReportSectionView {
+	return {
+		pluginName: owner.pluginName,
+		source: owner.source,
+		by: owner.by,
+		artifacts: owner.artifacts,
+		id: s.id,
+		anchor: sectionAnchor(owner.pluginName, s.id),
+		title: s.title,
+		collapsed: !!s.collapsed,
+		blocks: s.blocks ?? [],
+		omitted: s.omitted_blocks ?? 0,
+		children: (s.children ?? []).filter(hasContent).map((c) => sectionView(owner, c))
+	};
 }
 
 /**
- * The sections of every plugin in one tab, in plugin order. A plugin that
- * only sent a summary gets one section holding it, titled with its name.
+ * One tab (a stage, or a view a plugin added): every plugin's sections in it,
+ * grouped by topic. A plugin's top-level sections go in the view they name,
+ * else in the plugin's stage. A section without a topic goes under its
+ * source's name, or its plugin's. Topics come in the well-known order, then
+ * the others as they first appear, diagnostics last. In its stage tab a
+ * plugin that only sent a summary shows it under File summary, and a failed
+ * plugin, or a failed source without sections, is listed as failed.
  * The AI summary plugin is left out: the Overview shows it.
  */
-export function stageContent(
+export function tabContent(
 	plugins: PluginReportView[],
 	stages: Map<string, Stage>,
-	stage: Stage
-): StageContent {
-	const sections: ReportSectionView[] = [];
-	const failed: FailedPluginView[] = [];
+	tab: string
+): TabContent {
+	const topics = new Map<string, TopicView>();
+	const failed: FailedView[] = [];
+	const add = (id: string, label: string, view: ReportSectionView) => {
+		let topic = topics.get(id);
+		if (!topic) {
+			const anchor = `topic-${id}`.replace(/[^A-Za-z0-9_-]+/g, '-');
+			topic = { id, anchor, label, sections: [] };
+			topics.set(id, topic);
+		}
+		topic.sections.push(view);
+	};
 	for (const p of plugins) {
-		if (p.synthesized || stages.get(p.plugin_name) !== stage) continue;
-		if (p.failed || !p.report) {
-			if (p.failed) {
-				failed.push({
-					anchor: sectionAnchor(p.plugin_name, 'failed'),
-					pluginName: p.plugin_name,
-					label: pluginLabel(p),
-					source: pluginSource(p)
-				});
+		if (p.synthesized) continue;
+		const stage = stages.get(p.plugin_name) ?? 'static';
+		const label = pluginLabel(p);
+		const report = p.report;
+		if (p.failed || !report) {
+			if (p.failed && tab === stage) {
+				failed.push({ key: p.plugin_name, pluginName: p.plugin_name, label, summary: null });
 			}
 			continue;
 		}
-		const own = (p.report.sections ?? []).filter((s) => (s.blocks ?? []).length > 0);
-		if (own.length === 0) {
-			if (!p.report.summary) continue;
-			sections.push({
-				anchor: sectionAnchor(p.plugin_name, 'summary'),
-				title: pluginLabel(p),
+		const sources = new Map((report.sources ?? []).map((s) => [s.id, s]));
+		const all = (report.sections ?? []).filter(hasContent);
+		if (tab === stage) {
+			for (const src of sources.values()) {
+				if (!src.failed || all.some((s) => s.source === src.id)) continue;
+				failed.push({
+					key: `${p.plugin_name}:${src.id}`,
+					pluginName: p.plugin_name,
+					label: `${label} · ${sourceLabel(src)}`,
+					summary: src.summary ?? null
+				});
+			}
+		}
+		const versioned = report.plugin.version ? `${label} v${report.plugin.version}` : label;
+		if (all.length === 0) {
+			if (tab !== stage || !report.summary) continue;
+			const owner = {
 				pluginName: p.plugin_name,
-				source: pluginSource(p),
-				blocks: [{ type: 'markdown', text: p.report.summary }],
+				source: versioned,
+				by: label,
 				artifacts: p.artifacts
+			};
+			add('summary', topicLabel('summary'), {
+				...sectionView(owner, { id: 'summary', title: label }),
+				blocks: [{ type: 'markdown', text: report.summary }]
 			});
 			continue;
 		}
-		for (const s of own) {
-			sections.push({
-				anchor: sectionAnchor(p.plugin_name, s.id),
-				title: s.title,
+		for (const s of all) {
+			if (sectionTab(p.plugin_name, s, report, stage) !== tab) continue;
+			const src = s.source != null ? sources.get(s.source) : undefined;
+			const by = s.source != null ? (src ? sourceLabel(src) : s.source) : label;
+			const owner = {
 				pluginName: p.plugin_name,
-				source: pluginSource(p),
-				blocks: s.blocks ?? [],
+				source: s.source != null ? `${label} · ${by}` : versioned,
+				by,
 				artifacts: p.artifacts
-			});
+			};
+			if (s.topic) add(s.topic, topicLabel(s.topic), sectionView(owner, s));
+			else add(`by:${p.plugin_name}:${s.source ?? ''}`, by, sectionView(owner, s));
 		}
 	}
-	return { sections, failed };
+	const firstSeen = new Map([...topics.keys()].map((id, i) => [id, i]));
+	const rank = (t: TopicView) =>
+		t.id === LAST_TOPIC
+			? Number.MAX_SAFE_INTEGER
+			: (topicRank(t.id) ?? TOPICS.length + (firstSeen.get(t.id) ?? 0));
+	return { topics: [...topics.values()].sort((a, b) => rank(a) - rank(b)), failed };
+}
+
+/** Every section of the topics, nested ones after their parent. */
+export function flattenSections(topics: TopicView[]): ReportSectionView[] {
+	const out: ReportSectionView[] = [];
+	const walk = (s: ReportSectionView) => {
+		out.push(s);
+		s.children.forEach(walk);
+	};
+	for (const t of topics) t.sections.forEach(walk);
+	return out;
 }
 
 /** The AI plugin's recap of the results, shown at the top of the Overview. */
@@ -160,13 +315,15 @@ export type SignalSeverity = 'malicious' | 'suspicious' | 'info';
 export interface Signal {
 	severity: SignalSeverity;
 	title: string;
+	pluginName: string;
+	/** The plugin, and the source within it when it bundles several. */
 	pluginLabel: string;
 	sectionTitle: string;
-	stage: Stage;
+	/** Element id of the section it points at. */
 	anchor: string;
 }
 
-const CALLOUT_SEVERITY: Record<string, SignalSeverity> = {
+const CALLOUT_SEVERITY: Partial<Record<string, SignalSeverity>> = {
 	error: 'malicious',
 	warn: 'suspicious',
 	info: 'info',
@@ -179,58 +336,97 @@ const VERDICT_SEVERITY: Partial<Record<Classification, SignalSeverity>> = {
 };
 
 /**
- * The analysis's signals: every callout a plugin raised, by its level. A
- * plugin with a malicious or suspicious verdict and no callout of its own
- * adds its summary instead, so no verdict goes unexplained.
+ * The analysis's signals: every callout a plugin raised, nested sections
+ * included, by its level (notes are remarks about the analysis, not
+ * signals). A malicious or suspicious verdict that no callout at its own
+ * severity explains adds its summary, so no verdict goes unexplained: for a
+ * plugin with sources, each source's verdict is checked against the callouts
+ * in that source's sections, then the plugin's aggregate verdict against
+ * everything the plugin raised.
  */
-export function signals(plugins: PluginReportView[], stages: Map<string, Stage>): Signal[] {
+export function signals(plugins: PluginReportView[]): Signal[] {
 	const out: Signal[] = [];
 	for (const p of plugins) {
 		if (p.synthesized || !p.report) continue;
-		const stage = stages.get(p.plugin_name) ?? 'static';
 		const label = pluginLabel(p);
 		const sections = p.report.sections ?? [];
-		let raised = false;
-		for (const s of sections) {
+		const sources = p.report.sources ?? [];
+		const labelFor = (sourceId: string | undefined): string => {
+			if (sourceId == null) return label;
+			const src = sources.find((x) => x.id === sourceId);
+			return `${label} · ${src ? sourceLabel(src) : sourceId}`;
+		};
+		// Severities raised per source id ('' for sections without one), and overall.
+		const bySource = new Map<string, Set<SignalSeverity>>();
+		const raised = new Set<SignalSeverity>();
+		// Nested sections belong to their top-level section's source.
+		const collect = (s: Section, source: string | undefined) => {
 			for (const b of s.blocks ?? []) {
 				if (b.type !== 'callout') continue;
-				raised = true;
+				const severity = CALLOUT_SEVERITY[b.level];
+				if (!severity) continue;
+				const key = source ?? '';
+				let set = bySource.get(key);
+				if (!set) bySource.set(key, (set = new Set()));
+				set.add(severity);
+				raised.add(severity);
 				out.push({
-					severity: CALLOUT_SEVERITY[b.level] ?? 'info',
+					severity,
 					title: b.text,
-					pluginLabel: label,
+					pluginName: p.plugin_name,
+					pluginLabel: labelFor(source),
 					sectionTitle: s.title,
-					stage,
 					anchor: sectionAnchor(p.plugin_name, s.id)
 				});
 			}
+			for (const c of s.children ?? []) collect(c, source);
+		};
+		for (const s of sections) collect(s, s.source);
+		const nonEmpty = sections.filter(hasContent);
+		const fallbackAnchor = nonEmpty[0]
+			? sectionAnchor(p.plugin_name, nonEmpty[0].id)
+			: sectionAnchor(p.plugin_name, 'summary');
+		for (const src of sources) {
+			const severity = VERDICT_SEVERITY[src.verdict?.classification ?? 'unknown'];
+			if (!severity || !src.summary || bySource.get(src.id)?.has(severity)) continue;
+			const first = nonEmpty.find((s) => s.source === src.id);
+			raised.add(severity);
+			out.push({
+				severity,
+				title: src.summary,
+				pluginName: p.plugin_name,
+				pluginLabel: labelFor(src.id),
+				sectionTitle: first?.title ?? sourceLabel(src),
+				anchor: first ? sectionAnchor(p.plugin_name, first.id) : fallbackAnchor
+			});
 		}
 		const fromVerdict = VERDICT_SEVERITY[p.report.verdict?.classification ?? 'unknown'];
-		if (!raised && fromVerdict && p.report.summary) {
-			const first = sections.find((s) => (s.blocks ?? []).length > 0);
+		if (fromVerdict && p.report.summary && !raised.has(fromVerdict)) {
 			out.push({
 				severity: fromVerdict,
 				title: p.report.summary,
+				pluginName: p.plugin_name,
 				pluginLabel: label,
-				sectionTitle: first?.title ?? label,
-				stage,
-				anchor: first
-					? sectionAnchor(p.plugin_name, first.id)
-					: sectionAnchor(p.plugin_name, 'summary')
+				sectionTitle: nonEmpty[0]?.title ?? label,
+				anchor: fallbackAnchor
 			});
 		}
 	}
 	return out;
 }
 
-/** The first block of `type` among the given sections, with the section it is in. */
+/** The first block of `type` matching `where` among the given sections, with its section. */
 export function findBlock<T extends Block['type']>(
 	sections: ReportSectionView[],
-	type: T
+	type: T,
+	where: (block: Extract<Block, { type: T }>) => boolean = () => true
 ): { block: Extract<Block, { type: T }>; section: ReportSectionView } | null {
 	for (const section of sections) {
-		const block = section.blocks.find((b) => b.type === type);
-		if (block) return { block: block as Extract<Block, { type: T }>, section };
+		const block = section.blocks.find(
+			(b): b is Extract<Block, { type: T }> =>
+				b.type === type && where(b as Extract<Block, { type: T }>)
+		);
+		if (block) return { block, section };
 	}
 	return null;
 }
@@ -280,6 +476,15 @@ export function findingSources(plugins: PluginReportView[]): {
 	return { indicators, ttps };
 }
 
+/** A source of a bundling plugin, under its plugin in the score breakdown. */
+export interface ScoreSourceRow {
+	id: string;
+	label: string;
+	classification: Classification | null;
+	score: number | null;
+	failed: boolean;
+}
+
 /** One row of the score breakdown: a plugin and the verdict it gave. */
 export interface ScoreRow {
 	pluginName: string;
@@ -288,6 +493,8 @@ export interface ScoreRow {
 	classification: Classification | null;
 	score: number | null;
 	failed: boolean;
+	/** The plugin's sources in report order; empty for a single-tool plugin. */
+	sources: ScoreSourceRow[];
 }
 
 /** Every plugin's verdict, worst first, failed plugins last. */
@@ -306,7 +513,14 @@ export function scoreRows(plugins: PluginReportView[]): ScoreRow[] {
 			source: pluginSource(p),
 			classification: p.report?.verdict?.classification ?? null,
 			score: p.report?.verdict?.score ?? null,
-			failed: !!p.failed
+			failed: !!p.failed,
+			sources: (p.report?.sources ?? []).map((s) => ({
+				id: s.id,
+				label: s.version ? `${sourceLabel(s)} v${s.version}` : sourceLabel(s),
+				classification: s.verdict?.classification ?? null,
+				score: s.verdict?.score ?? null,
+				failed: !!s.failed
+			}))
 		}))
 		.sort((a, b) => {
 			if (a.failed !== b.failed) return a.failed ? 1 : -1;

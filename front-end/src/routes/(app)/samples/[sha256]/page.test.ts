@@ -73,21 +73,21 @@ const taskReport = { task: { id: 7 }, aggregate, plugins: [fullPlugin] };
 const sampleReport = { sample: { sha256 }, aggregate, plugins: [fullPlugin] };
 
 describe('sample page load', () => {
-	it('loads the latest completed run with sections in one request', async () => {
+	it('loads the latest completed run with report outlines in one request', async () => {
 		const { data, calls } = await runLoad('', () => ({ status: 200, body: taskReport }));
-		expect(calls).toEqual(['/v1/tasks/7/report?include=sections']);
+		expect(calls).toEqual(['/v1/tasks/7/report?include=outline']);
 		expect(data.activeRunId).toBe('7');
 		expect(data.activeRun).toEqual(taskReport);
 		expect(data.report).toEqual(taskReport);
 		expect(data.plugins).toEqual([fullPlugin]);
 	});
 
-	it('loads the combined view from the sample report with sections in one request', async () => {
+	it('loads the combined view from the sample report with report outlines in one request', async () => {
 		const { data, calls } = await runLoad('?run=combined', () => ({
 			status: 200,
 			body: sampleReport
 		}));
-		expect(calls).toEqual([`/v1/samples/${sha256}/report?include=sections`]);
+		expect(calls).toEqual([`/v1/samples/${sha256}/report?include=outline`]);
 		expect(data.activeRun).toBeNull();
 		expect(data.report).toEqual(sampleReport);
 		expect(data.plugins).toEqual([fullPlugin]);
@@ -100,8 +100,8 @@ describe('sample page load', () => {
 				: { status: 200, body: sampleReport }
 		);
 		expect(calls).toEqual([
-			'/v1/tasks/8/report?include=sections',
-			`/v1/samples/${sha256}/report?include=sections`
+			'/v1/tasks/8/report?include=outline',
+			`/v1/samples/${sha256}/report?include=outline`
 		]);
 		expect(data.activeRun).toBeNull();
 		expect(data.report).toEqual(sampleReport);

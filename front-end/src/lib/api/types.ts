@@ -414,7 +414,12 @@ export interface RegisterImageRequest {
 
 export type Classification = 'clean' | 'suspicious' | 'malicious' | 'unknown';
 export type Confidence = 'low' | 'medium' | 'high';
-export type CalloutLevel = 'info' | 'success' | 'warn' | 'error';
+/**
+ * `error` = malicious, `warn` = suspicious, `info`/`success` = informational;
+ * `note` is a remark about the analysis itself (tool failed, output truncated)
+ * and never a signal.
+ */
+export type CalloutLevel = 'info' | 'success' | 'warn' | 'error' | 'note';
 
 export interface PluginInfo {
 	id: string;
@@ -454,11 +459,20 @@ export interface KvPair {
 	mono?: boolean;
 }
 
+/**
+ * How a table column is shown: `datetime` (ISO 8601, shown in UTC), `mono`
+ * (hashes, paths), `hex` (`0x…`, sorted numerically), `link` (http(s) only).
+ */
+export type ColumnType = 'string' | 'number' | 'bool' | 'datetime' | 'mono' | 'hex' | 'link';
+
 export interface Column {
 	key: string;
 	label: string;
-	type?: string;
+	type?: ColumnType;
 }
+
+/** `process` (default) renders a process tree; `plain` a generic hierarchy. */
+export type TreeStyle = 'process' | 'plain';
 
 export interface TreeNode {
 	label: string;
@@ -505,7 +519,7 @@ export type Block =
 	| { type: 'download'; artifact: string; label: string }
 	| { type: 'iocs'; items: Indicator[] }
 	| { type: 'ttps'; items: Ttp[] }
-	| { type: 'tree'; nodes: TreeNode[] }
+	| { type: 'tree'; nodes: TreeNode[]; style?: TreeStyle }
 	| { type: 'timeline'; events: TimelineEvent[] }
 	| { type: 'graph'; nodes: GraphNode[]; edges: GraphEdge[] };
 
@@ -513,6 +527,36 @@ export interface Section {
 	id: string;
 	title: string;
 	blocks?: Block[];
+	/** Id of the `Report.sources` entry that produced this section (top-level sections only). */
+	source?: string;
+	/** Start collapsed. */
+	collapsed?: boolean;
+	/** Id of the `Report.views` entry that shows this section (top-level sections only). */
+	view?: string;
+	/** What the section is about, e.g. `imports` (top-level sections only); see `lib/report/topics.ts`. */
+	topic?: string;
+	/** Nested sub-sections, shown after the blocks. */
+	children?: Section[];
+	/** Blocks an outline report (`include=outline`) left out of this section. */
+	omitted_blocks?: number;
+}
+
+/** A tab a plugin adds to the report page, holding the sections that name it. */
+export interface ReportView {
+	id: string;
+	title: string;
+	/** Icon name; a generic icon is shown when absent or unknown. */
+	icon?: string;
+}
+
+/** A sub-analyzer of a plugin that bundles several tools. */
+export interface ReportSource {
+	id: string;
+	display_name?: string;
+	version?: string;
+	summary?: string;
+	verdict?: Verdict;
+	failed?: boolean;
 }
 
 export interface Report {
@@ -524,6 +568,10 @@ export interface Report {
 	artifacts?: ArtifactRef[];
 	summary?: string;
 	sections?: Section[];
+	/** Sub-analyzers; the top-level `verdict` is their aggregate. */
+	sources?: ReportSource[];
+	/** Tabs the plugin adds to the report page. */
+	views?: ReportView[];
 	raw?: unknown;
 }
 
@@ -556,7 +604,9 @@ export interface AggregateView {
 }
 
 // Task report. Plugin reports are summary envelopes (no sections) unless
-// requested with `include=sections`.
+// requested with `include=sections` (full reports) or `include=outline`
+// (full reports keeping only the blocks the Overview reads: callouts, images
+// and process trees; each section counts the rest in `omitted_blocks`).
 export interface TaskReport {
 	task: Task;
 	aggregate: AggregateView;
@@ -564,8 +614,8 @@ export interface TaskReport {
 }
 
 export interface ReportOptions {
-	/** Embed every plugin's full report, with sections (`include=sections`). */
-	sections?: boolean;
+	/** Embed every plugin's full report (`sections`) or its outline (`outline`). */
+	include?: 'sections' | 'outline';
 }
 
 // Single plugin full report (with sections)

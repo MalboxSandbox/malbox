@@ -29,6 +29,11 @@ export interface ReportNavSub {
 	/** Highlighted for links; sections are highlighted by scroll position. */
 	current?: boolean;
 	dimmed?: boolean;
+	/**
+	 * Id of the entry this one is listed under, such as a topic: it shows only
+	 * while that entry, or another entry under it, is the section in view.
+	 */
+	group?: string;
 }
 
 /** One view of the report (a page tab), as the sidebar lists it. */
@@ -54,8 +59,11 @@ export interface SamplePageState {
 	name: string;
 	/** Type and size line under the name. */
 	fileLabel: string;
-	score: number;
+	/** Null when there is no verdict: never shown as 0. */
+	score: number | null;
 	classification: Classification;
+	/** The run is still going and there is no verdict yet. */
+	analyzing: boolean;
 	views: ReportNavView[];
 }
 

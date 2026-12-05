@@ -19,9 +19,10 @@ function resolveRunId(tasks: TaskSummary[], requested: string | null): string {
 	return latest ? String(latest.id) : 'combined';
 }
 
-// Only the shown report is loaded, every plugin's full report (with sections)
-// embedded: one request besides the layout's overview. Other runs load when
-// their tab is opened (`?run=`).
+// Only the shown report is loaded, with every plugin's report outline (its
+// sections with the blocks the Overview reads): one request besides the
+// layout's overview. A group of sections loads in full when it is opened;
+// other runs load when their tab is opened (`?run=`).
 export const load: PageLoad = async ({ fetch, params, parent, depends, url }) => {
 	depends('malbox:sample-report');
 	const sha256 = params.sha256;
@@ -31,13 +32,13 @@ export const load: PageLoad = async ({ fetch, params, parent, depends, url }) =>
 	const activeRun =
 		activeRunId === 'combined'
 			? null
-			: await getTaskReport(fetch, Number(activeRunId), { sections: true }).catch(() => null);
+			: await getTaskReport(fetch, Number(activeRunId), { include: 'outline' }).catch(() => null);
 
 	// Without a run report (combined view, or it failed to load) the sample's
 	// latest report of each plugin is shown.
 	const report =
 		activeRun ??
-		(await getSampleReport(fetch, sha256, { sections: true }).catch((err) => {
+		(await getSampleReport(fetch, sha256, { include: 'outline' }).catch((err) => {
 			if (isApiError(err) && err.status === 404) {
 				throw error(404, 'Sample report not found');
 			}

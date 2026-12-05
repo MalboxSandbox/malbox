@@ -55,27 +55,28 @@ export async function getTask(fetchFn: FetchLike, id: number): Promise<Task> {
 
 // Task report. Without `artifactId` the plugin views are the root artifact's
 // and the aggregate covers the whole artifact tree. Plugin reports are summary
-// envelopes unless `sections` embeds the full reports.
+// envelopes unless `include` embeds the full reports or their outlines.
 export async function getTaskReport(
 	fetchFn: FetchLike,
 	id: number,
 	opts: ReportOptions & { artifactId?: number } = {}
 ): Promise<TaskReport> {
-	const qs = buildQueryString({
-		artifact_id: opts.artifactId,
-		include: opts.sections ? 'sections' : undefined
-	});
+	const qs = buildQueryString({ artifact_id: opts.artifactId, include: opts.include });
 	return requestJson<TaskReport>(fetchFn, `/v1/tasks/${id}/report${qs}`);
 }
 
-// Full report for a single plugin (with sections)
+// Full report for a single plugin (with sections); `sections` keeps only the
+// top-level sections with those ids.
 export async function getPluginReport(
 	fetchFn: FetchLike,
 	taskId: number,
 	pluginName: string,
-	artifactId?: number
+	opts: { artifactId?: number; sections?: string[] } = {}
 ): Promise<SinglePluginReport> {
-	const qs = buildQueryString({ artifact_id: artifactId });
+	const qs = buildQueryString({
+		artifact_id: opts.artifactId,
+		sections: opts.sections?.join(',')
+	});
 	return requestJson<SinglePluginReport>(
 		fetchFn,
 		`/v1/tasks/${taskId}/report/plugins/${encodeURIComponent(pluginName)}${qs}`

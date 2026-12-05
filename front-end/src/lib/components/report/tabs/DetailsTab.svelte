@@ -12,9 +12,12 @@
 		sample: SampleInfo;
 		runFacts: { label: string; value: string }[];
 		scoreRows: ScoreRow[];
+		/** The overall score; null when there is no verdict. */
 		score: number | null;
+		/** The run is still going and there is no verdict yet. */
+		analyzing?: boolean;
 	}
-	let { sample, runFacts, scoreRows, score }: Props = $props();
+	let { sample, runFacts, scoreRows, score, analyzing = false }: Props = $props();
 
 	const fileFacts = $derived([
 		{ label: 'Type', value: sample.file_type, copy: false },
@@ -70,7 +73,11 @@
 		<ReportSection
 			id="det-score"
 			title="Score breakdown"
-			meta={score !== null ? `Overall ${score} of 100` : null}
+			meta={score !== null
+				? `Overall ${score} of 100`
+				: analyzing
+					? 'Score comes when the run finishes'
+					: 'No overall score'}
 		>
 			<div class="report-list flex flex-col border-y border-[var(--color-border)]/60">
 				{#each scoreRows as r (r.pluginName)}
@@ -82,6 +89,21 @@
 							label={r.failed ? 'No result' : r.classification ? undefined : 'No verdict'}
 						/>
 					</div>
+					{#each r.sources as s (s.id)}
+						<div
+							class="grid min-h-8 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 pl-5 text-xs"
+						>
+							<span class="flex min-w-0 items-center gap-2 text-[var(--color-text-secondary)]">
+								<span class="text-[var(--color-text-secondary)]/50" aria-hidden="true">└</span>
+								<span class="truncate">{s.label}</span>
+							</span>
+							<VerdictPill
+								classification={s.classification}
+								score={s.score}
+								label={s.failed ? 'Failed' : s.classification ? undefined : 'No verdict'}
+							/>
+						</div>
+					{/each}
 				{/each}
 			</div>
 		</ReportSection>

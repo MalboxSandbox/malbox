@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto, invalidate } from '$app/navigation';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { isJobFinished, refreshOnEvents } from '#lib/api/events.ts';
 	import {
 		formatBytes,
@@ -12,7 +12,8 @@
 		truncateMiddle,
 		SIDEBAR_NAME_MAX
 	} from '#lib/api/format.ts';
-	import { cancelTask, getTask, rescanSample } from '#lib/api/tasks.ts';
+	import { cancelTask, getPluginReport, getTask, rescanSample } from '#lib/api/tasks.ts';
+	import { getSamplePluginReport } from '#lib/api/samples.ts';
 	import { listAvailablePlugins, listPlugins } from '#lib/api/plugins.ts';
 	import { isApiError } from '#lib/api/errors.ts';
 	import { reportStore, type ReportNavSub, type ReportNavView } from '#lib/stores/report.svelte.ts';
@@ -35,21 +36,26 @@
 	import { TaskTreeFeed } from '#lib/artifacts/feed.svelte.ts';
 	import { fileName, taskArtifactViews, type ArtifactView } from '#lib/artifacts/view.ts';
 	import { fileIcon, fileTint } from '#lib/report/fileIcons.ts';
-	import { REPORT_TABS, TAB_ICONS, parseTab, type ReportTab } from '#lib/report/tabs.ts';
+	import { REPORT_TABS, TAB_ICONS, isSectionTab, parseTab, viewIcon } from '#lib/report/tabs.ts';
+	import { verdictState, verdictStateLabel, type VerdictState } from '#lib/report/verdict.ts';
 	import {
 		aiSummary,
 		findBlock,
 		findImages,
 		findingSources,
+		flattenSections,
 		networkHosts,
 		pluginLabel,
 		pluginStages,
+		pluginTabs,
 		scoreRows,
 		signals,
-		stageContent,
+		tabContent,
 		uniqueTtps,
-		type Stage
+		type ReportSectionView,
+		type TabContent
 	} from '#lib/report/model.ts';
+	import { SectionLoader } from '#lib/report/sectionLoader.svelte.ts';
 	import type { Classification, PluginType, TaskReport } from '#lib/api/types.ts';
 	import type { PageData } from './$types';
 
@@ -118,22 +124,46 @@
 			.catch(() => {});
 	});
 	const stages = $derived(pluginStages(plugins, runFeed.tree, pluginTypes));
-	const staticContent = $derived(stageContent(plugins, stages, 'static'));
-	const dynamicContent = $derived(stageContent(plugins, stages, 'dynamic'));
+	// The views plugins added, each a tab after Dynamic.
+	const extraTabs = $derived(pluginTabs(plugins));
+	// Every tab of plugin sections, with its groups (one page each).
+	const contents = $derived(
+		new Map(
+			['static', 'dynamic', ...extraTabs.map((t) => t.id)].map((id) => [
+				id,
+				tabContent(plugins, stages, id)
+			])
+		)
+	);
+	// The tab each section is in, for links to it.
+	const sectionTabs = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- rebuilt whole, never mutated after
+		const out = new Map<string, string>();
+		for (const [t, content] of contents) {
+			for (const s of flattenSections(content.topics)) out.set(s.anchor, t);
+		}
+		return out;
+	});
 	const ai = $derived(aiSummary(plugins));
-	const allSignals = $derived(signals(plugins, stages));
+	const allSignals = $derived(signals(plugins));
 	const sources = $derived(findingSources(plugins));
 	const ttps = $derived(uniqueTtps(aggregate.ttps));
 	const hosts = $derived(networkHosts(aggregate.indicators));
+	// What the Overview picks from: dynamic results first.
+	const overviewSections = $derived<ReportSectionView[]>(
+		flattenSections([
+			...(contents.get('dynamic')?.topics ?? []),
+			...(contents.get('static')?.topics ?? []),
+			...extraTabs.flatMap((t) => contents.get(t.id)?.topics ?? [])
+		])
+	);
 	const processTree = $derived.by(() => {
-		const found =
-			findBlock(dynamicContent.sections, 'tree') ?? findBlock(staticContent.sections, 'tree');
+		// Only process trees: a `plain` tree is some other hierarchy.
+		const isProcess = (b: { style?: string }) => (b.style ?? 'process') === 'process';
+		const found = findBlock(overviewSections, 'tree', isProcess);
 		return found ? { nodes: found.block.nodes, section: found.section } : null;
 	});
-	const images = $derived([
-		...findImages(dynamicContent.sections),
-		...findImages(staticContent.sections)
-	]);
+	const images = $derived(findImages(overviewSections));
 	const breakdown = $derived(scoreRows(plugins));
 	const labels = $derived(new Map(plugins.map((p) => [p.plugin_name, pluginLabel(p)])));
 
@@ -142,8 +172,18 @@
 
 	// ---- the sample ----
 	const classification = $derived((aggregate.verdict as Classification | undefined) ?? 'unknown');
-	const score = $derived(aggregate.score ?? 0);
-	const verdictLabel = $derived(classification.charAt(0).toUpperCase() + classification.slice(1));
+	// No verdict is not a score of 0: a score shows only when a plugin gave one,
+	// and an open or failed run gets its own state instead.
+	const verdict = $derived(
+		verdictState(classification, aggregate.score, {
+			running: activeRun ? runOpen : tasks.some((t) => !isTerminalStatus(t.status)),
+			failed: activeRun
+				? activeRun.task.status === 'failed'
+				: tasks.length > 0 && tasks.every((t) => t.status === 'failed')
+		})
+	);
+	const score = $derived(verdict === 'scored' ? (aggregate.score ?? null) : null);
+	const verdictLabel = $derived(verdictStateLabel(verdict, classification));
 	const sampleName = $derived(
 		runTask?.target
 			? fileName(runTask.target)
@@ -178,17 +218,17 @@
 
 	// ---- tabs, in the URL so the sidebar and links can name them ----
 	const pluginParam = $derived(page.url.searchParams.get('plugin'));
-	const tab = $derived.by<ReportTab>(() => {
+	const tab = $derived.by<string>(() => {
 		const named = page.url.searchParams.get('tab');
 		if (!named && pluginParam) return stages.get(pluginParam) ?? 'static';
-		return parseTab(named);
+		return parseTab(named, new Set(extraTabs.map((t) => t.id)));
 	});
 	const selectedArtifact = $derived.by<ArtifactView | null>(() => {
 		const id = Number(page.url.searchParams.get('art'));
 		return tab === 'artifacts' && id ? (artifactViews.find((v) => v.id === id) ?? null) : null;
 	});
 
-	function tabHref(id: ReportTab, art: number | null = null): string {
+	function tabHref(id: string, art: number | null = null): string {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built and read once, never kept
 		const params = new URLSearchParams(page.url.search);
 		params.delete('plugin');
@@ -199,24 +239,47 @@
 		const qs = params.toString();
 		return qs ? `?${qs}` : page.url.pathname;
 	}
-	const sectionHref = (stage: Stage, anchor: string) => `${tabHref(stage)}#section-${anchor}`;
+	/** The tab of the section with element id `section-{anchor}`, scrolled to it. */
+	function sectionHref(anchor: string): string {
+		const at = sectionTabs.get(anchor);
+		return at ? `${tabHref(at)}#section-${anchor}` : tabHref('overview');
+	}
 	const artifactHref = (id: number) => tabHref('artifacts', id);
 
-	// An old plugin link (`?plugin=`) opens that plugin's first section.
+	// An old plugin link (`?plugin=`) opens that plugin's first section, once.
+	let scrolledToPlugin = '';
 	$effect(() => {
 		const name = pluginParam;
-		if (!name) return;
-		const all = [
-			...staticContent.sections,
-			...dynamicContent.sections,
-			...staticContent.failed,
-			...dynamicContent.failed
-		];
-		const target = all.find((s) => s.pluginName === name);
-		if (!target) return;
-		tick().then(() =>
-			document.getElementById(`section-${target.anchor}`)?.scrollIntoView({ block: 'start' })
+		if (!name || scrolledToPlugin === `${tab}:${name}`) return;
+		const first = flattenSections(contents.get(tab)?.topics ?? []).find(
+			(s) => s.pluginName === name
 		);
+		if (!first) return;
+		scrolledToPlugin = `${tab}:${name}`;
+		tick().then(() =>
+			document.getElementById(`section-${first.anchor}`)?.scrollIntoView({ block: 'start' })
+		);
+	});
+
+	// ---- full sections ----
+	// The page has report outlines; the blocks they left out load per section
+	// as it comes into view. One loader per run (or per sample rollup), so a
+	// section loads once.
+	const loaderKey = $derived(
+		runTaskId !== null
+			? `run:${runTaskId}`
+			: `sample:${plugins.map((p) => `${p.plugin_name}@${p.source_task_id ?? ''}`).join(',')}`
+	);
+	const loader = $derived.by(() => {
+		void loaderKey;
+		const { taskId, sha } = untrack(() => ({ taskId: runTaskId, sha: sample.sha256 }));
+		return new SectionLoader(async (pluginName, ids) => {
+			const res =
+				taskId !== null
+					? await getPluginReport(fetch, taskId, pluginName, { sections: ids })
+					: await getSamplePluginReport(fetch, sha, pluginName, { sections: ids });
+			return res.report?.sections ?? [];
+		});
 	});
 
 	// ---- actions ----
@@ -328,15 +391,38 @@
 			subs.push({ id: 'ov-files', label: 'Files analysed', meta: String(droppedFiles.length) });
 		return subs;
 	});
-	const stageSubs = (c: typeof staticContent): ReportNavSub[] => [
-		...c.sections.map((s) => ({ id: s.anchor, label: s.title })),
-		...c.failed.map((f) => ({
-			id: f.anchor,
-			label: f.label,
-			meta: 'Failed',
-			tone: 'danger' as const
-		}))
-	];
+	// Deepest indent the sidebar draws; deeper sections line up with it.
+	const MAX_NAV_DEPTH = 4;
+	// A tab's topics, each with its sections (shown while the topic is in
+	// view), nested sections indented; first, what didn't finish.
+	const topicSubs = (content: TabContent): ReportNavSub[] => {
+		const subs: ReportNavSub[] = [];
+		if (content.failed.length > 0) {
+			subs.push({
+				id: 'failed',
+				label: "Didn't finish",
+				meta: String(content.failed.length),
+				tone: 'danger'
+			});
+		}
+		const addSections = (sections: ReportSectionView[], depth: number, group: string) =>
+			sections.forEach((s, i) => {
+				subs.push({
+					id: s.anchor,
+					label: s.title,
+					...(depth === 1 && { meta: s.by }),
+					depth: Math.min(depth, MAX_NAV_DEPTH),
+					firstChild: i === 0,
+					group
+				});
+				addSections(s.children, depth + 1, group);
+			});
+		for (const t of content.topics) {
+			subs.push({ id: t.anchor, label: t.label, meta: String(t.sections.length) });
+			addSections(t.sections, 1, t.anchor);
+		}
+		return subs;
+	};
 	// Files nest under the file they came from, depth first from the sample.
 	const artifactSubs = $derived.by<ReportNavSub[]>(() => {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local computation variable
@@ -368,23 +454,50 @@
 		add(null, 0);
 		return subs;
 	});
+	// Plugins' views go after Dynamic; past a few they move into a "More" menu.
+	const INLINE_PLUGIN_TABS = 3;
+	const allTabs = $derived.by(() => {
+		const builtins = REPORT_TABS.map((t) => ({
+			id: t.id as string,
+			label: t.label as string,
+			short: t.short as string,
+			icon: TAB_ICONS[t.id]
+		}));
+		const at = builtins.findIndex((t) => t.id === 'dynamic') + 1;
+		const added = extraTabs.map((t) => ({
+			id: t.id,
+			label: t.label,
+			short: t.label,
+			icon: viewIcon(t.icon)
+		}));
+		return [...builtins.slice(0, at), ...added, ...builtins.slice(at)];
+	});
+	const overflowIds = $derived(new Set(extraTabs.slice(INLINE_PLUGIN_TABS).map((t) => t.id)));
+	const barTabs = $derived(allTabs.filter((t) => !overflowIds.has(t.id)));
+	const overflowTabs = $derived(allTabs.filter((t) => overflowIds.has(t.id)));
 	const navViews = $derived.by<ReportNavView[]>(() =>
-		REPORT_TABS.map((t) => {
-			const subs: Record<ReportTab, ReportNavSub[]> = {
-				overview: overviewSubs,
-				static: stageSubs(staticContent),
-				dynamic: stageSubs(dynamicContent),
-				artifacts: artifactSubs,
-				indicators: [
-					{ id: 'ind-iocs', label: 'Indicators', meta: String(aggregate.indicators.length) },
-					{ id: 'ind-attack', label: 'MITRE ATT&CK', meta: String(ttps.length) }
-				],
-				details: [
-					{ id: 'det-file', label: 'File' },
-					{ id: 'det-run', label: 'This run' },
-					...(breakdown.length ? [{ id: 'det-score', label: 'Score breakdown' }] : [])
-				]
-			};
+		allTabs.map((t) => {
+			const subs: ReportNavSub[] =
+				t.id === 'overview'
+					? overviewSubs
+					: isSectionTab(t.id)
+						? topicSubs(contents.get(t.id) ?? { topics: [], failed: [] })
+						: t.id === 'artifacts'
+							? artifactSubs
+							: t.id === 'indicators'
+								? [
+										{
+											id: 'ind-iocs',
+											label: 'Indicators',
+											meta: String(aggregate.indicators.length)
+										},
+										{ id: 'ind-attack', label: 'MITRE ATT&CK', meta: String(ttps.length) }
+									]
+								: [
+										{ id: 'det-file', label: 'File' },
+										{ id: 'det-run', label: 'This run' },
+										...(breakdown.length ? [{ id: 'det-score', label: 'Score breakdown' }] : [])
+									];
 			const count =
 				t.id === 'artifacts' && artifactViews.length
 					? String(artifactViews.length)
@@ -394,11 +507,11 @@
 			return {
 				id: t.id,
 				label: t.short,
-				icon: TAB_ICONS[t.id],
+				icon: t.icon,
 				count,
 				href: tabHref(t.id),
 				active: tab === t.id,
-				subs: subs[t.id]
+				subs
 			};
 		})
 	);
@@ -413,6 +526,7 @@
 			fileLabel: `${shortType} · ${formatBytes(sample.file_size)}`,
 			score,
 			classification,
+			analyzing: verdict === 'analyzing',
 			views: navViews
 		});
 	});
@@ -446,6 +560,11 @@
 		clean: 'text-emerald-400',
 		unknown: 'text-[var(--color-text-secondary)]'
 	};
+	const STATE_TONE: Record<Exclude<VerdictState, 'scored'>, string> = {
+		analyzing: 'text-[var(--color-text-primary)]',
+		failed: 'text-red-300',
+		none: 'text-[var(--color-text-secondary)]'
+	};
 </script>
 
 <div class="flex flex-col">
@@ -468,7 +587,13 @@
 
 	<!-- Sample header: the same for every run -->
 	<header class="mb-6 flex flex-wrap items-center gap-5">
-		<ScoreCircle {score} {classification} size={64} showLabel={false} />
+		<ScoreCircle
+			{score}
+			{classification}
+			analyzing={verdict === 'analyzing'}
+			size={64}
+			showLabel={false}
+		/>
 		<div class="flex min-w-0 flex-[1_1_420px] flex-col gap-1">
 			<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
 				<h1
@@ -477,8 +602,14 @@
 				>
 					{truncateMiddle(sampleName)}
 				</h1>
-				<span class="text-sm font-semibold {VERDICT_TONE[classification]}">{verdictLabel}</span>
-				<span class="text-sm text-[var(--color-text-secondary)]">{score} / 100</span>
+				<span
+					class="text-sm font-semibold {verdict === 'scored'
+						? VERDICT_TONE[classification]
+						: STATE_TONE[verdict]}">{verdictLabel}</span
+				>
+				{#if score !== null}
+					<span class="text-sm text-[var(--color-text-secondary)]">{score} / 100</span>
+				{/if}
 			</div>
 			<div
 				class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-5 text-[var(--color-text-secondary)]"
@@ -583,7 +714,7 @@
 		aria-label="Report"
 		class="mb-6 flex flex-wrap gap-1 border-b border-[var(--color-border)]/60 pb-3"
 	>
-		{#each REPORT_TABS as t (t.id)}
+		{#each barTabs as t (t.id)}
 			{@const count = navViews.find((v) => v.id === t.id)?.count}
 			<a
 				href={tabHref(t.id)}
@@ -597,6 +728,41 @@
 				{#if count}<span class="text-xs text-[var(--color-text-secondary)]">{count}</span>{/if}
 			</a>
 		{/each}
+		{#if overflowTabs.length > 0}
+			{@const current = overflowTabs.find((t) => t.id === tab)}
+			<details class="relative">
+				<summary
+					class="inline-flex h-8 cursor-pointer list-none items-center gap-1 rounded-lg px-3 text-[13px] font-medium transition-colors {current
+						? 'bg-[var(--color-bg-card)] text-[var(--color-text-primary)]'
+						: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
+				>
+					{current?.label ?? 'More'}
+					<svg class="size-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"
+						><path
+							fill-rule="evenodd"
+							d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z"
+							clip-rule="evenodd"
+						/></svg
+					>
+				</summary>
+				<div
+					class="absolute left-0 z-20 mt-1 flex min-w-48 flex-col gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-1 shadow-lg"
+				>
+					{#each overflowTabs as t (t.id)}
+						<a
+							href={tabHref(t.id)}
+							aria-current={tab === t.id ? 'page' : undefined}
+							onclick={(e) => e.currentTarget.closest('details')?.removeAttribute('open')}
+							class="flex h-8 items-center rounded-md px-3 text-[13px] font-medium transition-colors {tab ===
+							t.id
+								? 'bg-[var(--color-bg-card)] text-[var(--color-text-primary)]'
+								: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
+							>{t.label}</a
+						>
+					{/each}
+				</div>
+			</details>
+		{/if}
 	</nav>
 
 	{#if tab === 'overview'}
@@ -614,14 +780,17 @@
 			tabHref={(t) => tabHref(t)}
 			{artifactHref}
 		/>
-	{:else if tab === 'static' || tab === 'dynamic'}
+	{:else if isSectionTab(tab)}
 		<AnalysisTab
-			content={tab === 'static' ? staticContent : dynamicContent}
+			content={contents.get(tab) ?? { topics: [], failed: [] }}
+			{loader}
 			emptyText={runOpen
 				? 'Analysis in progress. Results appear here as plugins finish.'
 				: tab === 'static'
 					? 'No static analysis results for this run.'
-					: 'This run has no dynamic analysis results. The sample may not have been detonated.'}
+					: tab === 'dynamic'
+						? 'This run has no dynamic analysis results. The sample may not have been detonated.'
+						: 'No results in this view.'}
 			onOpenJobs={() => (jobsOpen = true)}
 		/>
 	{:else if tab === 'artifacts'}
@@ -646,7 +815,13 @@
 			ttpSources={sources.ttps}
 		/>
 	{:else}
-		<DetailsTab {sample} {runFacts} scoreRows={breakdown} score={aggregate.score ?? null} />
+		<DetailsTab
+			{sample}
+			{runFacts}
+			scoreRows={breakdown}
+			{score}
+			analyzing={verdict === 'analyzing'}
+		/>
 	{/if}
 
 	<div class="h-12"></div>

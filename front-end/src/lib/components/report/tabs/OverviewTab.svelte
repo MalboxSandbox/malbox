@@ -1,13 +1,7 @@
 <script lang="ts">
 	import type { Indicator, Ttp } from '#lib/api/types.ts';
 	import type { ArtifactView } from '#lib/artifacts/view.ts';
-	import type {
-		AiSummary,
-		ReportSectionView,
-		Signal,
-		SignalSeverity,
-		Stage
-	} from '#lib/report/model.ts';
+	import type { AiSummary, ReportSectionView, Signal, SignalSeverity } from '#lib/report/model.ts';
 	import { groupByTactic } from '#lib/report/tactics.ts';
 	import { kindLabel } from '#lib/indicators/kinds.ts';
 	import { resolveArtifact } from '../artifact';
@@ -34,8 +28,8 @@
 		hosts: Indicator[];
 		hostSources: Map<string, string>;
 		droppedFiles: ArtifactView[];
-		/** Where a section of the Static or Dynamic tab is. */
-		sectionHref: (stage: Stage, anchor: string) => string;
+		/** Where a section of a results tab is, by its element id. */
+		sectionHref: (anchor: string) => string;
 		tabHref: (tab: 'artifacts' | 'indicators' | 'dynamic') => string;
 		artifactHref: (id: number) => string;
 	}
@@ -64,7 +58,7 @@
 			(c) => c.items.length > 0
 		)
 	);
-	const pluginCount = $derived(new Set(signals.map((s) => s.pluginLabel)).size);
+	const pluginCount = $derived(new Set(signals.map((s) => s.pluginName)).size);
 	const tactics = $derived(groupByTactic(ttps));
 	const ttpPlugins = $derived(new Set(ttps.map((t) => ttpSources.get(t.id)).filter(Boolean)).size);
 
@@ -120,7 +114,7 @@
 						<div class="report-list flex flex-col border-y border-[var(--color-border)]/60">
 							{#each col.items as s, i (i)}
 								<a
-									href={sectionHref(s.stage, s.anchor)}
+									href={sectionHref(s.anchor)}
 									class="flex flex-col gap-0.5 px-2 py-2.5 transition-colors hover:bg-[var(--color-bg-tertiary)]"
 								>
 									<span class="text-[13px] font-medium text-[var(--color-text-primary)]"
@@ -140,7 +134,7 @@
 		<ReportSection id="ov-tree" title="Process tree" source={processTree.section.source}>
 			{#snippet actions()}
 				<a
-					href={sectionHref('dynamic', processTree.section.anchor)}
+					href={sectionHref(processTree.section.anchor)}
 					class="text-[13px] font-medium text-[var(--color-accent-hover)]"
 					>Open in dynamic analysis</a
 				>
@@ -163,9 +157,7 @@
 				{#each images as img, i (i)}
 					{@const link = resolveArtifact(img.artifact, img.section.artifacts)}
 					<a
-						href={link
-							? artifactHref(link.artifact_id)
-							: sectionHref('dynamic', img.section.anchor)}
+						href={link ? artifactHref(link.artifact_id) : sectionHref(img.section.anchor)}
 						class="flex flex-col gap-2 rounded-lg"
 					>
 						<span

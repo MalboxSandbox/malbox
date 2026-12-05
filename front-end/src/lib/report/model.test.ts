@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { PluginReportView, TaskJob, TaskTree } from '#lib/api/types.ts';
 import {
 	aiSummary,
+	flattenSections,
 	networkHosts,
 	pluginStages,
+	pluginTabs,
 	scoreRows,
 	signals,
-	stageContent,
+	tabContent,
 	findingSources
 } from './model';
 import { groupByTactic, tacticOf } from './tactics';
@@ -81,7 +83,7 @@ describe('pluginStages', () => {
 	});
 });
 
-describe('stageContent', () => {
+describe('tabContent', () => {
 	const yara = plugin('yara', {
 		report: {
 			schema_version: 1,
@@ -99,17 +101,109 @@ describe('stageContent', () => {
 	const ai = plugin('ai', { synthesized: true });
 	const stages = pluginStages([yara, summaryOnly, failed, ai], null);
 
-	it('lists non-empty sections with their source', () => {
-		const { sections } = stageContent([yara, summaryOnly, failed, ai], stages, 'static');
-		expect(sections.map((s) => s.title)).toEqual(['Matches', 'strings']);
-		expect(sections[0].source).toBe('YARA Scanner v1.4.0');
-		expect(sections[0].anchor).toBe('yara-matches');
+	it('lists non-empty sections by topic, a summary-only plugin under File summary', () => {
+		const { topics } = tabContent([yara, summaryOnly, failed, ai], stages, 'static');
+		expect(topics.map((t) => [t.label, t.sections.map((s) => s.title)])).toEqual([
+			['File summary', ['strings']],
+			['YARA Scanner', ['Matches']]
+		]);
+		expect(topics[1].sections[0]).toMatchObject({
+			source: 'YARA Scanner v1.4.0',
+			by: 'YARA Scanner',
+			anchor: 'yara-matches'
+		});
 	});
 
-	it('keeps failed plugins apart and leaves the AI plugin out', () => {
-		const { failed: f, sections } = stageContent([yara, failed, ai], stages, 'static');
+	it('lists failed plugins and leaves the AI plugin out', () => {
+		const { topics, failed: f } = tabContent([yara, failed, ai], stages, 'static');
 		expect(f.map((x) => x.pluginName)).toEqual(['config']);
-		expect(sections.some((s) => s.pluginName === 'ai')).toBe(false);
+		expect(topics.flatMap((t) => t.sections).some((s) => s.pluginName === 'ai')).toBe(false);
+	});
+
+	it('orders topics: well-known ones, then others as they appear, diagnostics last', () => {
+		const section = (id: string, topic?: string) => ({
+			id,
+			title: id,
+			topic,
+			blocks: [{ type: 'markdown' as const, text: id }]
+		});
+		const a = plugin('a', {
+			report: {
+				schema_version: 3,
+				plugin: { id: 'a', version: '1' },
+				sections: [
+					section('warn', 'diagnostics'),
+					section('custom', 'my_findings'),
+					section('imp', 'imports'),
+					section('loose')
+				]
+			}
+		});
+		const b = plugin('b', {
+			report: {
+				schema_version: 3,
+				plugin: { id: 'b', version: '1' },
+				sections: [section('hdr', 'structure'), section('imp2', 'imports')]
+			}
+		});
+		const { topics } = tabContent([a, b], new Map(), 'static');
+		expect(topics.map((t) => [t.label, t.sections.map((s) => s.id)])).toEqual([
+			['File structure', ['hdr']],
+			['Imports & libraries', ['imp', 'imp2']],
+			['My findings', ['custom']],
+			['a', ['loose']],
+			['Diagnostics', ['warn']]
+		]);
+		expect(topics[1].anchor).toBe('topic-imports');
+	});
+
+	const pe = plugin('pe', {
+		report: {
+			schema_version: 3,
+			plugin: { id: 'pe', version: '1' },
+			views: [
+				{ id: 'imports', title: 'Imports', icon: 'list' },
+				{ id: 'unused', title: 'Unused' }
+			],
+			sections: [
+				{
+					id: 'headers',
+					title: 'Headers',
+					blocks: [],
+					children: [
+						{
+							id: 'dos',
+							title: 'DOS',
+							children: [{ id: 'stub', title: 'Stub', omitted_blocks: 1 }]
+						},
+						{ id: 'nothing', title: 'Nothing', blocks: [] }
+					]
+				},
+				{ id: 'iat', title: 'IAT', view: 'imports', omitted_blocks: 2 },
+				{ id: 'lost', title: 'Undeclared view', view: 'missing', omitted_blocks: 1 }
+			]
+		}
+	});
+	const peStages = new Map([['pe', 'static' as const]]);
+
+	it('keeps sections whose only content is nested or left out of an outline', () => {
+		const { topics } = tabContent([pe], peStages, 'static');
+		expect(topics[0].sections.map((s) => s.title)).toEqual(['Headers', 'Undeclared view']);
+		expect(flattenSections(topics).map((s) => [s.anchor, s.omitted])).toEqual([
+			['pe-headers', 0],
+			['pe-dos', 0],
+			['pe-stub', 1],
+			['pe-lost', 1]
+		]);
+	});
+
+	it('moves sections to the views their plugin declares', () => {
+		expect(pluginTabs([pe])).toEqual([
+			{ id: 'p:pe:imports', label: 'Imports', icon: 'list', pluginName: 'pe' }
+		]);
+		const { topics } = tabContent([pe], peStages, 'p:pe:imports');
+		expect(flattenSections(topics).map((s) => s.title)).toEqual(['IAT']);
+		expect(tabContent([pe], peStages, 'dynamic')).toEqual({ topics: [], failed: [] });
 	});
 });
 
@@ -131,10 +225,10 @@ describe('signals', () => {
 				]
 			}
 		});
-		const out = signals([p], new Map([['net', 'dynamic']]));
-		expect(out.map((s) => [s.severity, s.title, s.sectionTitle, s.stage])).toEqual([
-			['malicious', 'Beacons to C2', 'Connections', 'dynamic'],
-			['info', 'DNS seen', 'Connections', 'dynamic']
+		const out = signals([p]);
+		expect(out.map((s) => [s.severity, s.title, s.sectionTitle, s.anchor])).toEqual([
+			['malicious', 'Beacons to C2', 'Connections', 'net-c'],
+			['info', 'DNS seen', 'Connections', 'net-c']
 		]);
 	});
 
@@ -147,10 +241,177 @@ describe('signals', () => {
 				summary: 'Injection imports'
 			}
 		});
-		expect(signals([p], new Map())[0]).toMatchObject({
+		expect(signals([p])[0]).toMatchObject({
 			severity: 'suspicious',
 			title: 'Injection imports'
 		});
+	});
+
+	it('never turns notes into signals', () => {
+		const p = plugin('pe', {
+			report: {
+				schema_version: 2,
+				plugin: { id: 'pe', version: '1' },
+				sections: [
+					{
+						id: 's',
+						title: 'Strings',
+						blocks: [{ type: 'callout', level: 'note', text: 'Output truncated' }]
+					}
+				]
+			}
+		});
+		expect(signals([p])).toEqual([]);
+	});
+
+	it('adds the summary when no callout matches the verdict’s severity', () => {
+		const report = (level: 'warn' | 'error') =>
+			plugin('pe', {
+				report: {
+					schema_version: 2,
+					plugin: { id: 'pe', version: '1' },
+					verdict: { classification: 'malicious' },
+					summary: 'Known ransomware',
+					sections: [
+						{ id: 's', title: 'Imports', blocks: [{ type: 'callout', level, text: 'Odd imports' }] }
+					]
+				}
+			});
+		expect(signals([report('warn')]).map((s) => [s.severity, s.title])).toEqual([
+			['suspicious', 'Odd imports'],
+			['malicious', 'Known ransomware']
+		]);
+		expect(signals([report('error')]).map((s) => s.title)).toEqual(['Odd imports']);
+	});
+
+	it('finds callouts in nested sections under their parent’s source', () => {
+		const p = plugin('office', {
+			report: {
+				schema_version: 3,
+				plugin: { id: 'office', version: '1', display_name: 'Office' },
+				sources: [{ id: 'olevba' }],
+				sections: [
+					{
+						id: 'macros',
+						title: 'Macros',
+						source: 'olevba',
+						children: [
+							{
+								id: 'autoopen',
+								title: 'AutoOpen',
+								blocks: [{ type: 'callout', level: 'error', text: 'Runs on open' }]
+							}
+						]
+					}
+				]
+			}
+		});
+		expect(signals([p]).map((s) => [s.title, s.pluginLabel, s.sectionTitle, s.anchor])).toEqual([
+			['Runs on open', 'Office · olevba', 'AutoOpen', 'office-autoopen']
+		]);
+	});
+
+	it('explains each source’s verdict on its own', () => {
+		const p = plugin('office', {
+			report: {
+				schema_version: 2,
+				plugin: { id: 'office', version: '1', display_name: 'Office' },
+				verdict: { classification: 'malicious' },
+				summary: 'Aggregate',
+				sources: [
+					{
+						id: 'olevba',
+						display_name: 'olevba',
+						verdict: { classification: 'malicious' },
+						summary: 'AutoOpen macro'
+					},
+					{ id: 'rtf', verdict: { classification: 'suspicious' }, summary: 'Odd RTF' },
+					{ id: 'xlm', verdict: { classification: 'clean' }, summary: 'Nothing' }
+				],
+				sections: [
+					{
+						id: 'macros',
+						title: 'Macros',
+						source: 'olevba',
+						blocks: [{ type: 'callout', level: 'warn', text: 'Shell call' }]
+					},
+					{
+						id: 'rtf-objects',
+						title: 'RTF objects',
+						source: 'rtf',
+						blocks: [{ type: 'callout', level: 'warn', text: 'Embedded OLE' }]
+					}
+				]
+			}
+		});
+		const out = signals([p]);
+		expect(out.map((s) => [s.severity, s.title, s.pluginLabel, s.anchor])).toEqual([
+			['suspicious', 'Shell call', 'Office · olevba', 'office-macros'],
+			['suspicious', 'Embedded OLE', 'Office · rtf', 'office-rtf-objects'],
+			['malicious', 'AutoOpen macro', 'Office · olevba', 'office-macros']
+		]);
+	});
+});
+
+describe('sources', () => {
+	const p = plugin('office', {
+		report: {
+			schema_version: 2,
+			plugin: { id: 'office', version: '2', display_name: 'Office' },
+			verdict: { classification: 'malicious', score: 80 },
+			sources: [
+				{
+					id: 'olevba',
+					display_name: 'oletools olevba',
+					version: '0.60',
+					verdict: { classification: 'malicious', score: 80 }
+				},
+				{ id: 'xlm', failed: true }
+			],
+			sections: [
+				{ id: 'a', title: 'Macros', source: 'olevba', blocks: [{ type: 'markdown', text: 'a' }] },
+				{ id: 'b', title: 'Overview', blocks: [{ type: 'markdown', text: 'b' }] },
+				{
+					id: 'c',
+					title: 'Keywords',
+					source: 'olevba',
+					collapsed: true,
+					blocks: [{ type: 'markdown', text: 'c' }]
+				}
+			]
+		}
+	});
+
+	it('names each section’s source and lists failed sources without sections', () => {
+		const { topics, failed } = tabContent([p], new Map([['office', 'static']]), 'static');
+		expect(
+			topics.map((t) => [t.label, t.sections.map((s) => [s.title, s.source, s.collapsed])])
+		).toEqual([
+			[
+				'oletools olevba',
+				[
+					['Macros', 'Office · oletools olevba', false],
+					['Keywords', 'Office · oletools olevba', true]
+				]
+			],
+			['Office', [['Overview', 'Office v2', false]]]
+		]);
+		expect(failed).toEqual([
+			{ key: 'office:xlm', pluginName: 'office', label: 'Office · xlm', summary: null }
+		]);
+	});
+
+	it('lists each source under its plugin in the score breakdown', () => {
+		expect(scoreRows([p])[0].sources).toEqual([
+			{
+				id: 'olevba',
+				label: 'oletools olevba v0.60',
+				classification: 'malicious',
+				score: 80,
+				failed: false
+			},
+			{ id: 'xlm', label: 'xlm', classification: null, score: null, failed: true }
+		]);
 	});
 });
 
