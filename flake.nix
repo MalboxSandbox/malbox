@@ -67,6 +67,13 @@
 
       gitHooksCheck = git-hooks.lib.${system}.run {
         src = ./.;
+        # Use the shell's toolchain: nixpkgs' older cargo/clippy can't reuse the
+        # target dir it builds and lacks its lints.
+        tools = {
+          cargo = rustToolchain;
+          clippy = rustToolchain;
+          rustfmt = rustToolchain;
+        };
         hooks = {
           cargo-check.enable = true;
           clippy.enable = true;
