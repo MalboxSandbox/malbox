@@ -1,3 +1,8 @@
 allowBuilds:
   '@tailwindcss/oxide': true
   esbuild: true
+
+# minimatch <11.0.8 is vulnerable (GHSA-c859-jr93-m5j4, GHSA-g3hv-75wg-m249) and
+# typescript-estree still asks for ^10; 11 only drops old Node versions.
+overrides:
+  '@typescript-eslint/typescript-estree>minimatch': ^11.0.8
