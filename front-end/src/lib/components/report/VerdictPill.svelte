@@ -1,7 +1,11 @@
 <script lang="ts">
 	import type { Classification } from '#lib/api/types.ts';
+	import { hasVerdict } from '#lib/report/verdict.ts';
 
-	/** A verdict as a small pill: "Malicious 92". Neutral grey for anything else. */
+	/**
+	 * A verdict as a small pill: "Malicious 92". Without a real verdict it reads
+	 * "No verdict" in grey and never shows a score.
+	 */
 	interface Props {
 		classification: Classification | null;
 		score?: number | null;
@@ -21,9 +25,9 @@
 	);
 	const text = $derived(
 		label ??
-			(classification
+			(hasVerdict(classification)
 				? `${classification.charAt(0).toUpperCase()}${classification.slice(1)}${score !== null ? ` ${score}` : ''}`
-				: 'Unknown')
+				: 'No verdict')
 	);
 </script>
 

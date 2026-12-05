@@ -1,15 +1,24 @@
 <script lang="ts">
 	import type { Classification } from '#lib/api/types.ts';
+	import { hasVerdict } from '#lib/report/verdict.ts';
 
+	/**
+	 * The score ring. It fills only for a real verdict with a score; without one
+	 * it stays an empty track with a dash (or a spinning arc while `analyzing`),
+	 * so a missing verdict never reads as a score of 0.
+	 */
 	interface Props {
-		score: number;
-		classification?: Classification | string;
+		score: number | null;
+		classification?: Classification | string | null;
+		/** The run is still going and there is no verdict yet. */
+		analyzing?: boolean;
 		size?: number;
 		showLabel?: boolean;
 	}
 
-	let { score, classification, size = 36, showLabel = true }: Props = $props();
-	const clamped = $derived(Math.max(0, Math.min(100, score)));
+	let { score, classification, analyzing = false, size = 36, showLabel = true }: Props = $props();
+	const scored = $derived(hasVerdict(classification) && score !== null);
+	const clamped = $derived(scored ? Math.max(0, Math.min(100, score ?? 0)) : 0);
 
 	const textColor = $derived.by(() => {
 		switch (classification) {
@@ -25,11 +34,19 @@
 	});
 
 	const label = $derived(
-		classification ? classification.charAt(0).toUpperCase() + classification.slice(1) : 'Unknown'
+		hasVerdict(classification)
+			? classification.charAt(0).toUpperCase() + classification.slice(1)
+			: analyzing
+				? 'Analyzing'
+				: 'No verdict'
 	);
 
-	const R = 40;
-	const SW = $derived(size < 40 ? 8 : size > 55 ? 6 : 7);
+	// The ring runs from its inner edge out to the edge of the box, the same
+	// for every state: about 71% of the radius on small rings, 73% on larger.
+	const inner = $derived((size < 40 ? 0.71 : 0.73) * 50);
+	const R = $derived((inner + 50) / 2);
+	const SW = $derived(50 - inner);
+	const arc = $derived(`${(2 * Math.PI * R * 0.22).toFixed(1)} ${(2 * Math.PI * R).toFixed(1)}`);
 	const fontSize = $derived(`${Math.max(10, Math.min(24, Math.round(size * 0.31)))}px`);
 	const glowRadius = $derived(`${Math.round(size * 0.12)}px`);
 
@@ -92,7 +109,11 @@
 <div class="flex items-center gap-2">
 	<div
 		class="relative shrink-0"
-		style="width: {size}px; height: {size}px; filter: drop-shadow(0 0 {glowRadius} {glowColor});"
+		style="width: {size}px; height: {size}px;{scored
+			? ` filter: drop-shadow(0 0 ${glowRadius} ${glowColor});`
+			: ''}"
+		role="img"
+		aria-label={scored ? `Score ${clamped} of 100` : `${label}, no score`}
 	>
 		<svg viewBox="0 0 100 100" class="absolute inset-0 size-full" aria-hidden="true">
 			<circle cx="50" cy="50" r={R} fill="none" stroke="oklch(0.22 0.005 270)" stroke-width={SW} />
@@ -105,13 +126,41 @@
 			></div>
 		{/if}
 
-		<div class="absolute inset-0 flex items-center justify-center">
-			<span
-				class="font-bold leading-none text-[var(--color-text-primary)]"
-				style="font-size: {fontSize};"
+		{#if !scored && analyzing}
+			<svg
+				viewBox="0 0 100 100"
+				class="absolute inset-0 size-full motion-safe:animate-spin"
+				aria-hidden="true"
 			>
-				{clamped}
-			</span>
+				<circle
+					cx="50"
+					cy="50"
+					r={R}
+					fill="none"
+					stroke="var(--color-accent)"
+					stroke-width={SW}
+					stroke-linecap="round"
+					stroke-dasharray={arc}
+				/>
+			</svg>
+		{/if}
+
+		<div class="absolute inset-0 flex items-center justify-center" aria-hidden="true">
+			{#if scored}
+				<span
+					class="font-bold leading-none text-[var(--color-text-primary)]"
+					style="font-size: {fontSize};"
+				>
+					{clamped}
+				</span>
+			{:else if !analyzing}
+				<span
+					class="font-bold leading-none text-[var(--color-text-secondary)]"
+					style="font-size: {fontSize};"
+				>
+					–
+				</span>
+			{/if}
 		</div>
 	</div>
 	{#if showLabel}

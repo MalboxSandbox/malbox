@@ -216,7 +216,7 @@
 				{#if v.verdict}
 					<div class="flex items-center gap-3">
 						<ScoreCircle
-							score={v.verdict.score ?? 0}
+							score={v.verdict.score ?? null}
 							classification={v.verdict.classification}
 							size={40}
 							showLabel={false}

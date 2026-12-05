@@ -116,6 +116,7 @@ export function rangeLabel(
 export { isComparison };
 
 export function valueLabel(field: string, value: string): string {
+	if (field === 'verdict' && value === 'unknown') return 'No verdict';
 	return CAPITALIZED.has(field) ? value.charAt(0).toUpperCase() + value.slice(1) : value;
 }
 
