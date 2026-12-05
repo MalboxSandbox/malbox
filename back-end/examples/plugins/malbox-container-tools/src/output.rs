@@ -3,7 +3,7 @@
 use jaq_core::load::{Arena, File, Loader};
 use jaq_core::{Compiler, Ctx, Native, RcIter};
 use jaq_json::Val;
-use malbox_plugin_sdk::report::{Block, CalloutLevel, Section};
+use malbox_plugin_sdk::report::{Block, CalloutLevel, ReportSource, ReportView, Section};
 use malbox_plugin_sdk::{Report, ReportBuilder, SCHEMA_VERSION};
 use serde_json::{Map, Value, json};
 
@@ -92,34 +92,81 @@ pub(crate) fn map_output(
     }
 }
 
+/// One tool's result, as [`combine`] reports it.
+pub(crate) struct ToolResult {
+    pub(crate) name: String,
+    /// Tool version: the tag of its image reference.
+    pub(crate) version: Option<String>,
+    pub(crate) outcome: Result<ToolOutcome, String>,
+}
+
+/// The tag of an image reference (`registry/name:tag[@digest]`), if any.
+pub(crate) fn image_tag(image: &str) -> Option<&str> {
+    let last = image.rsplit('/').next()?;
+    let name = last.split('@').next()?;
+    name.split_once(':')
+        .map(|(_, tag)| tag)
+        .filter(|t| !t.is_empty())
+}
+
+/// `child`, a nested section of tool `tool`'s report, with its id (and its
+/// children's) namespaced by the tool so ids stay unique in the combined report.
+fn tool_child(tool: &str, child: Section) -> Section {
+    Section {
+        id: format!("{tool}-{}", child.id),
+        children: child
+            .children
+            .into_iter()
+            .map(|c| tool_child(tool, c))
+            .collect(),
+        ..child
+    }
+}
+
 /// One report of this plugin from every tool's result, in the given
-/// (tool-name) order.
-pub(crate) fn combine(
-    version: &str,
-    results: Vec<(String, Result<ToolOutcome, String>)>,
-) -> Report {
+/// (tool-name) order. Each tool becomes a [`ReportSource`] with its own
+/// summary and verdict, and owns the sections it produced; section and view
+/// ids are namespaced by the tool.
+pub(crate) fn combine(version: &str, results: Vec<ToolResult>) -> Report {
     let mut report = ReportBuilder::new(crate::PLUGIN_NAME, version).build();
     let mut summaries = Vec::new();
     let mut raw = Map::new();
-    for (tool, result) in results {
-        let single = |blocks: Vec<Block>| Section {
-            id: tool.clone(),
-            title: tool.clone(),
+    for ToolResult {
+        name: tool,
+        version,
+        outcome,
+    } in results
+    {
+        let mut source = ReportSource::new(&tool);
+        source.version = version;
+        let section = |id: String, title: String, blocks: Vec<Block>, collapsed: bool| Section {
+            id,
+            title,
             blocks,
+            source: Some(tool.clone()),
+            collapsed,
+            view: None,
+            topic: None,
+            children: Vec::new(),
         };
-        match result {
+        match outcome {
             Ok(ToolOutcome::Report(r)) => {
-                report
-                    .sections
-                    .extend(r.sections.into_iter().map(|s| Section {
-                        id: format!("{tool}-{}", s.id),
-                        title: format!("{tool}: {}", s.title),
-                        blocks: s.blocks,
-                    }));
+                report.sections.extend(r.sections.into_iter().map(|s| {
+                    let s = tool_child(&tool, s);
+                    Section {
+                        view: s.view.map(|v| format!("{tool}-{v}")),
+                        source: Some(tool.clone()),
+                        ..s
+                    }
+                }));
+                report.views.extend(r.views.into_iter().map(|v| ReportView {
+                    id: format!("{tool}-{}", v.id),
+                    ..v
+                }));
                 report.ttps.extend(r.ttps);
                 report.indicators.extend(r.indicators);
                 report.artifacts.extend(r.artifacts);
-                if let Some(verdict) = r.verdict {
+                if let Some(verdict) = &r.verdict {
                     // Worst classification wins; the score breaks ties, and
                     // the earlier tool wins a full tie.
                     let rank =
@@ -127,31 +174,65 @@ pub(crate) fn combine(
                     let better = report
                         .verdict
                         .as_ref()
-                        .is_none_or(|current| rank(&verdict) > rank(current));
+                        .is_none_or(|current| rank(verdict) > rank(current));
                     if better {
-                        report.verdict = Some(verdict);
+                        report.verdict = Some(verdict.clone());
                     }
                 }
+                source.verdict = r.verdict;
                 if let Some(summary) = r.summary {
                     summaries.push(format!("{tool}: {summary}"));
+                    source.summary = Some(summary);
                 }
                 if let Some(value) = r.raw {
                     raw.insert(tool.clone(), value);
                 }
             }
-            Ok(ToolOutcome::Json(data)) => report.sections.push(single(vec![Block::Json {
-                data,
-                collapsed: true,
-            }])),
-            Ok(ToolOutcome::Text(bytes)) => report.sections.push(single(vec![Block::Code {
-                language: "text".into(),
-                text: String::from_utf8_lossy(&bytes).into_owned(),
-            }])),
-            Err(e) => report.sections.push(single(vec![Block::Callout {
-                level: CalloutLevel::Error,
-                text: format!("{tool} failed: {e}"),
-            }])),
+            Ok(ToolOutcome::Json(data)) => report.sections.push(section(
+                tool.clone(),
+                tool.clone(),
+                vec![Block::Json {
+                    data,
+                    collapsed: true,
+                }],
+                false,
+            )),
+            Ok(ToolOutcome::Text(bytes)) => report.sections.push(section(
+                tool.clone(),
+                tool.clone(),
+                vec![Block::Code {
+                    language: "text".into(),
+                    text: String::from_utf8_lossy(&bytes).into_owned(),
+                }],
+                false,
+            )),
+            // A note, not a finding: a failed run says nothing about the sample.
+            Err(e) => {
+                summaries.push(format!("{tool}: failed"));
+                source = source.failed();
+                report.sections.push(Section {
+                    topic: Some("diagnostics".into()),
+                    ..section(
+                        tool.clone(),
+                        tool.clone(),
+                        vec![
+                            Block::Callout {
+                                level: CalloutLevel::Note,
+                                text: format!(
+                                    "{tool} failed; its results are missing from this report."
+                                ),
+                            },
+                            Block::Code {
+                                language: "text".into(),
+                                text: e,
+                            },
+                        ],
+                        false,
+                    )
+                });
+            }
         }
+        report.sources.push(source);
     }
     let mut seen = std::collections::HashSet::new();
     report.ttps.retain(|t| seen.insert(t.id.clone()));

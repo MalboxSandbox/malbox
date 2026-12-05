@@ -16,12 +16,12 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
 use crate::config::{Settings, Tool, ToolFile, load_tools, validate};
-use crate::output::{ToolOutcome, combine, compile_filter, into_report, run_filter};
+use crate::output::{ToolOutcome, ToolResult, combine, compile_filter, into_report, run_filter};
 use crate::{Paths, Tools, datasets, outdir};
 
 const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-fn tools_dir() -> &'static Path {
+pub(crate) fn tools_dir() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tool-configs"))
 }
 
@@ -206,16 +206,51 @@ fn server_with_persistent_lifetime_is_accepted() {
 }
 
 #[test]
-fn capa_tool_file_is_valid() {
+fn shipped_tool_files_are_valid() {
     let tools = load_tools(tools_dir(), &Settings::default());
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["capa"]);
-    let capa = &tools[0];
-    assert!(capa.filter.is_some(), "capa.jq compiled");
-    assert!(capa.matches("executable/windows/pe32"));
-    assert!(capa.matches("executable/linux/elf"));
-    assert!(!capa.matches("document/pdf"));
-    assert_eq!(capa.file.data["rules"].archive, DatasetArchive::TarGz);
+    assert_eq!(
+        names,
+        [
+            "capa", "die", "elf", "email", "exiftool", "floss", "oletools", "pdf", "pe", "upx",
+            "yara"
+        ]
+    );
+    assert!(
+        tools.iter().all(|t| t.filter.is_some()),
+        "every filter compiled"
+    );
+    let routed = |kind: &str| -> Vec<&str> {
+        tools
+            .iter()
+            .filter(|t| t.matches(kind))
+            .map(|t| t.name.as_str())
+            .collect()
+    };
+    assert_eq!(
+        routed("executable/windows/pe32"),
+        ["capa", "die", "exiftool", "floss", "pe", "upx", "yara"]
+    );
+    assert_eq!(
+        routed("executable/windows/dotnet"),
+        ["capa", "die", "exiftool", "floss", "pe", "yara"]
+    );
+    assert_eq!(
+        routed("executable/linux/elf64"),
+        ["capa", "die", "elf", "exiftool", "upx", "yara"]
+    );
+    assert_eq!(
+        routed("document/office/word"),
+        ["exiftool", "oletools", "yara"]
+    );
+    assert_eq!(routed("document/office/onenote"), ["exiftool", "yara"]);
+    assert_eq!(routed("document/pdf"), ["exiftool", "pdf", "yara"]);
+    assert_eq!(routed("document/email"), ["email", "exiftool", "yara"]);
+    assert_eq!(routed("archive/zip"), ["die", "exiftool", "yara"]);
+    for name in ["capa", "yara"] {
+        let tool = tools.iter().find(|t| t.name == name).unwrap();
+        assert_eq!(tool.file.data["rules"].archive, DatasetArchive::TarGz);
+    }
 }
 
 #[test]
@@ -303,44 +338,13 @@ fn endless_filter_output_is_not_collected() {
     );
 }
 
-#[test]
-fn capa_filter_produces_a_report() {
-    let filter = compile_filter(include_str!("../tool-configs/capa.jq")).expect("capa.jq compiles");
-    let capa = json!({
-        "meta": {"version": "9.3.1", "analysis": {"format": "pe"}},
-        "rules": {
-            "create process": {
-                "meta": {
-                    "name": "create process",
-                    "namespace": "host-interaction/process/create",
-                    "attack": [{"technique": "Command and Scripting Interpreter", "id": "T1059"}]
-                }
-            },
-            "run shell": {
-                "meta": {
-                    "name": "run shell",
-                    "attack": [{"technique": "Command and Scripting Interpreter", "id": "T1059"}]
-                }
-            },
-            "read file": {"meta": {"name": "read file", "namespace": "host-interaction/file-system/read"}}
-        }
-    });
-    let value = run_filter(&filter, capa).expect("one value");
-    let report = into_report(value, "capa", "0.1.0").expect("valid report");
-    assert_eq!(report.summary.as_deref(), Some("3 capabilities"));
-    assert_eq!(report.ttps.len(), 1);
-    assert_eq!(report.ttps[0].id, "T1059");
-    assert_eq!(report.sections.len(), 1);
-    assert_eq!(report.sections[0].title, "Capabilities");
-    let Block::Table { rows, .. } = &report.sections[0].blocks[0] else {
-        panic!("capabilities block is a table");
-    };
-    assert_eq!(rows.len(), 3);
-    assert!(rows.contains(&json!({"name": "run shell", "namespace": ""})));
-    assert_eq!(
-        report.raw,
-        Some(json!({"version": "9.3.1", "analysis": {"format": "pe"}}))
-    );
+/// `outcome` of tool `name`, version unknown.
+fn result(name: &str, outcome: Result<ToolOutcome, String>) -> ToolResult {
+    ToolResult {
+        name: name.into(),
+        version: None,
+        outcome,
+    }
 }
 
 #[test]
@@ -348,8 +352,9 @@ fn combine_prefixes_sections_and_reports_failures() {
     let a = into_report(
         json!({
             "summary": "s",
+            "verdict": {"classification": "suspicious", "score": 50},
             "ttps": [{"id": "T1059", "name": "x"}],
-            "sections": [{"id": "x", "title": "X", "blocks": []}],
+            "sections": [{"id": "x", "title": "X", "blocks": [], "collapsed": true}],
         }),
         "a",
         "0.1.0",
@@ -358,21 +363,49 @@ fn combine_prefixes_sections_and_reports_failures() {
     let report = combine(
         "0.1.0",
         vec![
-            ("a".into(), Ok(ToolOutcome::Report(Box::new(a)))),
-            ("b".into(), Err("boom".into())),
+            ToolResult {
+                version: Some("1.2".into()),
+                ..result("a", Ok(ToolOutcome::Report(Box::new(a))))
+            },
+            result("b", Err("boom".into())),
         ],
     );
     assert_eq!(report.plugin.id, "malbox-container-tools");
     let ids: Vec<&str> = report.sections.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(ids, ["a-x", "b"]);
-    assert_eq!(report.sections[0].title, "a: X");
-    let Block::Callout { level, text } = &report.sections[1].blocks[0] else {
-        panic!("failure is a callout");
-    };
-    assert_eq!(*level, CalloutLevel::Error);
-    assert_eq!(text, "b failed: boom");
-    assert_eq!(report.summary.as_deref(), Some("a: s"));
+    assert_eq!(report.sections[0].title, "X");
+    // Sections belong to their tool's source and keep their collapsed state.
+    assert_eq!(report.sections[0].source.as_deref(), Some("a"));
+    assert!(report.sections[0].collapsed);
+    assert_eq!(report.sections[1].source.as_deref(), Some("b"));
+    // Each tool is a source with its own version, summary and verdict.
+    let a = &report.sources[0];
+    assert_eq!(
+        (a.id.as_str(), a.version.as_deref(), a.summary.as_deref()),
+        ("a", Some("1.2"), Some("s"))
+    );
+    assert_eq!(a.verdict.as_ref().and_then(|v| v.score), Some(50));
+    assert!(!a.failed && report.sources[1].failed);
+    // A failure is a note callout plus the reason, never a signal.
+    assert!(matches!(
+        &report.sections[1].blocks[..],
+        [Block::Callout { level: CalloutLevel::Note, text }, Block::Code { text: reason, .. }]
+            if text.starts_with("b failed") && reason == "boom"
+    ));
+    assert_eq!(report.summary.as_deref(), Some("a: s; b: failed"));
     assert_eq!(report.ttps.len(), 1);
+}
+
+#[test]
+fn image_tags_are_versions() {
+    use crate::output::image_tag;
+    assert_eq!(image_tag("localhost/malbox-tool-capa:9.3.1"), Some("9.3.1"));
+    assert_eq!(
+        image_tag("localhost:5000/tools/pe:2024.8.26@sha256:ab"),
+        Some("2024.8.26")
+    );
+    assert_eq!(image_tag("localhost:5000/tools/pe"), None);
+    assert_eq!(image_tag("alpine@sha256:ab"), None);
 }
 
 #[test]
@@ -392,17 +425,11 @@ fn combine_keeps_the_highest_verdict_and_dedupes_ttps() {
     let report = combine(
         "0.1.0",
         vec![
-            ("a".into(), Ok(ToolOutcome::Report(Box::new(r(None, "a"))))),
-            (
-                "b".into(),
-                Ok(ToolOutcome::Report(Box::new(r(Some(40), "b")))),
-            ),
-            (
-                "c".into(),
-                Ok(ToolOutcome::Report(Box::new(r(Some(40), "c")))),
-            ),
-            ("d".into(), Ok(ToolOutcome::Text(b"hi".to_vec()))),
-            ("e".into(), Ok(ToolOutcome::Json(json!({"k": 1})))),
+            result("a", Ok(ToolOutcome::Report(Box::new(r(None, "a"))))),
+            result("b", Ok(ToolOutcome::Report(Box::new(r(Some(40), "b"))))),
+            result("c", Ok(ToolOutcome::Report(Box::new(r(Some(40), "c"))))),
+            result("d", Ok(ToolOutcome::Text(b"hi".to_vec()))),
+            result("e", Ok(ToolOutcome::Json(json!({"k": 1})))),
         ],
     );
     assert_eq!(report.verdict.and_then(|v| v.score), Some(40));
@@ -437,16 +464,16 @@ fn combine_ranks_verdicts_by_severity_first() {
     let report = combine(
         "0.1.0",
         vec![
-            (
-                "a".into(),
+            result(
+                "a",
                 Ok(ToolOutcome::Report(Box::new(r(
                     "suspicious",
                     Some(90),
                     "a",
                 )))),
             ),
-            (
-                "b".into(),
+            result(
+                "b",
                 Ok(ToolOutcome::Report(Box::new(r("malicious", None, "b")))),
             ),
         ],

@@ -1678,10 +1678,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "inventory",
- "malbox-config",
  "serde",
- "serde_json",
- "thiserror",
  "toml 1.2.3+spec-1.1.0",
 ]
 

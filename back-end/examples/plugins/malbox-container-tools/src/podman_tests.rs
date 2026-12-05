@@ -473,8 +473,8 @@ fn capa_end_to_end() {
         .report();
     let section = report["sections"]
         .as_array()
-        .and_then(|sections| sections.iter().find(|s| s["title"] == "capa: Capabilities"))
-        .expect("a capa: Capabilities section");
+        .and_then(|sections| sections.iter().find(|s| s["id"] == "capa-capabilities"))
+        .expect("a capa Capabilities section");
     let rows = section["blocks"][0]["rows"]
         .as_array()
         .expect("capabilities table rows");

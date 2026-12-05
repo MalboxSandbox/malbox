@@ -16,6 +16,8 @@ mod output;
 mod placeholder;
 
 #[cfg(test)]
+mod filter_tests;
+#[cfg(test)]
 mod podman_tests;
 #[cfg(test)]
 mod tests;
@@ -361,7 +363,8 @@ impl Tools {
         }
         let mut results = Vec::with_capacity(runs.len());
         let mut budget_spent = false;
-        for run in runs {
+        // join_all keeps the order of `matching`.
+        for (run, rt) in runs.into_iter().zip(&matching) {
             for warning in &run.warnings {
                 ctx.warn(warning)?;
             }
@@ -384,7 +387,11 @@ impl Tools {
                     Err(e) => return Err(e),
                 }
             }
-            results.push((run.name, run.outcome));
+            results.push(output::ToolResult {
+                name: run.name,
+                version: output::image_tag(&rt.tool.file.image).map(str::to_owned),
+                outcome: run.outcome,
+            });
         }
         let report = output::combine(VERSION, results);
         ctx.results().push(report.into_plugin_result()?)
