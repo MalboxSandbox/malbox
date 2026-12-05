@@ -137,7 +137,7 @@ A plugin that bundles several tools can list each one as a source in the report'
 
 ### Topics
 
-A results tab (Static analysis, Dynamic analysis, or a [view](#views)) is one page of topics, each holding every plugin's sections about it, so the imports from one tool sit next to the imports from another. A section names its topic in `topic`. Topics appear in the order below. Any other value becomes a topic of its own, labelled with the value (`my_findings` shows as "My findings") and placed after the well-known topics, before Diagnostics. A section without a topic goes under its source's name, or its plugin's.
+A results tab (Static analysis, Dynamic analysis, or a [view](#views)) is one page of topics, each holding every plugin's sections about it. The imports from one tool sit next to the imports from another. A section names its topic in `topic`. Topics appear in the order below. Any other value becomes a topic of its own, labelled with the value (`my_findings` shows as "My findings") and placed after the well-known topics, before Diagnostics. A section without a topic goes under its source's name, or its plugin's.
 
 | Topic | Label | For |
 |-------|-------|-----|
@@ -160,7 +160,7 @@ A results tab (Static analysis, Dynamic analysis, or a [view](#views)) is one pa
 | `behavior` | Behavior | General runtime behavior, timelines, behavioral signatures |
 | `diagnostics` | Diagnostics | About the analysis rather than the sample: parser warnings, tool messages, skipped inputs, tool failures |
 
-Sections from every plugin sit side by side under a topic, so title a section for what it shows, not "Overview" or "Results": "PE file" under File summary, "String extraction" under Strings. A tool's summary of its own run (its version, settings, run time, counts) goes in the topic of what the tool looks at, titled for that, such as "String extraction" for a string extractor, rather than in `summary`. The plugin's name is shown beside each section, so titles need not repeat it.
+Sections from every plugin sit side by side under a topic, so title a section for what it shows, not "Overview" or "Results": "PE file" under File summary, "String extraction" under Strings. Put a tool's summary of its own run (its version, settings, run time, counts) in the topic of what the tool looks at, rather than in `summary`. Title it for that topic, such as "String extraction" for a string extractor. The plugin's name is shown beside each section, so titles need not repeat it.
 
 ### Views
 
@@ -200,7 +200,7 @@ A plugin can add tabs of its own to the report page, next to Overview, Static an
   </Tab>
 </Tabs>
 
-`views`, `view` and `children` were added in report schema version 3 (plugin API 2.1).
+Report schema version 3 (plugin API 2.1) added `views`, `view` and `children`.
 
 ### Indicator
 
