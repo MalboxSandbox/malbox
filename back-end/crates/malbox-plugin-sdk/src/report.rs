@@ -27,7 +27,7 @@ pub use indicator_kind::{CustomKind, IndicatorKind, IndicatorKindError};
 /// Current schema version of the report envelope.
 ///
 /// Covered by the plugin API version: bumping it is a plugin API change.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// Oldest report schema version the scheduler still ingests.
 ///
@@ -78,6 +78,19 @@ pub struct Report {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<Section>,
 
+    /// Sub-sources of a plugin that bundles several analyzers (e.g. one per
+    /// tool), each with its own summary and verdict. [`Section::source`]
+    /// refers to these by id. The plugin's own [`verdict`](Self::verdict)
+    /// stays the aggregate the platform uses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<ReportSource>,
+
+    /// Extra top-level views (page tabs) the plugin adds next to the
+    /// built-in ones. Sections join one with [`Section::view`]; a view no
+    /// section joins is not shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<ReportView>,
+
     /// Escape hatch for plugin-native JSON that doesn't fit the typed schema.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw: Option<serde_json::Value>,
@@ -106,6 +119,44 @@ pub struct PluginInfo {
     /// Optional human-friendly name shown in the frontend.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+}
+
+/// One analyzer inside a plugin that bundles several (see
+/// [`Report::sources`]), shown as its own row in the score breakdown and as
+/// the origin of the sections that name it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportSource {
+    /// Identifier referenced by [`Section::source`], unique in the report.
+    pub id: String,
+    /// Human-friendly name; `id` is shown when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// Version of the analyzer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Short summary of this analyzer's findings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// This analyzer's own verdict.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    /// The analyzer failed; its findings are missing from the report.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+}
+
+/// A top-level view (page tab) a plugin adds to the report page, holding the
+/// sections whose [`Section::view`] names it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportView {
+    /// Identifier referenced by [`Section::view`], unique in the report.
+    pub id: String,
+    /// Tab label.
+    pub title: String,
+    /// Name of a frontend icon (e.g. `"list"`, `"globe"`, `"shield"`); a
+    /// generic icon is shown when absent or unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// The plugin's overall assessment of the analyzed sample.
@@ -218,16 +269,43 @@ pub struct ArtifactRef {
 }
 
 /// A named section in the report's presentation layer. Each section
-/// has a title and a list of renderable [`Block`]s.
+/// has a title, a list of renderable [`Block`]s and optional nested
+/// sub-sections.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Section {
-    /// Machine-readable section identifier (used for anchoring/linking).
+    /// Machine-readable section identifier (used for anchoring/linking),
+    /// unique in the report including nested sections.
     pub id: String,
     /// Human-readable section title shown in the frontend.
     pub title: String,
     /// Ordered list of content blocks rendered inside this section.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<Block>,
+    /// Id of the [`ReportSource`] this section comes from; the frontend
+    /// groups a plugin's sections by source. Read on top-level sections
+    /// only: nested sections belong to their parent's source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Start the section collapsed (bulky detail such as full string or
+    /// symbol listings); the viewer can expand it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub collapsed: bool,
+    /// Id of the [`ReportView`] that shows this section instead of the
+    /// plugin's Static or Dynamic analysis tab. Read on top-level sections
+    /// only: nested sections stay with their parent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
+    /// What the section is about (e.g. `"imports"`, `"strings"`,
+    /// `"network"`): the frontend groups a tab's sections from every plugin
+    /// by topic. Well-known topics have a fixed label and order; any other
+    /// value is shown as its own topic. Read on top-level sections only:
+    /// nested sections stay with their parent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    /// Sub-sections, rendered after this section's blocks and nested under
+    /// it in the report's navigation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<Section>,
 }
 
 /// A renderable block. The frontend dispatches on `type`; unknown types
@@ -327,6 +405,9 @@ pub enum Block {
     Tree {
         /// Root nodes of the tree.
         nodes: Vec<TreeNode>,
+        /// How nodes are drawn; process trees by default.
+        #[serde(default, skip_serializing_if = "TreeStyle::is_process")]
+        style: TreeStyle,
     },
     /// Chronological event timeline.
     Timeline {
@@ -342,7 +423,35 @@ pub enum Block {
     },
 }
 
+/// How a [`Block::Tree`] is drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum TreeStyle {
+    /// A process tree: `(PID n)` and `[tag]` in labels are parsed, leaf
+    /// children are shown as activity chips of their parent.
+    #[default]
+    Process,
+    /// A plain hierarchy: every node is a row, labels are shown as given.
+    Plain,
+}
+
+impl TreeStyle {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde `skip_serializing_if` passes the field by reference"
+    )]
+    fn is_process(&self) -> bool {
+        *self == Self::Process
+    }
+}
+
 /// Severity level for a [`Block::Callout`], controlling its color and icon.
+///
+/// The frontend lists `error`, `warn`, `info` and `success` callouts as the
+/// analysis's signals (`error` as malicious, `warn` as suspicious, the others
+/// as informational), so they should describe findings about the sample.
+/// Use `note` for remarks about the analysis itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -355,6 +464,9 @@ pub enum CalloutLevel {
     Warn,
     /// A problem that needs action.
     Error,
+    /// A remark about the analysis rather than the sample (a tool failed,
+    /// output was truncated, a check could not run). Never a signal.
+    Note,
 }
 
 /// A single key-value pair for [`Block::Kv`].
@@ -376,7 +488,10 @@ pub struct Column {
     pub key: String,
     /// Human-readable column header.
     pub label: String,
-    /// Rendering type hint: `"string"`, `"number"`, `"bool"`, `"datetime"`, etc.
+    /// Rendering type hint: `"string"`, `"number"`, `"bool"`, `"datetime"`
+    /// (ISO 8601, shown in UTC), `"mono"` (monospace text: hashes, paths),
+    /// `"hex"` (`0x…` values, sorted numerically) or `"link"` (an http(s)
+    /// reference rendered as a link; never use it for indicators).
     #[serde(default = "default_column_type")]
     pub r#type: String,
 }
@@ -456,6 +571,8 @@ mod tests {
             artifacts: vec![],
             summary: None,
             sections: vec![],
+            sources: vec![],
+            views: vec![],
             raw: None,
         }
     }
@@ -463,7 +580,7 @@ mod tests {
     #[test]
     fn minimal_report_omits_optional_fields() {
         let v = serde_json::to_value(minimal_report()).unwrap();
-        assert_eq!(v["schema_version"], 2);
+        assert_eq!(v["schema_version"], SCHEMA_VERSION);
         assert_eq!(v["plugin"]["id"], "yara");
         // Nones and empty vecs must not appear in the output.
         assert!(v.get("verdict").is_none());
@@ -471,6 +588,7 @@ mod tests {
         assert!(v.get("indicators").is_none());
         assert!(v.get("ttps").is_none());
         assert!(v.get("sections").is_none());
+        assert!(v.get("views").is_none());
         assert!(v.get("raw").is_none());
         // display_name also absent.
         assert!(v["plugin"].get("display_name").is_none());
@@ -557,6 +675,33 @@ mod tests {
                         searchable: false,
                     },
                 ],
+                source: Some("scanner".into()),
+                collapsed: true,
+                view: Some("extra".into()),
+                topic: Some("signatures".into()),
+                children: vec![Section {
+                    id: "matches-detail".into(),
+                    title: "Detail".into(),
+                    blocks: vec![Block::Divider],
+                    source: None,
+                    collapsed: false,
+                    view: None,
+                    topic: None,
+                    children: vec![],
+                }],
+            }],
+            sources: vec![ReportSource {
+                id: "scanner".into(),
+                display_name: None,
+                version: Some("4.5".into()),
+                summary: None,
+                verdict: None,
+                failed: true,
+            }],
+            views: vec![ReportView {
+                id: "extra".into(),
+                title: "Extra".into(),
+                icon: None,
             }],
             raw: Some(json!({"native": 1})),
         };
@@ -571,6 +716,9 @@ mod tests {
         assert_eq!(parsed.indicators.len(), 1);
         assert_eq!(parsed.ttps[0].id, "T1055");
         assert_eq!(parsed.sections[0].blocks.len(), 2);
+        assert_eq!(parsed.sections[0].view.as_deref(), Some("extra"));
+        assert_eq!(parsed.sections[0].children[0].id, "matches-detail");
+        assert_eq!(parsed.views[0].id, "extra");
     }
 
     /// Parity golden: this string MUST remain byte-for-byte identical to
@@ -579,7 +727,7 @@ mod tests {
     /// SDK's serializer drifts, one of these two tests will fail.
     const PARITY_GOLDEN: &str = concat!(
         "{",
-        "\"schema_version\":2,",
+        "\"schema_version\":3,",
         "\"plugin\":{\"id\":\"yara\",\"version\":\"1.0.0\",\"display_name\":\"YARA Scanner\"},",
         "\"verdict\":{\"classification\":\"malicious\",\"score\":87,\"confidence\":\"high\",\"labels\":[\"trojan\"]},",
         "\"indicators\":[{\"kind\":\"hash.sha256\",\"value\":\"abc\",\"context\":\"sample\"}],",
@@ -590,7 +738,15 @@ mod tests {
         "{\"type\":\"heading\",\"level\":2,\"text\":\"Rules\"},",
         "{\"type\":\"markdown\",\"text\":\"1 match\"},",
         "{\"type\":\"divider\"}",
-        "]}]",
+        "],\"children\":[{\"id\":\"overview-rules\",\"title\":\"Rules\",\"blocks\":[",
+        "{\"type\":\"markdown\",\"text\":\"r1\"}",
+        "]}]},{\"id\":\"capa\",\"title\":\"Capabilities\",\"blocks\":[",
+        "{\"type\":\"callout\",\"level\":\"note\",\"text\":\"output truncated\"},",
+        "{\"type\":\"tree\",\"nodes\":[{\"label\":\"root\",\"children\":[{\"label\":\"leaf\"}]}],\"style\":\"plain\"}",
+        "],\"source\":\"capa\",\"collapsed\":true,\"view\":\"behavior\",\"topic\":\"capabilities\"}],",
+        "\"sources\":[{\"id\":\"capa\",\"display_name\":\"capa\",\"version\":\"7.0\",",
+        "\"verdict\":{\"classification\":\"suspicious\"},\"failed\":true}],",
+        "\"views\":[{\"id\":\"behavior\",\"title\":\"Behavior\",\"icon\":\"activity\"}]",
         "}"
     );
 
@@ -606,8 +762,43 @@ mod tests {
             .ttp(Ttp::new("T1055", "Process Injection"))
             .artifact(ArtifactRef::new("details.json", "other"))
             .section("overview", "Overview", |s| {
-                s.heading(2, "Rules").markdown("1 match").divider()
+                s.heading(2, "Rules")
+                    .markdown("1 match")
+                    .divider()
+                    .subsection("overview-rules", "Rules", |c| c.markdown("r1"))
             })
+            .section("capa", "Capabilities", |s| {
+                s.source("capa")
+                    .collapsed()
+                    .view("behavior")
+                    .topic("capabilities")
+                    .callout(CalloutLevel::Note, "output truncated")
+                    .tree_styled(
+                        TreeStyle::Plain,
+                        [TreeNode {
+                            label: "root".into(),
+                            children: vec![TreeNode {
+                                label: "leaf".into(),
+                                children: vec![],
+                                meta: serde_json::Value::Null,
+                            }],
+                            meta: serde_json::Value::Null,
+                        }],
+                    )
+            })
+            .source(
+                ReportSource::new("capa")
+                    .display_name("capa")
+                    .version("7.0")
+                    .verdict(Verdict {
+                        classification: Classification::Suspicious,
+                        score: None,
+                        confidence: None,
+                        labels: vec![],
+                    })
+                    .failed(),
+            )
+            .view(ReportView::new("behavior", "Behavior").icon("activity"))
             .build();
 
         let got = serde_json::to_string(&r).unwrap();
@@ -628,7 +819,7 @@ mod tests {
             PluginResult::Json { name, data } => {
                 assert_eq!(name, REPORT_RESULT_NAME);
                 let parsed: serde_json::Value = serde_json::from_slice(&data).unwrap();
-                assert_eq!(parsed["schema_version"], 2);
+                assert_eq!(parsed["schema_version"], SCHEMA_VERSION);
             }
             _ => panic!("expected Json variant"),
         }

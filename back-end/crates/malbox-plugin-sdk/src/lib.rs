@@ -74,8 +74,8 @@ pub mod prelude {
     pub use crate::report::{
         ArtifactRef, Block, CalloutLevel, Classification, Column, Confidence, GraphEdge, GraphNode,
         Indicator, IndicatorKind, IndicatorKindError, KvPair, PluginInfo, REPORT_RESULT_NAME,
-        Report, ReportBuilder, SCHEMA_VERSION, Section, SectionBuilder, TimelineEvent, TreeNode,
-        Ttp, Verdict,
+        Report, ReportBuilder, ReportSource, ReportView, SCHEMA_VERSION, Section, SectionBuilder,
+        TimelineEvent, TreeNode, TreeStyle, Ttp, Verdict,
     };
     pub use crate::result::PluginResult;
 

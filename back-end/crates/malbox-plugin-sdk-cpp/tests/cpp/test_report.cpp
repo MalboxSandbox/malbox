@@ -16,10 +16,10 @@
 using namespace malbox::report;
 
 // Keep in exact sync with the Rust golden in
-// `crates/malbox-plugin-sdk/src/types/report/mod.rs::parity_golden`.
+// `crates/malbox-plugin-sdk/src/report.rs::PARITY_GOLDEN`.
 static constexpr const char* GOLDEN_JSON =
     "{"
-    "\"schema_version\":2,"
+    "\"schema_version\":3,"
     "\"plugin\":{\"id\":\"yara\",\"version\":\"1.0.0\",\"display_name\":\"YARA Scanner\"},"
     "\"verdict\":{\"classification\":\"malicious\",\"score\":87,\"confidence\":\"high\",\"labels\":[\"trojan\"]},"
     "\"indicators\":[{\"kind\":\"hash.sha256\",\"value\":\"abc\",\"context\":\"sample\"}],"
@@ -30,7 +30,15 @@ static constexpr const char* GOLDEN_JSON =
         "{\"type\":\"heading\",\"level\":2,\"text\":\"Rules\"},"
         "{\"type\":\"markdown\",\"text\":\"1 match\"},"
         "{\"type\":\"divider\"}"
-    "]}]"
+    "],\"children\":[{\"id\":\"overview-rules\",\"title\":\"Rules\",\"blocks\":["
+        "{\"type\":\"markdown\",\"text\":\"r1\"}"
+    "]}]},{\"id\":\"capa\",\"title\":\"Capabilities\",\"blocks\":["
+        "{\"type\":\"callout\",\"level\":\"note\",\"text\":\"output truncated\"},"
+        "{\"type\":\"tree\",\"nodes\":[{\"label\":\"root\",\"children\":[{\"label\":\"leaf\"}]}],\"style\":\"plain\"}"
+    "],\"source\":\"capa\",\"collapsed\":true,\"view\":\"behavior\",\"topic\":\"capabilities\"}],"
+    "\"sources\":[{\"id\":\"capa\",\"display_name\":\"capa\",\"version\":\"7.0\","
+        "\"verdict\":{\"classification\":\"suspicious\"},\"failed\":true}],"
+    "\"views\":[{\"id\":\"behavior\",\"title\":\"Behavior\",\"icon\":\"activity\"}]"
     "}";
 
 int main() {
@@ -43,8 +51,23 @@ int main() {
         .ttp(Ttp("T1055", "Process Injection"))
         .artifact(ArtifactRef("details.json", "other"))
         .section("overview", "Overview", [](SectionBuilder& s) {
-            s.heading(2, "Rules").markdown("1 match").divider();
+            s.heading(2, "Rules").markdown("1 match").divider()
+                .subsection("overview-rules", "Rules", [](SectionBuilder& c) { c.markdown("r1"); });
         })
+        .section("capa", "Capabilities", [](SectionBuilder& s) {
+            s.source("capa")
+                .collapsed()
+                .view("behavior")
+                .topic("capabilities")
+                .callout(CalloutLevel::Note, "output truncated")
+                .tree({TreeNode{"root", {TreeNode{"leaf", {}, ""}}, ""}}, TreeStyle::Plain);
+        })
+        .source(ReportSource("capa")
+                    .with_display_name("capa")
+                    .with_version("7.0")
+                    .with_verdict(Classification::Suspicious)
+                    .with_failed())
+        .view(ReportView("behavior", "Behavior").with_icon("activity"))
         .build();
 
     std::string json = to_json(r);

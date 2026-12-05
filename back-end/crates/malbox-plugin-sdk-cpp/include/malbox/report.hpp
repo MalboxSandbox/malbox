@@ -31,8 +31,8 @@
 namespace malbox::report {
 
 // Keep in sync with `SCHEMA_VERSION` in
-// `crates/malbox-plugin-sdk/src/types/report/mod.rs`.
-constexpr uint32_t SCHEMA_VERSION = 2;
+// `crates/malbox-plugin-sdk/src/report.rs`.
+constexpr uint32_t SCHEMA_VERSION = 3;
 constexpr const char* REPORT_RESULT_NAME = "report";
 
 // --------------------------------------------------------------------------
@@ -41,7 +41,13 @@ constexpr const char* REPORT_RESULT_NAME = "report";
 
 enum class Classification { Clean, Suspicious, Malicious, Unknown };
 enum class Confidence { Low, Medium, High };
-enum class CalloutLevel { Info, Success, Warn, Error };
+/// `Error` = malicious, `Warn` = suspicious, `Info`/`Success` = informational.
+/// `Note` is not a signal: a remark about the analysis itself (tool failed,
+/// output truncated, check could not run).
+enum class CalloutLevel { Info, Success, Warn, Error, Note };
+/// How a tree block is drawn. `Process` (default) parses `(PID n)` and
+/// `[tag]` in labels; `Plain` is a generic hierarchy with labels verbatim.
+enum class TreeStyle { Process, Plain };
 
 inline const char* to_snake(Classification c) {
     switch (c) {
@@ -66,8 +72,16 @@ inline const char* to_snake(CalloutLevel l) {
         case CalloutLevel::Success: return "success";
         case CalloutLevel::Warn:    return "warn";
         case CalloutLevel::Error:   return "error";
+        case CalloutLevel::Note:    return "note";
     }
     return "info";
+}
+inline const char* to_snake(TreeStyle t) {
+    switch (t) {
+        case TreeStyle::Process: return "process";
+        case TreeStyle::Plain:   return "plain";
+    }
+    return "process";
 }
 
 struct PluginInfo {
@@ -81,6 +95,38 @@ struct Verdict {
     std::optional<uint8_t> score;
     std::optional<Confidence> confidence;
     std::vector<std::string> labels;
+};
+
+/// One analyzer inside a plugin that bundles several; sections name it via
+/// `SectionBuilder::source`. The report's own verdict stays the aggregate.
+struct ReportSource {
+    std::string id;
+    std::optional<std::string> display_name;
+    std::optional<std::string> version;
+    std::optional<std::string> summary;
+    std::optional<Verdict> verdict;
+    bool failed = false;
+
+    explicit ReportSource(std::string i) : id(std::move(i)) {}
+    ReportSource& with_display_name(std::string n) { display_name = std::move(n); return *this; }
+    ReportSource& with_version(std::string v) { version = std::move(v); return *this; }
+    ReportSource& with_summary(std::string s) { summary = std::move(s); return *this; }
+    ReportSource& with_verdict(Classification c, std::optional<uint8_t> score={}, std::optional<Confidence> conf={}) {
+        verdict = Verdict{c, score, conf, {}};
+        return *this;
+    }
+    ReportSource& with_failed() { failed = true; return *this; }
+};
+
+/// A plugin-defined top-level report view (page tab). Sections opt in via
+/// `SectionBuilder::view(id)`.
+struct ReportView {
+    std::string id;
+    std::string title;
+    std::optional<std::string> icon;
+
+    ReportView(std::string i, std::string t) : id(std::move(i)), title(std::move(t)) {}
+    ReportView& with_icon(std::string name) { icon = std::move(name); return *this; }
 };
 
 enum class IndicatorKind {
@@ -226,6 +272,9 @@ struct KvPair {
     bool mono = false;
 };
 
+/// `type` is one of: "string" (default), "number", "bool", "datetime"
+/// (ISO 8601, shown in UTC), "mono" (hashes, paths), "hex" (`0x…`, sorted
+/// numerically), "link" (trusted http(s) reference, never an indicator).
 struct Column {
     std::string key;
     std::string label;
@@ -283,7 +332,7 @@ struct BlockImage    { std::string artifact; std::optional<std::string> caption;
 struct BlockDownload { std::string artifact; std::string label; };
 struct BlockIocs     { std::vector<Indicator> items; };
 struct BlockTtps     { std::vector<Ttp> items; };
-struct BlockTree     { std::vector<TreeNode> nodes; };
+struct BlockTree     { std::vector<TreeNode> nodes; TreeStyle style = TreeStyle::Process; };
 struct BlockTimeline { std::vector<TimelineEvent> events; };
 struct BlockGraph    { std::vector<GraphNode> nodes; std::vector<GraphEdge> edges; };
 
@@ -298,6 +347,13 @@ struct Section {
     std::string id;
     std::string title;
     std::vector<Block> blocks;
+    std::optional<std::string> source;
+    bool collapsed = false;
+    /// Top-level sections only; children inherit the parent's.
+    std::optional<std::string> view;
+    /// Top-level sections only; children inherit the parent's.
+    std::optional<std::string> topic;
+    std::vector<Section> children;
 };
 
 struct Report {
@@ -309,6 +365,8 @@ struct Report {
     std::vector<ArtifactRef> artifacts;
     std::optional<std::string> summary;
     std::vector<Section> sections;
+    std::vector<ReportSource> sources;
+    std::vector<ReportView> views;
     /// Already-encoded JSON (or empty). Empty → omitted.
     std::string raw_json;
 };
@@ -529,6 +587,7 @@ inline void write_block(Writer& w, const Block& block) {
         } else if constexpr (std::is_same_v<T, BlockTree>) {
             s.key("type");  w.str("tree");
             s.key("nodes"); write_arr(w, b.nodes, write_tree_node);
+            if (b.style != TreeStyle::Process) { s.key("style"); w.str(to_snake(b.style)); }
         } else if constexpr (std::is_same_v<T, BlockTimeline>) {
             s.key("type");   w.str("timeline");
             s.key("events"); write_arr(w, b.events, write_timeline_event);
@@ -548,6 +607,13 @@ inline void write_section(Writer& w, const Section& sec) {
     s.key("title"); w.str(sec.title);
     if (!sec.blocks.empty()) {
         s.key("blocks"); write_arr(w, sec.blocks, write_block);
+    }
+    if (sec.source)    { s.key("source");    w.str(*sec.source); }
+    if (sec.collapsed) { s.key("collapsed"); w.boolean(true); }
+    if (sec.view)      { s.key("view");      w.str(*sec.view); }
+    if (sec.topic)     { s.key("topic");     w.str(*sec.topic); }
+    if (!sec.children.empty()) {
+        s.key("children"); write_arr(w, sec.children, write_section);
     }
     w.end_obj();
 }
@@ -576,6 +642,27 @@ inline void write_verdict(Writer& w, const Verdict& v) {
     w.end_obj();
 }
 
+inline void write_report_source(Writer& w, const ReportSource& src) {
+    w.begin_obj();
+    Sep s(w);
+    s.key("id"); w.str(src.id);
+    if (src.display_name) { s.key("display_name"); w.str(*src.display_name); }
+    if (src.version)      { s.key("version");      w.str(*src.version); }
+    if (src.summary)      { s.key("summary");      w.str(*src.summary); }
+    if (src.verdict)      { s.key("verdict");      write_verdict(w, *src.verdict); }
+    if (src.failed)       { s.key("failed");       w.boolean(true); }
+    w.end_obj();
+}
+
+inline void write_report_view(Writer& w, const ReportView& v) {
+    w.begin_obj();
+    Sep s(w);
+    s.key("id");    w.str(v.id);
+    s.key("title"); w.str(v.title);
+    if (v.icon) { s.key("icon"); w.str(*v.icon); }
+    w.end_obj();
+}
+
 } // namespace detail
 
 inline std::string to_json(const Report& r) {
@@ -590,6 +677,8 @@ inline std::string to_json(const Report& r) {
     if (!r.artifacts.empty())  { s.key("artifacts");  detail::write_arr(w, r.artifacts, detail::write_artifact_ref); }
     if (r.summary) { s.key("summary"); w.str(*r.summary); }
     if (!r.sections.empty())   { s.key("sections");   detail::write_arr(w, r.sections, detail::write_section); }
+    if (!r.sources.empty())    { s.key("sources");    detail::write_arr(w, r.sources, detail::write_report_source); }
+    if (!r.views.empty())      { s.key("views");      detail::write_arr(w, r.views, detail::write_report_view); }
     if (!r.raw_json.empty())   { s.key("raw");        w.raw(r.raw_json); }
     w.end_obj();
     return std::move(w.out);
@@ -639,10 +728,29 @@ public:
     }
     SectionBuilder& iocs(std::vector<Indicator> items) { return block(BlockIocs{std::move(items)}); }
     SectionBuilder& ttps(std::vector<Ttp> items)       { return block(BlockTtps{std::move(items)}); }
-    SectionBuilder& tree(std::vector<TreeNode> nodes)  { return block(BlockTree{std::move(nodes)}); }
+    SectionBuilder& tree(std::vector<TreeNode> nodes, TreeStyle style = TreeStyle::Process) {
+        return block(BlockTree{std::move(nodes), style});
+    }
     SectionBuilder& timeline(std::vector<TimelineEvent> events) { return block(BlockTimeline{std::move(events)}); }
     SectionBuilder& graph(std::vector<GraphNode> nodes, std::vector<GraphEdge> edges) {
         return block(BlockGraph{std::move(nodes), std::move(edges)});
+    }
+
+    /// Id of the `ReportSource` this section comes from.
+    SectionBuilder& source(std::string id) { section_.source = std::move(id); return *this; }
+    /// Start the section collapsed (bulky detail); the viewer can expand it.
+    SectionBuilder& collapsed()            { section_.collapsed = true; return *this; }
+    /// Id of the `ReportView` this (top-level) section is shown under.
+    SectionBuilder& view(std::string id)   { section_.view = std::move(id); return *this; }
+    /// Group this top-level section under a report topic.
+    SectionBuilder& topic(std::string id)  { section_.topic = std::move(id); return *this; }
+    /// Append a nested child section built by `fn(SectionBuilder&)`.
+    template <typename F>
+    SectionBuilder& subsection(std::string id, std::string title, F&& fn) {
+        SectionBuilder sb(std::move(id), std::move(title));
+        std::forward<F>(fn)(sb);
+        section_.children.push_back(sb.build());
+        return *this;
     }
 
     Section build() { return std::move(section_); }
@@ -677,6 +785,10 @@ public:
     ReportBuilder& indicator(Indicator i) { report_.indicators.push_back(std::move(i)); return *this; }
     ReportBuilder& ttp(Ttp t)             { report_.ttps.push_back(std::move(t)); return *this; }
     ReportBuilder& artifact(ArtifactRef a){ report_.artifacts.push_back(std::move(a)); return *this; }
+    /// Add a sub-source (one analyzer of a bundling plugin).
+    ReportBuilder& source(ReportSource s) { report_.sources.push_back(std::move(s)); return *this; }
+    /// Add a plugin-defined top-level view (page tab).
+    ReportBuilder& view(ReportView v)     { report_.views.push_back(std::move(v)); return *this; }
 
     ReportBuilder& section(SectionBuilder sb) {
         report_.sections.push_back(sb.build());

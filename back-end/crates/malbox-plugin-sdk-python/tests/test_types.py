@@ -214,3 +214,81 @@ def test_push_artifact_requires_one_source():
         malbox._validate_artifact_args(b"x", None, "root")
     malbox._validate_artifact_args(b"x", None, "dropped")
     assert issubclass(malbox.ArtifactLimitError, RuntimeError)
+
+
+def test_block_callout_note():
+    assert malbox.Block.callout("note", "yara rules failed to load") is not None
+
+
+def test_block_tree_styles():
+    nodes = [malbox.TreeNode("root", children=[malbox.TreeNode("leaf")])]
+    assert malbox.Block.tree(nodes) is not None
+    assert malbox.Block.tree(nodes, style="process") is not None
+    assert malbox.Block.tree(nodes, style="plain") is not None
+
+
+def test_block_tree_invalid_style():
+    import pytest
+    with pytest.raises(ValueError):
+        malbox.Block.tree([], style="radial")
+
+
+def test_report_source():
+    src = malbox.ReportSource(
+        "capa",
+        display_name="capa",
+        version="7.0",
+        verdict=malbox.Classification.Suspicious,
+        score=60,
+    )
+    assert src.id == "capa"
+    assert src.display_name == "capa"
+    assert src.failed is False
+    assert malbox.ReportSource("floss", failed=True).failed is True
+
+
+def test_report_builder_sources_and_section_options():
+    report = malbox.ReportBuilder("bundle", "1.0.0")
+    report.source(malbox.ReportSource("capa", verdict=malbox.Classification.Malicious))
+    report.section(
+        "capa-rules",
+        "Matched rules",
+        [malbox.Block.markdown("x")],
+        source="capa",
+        collapsed=True,
+    )
+    assert report.build() is not None
+
+
+def test_report_view():
+    view = malbox.ReportView("network", "Network", icon="globe")
+    assert view.id == "network"
+    assert view.title == "Network"
+    assert view.icon == "globe"
+    assert malbox.ReportView("files", "Files").icon is None
+
+
+def test_section_nested_children():
+    leaf = malbox.Section("dns-queries", "Queries", [malbox.Block.markdown("q")], collapsed=True)
+    mid = malbox.Section("dns-a", "A records", [], children=[leaf])
+    assert mid.id == "dns-a"
+    assert mid.title == "A records"
+    assert mid.collapsed is False
+    assert [c.id for c in mid.children] == ["dns-queries"]
+    assert mid.children[0].collapsed is True
+    assert malbox.Section("x", "X", []).children == []
+
+
+def test_report_builder_views_and_nested_sections():
+    report = malbox.ReportBuilder("net", "1.0.0")
+    report.view(malbox.ReportView("network", "Network", icon="globe"))
+    leaf = malbox.Section("dns-queries", "Queries", [malbox.Block.markdown("q")])
+    report.section(
+        "dns",
+        "DNS",
+        [malbox.Block.markdown("x")],
+        view="network",
+        topic="network",
+        children=[malbox.Section("dns-a", "A records", [], children=[leaf])],
+    )
+    assert report.build() is not None

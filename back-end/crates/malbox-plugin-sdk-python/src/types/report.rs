@@ -7,7 +7,8 @@ use pyo3::prelude::*;
 
 use malbox_plugin_sdk::report::{
     ArtifactRef, Block, CalloutLevel, Classification, Column, Confidence, GraphEdge, GraphNode,
-    Indicator, IndicatorKind, KvPair, TimelineEvent, TreeNode, Ttp,
+    Indicator, IndicatorKind, KvPair, ReportSource, ReportView, Section, TimelineEvent, TreeNode,
+    TreeStyle, Ttp, Verdict,
 };
 
 // ─── Enums ───────────────────────────────────────────────────────────────────
@@ -501,6 +502,180 @@ impl From<PyGraphEdge> for GraphEdge {
     }
 }
 
+// ─── ReportSource ────────────────────────────────────────────────────────────
+
+#[pyclass(name = "ReportSource", module = "malbox_plugin_sdk", from_py_object)]
+#[derive(Debug, Clone)]
+pub(crate) struct PyReportSource {
+    pub(crate) inner: ReportSource,
+}
+
+#[pymethods]
+impl PyReportSource {
+    #[new]
+    #[pyo3(signature = (
+        id,
+        display_name=None,
+        version=None,
+        summary=None,
+        verdict=None,
+        score=None,
+        confidence=None,
+        failed=false,
+    ))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the Python keyword arguments of `ReportSource`"
+    )]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "mirrors the Python keyword argument `failed`"
+    )]
+    fn new(
+        id: String,
+        display_name: Option<String>,
+        version: Option<String>,
+        summary: Option<String>,
+        verdict: Option<PyClassification>,
+        score: Option<u8>,
+        confidence: Option<PyConfidence>,
+        failed: bool,
+    ) -> Self {
+        Self {
+            inner: ReportSource {
+                id,
+                display_name,
+                version,
+                summary,
+                verdict: verdict.map(|classification| Verdict {
+                    classification: classification.into(),
+                    score,
+                    confidence: confidence.map(Confidence::from),
+                    labels: Vec::new(),
+                }),
+                failed,
+            },
+        }
+    }
+
+    #[getter]
+    fn id(&self) -> &str {
+        &self.inner.id
+    }
+
+    #[getter]
+    fn display_name(&self) -> Option<&str> {
+        self.inner.display_name.as_deref()
+    }
+
+    #[getter]
+    fn failed(&self) -> bool {
+        self.inner.failed
+    }
+}
+
+// ─── ReportView ──────────────────────────────────────────────────────────────
+
+#[pyclass(name = "ReportView", module = "malbox_plugin_sdk", from_py_object)]
+#[derive(Debug, Clone)]
+pub(crate) struct PyReportView {
+    pub(crate) inner: ReportView,
+}
+
+#[pymethods]
+impl PyReportView {
+    #[new]
+    #[pyo3(signature = (id, title, icon=None))]
+    fn new(id: String, title: String, icon: Option<String>) -> Self {
+        Self {
+            inner: ReportView { id, title, icon },
+        }
+    }
+
+    #[getter]
+    fn id(&self) -> &str {
+        &self.inner.id
+    }
+
+    #[getter]
+    fn title(&self) -> &str {
+        &self.inner.title
+    }
+
+    #[getter]
+    fn icon(&self) -> Option<&str> {
+        self.inner.icon.as_deref()
+    }
+}
+
+// ─── Section ─────────────────────────────────────────────────────────────────
+
+/// A nested sub-section; top-level sections are added with
+/// `ReportBuilder.section`, so `source` and `view` are never set here.
+#[pyclass(name = "Section", module = "malbox_plugin_sdk", from_py_object)]
+#[derive(Debug, Clone)]
+pub(crate) struct PySection {
+    pub(crate) inner: Section,
+}
+
+#[pymethods]
+impl PySection {
+    #[new]
+    #[pyo3(signature = (id, title, blocks, collapsed=false, children=None))]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "mirrors the Python keyword argument `collapsed`"
+    )]
+    fn new(
+        id: String,
+        title: String,
+        blocks: Vec<PyBlock>,
+        collapsed: bool,
+        children: Option<Vec<PySection>>,
+    ) -> Self {
+        Self {
+            inner: Section {
+                id,
+                title,
+                blocks: blocks.into_iter().map(|b| b.inner).collect(),
+                source: None,
+                collapsed,
+                view: None,
+                topic: None,
+                children: children
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|c| c.inner)
+                    .collect(),
+            },
+        }
+    }
+
+    #[getter]
+    fn id(&self) -> &str {
+        &self.inner.id
+    }
+
+    #[getter]
+    fn title(&self) -> &str {
+        &self.inner.title
+    }
+
+    #[getter]
+    fn collapsed(&self) -> bool {
+        self.inner.collapsed
+    }
+
+    #[getter]
+    fn children(&self) -> Vec<PySection> {
+        self.inner
+            .children
+            .iter()
+            .map(|c| PySection { inner: c.clone() })
+            .collect()
+    }
+}
+
 // ─── Block ───────────────────────────────────────────────────────────────────
 
 #[pyclass(name = "Block", module = "malbox_plugin_sdk", from_py_object)]
@@ -525,9 +700,10 @@ impl PyBlock {
             "success" => CalloutLevel::Success,
             "warn" => CalloutLevel::Warn,
             "error" => CalloutLevel::Error,
+            "note" => CalloutLevel::Note,
             _ => {
                 return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "Invalid callout level '{level}'. Must be one of: info, success, warn, error"
+                    "Invalid callout level '{level}'. Must be one of: info, success, warn, error, note"
                 )));
             }
         };
@@ -663,12 +839,23 @@ impl PyBlock {
     }
 
     #[staticmethod]
-    fn tree(nodes: Vec<PyTreeNode>) -> Self {
-        Self {
+    #[pyo3(signature = (nodes, style=None))]
+    fn tree(nodes: Vec<PyTreeNode>, style: Option<&str>) -> PyResult<Self> {
+        let style = match style {
+            None | Some("process") => TreeStyle::Process,
+            Some("plain") => TreeStyle::Plain,
+            Some(other) => {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "Invalid tree style '{other}'. Must be one of: process, plain"
+                )));
+            }
+        };
+        Ok(Self {
             inner: Block::Tree {
                 nodes: nodes.into_iter().map(|n| n.inner).collect(),
+                style,
             },
-        }
+        })
     }
 
     #[staticmethod]

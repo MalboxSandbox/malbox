@@ -238,6 +238,11 @@ pub(crate) fn synthesize_report(
                 id: name.clone(),
                 title: name,
                 blocks: vec![block],
+                source: None,
+                collapsed: false,
+                view: None,
+                topic: None,
+                children: Vec::new(),
             }
         })
         .collect();
@@ -260,6 +265,8 @@ pub(crate) fn synthesize_report(
         artifacts: artifact_refs,
         summary: None,
         sections,
+        sources: vec![],
+        views: vec![],
         raw: None,
     }
 }
@@ -865,6 +872,11 @@ mod tests {
             id: "s".to_string(),
             title: "S".to_string(),
             blocks: vec![],
+            source: None,
+            collapsed: false,
+            view: None,
+            topic: None,
+            children: vec![],
         }];
         let mut stored = make_report(
             "stored",

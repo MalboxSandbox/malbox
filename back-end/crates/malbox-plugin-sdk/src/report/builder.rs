@@ -7,8 +7,8 @@
 
 use super::{
     ArtifactRef, Block, CalloutLevel, Classification, Column, Confidence, GraphEdge, GraphNode,
-    Indicator, IndicatorKind, KvPair, PluginInfo, Report, SCHEMA_VERSION, Section, TimelineEvent,
-    TreeNode, Ttp, Verdict,
+    Indicator, IndicatorKind, KvPair, PluginInfo, Report, ReportSource, ReportView, SCHEMA_VERSION,
+    Section, TimelineEvent, TreeNode, TreeStyle, Ttp, Verdict,
 };
 
 // ---------- Small constructors on the leaf types ----------
@@ -72,6 +72,67 @@ impl ArtifactRef {
     }
 }
 
+impl ReportSource {
+    /// Create a source with the id sections refer to.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            display_name: None,
+            version: None,
+            summary: None,
+            verdict: None,
+            failed: false,
+        }
+    }
+    /// Set the human-friendly name.
+    #[must_use]
+    pub fn display_name(mut self, name: impl Into<String>) -> Self {
+        self.display_name = Some(name.into());
+        self
+    }
+    /// Set the analyzer's version.
+    #[must_use]
+    pub fn version(mut self, version: impl Into<String>) -> Self {
+        self.version = Some(version.into());
+        self
+    }
+    /// Set the analyzer's summary.
+    #[must_use]
+    pub fn summary(mut self, summary: impl Into<String>) -> Self {
+        self.summary = Some(summary.into());
+        self
+    }
+    /// Set the analyzer's own verdict.
+    #[must_use]
+    pub fn verdict(mut self, verdict: Verdict) -> Self {
+        self.verdict = Some(verdict);
+        self
+    }
+    /// Mark the analyzer as failed.
+    #[must_use]
+    pub fn failed(mut self) -> Self {
+        self.failed = true;
+        self
+    }
+}
+
+impl ReportView {
+    /// Create a view with the id sections refer to and its tab label.
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            icon: None,
+        }
+    }
+    /// Set the frontend icon shown beside the label.
+    #[must_use]
+    pub fn icon(mut self, name: impl Into<String>) -> Self {
+        self.icon = Some(name.into());
+        self
+    }
+}
+
 // ---------- ReportBuilder ----------
 
 /// Fluent builder for a [`Report`]. Finalise with [`ReportBuilder::build`].
@@ -99,6 +160,8 @@ impl ReportBuilder {
                 artifacts: Vec::new(),
                 summary: None,
                 sections: Vec::new(),
+                sources: Vec::new(),
+                views: Vec::new(),
                 raw: None,
             },
             pending_labels: Vec::new(),
@@ -171,6 +234,22 @@ impl ReportBuilder {
         self
     }
 
+    /// Add a sub-source (one analyzer of a bundling plugin); sections name it
+    /// with [`SectionBuilder::source`].
+    #[must_use]
+    pub fn source(mut self, source: ReportSource) -> Self {
+        self.report.sources.push(source);
+        self
+    }
+
+    /// Add a top-level view (page tab); sections join it with
+    /// [`SectionBuilder::view`].
+    #[must_use]
+    pub fn view(mut self, view: ReportView) -> Self {
+        self.report.views.push(view);
+        self
+    }
+
     /// Append a section. The closure receives a [`SectionBuilder`] and
     /// returns it - the typical shape is `|s| s.heading(2, "...").table(...)`.
     #[must_use]
@@ -225,8 +304,59 @@ impl SectionBuilder {
                 id: id.into(),
                 title: title.into(),
                 blocks: Vec::new(),
+                source: None,
+                collapsed: false,
+                view: None,
+                topic: None,
+                children: Vec::new(),
             },
         }
+    }
+
+    /// Attribute the section to the [`ReportSource`] with this id.
+    #[must_use]
+    pub fn source(mut self, id: impl Into<String>) -> Self {
+        self.section.source = Some(id.into());
+        self
+    }
+
+    /// Start the section collapsed.
+    #[must_use]
+    pub fn collapsed(mut self) -> Self {
+        self.section.collapsed = true;
+        self
+    }
+
+    /// Show the section in the [`ReportView`] with this id instead of the
+    /// plugin's analysis tab.
+    #[must_use]
+    pub fn view(mut self, id: impl Into<String>) -> Self {
+        self.section.view = Some(id.into());
+        self
+    }
+
+    /// Set the section's topic (e.g. `"imports"`); see [`Section::topic`].
+    #[must_use]
+    pub fn topic(mut self, topic: impl Into<String>) -> Self {
+        self.section.topic = Some(topic.into());
+        self
+    }
+
+    /// Append a nested sub-section, rendered after this section's blocks.
+    /// Its id must be unique in the report.
+    #[must_use]
+    pub fn subsection<F>(
+        mut self,
+        id: impl Into<String>,
+        title: impl Into<String>,
+        build: F,
+    ) -> Self
+    where
+        F: FnOnce(SectionBuilder) -> SectionBuilder,
+    {
+        let child = build(SectionBuilder::new(id, title)).build();
+        self.section.children.push(child);
+        self
     }
 
     /// Escape hatch - push any [`Block`] directly.
@@ -357,11 +487,19 @@ impl SectionBuilder {
         })
     }
 
-    /// Add a collapsible tree (e.g. process tree, file hierarchy).
+    /// Add a collapsible process tree.
     #[must_use]
     pub fn tree(self, nodes: impl IntoIterator<Item = TreeNode>) -> Self {
+        self.tree_styled(TreeStyle::Process, nodes)
+    }
+
+    /// Add a collapsible tree drawn in `style` (e.g. [`TreeStyle::Plain`]
+    /// for a file or namespace hierarchy).
+    #[must_use]
+    pub fn tree_styled(self, style: TreeStyle, nodes: impl IntoIterator<Item = TreeNode>) -> Self {
         self.block(Block::Tree {
             nodes: nodes.into_iter().collect(),
+            style,
         })
     }
 

@@ -1,5 +1,14 @@
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, TypeAlias
+
+CalloutLevel: TypeAlias = Literal["info", "success", "warn", "error", "note"]
+"""``error`` = malicious, ``warn`` = suspicious, ``info``/``success`` = informational;
+``note`` is not a signal: a remark about the analysis itself (tool failed, output truncated)."""
+
+TreeStyle: TypeAlias = Literal["process", "plain"]
+"""``process`` (default) parses ``(PID n)``/``[tag]`` labels; ``plain`` shows a generic hierarchy."""
+
+ColumnType: TypeAlias = Literal["string", "number", "bool", "datetime", "mono", "hex", "link"]
 
 PLUGIN_API: str
 """Plugin API (``"MAJOR.MINOR"``) this SDK implements; declare it as ``[plugin] api`` in plugin.toml."""
@@ -177,7 +186,7 @@ class KvPair:
     def mono(self) -> bool: ...
 
 class Column:
-    def __init__(self, key: str, label: str, type: str = "string") -> None: ...
+    def __init__(self, key: str, label: str, type: ColumnType = "string") -> None: ...
     @property
     def key(self) -> str: ...
     @property
@@ -189,7 +198,7 @@ class Block:
     @staticmethod
     def markdown(text: str) -> Block: ...
     @staticmethod
-    def callout(level: str, text: str) -> Block: ...
+    def callout(level: CalloutLevel, text: str) -> Block: ...
     @staticmethod
     def heading(level: int, text: str) -> Block: ...
     @staticmethod
@@ -218,7 +227,7 @@ class Block:
     @staticmethod
     def ttps(items: list[Ttp]) -> Block: ...
     @staticmethod
-    def tree(nodes: list[TreeNode]) -> Block: ...
+    def tree(nodes: list[TreeNode], style: TreeStyle | None = None) -> Block: ...
     @staticmethod
     def timeline(events: list[TimelineEvent]) -> Block: ...
     @staticmethod
@@ -264,6 +273,60 @@ class GraphEdge:
     @property
     def label(self) -> str | None: ...
 
+class ReportSource:
+    def __init__(
+        self,
+        id: str,
+        display_name: str | None = None,
+        version: str | None = None,
+        summary: str | None = None,
+        verdict: Classification | None = None,
+        score: int | None = None,
+        confidence: Confidence | None = None,
+        failed: bool = False,
+    ) -> None: ...
+    @property
+    def id(self) -> str: ...
+    @property
+    def display_name(self) -> str | None: ...
+    @property
+    def failed(self) -> bool: ...
+
+class ReportView:
+    """A top-level page tab the plugin adds to the report; sections join it with
+    ``ReportBuilder.section(..., view=id)``. ``icon`` names a frontend icon
+    (e.g. ``"list"``, ``"globe"``, ``"shield"``); unknown names show a generic one."""
+
+    def __init__(self, id: str, title: str, icon: str | None = None) -> None: ...
+    @property
+    def id(self) -> str: ...
+    @property
+    def title(self) -> str: ...
+    @property
+    def icon(self) -> str | None: ...
+
+class Section:
+    """A nested sub-section, passed as ``children`` to ``ReportBuilder.section`` or
+    another ``Section``; rendered after its parent's blocks. It inherits the
+    parent's ``source`` and ``view``. Ids are unique across the whole report."""
+
+    def __init__(
+        self,
+        id: str,
+        title: str,
+        blocks: list[Block],
+        collapsed: bool = False,
+        children: list[Section] | None = None,
+    ) -> None: ...
+    @property
+    def id(self) -> str: ...
+    @property
+    def title(self) -> str: ...
+    @property
+    def collapsed(self) -> bool: ...
+    @property
+    def children(self) -> list[Section]: ...
+
 class ReportBuilder:
     def __init__(self, plugin_id: str, plugin_version: str) -> None: ...
     def display_name(self, name: str) -> ReportBuilder: ...
@@ -278,7 +341,24 @@ class ReportBuilder:
     def indicator(self, indicator: Indicator) -> ReportBuilder: ...
     def ttp(self, ttp: Ttp) -> ReportBuilder: ...
     def artifact(self, artifact: ArtifactRef) -> ReportBuilder: ...
-    def section(self, id: str, title: str, blocks: list[Block]) -> ReportBuilder: ...
+    def source(self, source: ReportSource) -> ReportBuilder: ...
+    def view(self, view: ReportView) -> ReportBuilder:
+        """Add a top-level page tab; sections join it with ``section(..., view=id)``."""
+    def section(
+        self,
+        id: str,
+        title: str,
+        blocks: list[Block],
+        source: str | None = None,
+        collapsed: bool = False,
+        view: str | None = None,
+        topic: str | None = None,
+        children: list[Section] | None = None,
+    ) -> ReportBuilder:
+        """Append a top-level section. ``view`` shows it in that ``ReportView`` tab
+        instead of the plugin's analysis tab; ``topic`` (e.g. ``"network"``,
+        ``"capabilities"``) groups it with other plugins' sections on the report page;
+        ``children`` nests sub-sections under it, which inherit its topic."""
     def raw(self, value: Any) -> ReportBuilder: ...
     def build(self) -> PluginResult: ...
 
