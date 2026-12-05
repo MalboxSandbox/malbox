@@ -91,7 +91,6 @@ fn fixture_with(name: &str, state: &str, settings: RegistrySettings) -> Fixture 
 name = "{name}"
 version = "1.0.0"
 type = "host"
-api = "2.0"
 
 [runtime]
 state = "{state}"

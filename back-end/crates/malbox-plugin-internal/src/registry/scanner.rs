@@ -616,7 +616,7 @@ execution = "parallel"
         let entry = scanner().scan_one(&dir).unwrap();
 
         assert_eq!(entry.id.as_str(), "pe-parser");
-        assert_eq!(entry.api, malbox_plugin_manifest::api::PLUGIN_API);
+        assert_eq!(entry.api.to_string(), "2.0");
         assert!(entry.binary_path.exists());
     }
 

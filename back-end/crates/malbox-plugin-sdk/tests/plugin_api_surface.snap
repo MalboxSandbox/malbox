@@ -1,4 +1,4 @@
-plugin_api = 2.0
+plugin_api = 2.1
 malbox-plugin-transport/src/lib.rs: pub const REPORT_RESULT_NAME : & str = "report" ;
 malbox-plugin-transport/src/lib.rs: pub const SHARED_RESULT_NAME : & str = "malbox.shared" ;
 malbox-plugin-transport/src/lib.rs: pub const DROP_RESULT_NAME : & str = "malbox.drop" ;
@@ -330,4 +330,4 @@ record: 4d425850010002010403000000000000
 lock: iceoryx2 0.9.3
 lock: postcard 1.2
 lock: prost 0.14
-report: schema 2..=2
+report: schema 2..=3

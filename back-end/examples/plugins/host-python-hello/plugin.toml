@@ -5,7 +5,7 @@ description = "Example Python host plugin demonstrating the SDK"
 authors = ["Malbox Team"]
 type = "host"
 binary = "main.py"
-api = "2.0"
+api = "2.1"
 
 [runtime]
 state = "persistent"
