@@ -15,6 +15,7 @@ use crate::messages::events::Event;
 use std::collections::HashMap;
 #[cfg(feature = "grpc-tls")]
 use std::net::SocketAddr;
+#[cfg(unix)]
 use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(feature = "grpc-tls")]
 use tonic::transport::{Certificate, ClientTlsConfig, Identity};
@@ -143,6 +144,7 @@ impl GrpcClient {
     /// # Errors
     ///
     /// Returns [`TransportError::GrpcTransport`] if the HTTP/2 handshake fails.
+    #[cfg(unix)]
     pub async fn from_unix_stream(stream: tokio::net::UnixStream) -> Result<Self> {
         let slot = Arc::new(Mutex::new(Some(stream)));
         let channel = Endpoint::from_static("http://malbox-plugin.invalid")
@@ -480,6 +482,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn unix_stream_client_never_reconnects() {
         let (client_end, server_end) = tokio::net::UnixStream::pair().expect("socket pair");
