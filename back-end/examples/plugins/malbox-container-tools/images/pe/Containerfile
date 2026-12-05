@@ -1,0 +1,14 @@
+# pe (pefile + cryptography wrapper `pe-report`) for malbox-container-tools.
+# Build with ./build-image.sh.
+FROM docker.io/library/python:3.12-slim-bookworm
+
+ARG PEFILE_VERSION=2024.8.26
+ARG CRYPTOGRAPHY_VERSION=44.0.2
+
+ENV PYTHONDONTWRITEBYTECODE=1
+
+RUN pip install --no-cache-dir \
+      "pefile==${PEFILE_VERSION}" \
+      "cryptography==${CRYPTOGRAPHY_VERSION}"
+
+COPY --chmod=0755 pe-report.py /usr/local/bin/pe-report

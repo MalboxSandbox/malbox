@@ -1,0 +1,9 @@
+image = "localhost/malbox-tool-pdf:1.1.3-10.18.4"
+accepts = "document/pdf(/.*)?"
+command = ["pdf-report", "{sample}", "{out}/artifacts"]
+output = { from = "stdout", format = "json", filter = "pdf.jq" }
+# Scripts (js-*.js), embedded files (embedded-*), the XFA form (xfa.xml) and
+# data before the header / after the last %%EOF.
+artifacts = "{out}/artifacts"
+# pdfid scans byte by byte in pure Python: about 1 s per MB (20 MB: ~20 s).
+timeout_secs = 900

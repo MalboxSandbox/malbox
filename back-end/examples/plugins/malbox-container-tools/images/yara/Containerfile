@@ -1,0 +1,10 @@
+# YARA (yara-x) for malbox-container-tools. Build with ./build-image.sh.
+FROM docker.io/library/python:3.12-slim-bookworm
+
+ARG YARA_X_VERSION=1.25.0
+
+ENV PYTHONDONTWRITEBYTECODE=1
+
+RUN pip install --no-cache-dir "yara-x==${YARA_X_VERSION}"
+
+COPY --chmod=0755 yara-scan.py /usr/local/bin/yara-scan

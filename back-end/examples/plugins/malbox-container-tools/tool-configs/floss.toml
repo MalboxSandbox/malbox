@@ -1,0 +1,15 @@
+image = "localhost/malbox-tool-floss:3.2.0"
+# FLOSS deobfuscates PE and ELF; this tool covers Windows PEs. .NET assemblies are accepted:
+# FLOSS detects them itself and extracts static strings only (no deobfuscation).
+accepts = "executable/windows/(pe|pe32|pe64|dll32|dll64|dotnet)"
+# floss-run (images/floss/floss-run.sh) runs `floss -j -q` with the default string types
+# (static, stack, tight, decoded, plus Go/Rust language strings; FLOSS skips deobfuscation of
+# Go/Rust binaries when not run interactively). FLOSS refuses to deobfuscate files larger than
+# 16 MiB, so floss-run extracts static strings only from those.
+command = ["floss-run", "{sample}"]
+output = { from = "stdout", format = "json", filter = "floss.jq" }
+# FLOSS is single-threaded Python and vivisect's workspace analysis dominates: a 0.6 MB PE32
+# (7zr.exe) took ~15 minutes, a 1.7 MB PE64 (putty.exe) ~8 minutes. Runs are also capped at the
+# job's analysis_timeout minus 10 s (1800 s by default).
+timeout_secs = 2400
+memory_mb = 6144   # peak ~4.0 GiB on 7zr.exe, ~3.1 GiB on putty.exe

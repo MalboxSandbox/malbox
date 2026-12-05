@@ -1,0 +1,13 @@
+image = "localhost/malbox-tool-exiftool:13.65"
+accepts = ".*"
+# -l: description + printed and raw value per tag; -G1:3:4: "<group>:<document>:[CopyN:]<tag>"
+# keys so duplicates (-a) and sub-document tags (-ee, e.g. every ZIP member) survive JSON;
+# -u: unknown tags too; --System:all: drops container paths, owners and permissions.
+command = [
+  "exiftool", "-json", "-l", "-G1:3:4", "-a", "-u", "-ee",
+  "-api", "LargeFileSupport=1", "--System:all", "{sample}",
+]
+# ExifTool exits 1 when it reports an error tag (e.g. "Unknown file type") but
+# still prints the JSON document; the filter surfaces the error.
+success_exit_codes = [0, 1]
+output = { from = "stdout", format = "json", filter = "exiftool.jq" }

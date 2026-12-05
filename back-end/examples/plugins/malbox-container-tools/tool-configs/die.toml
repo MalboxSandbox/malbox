@@ -1,0 +1,9 @@
+image = "localhost/malbox-tool-die:4.0.0"
+# DIE's signatures target executables, installers/SFX, archives and packed
+# Java/Android code; "unknown" blobs are where its format database helps most.
+# Documents and images only get a format line, which other tools cover better.
+accepts = "(executable|installer|archive|java|android)/.*|unknown"
+# die-scan runs diec four times (deep + heuristic + recursive scan, entropy,
+# file info, format check) and merges the results into one JSON document.
+command = ["die-scan", "{sample}"]
+output = { from = "stdout", format = "json", filter = "die.jq" }

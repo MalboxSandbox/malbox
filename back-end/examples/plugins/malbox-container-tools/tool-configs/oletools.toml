@@ -1,0 +1,13 @@
+image = "localhost/malbox-tool-oletools:0.60.2"
+# Office documents of every flavour (OLE, OOXML, RTF, MHTML, Word/Excel 2003 XML, SLK, encrypted
+# with a default password) plus standalone VBA source. Outlook messages and OneNote files are
+# rejected: oletools finds nothing in them.
+accepts = "document/office/.*|code/vba"
+rejects = "document/office/(email|onenote)"
+command = ["oletools-report", "--artifacts", "{out}/artifacts", "{sample}"]
+output = { from = "stdout", format = "json", filter = "oletools.jq" }
+# Embedded OLE packages, RTF objects, non-OLE OOXML embeddings and decrypted documents.
+artifacts = "{out}/artifacts"
+# Most documents take 1-2 s; olevba's VBA-expression deobfuscation is capped at 60 s inside the
+# wrapper (it then rescans without it), pcodedmp and the XLM BIFF parser are not capped.
+timeout_secs = 300

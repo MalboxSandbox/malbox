@@ -1,0 +1,21 @@
+# ExifTool for malbox-container-tools. Build with ./build-image.sh.
+FROM docker.io/library/debian:bookworm-slim
+
+ARG EXIFTOOL_VERSION=13.65
+ARG EXIFTOOL_SHA256=bf3b7b3ab7da81a22245f53b77929cddcb1c5d22aeb9d77bb55905e265338b01
+
+# perl: core modules (Compress::Zlib for compressed PDF/PNG streams, Digest::*);
+# libarchive-zip-perl: ZIP and Office Open XML (docx/xlsx/pptx) metadata.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends perl libarchive-zip-perl ca-certificates curl \
+ && curl -fsSL -o /tmp/exiftool.tar.gz \
+      "https://cpan.metacpan.org/authors/id/E/EX/EXIFTOOL/Image-ExifTool-${EXIFTOOL_VERSION}.tar.gz" \
+ && echo "${EXIFTOOL_SHA256}  /tmp/exiftool.tar.gz" | sha256sum -c - \
+ && mkdir /opt/exiftool \
+ && tar -xzf /tmp/exiftool.tar.gz -C /opt/exiftool --strip-components=1 \
+      "Image-ExifTool-${EXIFTOOL_VERSION}/exiftool" "Image-ExifTool-${EXIFTOOL_VERSION}/lib" \
+ && chmod -R a+rX /opt/exiftool \
+ && ln -s /opt/exiftool/exiftool /usr/local/bin/exiftool \
+ && rm /tmp/exiftool.tar.gz \
+ && apt-get purge -y --auto-remove curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*

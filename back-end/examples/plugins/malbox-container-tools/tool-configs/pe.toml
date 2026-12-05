@@ -1,0 +1,12 @@
+image = "localhost/malbox-tool-pe:2024.8.26"
+# Windows PE images only; DOS MZ and COM files have no PE structure to report.
+accepts = "executable/windows/(pe|pe32|pe64|dll32|dll64|dotnet)"
+# pe-report (pefile + cryptography) exits 0 whenever the file parses as a PE;
+# damaged parts are listed in the report's warnings/errors. It exits 1 only
+# when the file is not a PE at all.
+command = ["pe-report", "{sample}"]
+output = { from = "stdout", format = "json", filter = "pe.jq" }
+# The whole file is held in memory and entropy/hashes run in pure Python:
+# a 36 MB DLL takes ~5 s and peaks at ~120 MiB.
+timeout_secs = 300
+memory_mb = 1024

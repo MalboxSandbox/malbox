@@ -1,0 +1,23 @@
+# Detect It Easy (diec) for malbox-container-tools. Build with ./build-image.sh.
+FROM docker.io/library/ubuntu:24.04
+
+ARG DIE_VERSION=4.0.0
+ARG DIE_SHA256=4cd107f2269c5ddcd3327272a279c5c9d7e726ff194a2d4c5fe46f9f90427480
+
+# The upstream Ubuntu 24.04 package (apt resolves its Qt5 dependencies) and
+# Python 3.12 for the die-scan wrapper.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && curl -fsSL -o /tmp/die.deb \
+      "https://github.com/horsicq/DIE-engine/releases/download/${DIE_VERSION}/die_${DIE_VERSION}_noble_amd64.deb" \
+ && echo "${DIE_SHA256}  /tmp/die.deb" | sha256sum -c - \
+ && apt-get install -y --no-install-recommends /tmp/die.deb python3 \
+ && rm /tmp/die.deb \
+ && apt-get purge -y --auto-remove curl \
+ && rm -rf /var/lib/apt/lists/*
+
+# diec is a console program but links QtGui; never look for a display.
+ENV QT_QPA_PLATFORM=offscreen
+ENV PYTHONDONTWRITEBYTECODE=1
+
+COPY --chmod=0755 die-scan.py /usr/local/bin/die-scan

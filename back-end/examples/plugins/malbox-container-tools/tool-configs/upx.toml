@@ -1,0 +1,10 @@
+image = "localhost/malbox-tool-upx:5.3.1"
+accepts = "executable/(windows/(pe|pe32|pe64|dll32|dll64)|linux/.*|macos/macho)"
+# upx-unpack runs `upx -l`, `--fileinfo`, `-t` and, unless UPX says "not packed", `upx -d` into
+# {out}/unpacked/<sanitised sample name>, which malbox re-analyses. Files with UPX markers that UPX refuses
+# (CantUnpackException or "not packed" despite markers) are flagged as possibly tampered.
+command = ["upx-unpack", "{sample}", "{out}"]
+output = { from = "stdout", format = "json", filter = "upx.jq" }
+artifacts = "{out}/unpacked"
+# Each upx call is capped at 240 s inside the wrapper; unpacking takes well under a second for typical files.
+timeout_secs = 600

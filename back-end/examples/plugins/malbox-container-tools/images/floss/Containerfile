@@ -1,0 +1,16 @@
+# FLOSS for malbox-container-tools. Build with ./build-image.sh.
+FROM docker.io/library/debian:bookworm-slim
+
+ARG FLOSS_VERSION=3.2.0
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates unzip curl \
+ && curl -fsSL -o /tmp/floss.zip \
+      "https://github.com/mandiant/flare-floss/releases/download/v${FLOSS_VERSION}/floss-v${FLOSS_VERSION}-linux.zip" \
+ && unzip /tmp/floss.zip -d /usr/local/bin \
+ && chmod 0755 /usr/local/bin/floss \
+ && rm /tmp/floss.zip \
+ && apt-get purge -y --auto-remove curl unzip \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --chmod=0755 floss-run.sh /usr/local/bin/floss-run

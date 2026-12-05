@@ -1,0 +1,11 @@
+image = "localhost/malbox-tool-email:4.7.2"
+accepts = "document/email"
+# email-report wraps eml_parser: header fields, received hops, authentication results, text parts and their
+# indicators, attachments and heuristics as one JSON document. Text parts are previewed up to 16 384 characters
+# each (the full size is reported). Attachments are written below {out}/attachments under sanitised names
+# (suffixed _2, _3, ... on collision) and re-analysed by malbox.
+command = ["email-report", "{sample}", "{out}"]
+output = { from = "stdout", format = "json", filter = "email.jq" }
+artifacts = "{out}/attachments"
+# eml_parser is pure Python: a few seconds for ordinary mail, up to ~1 min for multi-MB messages.
+timeout_secs = 300

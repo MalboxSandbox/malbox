@@ -1,0 +1,16 @@
+image = "localhost/malbox-tool-yara:1.25.0"
+accepts = ".*"
+# Every .yar/.yara file below the rule set is compiled in its own namespace;
+# files that do not compile are skipped and reported. Matches: counting stops
+# at 10000 per pattern and the first 25 per pattern are detailed (64 data
+# bytes each), see images/yara/yara-scan.py.
+command = ["yara-scan", "--timeout", "240", "{data.rules}", "{sample}"]
+output = { from = "stdout", format = "json", filter = "yara.jq" }
+# Compiling signature-base (~5900 rules) takes ~7 s and peaks at ~150 MiB;
+# scanning a 1.7 MB PE takes < 0.1 s. The scan itself times out after 240 s.
+timeout_secs = 300
+memory_mb = 512
+
+[data.rules]
+url = "https://github.com/Neo23x0/signature-base/archive/a09dc48ba4078e10d725169e860ef6a7fa598d79.tar.gz"
+sha256 = "f443a17174101f92c8f88a8923918a2c78bfe31d9ca502cc96d82cf53dda79d5"

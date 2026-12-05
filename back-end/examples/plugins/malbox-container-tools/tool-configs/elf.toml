@@ -1,0 +1,7 @@
+image = "localhost/malbox-tool-elf:1.0.0"
+accepts = "executable/linux/(elf|elf32|elf64|so32|so64)"
+command = ["elf-report", "{sample}"]
+output = { from = "stdout", format = "json", filter = "elf.jq" }
+# A 2 MB shared library takes ~2 s and ~80 MiB; symbol tables are capped at
+# 50000 rows each (exact totals are still reported).
+timeout_secs = 120
