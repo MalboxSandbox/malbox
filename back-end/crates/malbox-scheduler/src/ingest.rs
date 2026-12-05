@@ -433,7 +433,10 @@ mod tests {
     #[test]
     fn shared_scalars_overwrite() {
         let mut cur = obj(&json!({"k": 1, "a": [1]}));
-        let changed = merge_shared(&mut cur, obj(&json!({"k": 2, "a": "s", "new": true})));
+        let mut changed = merge_shared(&mut cur, obj(&json!({"k": 2, "a": "s", "new": true})));
+        // Key order follows serde_json's Map, which `preserve_order` (enabled
+        // workspace-wide by yara-x) switches from sorted to insertion order.
+        changed.sort_unstable();
         assert_eq!(changed, vec!["a", "k", "new"]);
         assert_eq!(cur, obj(&json!({"k": 2, "a": "s", "new": true})));
     }
