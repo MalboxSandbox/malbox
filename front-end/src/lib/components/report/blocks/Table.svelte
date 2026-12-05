@@ -1,7 +1,17 @@
 <script lang="ts">
-	import { splitDateTime } from '#lib/api/format.ts';
+	import { SvelteSet } from 'svelte/reactivity';
 	import type { Column } from '#lib/api/types.ts';
 	import { contextmenu } from '#lib/actions/contextmenu.ts';
+	import {
+		PAGE_SIZE,
+		formatCell,
+		formatLocal,
+		isHttpUrl,
+		isTruncated,
+		searchTexts,
+		sortedOrder,
+		visibleRows
+	} from '#lib/report/table.ts';
 	import { truncateWithTail } from '#lib/utils/truncate.ts';
 
 	interface Props {
@@ -12,16 +22,41 @@
 	}
 	let { columns, rows, sortable = false, searchable = false }: Props = $props();
 
+	/** Tables this long wait for a pause in typing before filtering. */
+	const DEBOUNCE_ROWS = 5000;
+
 	let query = $state('');
+	/** The search the rows are filtered by; trails `query` on long tables. */
+	let appliedQuery = $state('');
 	let sortKey = $state<string | null>(null);
 	let sortDir = $state<'asc' | 'desc'>('asc');
+	let page = $state(0);
 	let copiedCell = $state<string | null>(null);
+	const expanded = new SvelteSet<string>();
+	let debounce: ReturnType<typeof setTimeout> | undefined;
 
-	async function copyCell(value: unknown, type: string | undefined, id: string) {
+	function onSearch() {
+		clearTimeout(debounce);
+		if (rows.length <= DEBOUNCE_ROWS) applySearch();
+		else debounce = setTimeout(applySearch, 200);
+	}
+
+	function applySearch() {
+		appliedQuery = query;
+		page = 0;
+	}
+
+	async function copyCell(text: string, id: string) {
 		if (window.getSelection()?.toString()) return;
-		await navigator.clipboard.writeText(formatCell(value, type));
+		await navigator.clipboard.writeText(text);
 		copiedCell = id;
 		setTimeout(() => (copiedCell = null), 1500);
+	}
+
+	function toggleExpanded(e: MouseEvent, id: string) {
+		e.stopPropagation();
+		if (expanded.has(id)) expanded.delete(id);
+		else expanded.add(id);
 	}
 
 	function toggleSort(k: string) {
@@ -32,53 +67,65 @@
 			sortKey = k;
 			sortDir = 'asc';
 		}
+		page = 0;
 	}
 
-	function compare(a: unknown, b: unknown): number {
-		if (a == null && b == null) return 0;
-		if (a == null) return -1;
-		if (b == null) return 1;
-		if (typeof a === 'number' && typeof b === 'number') return a - b;
-		return String(a).localeCompare(String(b));
-	}
-
-	function formatCell(value: unknown, type: string | undefined): string {
-		if (value == null) return '-';
-		switch (type) {
-			case 'datetime': {
-				const s = String(value);
-				const { date, time } = splitDateTime(s);
-				return time ? `${date} ${time}` : date;
-			}
-			case 'number':
-				return typeof value === 'number' ? new Intl.NumberFormat().format(value) : String(value);
-			case 'bool':
-				return value ? '✓' : '✗';
-			default:
-				return typeof value === 'object' ? JSON.stringify(value) : String(value);
+	// Ascending order per column, kept until the rows change; descending is
+	// its reverse, so flipping the direction does not sort again.
+	const ascending = $derived.by(() => {
+		void rows;
+		return new Map<string, number[]>();
+	});
+	const order = $derived.by(() => {
+		if (!sortable || sortKey == null) return null;
+		const column = columns.find((c) => c.key === sortKey);
+		if (!column) return null;
+		let asc = ascending.get(column.key);
+		if (!asc) {
+			asc = sortedOrder(rows, column);
+			ascending.set(column.key, asc);
 		}
-	}
+		return sortDir === 'asc' ? asc : asc.slice().reverse();
+	});
+	// Built on the first search only, then reused for every keystroke.
+	const texts = $derived.by(() => searchTexts(rows, columns));
+	const visible = $derived(visibleRows(order, () => texts, searchable ? appliedQuery : ''));
 
-	const filtered = $derived.by(() => {
-		if (!searchable || query.trim() === '') return rows;
-		const q = query.toLowerCase();
-		return rows.filter((r) =>
-			columns.some((c) => {
-				const v = r[c.key];
-				if (v == null) return false;
-				return String(v).toLowerCase().includes(q);
-			})
-		);
+	const total = $derived(visible ? visible.length : rows.length);
+	const pageCount = $derived(Math.max(1, Math.ceil(total / PAGE_SIZE)));
+	const current = $derived(Math.min(page, pageCount - 1));
+	const pageRows = $derived.by(() => {
+		const start = current * PAGE_SIZE;
+		const end = Math.min(start + PAGE_SIZE, total);
+		const out: number[] = [];
+		for (let i = start; i < end; i++) out.push(visible ? visible[i] : i);
+		return out;
+	});
+	const numberFormat = new Intl.NumberFormat();
+	const pagerLabel = $derived.by(() => {
+		const from = numberFormat.format(current * PAGE_SIZE + 1);
+		const to = numberFormat.format(Math.min((current + 1) * PAGE_SIZE, total));
+		const filtered =
+			total < rows.length ? ` (filtered from ${numberFormat.format(rows.length)})` : '';
+		return `Rows ${from}–${to} of ${numberFormat.format(total)}${filtered}`;
 	});
 
-	const sorted = $derived.by(() => {
-		if (!sortable || sortKey == null) return filtered;
-		const key = sortKey;
-		const dir = sortDir === 'asc' ? 1 : -1;
-		return [...filtered].sort((a, b) => compare(a[key], b[key]) * dir);
-	});
-
-	const cellAlign = (type: string | undefined) => (type === 'number' ? 'text-right' : 'text-left');
+	const cellAlign = (type: string | undefined) =>
+		type === 'number' || type === 'hex' ? 'text-right' : 'text-left';
+	const cellFont = (type: string | undefined) =>
+		type === 'mono' || type === 'hex' ? 'font-mono text-xs' : '';
+	// Hex values and times stay on one line; long text breaks anywhere, and an
+	// expanded cell keeps the value's own line breaks.
+	const cellWrap = (type: Column['type'], open: boolean) =>
+		type === 'hex' || type === 'datetime'
+			? 'whitespace-nowrap'
+			: isTruncated(type)
+				? `break-all ${open ? 'whitespace-pre-wrap' : ''}`
+				: '';
+	const moreButton =
+		'ml-1 text-xs text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]';
+	const pagerButton =
+		'rounded px-2 py-1 transition-colors enabled:hover:bg-[var(--color-bg-tertiary)] enabled:hover:text-[var(--color-text-primary)] disabled:opacity-40';
 </script>
 
 <div class="max-w-full space-y-3 overflow-hidden">
@@ -86,6 +133,7 @@
 		<input
 			type="search"
 			bind:value={query}
+			oninput={onSearch}
 			placeholder="Search..."
 			class="w-full max-w-xs rounded-lg bg-[var(--color-bg-tertiary)] px-3 py-1.5 text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-secondary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
 		/>
@@ -127,19 +175,30 @@
 				</tr>
 			</thead>
 			<tbody>
-				{#each sorted as row, i (i)}
+				{#each pageRows as r (r)}
+					{@const row = rows[r]}
 					<tr
 						class="border-t border-[var(--color-border)]/30 text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-tertiary)]/40"
 					>
 						{#each columns as c (c.key)}
-							{@const formatted = formatCell(row[c.key], c.type)}
+							{@const id = `${r}:${c.key}`}
+							{@const value = row[c.key]}
+							{@const formatted = formatCell(value, c.type)}
+							{@const isOpen = expanded.has(id)}
 							{@const parts =
-								c.type === 'string' || !c.type
+								isTruncated(c.type) && !isOpen
 									? truncateWithTail(formatted, 150, 15)
 									: { head: formatted, tail: '', truncated: false }}
+							{@const href =
+								c.type === 'link' && typeof value === 'string' && isHttpUrl(value) ? value : null}
 							<td
-								class="px-4 py-2 {cellAlign(c.type)} cursor-copy"
-								onclick={() => copyCell(row[c.key], c.type, `${i}-${c.key}`)}
+								class="px-4 py-2 {cellAlign(c.type)} {c.type === 'mono' || c.type === 'link'
+									? 'min-w-48'
+									: ''} cursor-copy"
+								title={c.type === 'datetime' && value != null
+									? (formatLocal(String(value)) ?? undefined)
+									: undefined}
+								onclick={() => copyCell(formatted, id)}
 								use:contextmenu={{
 									type: 'table-cell',
 									value: formatted,
@@ -147,29 +206,102 @@
 								}}
 							>
 								<span
-									class="transition-colors {c.type === 'string' || !c.type
-										? 'break-all'
-										: ''} {copiedCell === `${i}-${c.key}` ? 'text-[var(--color-accent)]' : ''}"
+									class="transition-colors {cellFont(c.type)} {cellWrap(
+										c.type,
+										isOpen
+									)} {copiedCell === id ? 'text-[var(--color-accent)]' : ''}"
 								>
-									{parts.head}{#if parts.truncated}<span class="text-[var(--color-text-secondary)]"
-											>…</span
-										>{parts.tail}{/if}
+									{#if href}
+										<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+										<a
+											{href}
+											target="_blank"
+											rel="noopener noreferrer"
+											class="text-[var(--color-accent)] hover:underline"
+											onclick={(e) => e.stopPropagation()}
+											>{parts.head}{#if parts.truncated}…{parts.tail}{/if}</a
+										>
+										{#if parts.truncated || isOpen}
+											<button
+												type="button"
+												class={moreButton}
+												onclick={(e) => toggleExpanded(e, id)}
+												>{isOpen ? 'show less' : 'show full'}</button
+											>
+										{/if}
+									{:else if parts.truncated}
+										{parts.head}<button
+											type="button"
+											title="Show the full value"
+											aria-label="Show the full value"
+											class="rounded px-0.5 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)]"
+											onclick={(e) => toggleExpanded(e, id)}>…</button
+										>{parts.tail}
+									{:else}
+										{parts.head}
+										{#if isOpen}
+											<button
+												type="button"
+												class={moreButton}
+												onclick={(e) => toggleExpanded(e, id)}>show less</button
+											>
+										{/if}
+									{/if}
 								</span>
 							</td>
 						{/each}
 					</tr>
 				{/each}
-				{#if sorted.length === 0}
+				{#if total === 0}
 					<tr>
 						<td
 							class="px-4 py-6 text-center text-[var(--color-text-secondary)]"
 							colspan={columns.length}
 						>
-							{searchable && query ? 'No matching rows.' : 'No rows.'}
+							{searchable && appliedQuery.trim() ? 'No matching rows.' : 'No rows.'}
 						</td>
 					</tr>
 				{/if}
 			</tbody>
 		</table>
 	</div>
+
+	{#if total > PAGE_SIZE}
+		<div
+			class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-text-secondary)]"
+		>
+			<span>{pagerLabel}</span>
+			<span class="flex items-center gap-1">
+				<button
+					type="button"
+					class={pagerButton}
+					disabled={current === 0}
+					onclick={() => (page = 0)}
+					title="First page">«</button
+				>
+				<button
+					type="button"
+					class={pagerButton}
+					disabled={current === 0}
+					onclick={() => (page = current - 1)}
+					title="Previous page">‹ Prev</button
+				>
+				<span class="px-1">Page {current + 1} of {numberFormat.format(pageCount)}</span>
+				<button
+					type="button"
+					class={pagerButton}
+					disabled={current >= pageCount - 1}
+					onclick={() => (page = current + 1)}
+					title="Next page">Next ›</button
+				>
+				<button
+					type="button"
+					class={pagerButton}
+					disabled={current >= pageCount - 1}
+					onclick={() => (page = pageCount - 1)}
+					title="Last page">»</button
+				>
+			</span>
+		</div>
+	{/if}
 </div>
