@@ -110,7 +110,7 @@ secrets = ["auth_key"]             # secret names
 rate = ["30/min"]                  # request limits
 ```
 
-Egress never reaches the daemon host itself: `localhost`, `*.localhost`, and loopback, unspecified and link-local addresses (such as `127.0.0.1`, `0.0.0.0` and `169.254.169.254`) are refused in `plugin.toml` and in overrides, and a name that resolves to such an address is refused when the request is made. Private ranges such as `10.0.0.0/8` stay allowed for internal services.
+Egress never reaches the daemon host itself. Malbox refuses `localhost`, `*.localhost`, and loopback, unspecified and link-local addresses (such as `127.0.0.1`, `0.0.0.0` and `169.254.169.254`) in `plugin.toml` and in overrides. The daemon also refuses a request to a name that resolves to such an address. Private ranges such as `10.0.0.0/8` stay allowed for internal services.
 
 Installing the plugin grants its capabilities, and `malbox daemon plugin update` prints the grants whenever an update changes them. The operator can only narrow its egress, with `egress` in [`[plugins.overrides.<name>]`](/reference/cli/malbox-daemon#plugin-pool-and-wasm-configuration).
 
@@ -125,9 +125,9 @@ Installing the plugin grants its capabilities, and `malbox daemon plugin update`
 
 ### Secrets
 
-The daemon reads a secret from `<secrets_dir>/<plugin>/<name>` (default `secrets_dir`: `<paths.config_dir>/secrets`), trimming trailing whitespace, at every run, so rotating a secret needs no restart. A missing file leaves the secret unset.
+The daemon reads a secret from `<secrets_dir>/<plugin>/<name>` (default `secrets_dir`: `<paths.config_dir>/secrets`) at every run and trims trailing whitespace. Rotating a secret therefore needs no restart. A missing file leaves the secret unset.
 
-The plugin never sees secret values. It writes `{secret.NAME}` in a request URL or header value, and the daemon substitutes it; bodies are never substituted. Secret values of 4 characters or more are replaced by `[secret]` in responses, logs and error text. A request that names an unset secret fails with `secret NAME is not set (expected file <path>)`.
+The plugin never sees secret values. It writes `{secret.NAME}` in a request URL or header value, and the daemon substitutes it. It never substitutes secrets in request bodies. The daemon also replaces secret values of 4 characters or more with `[secret]` in responses, logs and error text. A request that names an unset secret fails with `secret NAME is not set (expected file <path>)`.
 
 ### Deferral and transient failures
 
