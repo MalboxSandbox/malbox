@@ -6,7 +6,9 @@ use malbox_cli_common::error::{CliError, Result};
 use malbox_plugin_registry::client::RegistryClient;
 use malbox_plugin_registry::lockfile::{Lockfile, PinKind};
 use malbox_plugin_registry::resolve::Platform;
-use malbox_plugin_registry::update::{UpdateMode, UpdateOptions, update_plugin};
+use malbox_plugin_registry::update::{
+    CapabilityChange, UpdateMode, UpdateOptions, UpdateOutcome, update_plugin,
+};
 
 #[derive(Parser)]
 pub(crate) struct UpdateCommand {
@@ -58,22 +60,13 @@ impl Command for UpdateCommand {
                 continue;
             }
             let options = self.update_options();
-            match update_plugin(
-                name,
-                &lockfile,
-                &client,
-                plugins_dir,
-                &platform,
-                options,
-                &plugins_config.containers,
-            )
-            .await
-            {
+            match update_plugin(name, &lockfile, &client, plugins_dir, &platform, options).await {
                 Ok(outcome) if outcome.updated => {
                     println!(
                         "  {:<20} {} \u{2192} {}   updated",
                         outcome.name, outcome.old_version, outcome.new_version
                     );
+                    report_capabilities(&outcome);
                     updated_count += 1;
                 }
                 Ok(outcome) => {
@@ -103,7 +96,6 @@ impl Command for UpdateCommand {
                                 mode: UpdateMode::Force,
                                 ..options
                             },
-                            &plugins_config.containers,
                         )
                         .await
                         {
@@ -112,6 +104,7 @@ impl Command for UpdateCommand {
                                     "  {:<20} {} \u{2192} {}   reinstalled",
                                     o2.name, o2.old_version, o2.new_version
                                 );
+                                report_capabilities(&o2);
                                 updated_count += 1;
                             }
                             Err(e) => println!("  {name:<20} error: {e}"),
@@ -162,6 +155,17 @@ impl UpdateCommand {
             channel: self.release_flags.channel(),
             api_check: self.release_flags.api_check(),
         }
+    }
+}
+
+/// Prints how an update changed the plugin's granted capabilities.
+fn report_capabilities(outcome: &UpdateOutcome) {
+    match &outcome.capabilities {
+        Some(CapabilityChange::Granted(summary)) => {
+            println!("    \u{26a0} capabilities changed, now granted: {summary}");
+        }
+        Some(CapabilityChange::Removed) => println!("    capabilities removed"),
+        Some(_) | None => {}
     }
 }
 

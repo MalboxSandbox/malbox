@@ -84,7 +84,7 @@ impl Context {
     ///
     /// Used by the runtime; downstream test code should use
     /// [`Context::test_new`](crate::testkit) under the `testkit` feature.
-    #[cfg(any(test, feature = "rpc", feature = "testkit"))]
+    #[cfg(any(test, feature = "host", feature = "rpc", feature = "testkit"))]
     pub(crate) fn new(
         task_id: i32,
         sample_path: PathBuf,
@@ -238,7 +238,7 @@ impl Context {
     ///
     /// Called by the runtime after `on_stop` to signal end-of-task.
     #[cfg_attr(
-        not(any(test, feature = "host-rpc")),
+        not(any(test, feature = "host")),
         expect(dead_code, reason = "only the host runtimes close the channel")
     )]
     pub(crate) fn close_result_channel(&self) {

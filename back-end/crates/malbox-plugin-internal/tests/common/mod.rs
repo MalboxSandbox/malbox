@@ -6,10 +6,11 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use malbox_plugin_internal::manager::PluginManager;
 use malbox_plugin_internal::manager::ipc_reactor::{IpcReactor, IpcReactorHandle};
-use malbox_plugin_internal::manager::{PluginManager, RestrictedSettings};
 use malbox_plugin_internal::registry::PluginRegistry;
 use malbox_plugin_internal::transport::daemon::GuestClientTls;
+use malbox_plugin_wasm::{MemoryStore, Runtime, WasmSettings};
 use tokio_util::sync::CancellationToken;
 
 /// A [`PluginManager`] with its own IPC reactor.
@@ -26,29 +27,18 @@ pub(crate) struct LiveManager {
 
 impl LiveManager {
     /// Start a manager over `registry` health-checking every `health_interval`.
-    /// Its restricted runtime, never used by privileged plugins, keeps its
-    /// directories under `log_dir`.
+    /// Its WASM runtime keeps its code cache and secrets under `log_dir`.
     pub(crate) fn start(
         registry: Arc<PluginRegistry>,
         health_interval: Duration,
         log_dir: PathBuf,
     ) -> Self {
-        let restricted = RestrictedSettings {
-            containers: malbox_config::plugins::ContainersConfig::default(),
-            staging_root: log_dir.join("restricted/staging"),
-            run_root: Ok(log_dir.join("restricted/run")),
-            state_dir: log_dir.join("restricted/state"),
-        };
-        Self::start_with(registry, health_interval, log_dir, restricted)
-    }
-
-    /// [`start`](Self::start) with explicit restricted runtime settings.
-    pub(crate) fn start_with(
-        registry: Arc<PluginRegistry>,
-        health_interval: Duration,
-        log_dir: PathBuf,
-        restricted: RestrictedSettings,
-    ) -> Self {
+        let wasm = Runtime::new(WasmSettings {
+            cache_dir: log_dir.join("wasm/cache"),
+            secrets_dir: log_dir.join("wasm/secrets"),
+            store: Arc::new(MemoryStore::new()),
+        })
+        .expect("start wasm runtime");
         let lock = File::create(std::env::temp_dir().join("malbox-test-ipc-reactor.lock"))
             .expect("create reactor lock file");
         lock.lock().expect("take reactor lock");
@@ -60,7 +50,7 @@ impl LiveManager {
             CancellationToken::new(),
             log_dir,
             GuestClientTls::from_pem(b"", b"", b""),
-            restricted,
+            wasm,
         );
         Self {
             manager,

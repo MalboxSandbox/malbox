@@ -1,0 +1,17 @@
+[package]
+name = "wasm-entropy"
+version = "0.1.0"
+edition = "2024"
+description = "Example WASM plugin: Shannon entropy of the sample"
+authors = ["Malbox Team"]
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+malbox-wasm-sdk = { path = "../../../crates/malbox-wasm-sdk" }
+
+[profile.release]
+opt-level = "s"
+strip = true

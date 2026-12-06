@@ -14,6 +14,9 @@ exclude = [
     "examples/plugins/host-archive-extractor",
     "examples/plugins/host-document-extractor",
     "examples/plugins/malbox-container-tools",
+    "examples/plugins/wasm-entropy",
+    "examples/plugins/wasm-malwarebazaar",
+    "crates/malbox-plugin-wasm/tests/fixtures/probe",
     "xtask",
 ]
 

@@ -2,7 +2,7 @@
 //! defaults.
 
 use malbox_config::OrchestrationConfig;
-use time::OffsetDateTime;
+use time::{OffsetDateTime, PrimitiveDateTime};
 
 use crate::params::SubmissionParams;
 
@@ -32,8 +32,16 @@ impl EffectiveLimits {
 
     /// Task deadline for a task (re)started now.
     pub(crate) fn deadline_from_now(&self) -> OffsetDateTime {
-        OffsetDateTime::now_utc() + time::Duration::seconds(to_i64(self.deadline_secs))
+        secs_from_now(self.deadline_secs)
     }
+}
+
+/// The instant `secs` seconds from now, saturating at the latest
+/// representable instant instead of panicking on overflow.
+pub(crate) fn secs_from_now(secs: u64) -> OffsetDateTime {
+    OffsetDateTime::now_utc()
+        .checked_add(time::Duration::seconds(to_i64(secs)))
+        .unwrap_or_else(|| PrimitiveDateTime::MAX.assume_utc())
 }
 
 /// Saturating `u32` → `i32` for limit columns.

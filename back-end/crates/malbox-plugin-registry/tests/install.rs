@@ -3,8 +3,8 @@
 use malbox_installer::progress::NullObserver;
 use malbox_plugin_registry::RegistryError;
 use malbox_plugin_registry::install::{StageChecks, validate_extracted_plugin};
-use malbox_plugin_registry::resolve::ApiCheck;
-use malbox_plugin_registry::source::install_from_local;
+use malbox_plugin_registry::resolve::{ApiCheck, SourceRef};
+use malbox_plugin_registry::source::{build_from_source, install_from_local};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use tempfile::TempDir;
@@ -123,7 +123,6 @@ async fn ignore_api_installs_incompatible_plugin() {
     let checks = StageChecks {
         expected_version: None,
         api_check: ApiCheck::Enforce,
-        ..StageChecks::default()
     };
     let err = install_from_local(&future, "py-plugin", &plugins_dir, &checks, &NullObserver)
         .await
@@ -137,7 +136,6 @@ async fn ignore_api_installs_incompatible_plugin() {
     let checks = StageChecks {
         expected_version: None,
         api_check: ApiCheck::Ignore,
-        ..StageChecks::default()
     };
     let installed = install_from_local(&future, "py-plugin", &plugins_dir, &checks, &NullObserver)
         .await
@@ -158,7 +156,6 @@ async fn release_version_must_match_manifest() {
     let checks = StageChecks {
         expected_version: Some("1.2.0".into()),
         api_check: ApiCheck::Ignore,
-        ..StageChecks::default()
     };
     let err = install_from_local(
         &mislabeled,
@@ -172,5 +169,69 @@ async fn release_version_must_match_manifest() {
     assert!(
         matches!(err, RegistryError::VersionMismatch { .. }),
         "{err}"
+    );
+}
+
+/// Run `git` in `dir`, panicking on failure.
+fn git(dir: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .expect("spawn git");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+#[tokio::test]
+async fn git_source_installs_prebuilt_wasm_component() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("plugin.toml"),
+        "[plugin]\nname = \"wasm-plugin\"\nversion = \"0.1.0\"\ntype = \"host\"\napi = \"2.2\"\ncomponent = \"plugin.wasm\"\n[runtime]\nstate = \"persistent\"\nexecution = \"sequential\"\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join("plugin.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
+    // Cargo sources a native build would pick up; the component must win.
+    std::fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname = \"wasm-plugin\"\n",
+    )
+    .unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+
+    let plugins_dir = tmp.path().join("plugins");
+    let outcome = build_from_source(
+        repo.to_str().unwrap(),
+        &SourceRef::Named("main".into()),
+        "wasm-plugin",
+        &plugins_dir,
+        &StageChecks::default(),
+        &NullObserver,
+    )
+    .await
+    .expect("WASM plugin installs from a git source");
+    assert_eq!(
+        outcome.installed.plugin_dir,
+        plugins_dir.join("wasm-plugin")
+    );
+    assert!(plugins_dir.join("wasm-plugin/plugin.wasm").is_file());
+    assert!(!plugins_dir.join("wasm-plugin/.git").exists());
+    assert_eq!(
+        outcome.commit.len(),
+        40,
+        "commit recorded: {:?}",
+        outcome.commit
     );
 }

@@ -1,65 +1,7 @@
-//! `[isolation]`, `[package]` and `[data]` manifest sections of host plugins.
+//! `[data]` manifest section of host plugins and egress entry parsing.
 
 use serde::Deserialize;
 use std::net::Ipv4Addr;
-use std::path::PathBuf;
-
-/// `[isolation]`: what a host plugin asks of its sandbox. The operator's
-/// configuration decides the effective isolation and caps the resources.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct IsolationRequest {
-    /// Minimum isolation the plugin accepts; `None` lets the operator choose.
-    #[serde(default)]
-    pub require: Option<RequiredIsolation>,
-    /// Outbound `host:port` destinations the plugin needs when restricted.
-    #[serde(default)]
-    pub egress: Vec<String>,
-    /// Requested memory limit in MiB, capped by the operator.
-    #[serde(default)]
-    pub memory_mb: Option<u32>,
-    /// Requested CPU count, capped by the operator.
-    #[serde(default)]
-    pub cpus: Option<u32>,
-    /// Requested process limit, capped by the operator.
-    #[serde(default)]
-    pub pids: Option<u32>,
-}
-
-/// Isolation level a plugin can demand.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-#[non_exhaustive]
-pub enum RequiredIsolation {
-    /// The plugin only runs in a restricted container.
-    Restricted,
-}
-
-/// `[package]`: the plugin ships as an OCI image.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PackageConfig {
-    /// Image reference, pinned to a digest at install time.
-    pub image: String,
-    /// Signature the image must carry; verified with cosign at install time.
-    #[serde(default)]
-    pub signature: Option<SignatureConfig>,
-}
-
-/// Cosign verification settings: either `key`, or `identity` + `issuer`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SignatureConfig {
-    /// Public key file, relative to the plugin directory.
-    #[serde(default)]
-    pub key: Option<PathBuf>,
-    /// Keyless certificate identity.
-    #[serde(default)]
-    pub identity: Option<String>,
-    /// Keyless certificate OIDC issuer.
-    #[serde(default)]
-    pub issuer: Option<String>,
-}
 
 /// One `[data.<name>]` dataset downloaded and pinned at install time.
 #[derive(Debug, Clone, Deserialize)]
@@ -92,7 +34,9 @@ pub enum DatasetArchive {
 
 /// Parse an egress entry `host:port` into `(lowercase host, port)`.
 ///
-/// The host is a DNS name or an IPv4 address; the port is 1–65535.
+/// The host is a DNS name or an IPv4 address; the port is 1–65535. Host-local
+/// destinations (loopback, unspecified and link-local IPv4 addresses,
+/// `localhost` and `*.localhost`) are refused; private ranges are allowed.
 ///
 /// # Errors
 ///
@@ -107,9 +51,19 @@ pub fn parse_egress(entry: &str) -> Result<(String, u16), String> {
         .filter(|p| *p != 0)
         .ok_or_else(|| format!("port '{port}' must be a number from 1 to 65535"))?;
     let host = host.to_ascii_lowercase();
-    if !is_dns_name(&host) && host.parse::<Ipv4Addr>().is_err() {
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        if ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() {
+            return Err(format!(
+                "host '{host}' is a loopback, unspecified or link-local address; host-local destinations are refused"
+            ));
+        }
+    } else if !is_dns_name(&host) {
         return Err(format!(
             "host '{host}' must be a DNS name or an IPv4 address"
+        ));
+    } else if host == "localhost" || host.ends_with(".localhost") {
+        return Err(format!(
+            "host '{host}' names the local host; host-local destinations are refused"
         ));
     }
     Ok((host, port))
@@ -158,6 +112,13 @@ mod tests {
             "-a.com:443",
             "999.1.1.1:443",
             "[::1]:443",
+            "127.0.0.1:80",
+            "127.8.9.1:80",
+            "0.0.0.0:80",
+            "169.254.169.254:80",
+            "localhost:80",
+            "LocalHost:80",
+            "api.localhost:80",
         ] {
             assert!(parse_egress(bad).is_err(), "{bad} accepted");
         }

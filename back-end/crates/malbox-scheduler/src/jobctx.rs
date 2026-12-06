@@ -208,6 +208,10 @@ pub(crate) async fn build_job_config_with(
         ),
     ]);
 
+    if let Some(state) = &job.continuation {
+        config.insert(job_config::CONTINUATION.to_string(), state.clone());
+    }
+
     if spec.is_some_and(|s| s.uses_indicators) {
         let mut indicators = Vec::new();
         let ids = std::iter::once(artifact.id).chain(lineage.iter().rev().map(|(id, _)| *id));

@@ -4,9 +4,8 @@
 //!
 //! Plugins come in two flavors:
 //!
-//! - **Host plugins** run on the daemon host, either as a native process over
-//!   IPC or in a restricted container over gRPC. Mark your struct with
-//!   [`#[malbox::host_plugin]`](macro@host_plugin).
+//! - **Host plugins** run on the daemon host as a native process over IPC.
+//!   Mark your struct with [`#[malbox::host_plugin]`](macro@host_plugin).
 //! - **Guest plugins** run inside a sandboxed environment and communicate over gRPC.
 //!   Mark your struct with [`#[malbox::guest_plugin]`](macro@guest_plugin).
 //!
@@ -99,5 +98,5 @@ pub use report::{
     ReportBuilder, SCHEMA_VERSION, SectionBuilder, Verdict,
 };
 pub use result::PluginResult;
-#[cfg(feature = "host-rpc")]
+#[cfg(feature = "host")]
 pub use runtime::run_host;

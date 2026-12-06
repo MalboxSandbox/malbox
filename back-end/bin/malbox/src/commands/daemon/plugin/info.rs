@@ -29,12 +29,23 @@ impl Command for InfoCommand {
         .map_err(|e| CliError::CommandFailed(e.to_string()))?;
 
         let mut found = false;
+        let manifest_path = plugins_dir.join(&self.name).join("plugin.toml");
+        let installed_manifest = manifest_path
+            .exists()
+            .then(|| malbox_plugin_manifest::parse_manifest(&manifest_path).ok())
+            .flatten();
+        let print_capabilities = || {
+            if let Some(manifest) = installed_manifest.as_ref().filter(|m| m.is_wasm()) {
+                println!("  Capabilities:  {}", manifest.capabilities.summary());
+            }
+        };
 
         if let Ok(meta) = client.fetch_plugin_metadata(&self.name).await {
             found = true;
             println!("  Name:          {}", meta.name);
             println!("  Description:   {}", meta.description);
             println!("  Type:          {}", meta.plugin_type);
+            print_capabilities();
             println!("  Repository:    {}", meta.repository);
             if !meta.authors.is_empty() {
                 println!("  Authors:       {}", meta.authors.join(", "));
@@ -72,44 +83,24 @@ impl Command for InfoCommand {
                     );
                 }
             }
-        } else {
-            let manifest_path = plugins_dir.join(&self.name).join("plugin.toml");
-            if manifest_path.exists()
-                && let Ok(manifest) = malbox_plugin_manifest::parse_manifest(&manifest_path)
-            {
-                found = true;
-                println!("  Name:          {}", manifest.plugin.name);
-                if let Some(ref desc) = manifest.plugin.description {
-                    println!("  Description:   {desc}");
-                }
-                println!("  Version:       {}", manifest.plugin.version);
-                println!("  Type:          {:?}", manifest.plugin.plugin_type);
-                if !manifest.plugin.authors.is_empty() {
-                    println!("  Authors:       {}", manifest.plugin.authors.join(", "));
-                }
-                println!("  (local plugin \u{2014} not in registry)");
+        } else if let Some(manifest) = &installed_manifest {
+            found = true;
+            println!("  Name:          {}", manifest.plugin.name);
+            if let Some(ref desc) = manifest.plugin.description {
+                println!("  Description:   {desc}");
             }
+            println!("  Version:       {}", manifest.plugin.version);
+            println!("  Type:          {:?}", manifest.plugin.plugin_type);
+            print_capabilities();
+            if !manifest.plugin.authors.is_empty() {
+                println!("  Authors:       {}", manifest.plugin.authors.join(", "));
+            }
+            println!("  (local plugin \u{2014} not in registry)");
         }
 
         if let Some(installed) = lockfile.plugins.get(&self.name) {
             found = true;
-            println!();
-            println!(
-                "  Installed:     {}",
-                installed.pin.label(&installed.version)
-            );
-            if let Some(ref commit) = installed.commit {
-                println!("  Commit:        {commit}");
-            }
-            println!("  Install date:  {}", installed.installed_at);
-            println!("  Plugin API:    {}", api_label(installed.api));
-
-            let source = match installed.source {
-                malbox_plugin_registry::lockfile::InstallSource::Registry => "registry",
-                malbox_plugin_registry::lockfile::InstallSource::Direct => "direct",
-                malbox_plugin_registry::lockfile::InstallSource::Local => "local",
-            };
-            println!("  Source:        {source}");
+            print_installed(installed);
         }
 
         if !found {
@@ -118,4 +109,25 @@ impl Command for InfoCommand {
 
         Ok(())
     }
+}
+
+/// Print how and when a plugin was installed.
+fn print_installed(installed: &malbox_plugin_registry::lockfile::LockedPlugin) {
+    println!();
+    println!(
+        "  Installed:     {}",
+        installed.pin.label(&installed.version)
+    );
+    if let Some(ref commit) = installed.commit {
+        println!("  Commit:        {commit}");
+    }
+    println!("  Install date:  {}", installed.installed_at);
+    println!("  Plugin API:    {}", api_label(installed.api));
+
+    let source = match installed.source {
+        malbox_plugin_registry::lockfile::InstallSource::Registry => "registry",
+        malbox_plugin_registry::lockfile::InstallSource::Direct => "direct",
+        malbox_plugin_registry::lockfile::InstallSource::Local => "local",
+    };
+    println!("  Source:        {source}");
 }

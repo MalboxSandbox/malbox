@@ -18,8 +18,6 @@ use tracing::{debug, error, info, trace, warn};
 use crate::registry::types::PluginId;
 use crate::transport::grpc::proto;
 
-use super::container::strip_terminal_controls;
-
 /// Spawn a background task that consumes a guest plugin's log stream.
 ///
 /// The task reads from the provided `tonic::Streaming<proto::LogEntry>`,
@@ -215,9 +213,50 @@ fn write_to_file(writer: &mut std::io::BufWriter<std::fs::File>, entry: &proto::
     let _ = writeln!(writer, "[{}] [{}] {}", entry.timestamp_ns, level_str, line);
 }
 
+/// Plugin-controlled text made safe for a log file or terminal: CSI escape
+/// sequences (`ESC [ params intermediates final`) and every control
+/// character except tab removed, invalid UTF-8 replaced.
+fn strip_terminal_controls(raw: &[u8]) -> String {
+    let mut kept = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == 0x1b && raw.get(i + 1) == Some(&b'[') {
+            let mut j = i + 2;
+            while raw.get(j).is_some_and(|b| (0x30..=0x3f).contains(b)) {
+                j += 1;
+            }
+            while raw.get(j).is_some_and(|b| (0x20..=0x2f).contains(b)) {
+                j += 1;
+            }
+            if raw.get(j).is_some_and(|b| (0x40..=0x7e).contains(b)) {
+                i = j + 1;
+                continue;
+            }
+        }
+        kept.push(raw[i]);
+        i += 1;
+    }
+    let mut line = String::from_utf8_lossy(&kept).into_owned();
+    line.retain(|c| c == '\t' || !c.is_control());
+    line
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitize_strips_escapes_and_controls() {
+        assert_eq!(
+            strip_terminal_controls(b"\x1b[1;31mred\x1b[0m\tok\r\x07\x1b]x"),
+            "red\tok]x"
+        );
+        assert_eq!(strip_terminal_controls(b"\x1b[?25l\x1b[2Jdone"), "done");
+        assert_eq!(
+            strip_terminal_controls("caf\u{e9} \u{9b}x".as_bytes()),
+            "caf\u{e9} x"
+        );
+    }
 
     #[test]
     fn plugin_log_file_never_contains_escapes_or_forged_lines() {

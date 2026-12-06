@@ -3,7 +3,7 @@
 /// Operator configuration applied while scanning plugins.
 #[derive(Debug, Clone, Default)]
 pub struct RegistrySettings {
-    /// The `[plugins]` section: isolation defaults, container limits and
+    /// The `[plugins]` section: instance defaults, WASM limits and
     /// per-plugin overrides.
     pub plugins: malbox_config::plugins::PluginsConfig,
 }

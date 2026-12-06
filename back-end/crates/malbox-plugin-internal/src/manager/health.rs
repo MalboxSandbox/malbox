@@ -9,7 +9,7 @@ use tokio::time::Duration;
 use tracing::{debug, trace, warn};
 
 use crate::manager::ManagerCore;
-use crate::manager::instance::{PluginLifecycle, StopMode, stop_instance};
+use crate::manager::instance::{PluginLifecycle, stop_instance};
 
 /// Spawn the health loop: one top-up pass right away, then every `interval`
 /// a probe of every idle instance, the removal of failed ones and a top-up,
@@ -51,8 +51,7 @@ async fn probe_instances(core: &ManagerCore) {
                 continue;
             }
             probed += 1;
-            let healthy =
-                instance.workload.is_alive().await && instance.channel.check_responsive().await;
+            let healthy = instance.workload.is_alive() && instance.channel.check_responsive().await;
             if healthy {
                 instance.last_health_check = Some(Instant::now());
             } else {
@@ -77,7 +76,7 @@ async fn retire_failed(core: &ManagerCore) {
             debug!(plugin = %plugin_id, "removing failed plugin instance");
             // Stopped under the pool lock, so its channels are dropped before
             // a replacement can open them.
-            stop_instance(&mut *lock.lock().await, StopMode::Kill).await;
+            stop_instance(&mut *lock.lock().await).await;
         }
     }
 }

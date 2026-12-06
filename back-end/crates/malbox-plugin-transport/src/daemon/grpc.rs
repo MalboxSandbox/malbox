@@ -3,8 +3,7 @@
 //! The daemon uses `GrpcClient` to call RPC methods on a plugin's gRPC server:
 //! guest plugins inside VMs over mutual TLS (the daemon presents its client
 //! certificate and accepts only a server certificate issued by the guest CA
-//! for the machine it is connecting to), and restricted host plugins over the
-//! one unix-socket connection they dialled. All methods are async.
+//! for the machine it is connecting to). All methods are async.
 
 use crate::api::PLUGIN_API;
 use crate::error::{Result, TransportError};
@@ -16,7 +15,6 @@ use std::collections::HashMap;
 #[cfg(feature = "grpc-tls")]
 use std::net::SocketAddr;
 #[cfg(unix)]
-use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(feature = "grpc-tls")]
 use tonic::transport::{Certificate, ClientTlsConfig, Identity};
 use tonic::transport::{Channel, Endpoint};
@@ -130,35 +128,6 @@ impl GrpcClient {
             .and_then(|e| e.tls_config(config))
             .map_err(TransportError::GrpcTransport)?
             .connect()
-            .await
-            .map_err(TransportError::GrpcTransport)?;
-        Ok(Self::from_channel(channel))
-    }
-
-    /// Build a client over an already-connected unix stream (the connection a
-    /// restricted plugin dialled).
-    ///
-    /// The stream is used exactly once: if the connection drops, tonic cannot
-    /// reconnect anywhere else and every later call fails.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TransportError::GrpcTransport`] if the HTTP/2 handshake fails.
-    #[cfg(unix)]
-    pub async fn from_unix_stream(stream: tokio::net::UnixStream) -> Result<Self> {
-        let slot = Arc::new(Mutex::new(Some(stream)));
-        let channel = Endpoint::from_static("http://malbox-plugin.invalid")
-            .connect_with_connector(tower::service_fn(move |_: tonic::transport::Uri| {
-                let taken = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
-                async move {
-                    taken.map(hyper_util::rt::TokioIo::new).ok_or_else(|| {
-                        std::io::Error::new(
-                            std::io::ErrorKind::NotConnected,
-                            "plugin connection already used",
-                        )
-                    })
-                }
-            }))
             .await
             .map_err(TransportError::GrpcTransport)?;
         Ok(Self::from_channel(channel))
@@ -414,122 +383,6 @@ impl GrpcClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugin::{
-        LogEntryStream, PluginService, PluginServiceServer, ResultChunkStream, TaskResultStream,
-    };
-    use tokio_stream::StreamExt as _;
-    use tonic::{Request, Response, Status};
-
-    /// Answers health checks; every other RPC is unimplemented.
-    struct HealthOnly;
-
-    #[tonic::async_trait]
-    impl PluginService for HealthOnly {
-        type ExecuteTaskStream = TaskResultStream;
-        type StreamLogsStream = LogEntryStream;
-        type PullResultStream = ResultChunkStream;
-
-        async fn initialize(
-            &self,
-            _: Request<proto::InitializeRequest>,
-        ) -> std::result::Result<Response<proto::InitializeResponse>, Status> {
-            Err(Status::unimplemented("initialize"))
-        }
-        async fn health_check(
-            &self,
-            _: Request<proto::HealthCheckRequest>,
-        ) -> std::result::Result<Response<proto::HealthCheckResponse>, Status> {
-            Ok(Response::new(proto::HealthCheckResponse {
-                ready: true,
-                reason: String::new(),
-            }))
-        }
-        async fn shutdown(
-            &self,
-            _: Request<proto::ShutdownRequest>,
-        ) -> std::result::Result<Response<proto::ShutdownResponse>, Status> {
-            Err(Status::unimplemented("shutdown"))
-        }
-        async fn execute_task(
-            &self,
-            _: Request<proto::TaskRequest>,
-        ) -> std::result::Result<Response<Self::ExecuteTaskStream>, Status> {
-            Err(Status::unimplemented("execute_task"))
-        }
-        async fn stop_task(
-            &self,
-            _: Request<proto::StopTaskRequest>,
-        ) -> std::result::Result<Response<proto::StopTaskResponse>, Status> {
-            Err(Status::unimplemented("stop_task"))
-        }
-        async fn stream_logs(
-            &self,
-            _: Request<proto::LogStreamRequest>,
-        ) -> std::result::Result<Response<Self::StreamLogsStream>, Status> {
-            Err(Status::unimplemented("stream_logs"))
-        }
-        async fn pull_result(
-            &self,
-            _: Request<proto::PullResultRequest>,
-        ) -> std::result::Result<Response<Self::PullResultStream>, Status> {
-            Err(Status::unimplemented("pull_result"))
-        }
-        async fn deliver_event(
-            &self,
-            _: Request<proto::PluginEvent>,
-        ) -> std::result::Result<Response<proto::DeliverEventResponse>, Status> {
-            Ok(Response::new(proto::DeliverEventResponse {}))
-        }
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn unix_stream_client_never_reconnects() {
-        let (client_end, server_end) = tokio::net::UnixStream::pair().expect("socket pair");
-        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-        let server = tokio::spawn(async move {
-            let incoming = tokio_stream::once(Ok::<_, std::io::Error>(server_end))
-                .chain(tokio_stream::pending());
-            tonic::transport::Server::builder()
-                .add_service(PluginServiceServer::new(HealthOnly))
-                .serve_with_incoming_shutdown(incoming, async {
-                    let _ = stop_rx.await;
-                })
-                .await
-        });
-
-        let mut client = GrpcClient::from_unix_stream(client_end)
-            .await
-            .expect("client over the socket pair");
-        let health = client.health_check().await.expect("health check over unix");
-        assert!(health.ready);
-        client
-            .deliver_event(&Event::TaskCreated { task_id: 7 })
-            .await
-            .expect("deliver_event over unix");
-
-        stop_tx.send(()).expect("server still running");
-        server
-            .await
-            .expect("server task")
-            .expect("server shut down cleanly");
-
-        // The connection is gone: the first call fails on the dead
-        // connection, and the reconnect it triggers finds the stream taken.
-        client
-            .health_check()
-            .await
-            .expect_err("call after the plugin hung up must fail");
-        let err = client
-            .health_check()
-            .await
-            .expect_err("a reconnect must fail too");
-        let text = format!("{err:?}");
-        assert!(
-            text.contains("plugin connection already used"),
-            "unexpected error: {text}"
-        );
-    }
 
     // Compile-time check: pull_result exists with the expected signature.
     fn _pull_result_signature_compiles(client: &mut GrpcClient) {

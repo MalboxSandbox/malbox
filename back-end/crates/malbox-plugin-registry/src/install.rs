@@ -8,13 +8,15 @@ use crate::resolve::{
     ResolveOptions, ResolvedPlugin, SourceRef, SpecifierSource, find_matching_asset,
 };
 use crate::source;
-use malbox_config::plugins::ContainersConfig;
 use malbox_installer::github::{GitHubClient, Release, ReleaseAsset};
 use malbox_installer::progress::ProgressObserver;
 use malbox_plugin_manifest::api::{ApiVersion, check_compatible};
-use malbox_plugin_manifest::binary::parse_plugin_manifest;
-use malbox_plugin_manifest::{ManifestError, Pins, PluginManifest};
+use malbox_plugin_manifest::binary::{parse_plugin_manifest, resolve_plugin_api};
+use malbox_plugin_manifest::{Capabilities, ManifestError, Pins, PluginManifest};
 use std::path::{Path, PathBuf};
+
+/// Progress step listing the capabilities a WASM plugin is granted.
+const GRANT_STEP: &str = "Granting capabilities";
 
 /// What to do when the plugin's target directory already exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,10 +69,6 @@ pub struct StageChecks {
     pub expected_version: Option<String>,
     /// Whether an incompatible or unreadable plugin API is rejected.
     pub api_check: ApiCheck,
-    /// Container settings the plugin's image, datasets and container Python
-    /// environment are prepared with, including whether image signatures
-    /// are required.
-    pub containers: ContainersConfig,
 }
 
 /// Resolve `specifier` to a concrete source and install it into `plugins_dir`.
@@ -78,10 +76,6 @@ pub struct StageChecks {
 /// # Errors
 ///
 /// Returns any error from [`resolve_plugin`] or [`install_resolved_plugin`].
-#[expect(
-    clippy::too_many_arguments,
-    reason = "mirrors resolve_plugin + install_resolved_plugin parameters"
-)]
 pub async fn resolve_and_install(
     specifier: &PluginSpecifier,
     registry_client: &RegistryClient,
@@ -89,19 +83,10 @@ pub async fn resolve_and_install(
     platform: &Platform,
     options: ResolveOptions,
     existing: ExistingInstall,
-    containers: &ContainersConfig,
     observer: &dyn ProgressObserver,
 ) -> Result<InstallOutcome> {
     let resolved = resolve_plugin(specifier, registry_client, platform, options).await?;
-    install_resolved_plugin(
-        resolved,
-        plugins_dir,
-        existing,
-        options.api_check,
-        containers,
-        observer,
-    )
-    .await
+    install_resolved_plugin(resolved, plugins_dir, existing, options.api_check, observer).await
 }
 
 /// Resolve a specifier to a concrete install strategy, version and pin without
@@ -300,7 +285,6 @@ pub async fn install_resolved_plugin(
     plugins_dir: &Path,
     existing: ExistingInstall,
     api_check: ApiCheck,
-    containers: &ContainersConfig,
     observer: &dyn ProgressObserver,
 ) -> Result<InstallOutcome> {
     let dest = plugins_dir.join(&resolved.name);
@@ -312,7 +296,6 @@ pub async fn install_resolved_plugin(
     let checks = StageChecks {
         expected_version: (pin == PinKind::Release).then(|| resolved.version.clone()),
         api_check,
-        containers: containers.clone(),
     };
 
     let local_path = match &resolved.strategy {
@@ -373,7 +356,6 @@ pub async fn install_resolved_plugin(
             commit,
             path: local_path,
             api: installed.api,
-            image: installed.pins.image.clone(),
             datasets: installed.pins.datasets.clone(),
         },
     )?;
@@ -456,7 +438,7 @@ async fn install_prebuilt(
     let verified = verify_staged_plugin(&staged, checks)
         .inspect_err(|e| observer.step_failed("Validating plugin manifest", &e.to_string()))?;
     observer.step_completed("Validating plugin manifest", "");
-    let pins = prepare_staged(&staged, &verified, checks, observer).await?;
+    let pins = prepare_staged(&staged, &verified, observer).await?;
 
     observer.step_started("Installing to plugins directory");
     let dest = plugins_dir.join(&resolved.name);
@@ -584,18 +566,20 @@ impl VerifiedPlugin {
     }
 }
 
-/// Prepare a verified staged plugin for installation: datasets, image pin and
-/// container Python environment (see [`crate::container_assets::prepare`]),
-/// then the host Python environment.
+/// Prepare a verified staged plugin for installation: report the
+/// capabilities a WASM plugin is granted (installing is the consent), then
+/// datasets (see [`crate::datasets::prepare`]) and the Python environment.
 pub(crate) async fn prepare_staged(
     staged: &Path,
     verified: &VerifiedPlugin,
-    checks: &StageChecks,
     observer: &dyn ProgressObserver,
 ) -> Result<Pins> {
     let manifest = verified.manifest();
-    let pins =
-        crate::container_assets::prepare(staged, manifest, &checks.containers, observer).await?;
+    if manifest.capabilities != Capabilities::default() {
+        observer.step_started(GRANT_STEP);
+        observer.step_completed(GRANT_STEP, &manifest.capabilities.summary());
+    }
+    let pins = crate::datasets::prepare(staged, manifest, observer).await?;
     crate::python_env::provision(staged, manifest, observer).await?;
     Ok(pins)
 }
@@ -616,7 +600,7 @@ pub(crate) fn verify_staged_plugin(dir: &Path, checks: &StageChecks) -> Result<V
         });
     }
 
-    let resolved = crate::verify::manifest_api(&manifest, &manifest.entry_point(dir));
+    let resolved = resolve_plugin_api(manifest.plugin.api, &manifest.entry_point(dir));
     let api = match (checks.api_check, resolved) {
         (ApiCheck::Enforce, Err(source)) => {
             return Err(RegistryError::PluginApi {

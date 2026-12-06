@@ -1,7 +1,8 @@
 //! `plugin.toml` schema types and structural validation.
 
+use crate::capabilities::{Capabilities, parse_rate};
+use crate::data::{DatasetConfig, parse_egress};
 use crate::error::ManifestError;
-use crate::isolation::{DatasetConfig, IsolationRequest, PackageConfig, parse_egress};
 use crate::runtime::RuntimeConfig;
 use malbox_plugin_transport::api::{ApiVersion, check_compatible};
 
@@ -29,15 +30,12 @@ pub struct PluginManifest {
     /// User-tunable parameters with typed defaults, keyed by parameter name.
     #[serde(default)]
     pub parameters: BTreeMap<String, ParameterConfig>,
-    /// Sandbox requirements of a host plugin.
-    #[serde(default)]
-    pub isolation: IsolationRequest,
-    /// OCI image the host plugin ships as.
-    #[serde(default)]
-    pub package: Option<PackageConfig>,
     /// Datasets downloaded and pinned at install time, keyed by name.
     #[serde(default)]
     pub data: BTreeMap<String, DatasetConfig>,
+    /// What a WASM plugin is granted when it is installed.
+    #[serde(default)]
+    pub capabilities: Capabilities,
 }
 
 /// Core plugin metadata.
@@ -67,16 +65,30 @@ pub struct PluginInfo {
     /// in the binary, and a declared value must match that record.
     #[serde(default)]
     pub api: Option<ApiVersion>,
+    /// WebAssembly component file inside the plugin directory; its presence
+    /// makes the plugin a WASM plugin, which must declare `api`.
+    #[serde(default)]
+    pub component: Option<String>,
 }
 
 impl PluginManifest {
+    /// Whether the plugin is a WebAssembly component (`[plugin] component`).
+    #[must_use]
+    pub fn is_wasm(&self) -> bool {
+        self.plugin.component.is_some()
+    }
+
     /// Path of the plugin's entry point inside `plugin_dir`.
     ///
-    /// Uses `[plugin] binary`, else the directory name, else the plugin name;
+    /// A WASM plugin's is its `[plugin] component`. Otherwise uses
+    /// `[plugin] binary`, else the directory name, else the plugin name;
     /// tries the bare name first, then with `.exe`. When neither exists the
     /// bare path is returned so errors name the expected file.
     #[must_use]
     pub fn entry_point(&self, plugin_dir: &Path) -> PathBuf {
+        if let Some(component) = &self.plugin.component {
+            return plugin_dir.join(component);
+        }
         let dir_name = plugin_dir.file_name().map(|n| n.to_string_lossy());
         entry_point_in(
             plugin_dir,
@@ -88,10 +100,14 @@ impl PluginManifest {
     /// Path of the entry point once the plugin is installed, i.e. inside a
     /// directory named after the plugin, whatever `plugin_dir` is called.
     ///
-    /// Uses `[plugin] binary`, else the plugin name, with the same `.exe`
+    /// A WASM plugin's is its `[plugin] component`. Otherwise uses
+    /// `[plugin] binary`, else the plugin name, with the same `.exe`
     /// fallback as [`entry_point`](Self::entry_point).
     #[must_use]
     pub fn installed_entry_point(&self, plugin_dir: &Path) -> PathBuf {
+        if let Some(component) = &self.plugin.component {
+            return plugin_dir.join(component);
+        }
         entry_point_in(plugin_dir, self.plugin.binary.as_deref(), &self.plugin.name)
     }
 
@@ -374,8 +390,9 @@ fn check_routing_regex(field: &str, expr: &str) -> Result<(), ManifestError> {
 ///
 /// Returns [`ManifestError::Invalid`] for an empty or malformed name, a non-semver
 /// version, a scoped plugin without `[scope]`, invalid routing (dynamic stage,
-/// routing on a guest, bad regex), a badly named or mistyped parameter, or an
-/// inconsistent `[isolation]`, `[package]` or `[data]` section.
+/// routing on a guest, bad regex), a badly named or mistyped parameter, an
+/// invalid `[data]` section, or an invalid `[plugin] component` or
+/// `[capabilities]`.
 pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), ManifestError> {
     if manifest.plugin.name.is_empty() {
         return Err(ManifestError::Invalid(
@@ -448,6 +465,7 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), ManifestError>
     }
 
     validate_host_sections(manifest)?;
+    validate_wasm(manifest)?;
     Ok(())
 }
 
@@ -455,47 +473,10 @@ fn invalid(message: impl Into<String>) -> ManifestError {
     ManifestError::Invalid(message.into())
 }
 
-/// `[isolation]`, `[package]` and `[data]` rules, and which sections combine.
+/// `[data]` rules.
 fn validate_host_sections(manifest: &PluginManifest) -> Result<(), ManifestError> {
-    if manifest.plugin.plugin_type == PluginTypeConfig::Guest
-        && (manifest.isolation != IsolationRequest::default()
-            || manifest.package.is_some()
-            || !manifest.data.is_empty())
-    {
-        return Err(invalid(
-            "[isolation], [package] and [data] are only valid for host plugins",
-        ));
-    }
-    if let Some(package) = &manifest.package {
-        if manifest.runtime.python.is_some() {
-            return Err(invalid(
-                "plugins packaged as an image cannot use [runtime.python]",
-            ));
-        }
-        if package.image.trim().is_empty() {
-            return Err(invalid("[package] image must not be empty"));
-        }
-        if let Some(sig) = &package.signature {
-            let by_key = sig.key.is_some() && sig.identity.is_none() && sig.issuer.is_none();
-            let keyless = sig.key.is_none() && sig.identity.is_some() && sig.issuer.is_some();
-            if !by_key && !keyless {
-                return Err(invalid(
-                    "[package] signature needs either key or identity + issuer",
-                ));
-            }
-        }
-    }
-    let limits = [
-        ("memory_mb", manifest.isolation.memory_mb),
-        ("cpus", manifest.isolation.cpus),
-        ("pids", manifest.isolation.pids),
-    ];
-    if let Some((name, _)) = limits.iter().find(|(_, v)| *v == Some(0)) {
-        return Err(invalid(format!("[isolation] {name} must be at least 1")));
-    }
-    for e in &manifest.isolation.egress {
-        parse_egress(e)
-            .map_err(|reason| invalid(format!("invalid egress entry '{e}': {reason}")))?;
+    if manifest.plugin.plugin_type == PluginTypeConfig::Guest && !manifest.data.is_empty() {
+        return Err(invalid("[data] is only valid for host plugins"));
     }
     for (n, ds) in &manifest.data {
         if n.is_empty()
@@ -526,11 +507,81 @@ fn validate_host_sections(manifest: &PluginManifest) -> Result<(), ManifestError
     Ok(())
 }
 
-/// The `[plugin] api` field alone, read leniently so a manifest written for an
-/// unsupported plugin API reports that instead of an unknown-field error.
+/// `[plugin] component` and `[capabilities]` rules.
+fn validate_wasm(manifest: &PluginManifest) -> Result<(), ManifestError> {
+    let Some(component) = &manifest.plugin.component else {
+        if manifest.capabilities != Capabilities::default() {
+            return Err(invalid(
+                "[capabilities] is only valid for WASM plugins ([plugin] component)",
+            ));
+        }
+        return Ok(());
+    };
+    if manifest.plugin.plugin_type != PluginTypeConfig::Host {
+        return Err(invalid("[plugin] component is only valid for host plugins"));
+    }
+    if manifest.plugin.binary.is_some() {
+        return Err(invalid(
+            "[plugin] component and binary are mutually exclusive",
+        ));
+    }
+    if manifest.runtime.python.is_some() {
+        return Err(invalid("[plugin] component cannot use [runtime.python]"));
+    }
+    if manifest.plugin.api.is_none() {
+        return Err(invalid("[plugin] component requires [plugin] api"));
+    }
+    if !manifest.data.is_empty() {
+        return Err(invalid(
+            "[data] is not available to WASM plugins: a component has no filesystem",
+        ));
+    }
+    if !crate::runtime::is_relative_inside(Path::new(component)) {
+        return Err(invalid(format!(
+            "[plugin] component must be a relative path inside the plugin directory, got {component:?}"
+        )));
+    }
+
+    let caps = &manifest.capabilities;
+    for e in &caps.egress {
+        parse_egress(e)
+            .map_err(|reason| invalid(format!("invalid egress entry '{e}': {reason}")))?;
+    }
+    let mut secrets = std::collections::BTreeSet::new();
+    for name in &caps.secrets {
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err(invalid(format!(
+                "secret '{name}': name must match [A-Za-z0-9_]+"
+            )));
+        }
+        if !secrets.insert(name) {
+            return Err(invalid(format!("secret '{name}' is listed twice")));
+        }
+    }
+    let mut windows = std::collections::BTreeSet::new();
+    for entry in &caps.rate {
+        let rate = parse_rate(entry)
+            .map_err(|reason| invalid(format!("invalid rate entry '{entry}': {reason}")))?;
+        if !windows.insert(rate.window_secs) {
+            return Err(invalid(format!(
+                "rate entry '{entry}' repeats the window of another entry"
+            )));
+        }
+    }
+    if caps.memory_mb.is_some_and(|mb| mb < 16) {
+        return Err(invalid("[capabilities] memory_mb must be at least 16"));
+    }
+    Ok(())
+}
+
+/// The `[plugin] api` field and removed top-level tables, read leniently so a
+/// manifest written for an unsupported plugin API, or using a table an older
+/// API had, reports that instead of an unknown-field error.
 #[derive(Deserialize)]
 struct ApiProbe {
-    plugin: ApiProbeInfo,
+    plugin: Option<ApiProbeInfo>,
+    isolation: Option<serde::de::IgnoredAny>,
+    package: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -560,7 +611,8 @@ fn read_manifest_text(path: &Path) -> Result<String, ManifestError> {
 pub fn parse_manifest(path: &Path) -> Result<PluginManifest, ManifestError> {
     let contents = read_manifest_text(path)?;
     if let Ok(ApiProbe {
-        plugin: ApiProbeInfo { api: Some(api) },
+        plugin: Some(ApiProbeInfo { api: Some(api) }),
+        ..
     }) = toml::from_str(&contents)
     {
         check_compatible(api)?;
@@ -584,6 +636,18 @@ pub fn parse_manifest_unchecked(path: &Path) -> Result<PluginManifest, ManifestE
 }
 
 fn parse_manifest_str(contents: &str) -> Result<PluginManifest, ManifestError> {
+    if let Ok(probe) = toml::from_str::<ApiProbe>(contents) {
+        if probe.isolation.is_some() {
+            return Err(invalid(
+                "[isolation] was removed in plugin API 2.2; restricted plugins are replaced by WASM plugins ([plugin] component)",
+            ));
+        }
+        if probe.package.is_some() {
+            return Err(invalid(
+                "[package] was removed in plugin API 2.2; restricted plugins are replaced by WASM plugins ([plugin] component)",
+            ));
+        }
+    }
     let manifest: PluginManifest = toml::from_str(contents)?;
     validate_manifest(&manifest)?;
     Ok(manifest)

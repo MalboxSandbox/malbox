@@ -270,7 +270,6 @@ impl<P: GuestPlugin> GuestRuntime<P> {
             StashConfig {
                 threshold_bytes: self.config.stash_threshold_bytes,
                 ttl: std::time::Duration::from_secs(self.config.stash_ttl_secs),
-                own_files: false,
             },
         )?;
 

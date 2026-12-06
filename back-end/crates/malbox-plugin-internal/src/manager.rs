@@ -8,8 +8,6 @@
 //! scheduler (dynamic task assignment).
 
 mod channel;
-mod container;
-mod egress;
 pub mod error;
 mod events;
 pub mod handle;
@@ -22,7 +20,6 @@ mod pool;
 mod workload;
 
 pub use crate::registry::types::PoolPolicy;
-pub use container::RestrictedSettings;
 pub use events::EventFanout;
 
 use std::path::{Path, PathBuf};
@@ -38,18 +35,17 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, instrument, warn};
 
-use crate::manager::container::{ContainerRuntime, RestrictedState};
 use crate::manager::error::{ManagerError, Result};
 use crate::manager::handle::PluginHandle;
 use crate::manager::health::spawn_health_check_loop;
-use crate::manager::instance::{PluginInstance, PluginLifecycle, StopMode, stop_instance};
+use crate::manager::instance::{PluginInstance, PluginLifecycle, stop_instance};
 use crate::manager::ipc_reactor::IpcReactorHandle;
 use crate::manager::pool::Pool;
 use crate::manager::workload::{Channel, Workload};
 use crate::registry::PluginRegistry;
 use crate::registry::manifest::{PluginStateConfig, PluginTypeConfig};
 use crate::registry::snapshot::PluginSnapshot;
-use crate::registry::types::{ContainerLaunch, Launch, PluginEntry, PluginId};
+use crate::registry::types::{Launch, PluginEntry, PluginId};
 use crate::transport::daemon::{GrpcClient, GuestClientTls, GuestEndpoint, LogReplay};
 
 /// Central plugin lifecycle manager.
@@ -76,13 +72,28 @@ struct ManagerCore {
     guest_tls: GuestClientTls,
     /// Counter making every instance's ipc channel key unique.
     next_instance: AtomicU64,
-    /// Host settings of the restricted runtime.
-    restricted_settings: RestrictedSettings,
-    /// Outcome of the restricted runtime's preflight, run lazily by the
-    /// first restricted spawn; held across it so it runs once.
-    restricted: Mutex<RestrictedState>,
+    /// Compiles and runs WASM plugins.
+    wasm: malbox_plugin_wasm::Runtime,
+    /// Compiled component of each WASM plugin, shared by its instances.
+    components: DashMap<PluginId, CachedComponent>,
     /// Cancelled on shutdown; no pool is topped up afterwards.
     token: CancellationToken,
+}
+
+/// A WASM plugin's compiled component and what it was compiled from.
+struct CachedComponent {
+    fingerprint: String,
+    grants: malbox_plugin_wasm::Grants,
+    component: malbox_plugin_wasm::Component,
+}
+
+impl CachedComponent {
+    /// Whether this component runs `entry`: same code (the fingerprint
+    /// covers the component hash) and same grants.
+    fn serves(&self, entry: &PluginEntry) -> bool {
+        self.fingerprint == entry.fingerprint
+            && matches!(&entry.launch, Launch::Wasm(grants) if *grants == self.grants)
+    }
 }
 
 impl std::fmt::Debug for PluginManager {
@@ -98,8 +109,8 @@ impl PluginManager {
     /// Create the plugin manager and start its health loop, which first
     /// starts the minimum instances of every host plugin's pool and then
     /// health-checks every `health_check_interval`. Guest plugins are
-    /// reached over mutual TLS with `guest_tls`; restricted plugins run in
-    /// containers per `restricted`, checked when the first one starts.
+    /// reached over mutual TLS with `guest_tls`; WASM plugins run on
+    /// `wasm`.
     ///
     /// # Panics
     ///
@@ -111,7 +122,7 @@ impl PluginManager {
         token: CancellationToken,
         log_dir: PathBuf,
         guest_tls: GuestClientTls,
-        restricted: RestrictedSettings,
+        wasm: malbox_plugin_wasm::Runtime,
     ) -> Self {
         let core = Arc::new(ManagerCore {
             pools: DashMap::new(),
@@ -121,8 +132,8 @@ impl PluginManager {
             log_dir,
             guest_tls,
             next_instance: AtomicU64::new(0),
-            restricted_settings: restricted,
-            restricted: Mutex::new(RestrictedState::Unchecked),
+            wasm,
+            components: DashMap::new(),
             token: token.child_token(),
         });
         let health_check_handle = spawn_health_check_loop(Arc::clone(&core), health_check_interval);
@@ -149,15 +160,12 @@ impl PluginManager {
     /// - [`ManagerError::ScopedNotImplemented`] for scoped plugins.
     /// - [`ManagerError::PluginBusy`] if every instance is busy and the pool
     ///   is full.
-    /// - [`ManagerError::SpawnFailed`] if a new process or container cannot
-    ///   be started, or [`ManagerError::Transport`] /
-    ///   [`ManagerError::ExecutionFailed`] if its channel cannot be set up.
-    /// - [`ManagerError::RuntimeUnavailable`] if a restricted plugin's
-    ///   container runtime failed its preflight.
-    /// - [`ManagerError::IncompatibleApi`] if a new container instance
-    ///   announces an unsupported plugin API, or
-    ///   [`ManagerError::ExecutionFailed`] if it reports a failed
-    ///   initialization.
+    /// - [`ManagerError::SpawnFailed`] if a new process cannot be started
+    ///   or the WASM runtime fails to load a component, or
+    ///   [`ManagerError::Transport`] / [`ManagerError::ExecutionFailed`]
+    ///   if its channel cannot be set up.
+    /// - [`ManagerError::InvalidComponent`] if a WASM plugin's component
+    ///   is invalid.
     pub async fn acquire(&self, plugin_id: &PluginId, task_id: i32) -> Result<PluginHandle> {
         let snapshot = self.core.registry.snapshot();
         let entry = registered_entry(&snapshot, plugin_id)?;
@@ -295,22 +303,18 @@ impl PluginManager {
     ///   instances spawned from a registry entry that has since been
     ///   reloaded from disk. Busy outdated instances are replaced by a later
     ///   [`acquire`](Self::acquire) once released.
-    /// - Removes the pools of unregistered plugins once they are empty.
+    /// - Removes the pools of unregistered plugins once they are empty, and
+    ///   drops the compiled components of removed or changed WASM plugins.
     /// - Tops every pool up to its minimum, starting newly discovered plugins.
-    /// - Lets the restricted runtime be checked again if it was unavailable,
-    ///   so a fixed Podman setup is picked up.
     ///
     /// Returns how many instances of no-longer-registered plugins were busy
     /// and still need stopping; call again later to retire them.
     pub async fn reconcile(&self) -> usize {
         let snapshot = self.core.registry.snapshot();
+        self.core
+            .components
+            .retain(|plugin_id, cached| snapshot.get(plugin_id).is_some_and(|e| cached.serves(e)));
         let mut deferred = 0;
-        {
-            let mut restricted = self.core.restricted.lock().await;
-            if matches!(*restricted, RestrictedState::Unavailable(_)) {
-                *restricted = RestrictedState::Unchecked;
-            }
-        }
 
         for (plugin_id, pool_lock) in self.core.pool_list() {
             let current = snapshot.get(&plugin_id);
@@ -322,7 +326,7 @@ impl PluginManager {
             });
             for lock in retired {
                 info!(plugin = %plugin_id, registered = current.is_some(), "stopping outdated plugin instance");
-                stop_instance(&mut *lock.lock().await, StopMode::Graceful).await;
+                stop_instance(&mut *lock.lock().await).await;
             }
             if current.is_none() {
                 deferred += pool.instances.len();
@@ -360,7 +364,7 @@ impl PluginManager {
             let instances = std::mem::take(&mut pool.lock().await.instances);
             for lock in instances {
                 debug!(plugin = %plugin_id, "stopping plugin instance");
-                stop_instance(&mut *lock.lock().await, StopMode::Kill).await;
+                stop_instance(&mut *lock.lock().await).await;
             }
         }
 
@@ -407,7 +411,7 @@ impl ManagerCore {
             debug!(plugin = %entry.id, "removing failed or outdated plugin instance");
             // Stopped under the pool lock, so its channels are dropped before
             // a replacement can open them.
-            stop_instance(&mut *lock.lock().await, StopMode::Kill).await;
+            stop_instance(&mut *lock.lock().await).await;
         }
 
         for lock in &pool.instances {
@@ -486,6 +490,40 @@ impl ManagerCore {
         }
     }
 
+    /// The compiled component of a WASM plugin, compiled on first use and
+    /// cached until the plugin's code or grants change. Concurrent first
+    /// uses may each compile; the last one is kept.
+    async fn wasm_component(
+        &self,
+        entry: &PluginEntry,
+        grants: &malbox_plugin_wasm::Grants,
+    ) -> Result<malbox_plugin_wasm::Component> {
+        if let Some(cached) = self.components.get(&entry.id)
+            && cached.serves(entry)
+        {
+            return Ok(cached.component.clone());
+        }
+        let component = self
+            .wasm
+            .load(entry.id.as_str(), grants.clone())
+            .await
+            .map_err(|e| match e {
+                malbox_plugin_wasm::WasmError::InvalidComponent { .. } => {
+                    ManagerError::InvalidComponent(entry.id.clone(), e.to_string())
+                }
+                e => ManagerError::SpawnFailed(entry.id.clone(), e.to_string()),
+            })?;
+        self.components.insert(
+            entry.id.clone(),
+            CachedComponent {
+                fingerprint: entry.fingerprint.clone(),
+                grants: grants.clone(),
+                component: component.clone(),
+            },
+        );
+        Ok(component)
+    }
+
     /// Spawn an instance of a host plugin as its registry entry's
     /// [`Launch`] says.
     async fn spawn_instance(&self, entry: &Arc<PluginEntry>) -> Result<PluginInstance> {
@@ -497,7 +535,15 @@ impl ManagerCore {
                 self.spawn_process(entry, program, interpreter.as_deref())
                     .await
             }
-            Launch::Container(launch) => self.spawn_container(entry, launch).await,
+            Launch::Wasm(grants) => {
+                let component = self.wasm_component(entry, grants).await?;
+                info!(plugin = %entry.id, "wasm plugin instance loaded");
+                Ok(PluginInstance::new(
+                    Arc::clone(entry),
+                    Workload::Wasm,
+                    Channel::Wasm(component),
+                ))
+            }
             Launch::Guest => Err(ManagerError::InvalidState(
                 entry.id.clone(),
                 "guest plugins are registered per detonation".into(),
@@ -505,53 +551,7 @@ impl ManagerCore {
         }
     }
 
-    /// The preflighted restricted runtime, running the preflight on first
-    /// use; the reason it is unavailable otherwise.
-    async fn restricted_runtime(&self) -> std::result::Result<Arc<ContainerRuntime>, String> {
-        let mut state = self.restricted.lock().await;
-        match &*state {
-            RestrictedState::Ready(runtime) => return Ok(Arc::clone(runtime)),
-            RestrictedState::Unavailable(reason) => return Err(reason.clone()),
-            RestrictedState::Unchecked => {}
-        }
-        match ContainerRuntime::preflight(&self.restricted_settings).await {
-            Ok(runtime) => {
-                let runtime = Arc::new(runtime);
-                *state = RestrictedState::Ready(Arc::clone(&runtime));
-                Ok(runtime)
-            }
-            Err(reason) => {
-                warn!(reason = %reason, "restricted plugin runtime unavailable");
-                *state = RestrictedState::Unavailable(reason.clone());
-                Err(reason)
-            }
-        }
-    }
-
-    /// Spawn a restricted instance: a hardened container reached over rpc
-    /// on a unix socket, receiving every daemon event.
-    async fn spawn_container(
-        &self,
-        entry: &Arc<PluginEntry>,
-        launch: &ContainerLaunch,
-    ) -> Result<PluginInstance> {
-        let runtime = self
-            .restricted_runtime()
-            .await
-            .map_err(|reason| ManagerError::RuntimeUnavailable(entry.id.clone(), reason))?;
-        let (container, client, log_file_path) = runtime
-            .start(entry, launch, &self.log_dir, self.events.subscribe())
-            .await?;
-        let mut instance = PluginInstance::new(
-            Arc::clone(entry),
-            Workload::Container(container),
-            Channel::Rpc(client),
-        );
-        instance.log_file_path = log_file_path;
-        Ok(instance)
-    }
-
-    /// Spawn a privileged instance: a native child process leading its own
+    /// Spawn a native instance: a child process leading its own
     /// session (and so its own process group), reached over ipc on channels
     /// of its own.
     ///
@@ -581,7 +581,6 @@ impl ManagerCore {
         let mut command = plugin_command(program, interpreter);
         command
             .env(env::PLUGIN_ID, &key)
-            .env(env::PLUGIN_CHANNEL, "ipc")
             .env(env::PLUGIN_DIR, &entry.plugin_dir)
             .env(env::LOG_FILTER, &entry.runtime_config.log_filter)
             .kill_on_drop(true);

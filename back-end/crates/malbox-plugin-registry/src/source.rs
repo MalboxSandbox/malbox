@@ -76,8 +76,9 @@ pub struct SourceBuildOutcome {
     pub commit: String,
 }
 
-/// Clone `clone_url` at `source_ref`, build it, check the result against
-/// `checks`, and install it into `plugins_dir/<plugin_name>`.
+/// Clone `clone_url` at `source_ref`, build it (a WASM plugin's committed
+/// component is staged as is), check the result against `checks`, and install
+/// it into `plugins_dir/<plugin_name>`.
 ///
 /// # Errors
 ///
@@ -133,23 +134,31 @@ pub async fn build_from_source(
     observer.step_completed("Cloning repository", "");
 
     observer.step_started("Detecting build system");
-    let build_system = detect_build_system(clone_dir.path())
+    let manifest = load_manifest(clone_dir.path(), checks.api_check)
         .inspect_err(|e| observer.step_failed("Detecting build system", &e.to_string()))?;
-    validate_toolchain(build_system)
-        .inspect_err(|e| observer.step_failed("Detecting build system", &e.to_string()))?;
-    observer.step_completed("Detecting build system", &format!("{build_system:?}"));
+    let installed = if manifest.is_wasm() {
+        // The committed component is the artifact; see `install_from_local`.
+        observer.step_completed("Detecting build system", "prebuilt component");
+        copy_prebuilt_local(clone_dir.path(), plugin_name, plugins_dir, checks, observer).await?
+    } else {
+        let build_system = detect_build_system(clone_dir.path())
+            .inspect_err(|e| observer.step_failed("Detecting build system", &e.to_string()))?;
+        validate_toolchain(build_system)
+            .inspect_err(|e| observer.step_failed("Detecting build system", &e.to_string()))?;
+        observer.step_completed("Detecting build system", &format!("{build_system:?}"));
 
-    // git source builds use the plugin name as the binary name (unchanged).
-    let installed = build_and_stage(
-        clone_dir.path(),
-        build_system,
-        plugin_name,
-        plugin_name,
-        plugins_dir,
-        checks,
-        observer,
-    )
-    .await?;
+        // git source builds use the plugin name as the binary name (unchanged).
+        build_and_stage(
+            clone_dir.path(),
+            build_system,
+            plugin_name,
+            plugin_name,
+            plugins_dir,
+            checks,
+            observer,
+        )
+        .await?
+    };
 
     let commit = capture_head_commit(clone_dir.path())
         .await
@@ -252,7 +261,7 @@ async fn build_and_stage(
     let verified = verify_staged_plugin(&staging_plugin, checks)
         .inspect_err(|e| observer.step_failed("Validating plugin manifest", &e.to_string()))?;
     observer.step_completed("Validating plugin manifest", "");
-    let pins = prepare_staged(&staging_plugin, &verified, checks, observer).await?;
+    let pins = prepare_staged(&staging_plugin, &verified, observer).await?;
 
     observer.step_started("Installing to plugins directory");
     let dest = plugins_dir.join(plugin_name);
@@ -546,7 +555,6 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> Result<()> {
                 || name_str == "__pycache__"
                 || name_str == "target"
                 || name_str == ".venv"
-                || name_str == ".venv-oci"
                 || name_str == "malbox-data"
                 || name_str == "node_modules"
             {
@@ -645,6 +653,12 @@ pub async fn install_from_local(
         .unwrap_or_else(|| plugin_name.to_string());
 
     observer.step_started("Detecting build system");
+    if manifest.is_wasm() {
+        // The component is the artifact: a WASM plugin's directory may hold
+        // its Cargo sources, which build a native binary, not the component.
+        observer.step_completed("Detecting build system", "prebuilt component");
+        return copy_prebuilt_local(path, plugin_name, plugins_dir, checks, observer).await;
+    }
     if let Ok(build_system) = detect_build_system(path) {
         validate_toolchain(build_system)
             .inspect_err(|e| observer.step_failed("Detecting build system", &e.to_string()))?;
@@ -685,7 +699,7 @@ async fn copy_prebuilt_local(
     let verified = verify_staged_plugin(&staging_plugin, checks)
         .inspect_err(|e| observer.step_failed("Validating plugin manifest", &e.to_string()))?;
     observer.step_completed("Validating plugin manifest", "");
-    let pins = prepare_staged(&staging_plugin, &verified, checks, observer).await?;
+    let pins = prepare_staged(&staging_plugin, &verified, observer).await?;
 
     observer.step_started("Installing to plugins directory");
     let dest = plugins_dir.join(plugin_name);

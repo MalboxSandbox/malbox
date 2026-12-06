@@ -30,7 +30,6 @@ fn locked(version: &str, pin: PinKind) -> LockedPlugin {
         commit: None,
         path: None,
         api: None,
-        image: None,
         datasets: std::collections::BTreeMap::new(),
     }
 }

@@ -2,16 +2,18 @@
 //! scheduler and the HTTP API together and runs them until shutdown.
 
 use malbox_config::Config;
+use malbox_database::repositories::plugin_store;
 use malbox_database::{PgPool, init_database};
 use malbox_http::http;
 use malbox_identify::{Identifier, Reload, SourcesWatcher};
 use malbox_machinery::ProviderHandle;
 use malbox_machinery::provider::{create_provider, list_providers};
 use malbox_pki::GuestPki;
+use malbox_plugin_internal::manager::PluginManager;
 use malbox_plugin_internal::manager::ipc_reactor::{IpcReactor, IpcReactorHandle};
-use malbox_plugin_internal::manager::{PluginManager, RestrictedSettings};
 use malbox_plugin_internal::registry::PluginRegistry;
 use malbox_plugin_internal::registry::settings::RegistrySettings;
+use malbox_plugin_internal::registry::snapshot::PluginSnapshot;
 use malbox_plugin_internal::registry::types::PluginId;
 use malbox_plugin_internal::transport::daemon::GuestClientTls;
 use malbox_resources::{MachinePool, NetworkMode, ResolvedTransport, resolve_transport};
@@ -20,6 +22,7 @@ use malbox_utils::BlobStore;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
+use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, info_span, instrument, warn};
 
@@ -27,11 +30,16 @@ use tracing::{debug, info, info_span, instrument, warn};
 /// plugins that were busy with a task.
 const PLUGIN_RETIRE_RETRY: Duration = Duration::from_secs(5);
 
+/// How often expired keys of WASM plugins are deleted; a plugin's own puts
+/// also delete its expired keys.
+const PLUGIN_STORE_SWEEP: Duration = Duration::from_secs(3600);
+
 /// Daemon error type and result alias.
 pub mod error;
 mod providers;
 mod provisioners;
 mod signal;
+mod wasm_store;
 
 pub use error::DaemonError;
 
@@ -55,6 +63,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
     };
 
     start_image_watcher(config, &db, &shutdown_token);
+    start_plugin_store_sweep(&db, &shutdown_token);
 
     let (provider_arc, transport) = init_provider(config)?;
     let registry = init_registry(config)?;
@@ -75,7 +84,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
     // tokio::signal listeners registered earlier are silently dead.
     signal::spawn_signal_handlers(&shutdown_token);
 
-    let plugin_manager = init_plugin_manager(config, &registry, &ipc, &pki, &shutdown_token);
+    let plugin_manager = init_plugin_manager(config, &db, &registry, &ipc, &pki, &shutdown_token)?;
 
     warn_missing_soft_deps(config);
 
@@ -115,6 +124,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
 
     let plugin_reload_join = start_plugin_reload(
         config,
+        &db,
         &registry,
         &plugin_manager,
         &orchestrator,
@@ -434,17 +444,32 @@ fn init_machine_pool(
 }
 
 /// Creates the plugin manager, whose health loop starts the host plugin
-/// pools; it reaches guest plugins with the daemon's client certificate.
+/// pools; it reaches guest plugins with the daemon's client certificate and
+/// runs WASM plugins with their key/value store and rate limits in `db`.
 fn init_plugin_manager(
     config: &Config,
+    db: &PgPool,
     registry: &Arc<PluginRegistry>,
     ipc: &IpcReactorHandle,
     guest_pki: &GuestPki,
     shutdown_token: &CancellationToken,
-) -> Arc<PluginManager> {
+) -> error::Result<Arc<PluginManager>> {
     let _span = info_span!("init.plugin_manager").entered();
     let daemon_cert = guest_pki.daemon_cert();
-    Arc::new(PluginManager::new(
+    let wasm_config = &config.plugins.wasm;
+    let wasm = malbox_plugin_wasm::Runtime::new(malbox_plugin_wasm::WasmSettings {
+        cache_dir: wasm_config
+            .cache_dir
+            .clone()
+            .unwrap_or_else(|| config.paths.cache_dir.join("wasm")),
+        secrets_dir: wasm_config
+            .secrets_dir
+            .clone()
+            .unwrap_or_else(|| config.paths.config_dir.join("secrets")),
+        store: Arc::new(wasm_store::DbHostStore { db: db.clone() }),
+    })
+    .map_err(|e| DaemonError::Internal(format!("Failed to start the WASM plugin runtime: {e}")))?;
+    Ok(Arc::new(PluginManager::new(
         Arc::clone(registry),
         ipc.clone(),
         Duration::from_secs(10),
@@ -455,24 +480,19 @@ fn init_plugin_manager(
             &daemon_cert.cert_pem,
             &daemon_cert.key_pem,
         ),
-        RestrictedSettings {
-            containers: config.plugins.containers.clone(),
-            staging_root: config.paths.data_dir.join("plugin-staging"),
-            run_root: malbox_config::storage::runtime_dir()
-                .map(|dir| dir.join("malbox").join("plugins"))
-                .map_err(|e| format!("no private runtime directory for plugin sockets: {e}")),
-            state_dir: config.paths.state_dir.clone(),
-        },
-    ))
+        wasm,
+    )))
 }
 
 /// When `plugins.watch` is set, starts a task that applies plugin directory
 /// changes until shutdown: rescans changed plugins, lets the plugin manager
 /// start, restart or stop persistent instances (never interrupting a running
-/// task), and rebuilds the scheduler's routing table so new plugins are
-/// routed and removed ones are not.
+/// task), rebuilds the scheduler's routing table so new plugins are
+/// routed and removed ones are not, and deletes the stored data of
+/// uninstalled plugins.
 fn start_plugin_reload(
     config: &Config,
+    db: &PgPool,
     registry: &Arc<PluginRegistry>,
     manager: &Arc<PluginManager>,
     orchestrator: &OrchestratorHandle,
@@ -481,6 +501,7 @@ fn start_plugin_reload(
     if !config.plugins.watch {
         return None;
     }
+    let db = db.clone();
     let registry = Arc::clone(registry);
     let manager = Arc::clone(manager);
     let orchestrator = orchestrator.clone();
@@ -496,6 +517,7 @@ fn start_plugin_reload(
                 () = tokio::time::sleep(PLUGIN_RETIRE_RETRY), if deferred > 0 => {}
             }
 
+            let before = registry.snapshot();
             let diff = registry.apply_pending();
             for (dir, error) in &diff.errors {
                 warn!(dir = %dir.display(), %error, "Plugin directory not reloaded");
@@ -513,11 +535,64 @@ fn start_plugin_reload(
             }
 
             deferred = manager.reconcile().await;
-            if changed && let Err(e) = orchestrator.reload_routing(&registry.snapshot()) {
-                warn!(error = %e, "Plugin routing not updated; keeping the previous routing table");
+            if changed {
+                let after = registry.snapshot();
+                purge_uninstalled(&db, &before, &after, &diff.removed).await;
+                if let Err(e) = orchestrator.reload_routing(&after) {
+                    warn!(error = %e, "Plugin routing not updated; keeping the previous routing table");
+                }
             }
         }
     }))
+}
+
+/// Deletes the key/value store and rate windows of each removed plugin that
+/// was uninstalled: its directory no longer holds a `plugin.toml` and no
+/// other directory registers its name. A plugin removed because its
+/// manifest became invalid or targets an unsupported plugin API keeps them.
+async fn purge_uninstalled(
+    db: &PgPool,
+    before: &PluginSnapshot,
+    after: &PluginSnapshot,
+    removed: &[PluginId],
+) {
+    for id in removed {
+        let uninstalled = after.get(id).is_none()
+            && before
+                .get(id)
+                .is_some_and(|entry| !entry.plugin_dir.join("plugin.toml").is_file());
+        if !uninstalled {
+            continue;
+        }
+        match plugin_store::purge(db, id.as_str()).await {
+            Ok(()) => info!(plugin = %id, "Deleted the stored data of an uninstalled plugin"),
+            Err(e) => {
+                warn!(plugin = %id, error = %e, "Stored data of an uninstalled plugin not deleted");
+            }
+        }
+    }
+}
+
+/// Starts the task that deletes the expired WASM plugin keys of every
+/// plugin every [`PLUGIN_STORE_SWEEP`] until shutdown.
+fn start_plugin_store_sweep(db: &PgPool, shutdown_token: &CancellationToken) {
+    let db = db.clone();
+    let token = shutdown_token.child_token();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(PLUGIN_STORE_SWEEP);
+        interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                () = token.cancelled() => break,
+                _ = interval.tick() => {}
+            }
+            match plugin_store::sweep_expired(&db).await {
+                Ok(0) => {}
+                Ok(deleted) => debug!(deleted, "Deleted expired plugin keys"),
+                Err(e) => warn!(error = %e, "Expired plugin keys not deleted"),
+            }
+        }
+    });
 }
 
 /// Plugin names for log fields.

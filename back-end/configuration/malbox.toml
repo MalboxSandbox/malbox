@@ -154,36 +154,26 @@ uri = "qemu:///system"
 # directory = "/home/user/.config/malbox/plugins"
 # watch = true
 
-# Isolation and instance pools of host plugins. The values below are the
-# defaults. `privileged` runs a native process; `restricted` runs a hardened
-# rootless-Podman container. Plugins that require restricted isolation or ship
-# an image always run restricted.
+# Instance pools of host plugins. The values below are the defaults.
 # [plugins.defaults]
-# isolation = "privileged"             # or "restricted"
 # instances_min = 1                    # instances kept running (persistent plugins)
 # instances_max = 1                    # concurrent instances per plugin
 # recycle_after_tasks = 0              # restart an instance after N tasks; 0 = never
 
-# Container engine and limits for restricted plugins (defaults shown). A
-# plugin may request less memory/cpus/pids, never more.
-# [plugins.containers]
-# socket = "unix:///run/user/1000/podman/podman.sock"  # default: $XDG_RUNTIME_DIR/podman/podman.sock
-# user_mapping = "keep-id"             # or "subuid" (container runs as nobody)
-# base_image = "localhost/malbox-plugin-base:1"
-# memory_mb = 1024
-# cpus = 2
-# pids = 128
-# tmp_mb = 512                         # size of the /tmp tmpfs
-# require_signatures = false           # refuse plugin images without a cosign signature
+# WASM plugins (defaults shown). A plugin's [capabilities] memory_mb request is
+# capped at memory_mb. Secrets are read from <secrets_dir>/<plugin>/<name>.
+# [plugins.wasm]
+# memory_mb = 512
+# cache_dir = "/home/user/.cache/malbox/wasm"       # default: <paths.cache_dir>/wasm
+# secrets_dir = "/home/user/.config/malbox/secrets" # default: <paths.config_dir>/secrets
 
 # Per-plugin overrides of [plugins.defaults], keyed by plugin name. `egress`
-# grants outbound host:port destinations; a restricted plugin gets those also
-# listed in its manifest's [isolation] egress.
-# [plugins.overrides.capa]
-# isolation = "restricted"
+# narrows the host:port destinations a WASM plugin's manifest declares; omit it
+# to grant the manifest's list, `egress = []` denies all.
+# [plugins.overrides.wasm-malwarebazaar]
 # instances_max = 2
 # recycle_after_tasks = 100
-# egress = ["example.com:443"]
+# egress = ["mb-api.abuse.ch:443"]
 
 # -----------------------------------------------------------------------------
 # File identification

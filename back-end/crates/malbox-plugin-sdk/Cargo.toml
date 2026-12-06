@@ -6,8 +6,7 @@ description = "SDK for building Malbox analysis plugins"
 
 [features]
 rpc = ["malbox-plugin-transport/grpc", "dep:tonic", "dep:prost", "dep:async-stream", "dep:tokio-stream", "dep:uuid"]
-host-rpc = ["rpc"]
-host = ["host-rpc", "malbox-plugin-transport/ipc"]
+host = ["malbox-plugin-transport/ipc"]
 guest = ["rpc", "malbox-plugin-transport/grpc-tls", "tonic/tls-aws-lc", "dep:globset"]
 testkit = []
 

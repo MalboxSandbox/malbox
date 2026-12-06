@@ -1,8 +1,8 @@
 use crate::error::ConfigError;
+use malbox_plugin_manifest::parse_egress;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::net::Ipv4Addr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Where plugins live on disk and how they are discovered and fetched.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -22,12 +22,12 @@ pub struct PluginsConfig {
     pub registry: Option<RegistryConfig>,
 
     #[serde(default)]
-    /// Isolation and pool settings applied to every host plugin.
+    /// Pool settings applied to every host plugin.
     pub defaults: PluginDefaults,
 
     #[serde(default)]
-    /// Container engine and sandbox limits for restricted plugins.
-    pub containers: ContainersConfig,
+    /// Limits and directories of WASM plugins.
+    pub wasm: WasmConfig,
 
     #[serde(default)]
     /// Per-plugin overrides of `defaults`, keyed by plugin name.
@@ -51,8 +51,6 @@ pub struct RegistryConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct PluginDefaults {
-    /// Isolation of plugins that do not require one themselves.
-    pub isolation: IsolationLevel,
     /// Instances kept running per persistent plugin.
     pub instances_min: u32,
     /// Maximum concurrent instances per plugin.
@@ -61,95 +59,43 @@ pub struct PluginDefaults {
     pub recycle_after_tasks: u32,
 }
 
-/// How a host plugin process is isolated from the host.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-#[expect(
-    clippy::exhaustive_enums,
-    reason = "matched exhaustively by registry isolation resolution"
-)]
-pub enum IsolationLevel {
-    /// A native process with the daemon user's privileges.
-    #[default]
-    Privileged,
-    /// A hardened rootless-Podman container.
-    Restricted,
-}
-
-/// `[plugins.containers]`: the engine and limits restricted plugins run with.
+/// `[plugins.wasm]`: limits and directories of WASM plugins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
-pub struct ContainersConfig {
-    /// Rootless Podman API socket as a `unix://` URI; `None` uses the user socket.
-    pub socket: Option<String>,
-    /// How container users map to host users.
-    pub user_mapping: UserMapping,
-    /// Image for restricted plugins that do not ship their own.
-    pub base_image: String,
-    /// Memory limit cap in MiB.
+pub struct WasmConfig {
+    /// Cap in MiB for a plugin's `[capabilities] memory_mb` request.
     pub memory_mb: u32,
-    /// CPU count cap.
-    pub cpus: u32,
-    /// Process count cap.
-    pub pids: u32,
-    /// Size of the `/tmp` tmpfs in MiB.
-    pub tmp_mb: u32,
-    /// Refuse to install plugin images without a verified signature.
-    pub require_signatures: bool,
+    /// Compiled-code cache; `None` uses `<paths.cache_dir>/wasm`.
+    pub cache_dir: Option<PathBuf>,
+    /// Secret files, one directory per plugin; `None` uses
+    /// `<paths.config_dir>/secrets`.
+    pub secrets_dir: Option<PathBuf>,
 }
 
-/// Container user mapping for restricted plugins.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-#[expect(
-    clippy::exhaustive_enums,
-    reason = "matched exhaustively by the restricted runtime"
-)]
-pub enum UserMapping {
-    /// The container user is the daemon user (`--userns keep-id`).
-    #[default]
-    KeepId,
-    /// The container runs as `nobody` in a subordinate UID range.
-    Subuid,
+impl Default for WasmConfig {
+    fn default() -> Self {
+        Self {
+            memory_mb: 512,
+            cache_dir: None,
+            secrets_dir: None,
+        }
+    }
 }
 
 /// `[plugins.overrides.<name>]`: per-plugin replacements of `defaults`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct PluginOverride {
-    /// Isolation for this plugin.
-    pub isolation: Option<IsolationLevel>,
     /// Instances kept running.
     pub instances_min: Option<u32>,
     /// Maximum concurrent instances.
     pub instances_max: Option<u32>,
     /// Tasks before a persistent instance is recycled; 0 never recycles.
     pub recycle_after_tasks: Option<u32>,
-    /// `host:port` destinations granted; the plugin gets the intersection with
-    /// what its manifest requests.
-    pub egress: Vec<String>,
-}
-
-impl ContainersConfig {
-    /// The engine socket URI: `socket` if set, else the user's rootless Podman
-    /// socket under [`runtime_dir`](crate::storage::runtime_dir).
-    ///
-    /// # Errors
-    ///
-    /// Fails when `socket` is unset and no private runtime directory can be
-    /// found or created.
-    pub fn socket_uri(&self) -> std::io::Result<String> {
-        match &self.socket {
-            Some(socket) => Ok(socket.clone()),
-            None => crate::storage::runtime_dir().map(|dir| self.socket_uri_in(&dir)),
-        }
-    }
-
-    fn socket_uri_in(&self, runtime_dir: &Path) -> String {
-        self.socket
-            .clone()
-            .unwrap_or_else(|| format!("unix://{}/podman/podman.sock", runtime_dir.display()))
-    }
+    /// `host:port` destinations a WASM plugin may reach. `None` grants its
+    /// manifest's list; a list grants the intersection with it, so
+    /// `egress = []` denies all.
+    pub egress: Option<Vec<String>>,
 }
 
 fn default_directory() -> PathBuf {
@@ -181,7 +127,7 @@ impl Default for PluginsConfig {
             watch: true,
             registry: None,
             defaults: PluginDefaults::default(),
-            containers: ContainersConfig::default(),
+            wasm: WasmConfig::default(),
             overrides: BTreeMap::new(),
         }
     }
@@ -199,25 +145,9 @@ impl Default for RegistryConfig {
 impl Default for PluginDefaults {
     fn default() -> Self {
         Self {
-            isolation: IsolationLevel::Privileged,
             instances_min: 1,
             instances_max: 1,
             recycle_after_tasks: 0,
-        }
-    }
-}
-
-impl Default for ContainersConfig {
-    fn default() -> Self {
-        Self {
-            socket: None,
-            user_mapping: UserMapping::KeepId,
-            base_image: "localhost/malbox-plugin-base:1".to_string(),
-            memory_mb: 1024,
-            cpus: 2,
-            pids: 128,
-            tmp_mb: 512,
-            require_signatures: false,
         }
     }
 }
@@ -229,14 +159,14 @@ fn invalid(field: impl Into<String>, message: impl Into<String>) -> ConfigError 
     }
 }
 
-/// Checks the `[plugins]` defaults, container limits and overrides for consistency.
+/// Checks the `[plugins]` defaults, WASM limits and overrides for consistency.
 ///
 /// # Errors
 ///
 /// Returns [`ConfigError::InvalidValue`] when `instances_max` is 0 or below
-/// `instances_min` (in the defaults or an override's effective values), a container
-/// limit is below its minimum, `socket` is not a `unix://` URI, `base_image` is
-/// empty, or an override has a malformed name or egress entry.
+/// `instances_min` (in the defaults or an override's effective values),
+/// `wasm.memory_mb` is below 16, or an override has a malformed name or
+/// egress entry.
 pub fn validate_plugins(cfg: &PluginsConfig) -> Result<(), ConfigError> {
     let defaults = &cfg.defaults;
     if defaults.instances_max < 1 {
@@ -252,31 +182,8 @@ pub fn validate_plugins(cfg: &PluginsConfig) -> Result<(), ConfigError> {
         ));
     }
 
-    let c = &cfg.containers;
-    for (field, value, min) in [
-        ("plugins.containers.memory_mb", c.memory_mb, 64),
-        ("plugins.containers.cpus", c.cpus, 1),
-        ("plugins.containers.pids", c.pids, 16),
-        ("plugins.containers.tmp_mb", c.tmp_mb, 16),
-    ] {
-        if value < min {
-            return Err(invalid(field, format!("must be at least {min}")));
-        }
-    }
-    if c.socket
-        .as_deref()
-        .is_some_and(|s| !s.starts_with("unix://"))
-    {
-        return Err(invalid(
-            "plugins.containers.socket",
-            "must start with unix://",
-        ));
-    }
-    if c.base_image.trim().is_empty() {
-        return Err(invalid(
-            "plugins.containers.base_image",
-            "must not be empty",
-        ));
+    if cfg.wasm.memory_mb < 16 {
+        return Err(invalid("plugins.wasm.memory_mb", "must be at least 16"));
     }
 
     for (name, o) in &cfg.overrides {
@@ -302,7 +209,7 @@ pub fn validate_plugins(cfg: &PluginsConfig) -> Result<(), ConfigError> {
                 format!("instances_min ({min}) must not exceed instances_max ({max})"),
             ));
         }
-        for e in &o.egress {
+        for e in o.egress.iter().flatten() {
             parse_egress(e).map_err(|reason| {
                 invalid(
                     format!("{field}.egress"),
@@ -312,43 +219,6 @@ pub fn validate_plugins(cfg: &PluginsConfig) -> Result<(), ConfigError> {
         }
     }
     Ok(())
-}
-
-/// `host:port` with a DNS name or IPv4 host and a port 1–65535. Same rules as
-/// the plugin manifest's egress parser, which this crate cannot depend on.
-fn parse_egress(entry: &str) -> Result<(String, u16), String> {
-    let (host, port) = entry
-        .rsplit_once(':')
-        .ok_or_else(|| "expected host:port".to_string())?;
-    let port = Some(port)
-        .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|p| p.parse::<u16>().ok())
-        .filter(|p| *p != 0)
-        .ok_or_else(|| format!("port '{port}' must be a number from 1 to 65535"))?;
-    let host = host.to_ascii_lowercase();
-    if !is_dns_name(&host) && host.parse::<Ipv4Addr>().is_err() {
-        return Err(format!(
-            "host '{host}' must be a DNS name or an IPv4 address"
-        ));
-    }
-    Ok((host, port))
-}
-
-fn is_dns_name(host: &str) -> bool {
-    let label_ok = |l: &str| {
-        (1..=63).contains(&l.len())
-            && !l.starts_with('-')
-            && !l.ends_with('-')
-            && l.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    };
-    !host.is_empty()
-        && host.len() <= 253
-        && host.split('.').all(label_ok)
-        && host
-            .rsplit('.')
-            .next()
-            .is_some_and(|last| !last.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[cfg(test)]
@@ -366,8 +236,9 @@ mod tests {
     fn defaults_are_valid_and_match_plan() {
         let cfg = PluginsConfig::default();
         validate_plugins(&cfg).unwrap();
-        assert_eq!(cfg.defaults.isolation, IsolationLevel::Privileged);
-        assert_eq!(cfg.containers.base_image, "localhost/malbox-plugin-base:1");
+        assert_eq!(cfg.wasm.memory_mb, 512);
+        assert_eq!(cfg.wasm.cache_dir, None);
+        assert_eq!(cfg.wasm.secrets_dir, None);
     }
 
     #[test]
@@ -375,28 +246,30 @@ mod tests {
         let cfg: PluginsConfig = toml::from_str(
             r#"
 [defaults]
-isolation = "restricted"
 instances_max = 4
 
-[containers]
-user_mapping = "subuid"
+[wasm]
+memory_mb = 64
 
 [overrides.capa]
-isolation = "privileged"
 egress = ["example.com:443"]
+
+[overrides.quiet]
+egress = []
 "#,
         )
         .unwrap();
-        assert_eq!(cfg.defaults.isolation, IsolationLevel::Restricted);
         assert_eq!(cfg.defaults.instances_min, 1);
         assert_eq!(cfg.defaults.instances_max, 4);
-        assert_eq!(cfg.containers.user_mapping, UserMapping::Subuid);
-        assert_eq!(cfg.containers.memory_mb, 1024);
-        let o = &cfg.overrides["capa"];
-        assert_eq!(o.isolation, Some(IsolationLevel::Privileged));
-        assert_eq!(o.egress, ["example.com:443"]);
+        assert_eq!(cfg.wasm.memory_mb, 64);
+        assert_eq!(
+            cfg.overrides["capa"].egress.as_deref(),
+            Some(&["example.com:443".to_owned()][..])
+        );
+        assert_eq!(cfg.overrides["quiet"].egress.as_deref(), Some(&[][..]));
         validate_plugins(&cfg).unwrap();
-        assert!(toml::from_str::<PluginsConfig>("[containers]\nbogus = 1").is_err());
+        assert!(toml::from_str::<PluginsConfig>("[wasm]\nbogus = 1").is_err());
+        assert!(toml::from_str::<PluginsConfig>("[containers]\nmemory_mb = 1").is_err());
     }
 
     #[test]
@@ -412,30 +285,11 @@ egress = ["example.com:443"]
     }
 
     #[test]
-    fn rejects_container_limits_below_minimum() {
-        type Mutate = fn(&mut ContainersConfig);
-        let cases: [(Mutate, &str); 6] = [
-            (|c| c.memory_mb = 63, "plugins.containers.memory_mb"),
-            (|c| c.cpus = 0, "plugins.containers.cpus"),
-            (|c| c.pids = 15, "plugins.containers.pids"),
-            (|c| c.tmp_mb = 15, "plugins.containers.tmp_mb"),
-            (
-                |c| c.socket = Some("/run/podman.sock".into()),
-                "plugins.containers.socket",
-            ),
-            (
-                |c| c.base_image = " ".into(),
-                "plugins.containers.base_image",
-            ),
-        ];
-        for (mutate, field) in cases {
-            let mut cfg = PluginsConfig::default();
-            mutate(&mut cfg.containers);
-            assert_eq!(field_of(&cfg), field);
-        }
+    fn rejects_wasm_memory_below_minimum() {
         let mut cfg = PluginsConfig::default();
-        cfg.containers.socket = Some("unix:///run/podman.sock".into());
-        cfg.containers.memory_mb = 64;
+        cfg.wasm.memory_mb = 15;
+        assert_eq!(field_of(&cfg), "plugins.wasm.memory_mb");
+        cfg.wasm.memory_mb = 16;
         validate_plugins(&cfg).unwrap();
     }
 
@@ -465,7 +319,7 @@ egress = ["example.com:443"]
         };
         assert_eq!(field_of(&with("echo", zero_max)), "plugins.overrides.echo");
         let bad_egress = PluginOverride {
-            egress: vec!["example.com".into()],
+            egress: Some(vec!["example.com".into()]),
             ..PluginOverride::default()
         };
         assert_eq!(
@@ -475,37 +329,34 @@ egress = ["example.com:443"]
         let ok = PluginOverride {
             instances_min: Some(2),
             instances_max: Some(3),
-            egress: vec!["Example.com:443".into(), "10.0.0.1:80".into()],
+            egress: Some(vec!["Example.com:443".into(), "10.0.0.1:80".into()]),
             ..PluginOverride::default()
         };
         validate_plugins(&with("echo", ok)).unwrap();
     }
 
     #[test]
-    fn egress_rules() {
-        assert_eq!(
-            parse_egress("GitHub.com:443").unwrap(),
-            ("github.com".to_string(), 443)
-        );
+    fn egress_overrides_refuse_host_local_destinations() {
         for bad in [
-            "a.com:0",
-            "a.com:x",
-            "a.com:+443",
-            "a_b.com:1",
-            "1.2.3.999:1",
-            "a.com",
+            "localhost:80",
+            "127.0.0.1:80",
+            "169.254.169.254:80",
+            "0.0.0.0:1",
         ] {
-            assert!(parse_egress(bad).is_err(), "{bad} accepted");
+            let mut cfg = PluginsConfig::default();
+            cfg.overrides.insert(
+                "echo".into(),
+                PluginOverride {
+                    egress: Some(vec![bad.into()]),
+                    ..PluginOverride::default()
+                },
+            );
+            assert_eq!(
+                field_of(&cfg),
+                "plugins.overrides.echo.egress",
+                "{bad} accepted"
+            );
         }
-    }
-
-    #[test]
-    fn socket_uri_falls_back_to_xdg_runtime_dir() {
-        let xdg = Path::new("/xdg/rt");
-        let mut c = ContainersConfig::default();
-        assert_eq!(c.socket_uri_in(xdg), "unix:///xdg/rt/podman/podman.sock");
-        c.socket = Some("unix:///srv/podman.sock".into());
-        assert_eq!(c.socket_uri_in(xdg), "unix:///srv/podman.sock");
     }
 
     #[test]

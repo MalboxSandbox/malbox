@@ -148,10 +148,6 @@ pub const DEFAULT_REQUIRES_PYTHON: &str = ">=3.10";
 /// environment.
 pub const PYTHON_VENV_DIR: &str = ".venv";
 
-/// Directory, inside the plugin directory, holding the virtual environment
-/// created inside the plugin base image for restricted runs.
-pub const PYTHON_OCI_VENV_DIR: &str = ".venv-oci";
-
 /// `[runtime.python]`: malbox creates a virtual environment in the plugin
 /// directory at install time (with uv), installs the Python SDK and
 /// `requirements` into it, and runs the entry point with its interpreter.
@@ -193,15 +189,6 @@ impl PythonConfig {
         } else {
             "python"
         })
-    }
-
-    /// Interpreter of the container virtual environment
-    /// ([`PYTHON_OCI_VENV_DIR`]) inside `plugin_dir`, as seen on the host.
-    pub fn oci_interpreter(&self, plugin_dir: &Path) -> PathBuf {
-        plugin_dir
-            .join(PYTHON_OCI_VENV_DIR)
-            .join("bin")
-            .join("python")
     }
 
     /// Reject settings that cannot be provisioned.

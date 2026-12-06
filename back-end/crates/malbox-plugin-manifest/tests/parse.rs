@@ -619,121 +619,15 @@ fn runtime_python_rejected_for_guest_plugins() {
 const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 #[test]
-fn parses_restricted_image_manifest() {
-    let toml_str = format!(
-        r#"
-[plugin]
-name = "capa"
-version = "9.3.1"
-type = "host"
-description = "Mandiant capa capability detection"
-
-[runtime]
-state = "persistent"
-execution = "parallel"
-
-[routing]
-stage = "static"
-accepts = "executable/(windows|linux)/.*"
-timeout = 300
-
-[isolation]
-require = "restricted"
-memory_mb = 2048
-
-[package]
-image = "localhost/malbox-tool-capa:9.3.1"
-
-[data.rules]
-url = "https://github.com/mandiant/capa-rules/archive/refs/tags/v9.3.1.tar.gz"
-sha256 = "{SHA}"
-"#
-    );
-    let m = parse_str(&toml_str, "").unwrap();
-    assert_eq!(
-        m.isolation.require,
-        Some(malbox_plugin_manifest::RequiredIsolation::Restricted)
-    );
-    assert_eq!(m.isolation.memory_mb, Some(2048));
-    assert_eq!(
-        m.package.as_ref().unwrap().image,
-        "localhost/malbox-tool-capa:9.3.1"
-    );
-    let rules = &m.data["rules"];
-    assert_eq!(rules.sha256, SHA);
-    assert_eq!(rules.archive, malbox_plugin_manifest::DatasetArchive::TarGz);
-}
-
-#[test]
-fn oci_interpreter_lives_in_venv_oci() {
-    let m = parse_str("[runtime.python]\n", HOST_HEAD).unwrap();
-    let python = m.runtime.python.unwrap();
-    assert_eq!(
-        python.oci_interpreter(Path::new("/p")),
-        PathBuf::from("/p/.venv-oci/bin/python")
-    );
-}
-
-#[test]
 fn rejects_host_only_sections_on_guests() {
     let guest = HOST_HEAD.replace("type = \"host\"", "type = \"guest\"");
-    let msg = "[isolation], [package] and [data] are only valid for host plugins";
-    for extra in [
-        "[isolation]\ncpus = 1\n".to_string(),
-        "[package]\nimage = \"x\"\n".to_string(),
-        format!("[data.d]\nurl = \"https://x\"\nsha256 = \"{SHA}\"\n"),
-    ] {
-        assert_invalid(parse_str(&extra, &guest), msg);
-    }
-}
-
-#[test]
-fn rejects_bad_package() {
     assert_invalid(
-        parse_str("[runtime.python]\n[package]\nimage = \"x\"\n", HOST_HEAD),
-        "plugins packaged as an image cannot use [runtime.python]",
-    );
-    assert_invalid(
-        parse_str("[package]\nimage = \"\"\n", HOST_HEAD),
-        "[package] image must not be empty",
-    );
-    let sig_msg = "[package] signature needs either key or identity + issuer";
-    for sig in [
-        "{}",
-        "{ identity = \"i\" }",
-        "{ key = \"k.pub\", issuer = \"o\" }",
-    ] {
-        assert_invalid(
-            parse_str(
-                &format!("[package]\nimage = \"x\"\nsignature = {sig}\n"),
-                HOST_HEAD,
-            ),
-            sig_msg,
-        );
-    }
-    for sig in [
-        "{ key = \"k.pub\" }",
-        "{ identity = \"i\", issuer = \"o\" }",
-    ] {
         parse_str(
-            &format!("[package]\nimage = \"x\"\nsignature = {sig}\n"),
-            HOST_HEAD,
-        )
-        .unwrap();
-    }
-}
-
-#[test]
-fn rejects_bad_egress() {
-    assert_invalid(
-        parse_str("[isolation]\negress = [\"example.com\"]\n", HOST_HEAD),
-        "invalid egress entry 'example.com': ",
+            &format!("[data.d]\nurl = \"https://x\"\nsha256 = \"{SHA}\"\n"),
+            &guest,
+        ),
+        "[data] is only valid for host plugins",
     );
-    parse_str(
-        "[isolation]\negress = [\"example.com:443\", \"10.1.2.3:80\"]\n",
-        HOST_HEAD,
-    )
-    .unwrap();
 }
 
 #[test]
@@ -771,17 +665,139 @@ fn rejects_bad_datasets() {
     );
 }
 
+const WASM_MANIFEST: &str = r#"
+[plugin]
+name = "wasm-malwarebazaar"
+version = "0.1.0"
+type = "host"
+api = "2.2"
+component = "wasm_malwarebazaar.wasm"
+
+[runtime]
+state = "persistent"
+execution = "sequential"
+
+[routing]
+stage = "static"
+accepts = ".*"
+
+[capabilities]
+egress = ["mb-api.abuse.ch:443"]
+secrets = ["auth_key"]
+rate = ["30/min"]
+"#;
+
 #[test]
-fn rejects_zero_isolation_limits() {
-    for field in ["memory_mb", "cpus", "pids"] {
-        assert_invalid(
-            parse_str(&format!("[isolation]\n{field} = 0\n"), HOST_HEAD),
-            &format!("[isolation] {field} must be at least 1"),
-        );
-    }
-    parse_str(
-        "[isolation]\nmemory_mb = 1\ncpus = 1\npids = 1\n",
-        HOST_HEAD,
+fn parses_wasm_manifest() {
+    let m = parse_str("", WASM_MANIFEST).unwrap();
+    assert!(m.is_wasm());
+    assert_eq!(m.capabilities.egress, ["mb-api.abuse.ch:443"]);
+    assert_eq!(m.capabilities.secrets, ["auth_key"]);
+    assert_eq!(m.capabilities.rate, ["30/min"]);
+    assert!(!m.capabilities.sample);
+    assert_eq!(m.capabilities.memory_mb, None);
+    assert_eq!(
+        m.entry_point(Path::new("/p/any")),
+        PathBuf::from("/p/any/wasm_malwarebazaar.wasm")
+    );
+    assert_eq!(
+        m.installed_entry_point(Path::new("/p/any")),
+        PathBuf::from("/p/any/wasm_malwarebazaar.wasm")
+    );
+}
+
+#[test]
+fn rejects_bad_wasm_manifests() {
+    let with = |from: &str, to: &str| {
+        assert!(WASM_MANIFEST.contains(from), "{from}");
+        parse_str("", &WASM_MANIFEST.replace(from, to))
+    };
+    assert_invalid(
+        with("type = \"host\"", "type = \"guest\""),
+        "[plugin] component is only valid for host plugins",
+    );
+    assert_invalid(
+        with("api = \"2.2\"", "api = \"2.2\"\nbinary = \"x\""),
+        "[plugin] component and binary are mutually exclusive",
+    );
+    assert_invalid(
+        with(
+            "execution = \"sequential\"",
+            "execution = \"sequential\"\n\n[runtime.python]",
+        ),
+        "[plugin] component cannot use [runtime.python]",
+    );
+    assert_invalid(
+        with("\"wasm_malwarebazaar.wasm\"", "\"../x.wasm\""),
+        "[plugin] component must be a relative path inside the plugin directory",
+    );
+    assert_invalid(
+        with("component = \"wasm_malwarebazaar.wasm\"\n", ""),
+        "[capabilities] is only valid for WASM plugins ([plugin] component)",
+    );
+    assert_invalid(
+        with("\"mb-api.abuse.ch:443\"", "\"mb-api.abuse.ch\""),
+        "invalid egress entry 'mb-api.abuse.ch': ",
+    );
+    assert_invalid(
+        with("[\"auth_key\"]", "[\"auth-key\"]"),
+        "secret 'auth-key': name must match [A-Za-z0-9_]+",
+    );
+    assert_invalid(
+        with("[\"auth_key\"]", "[\"\"]"),
+        "secret '': name must match [A-Za-z0-9_]+",
+    );
+    assert_invalid(
+        with("[\"auth_key\"]", "[\"k\", \"k\"]"),
+        "secret 'k' is listed twice",
+    );
+    assert_invalid(
+        with("[\"30/min\"]", "[\"30/month\"]"),
+        "invalid rate entry '30/month': ",
+    );
+    assert_invalid(
+        with("[\"30/min\"]", "[\"30/min\", \"5/min\"]"),
+        "rate entry '5/min' repeats the window of another entry",
+    );
+    assert_invalid(
+        with("rate = [\"30/min\"]", "rate = [\"30/min\"]\nmemory_mb = 15"),
+        "[capabilities] memory_mb must be at least 16",
+    );
+    assert_invalid(
+        with("api = \"2.2\"\n", ""),
+        "[plugin] component requires [plugin] api",
+    );
+    let data = format!(
+        "[data.rules]\nurl = \"https://example.org/r.tar.gz\"\nsha256 = \"{}\"\n\n[capabilities]",
+        "a".repeat(64)
+    );
+    assert_invalid(
+        with("[capabilities]", &data),
+        "[data] is not available to WASM plugins",
+    );
+    with(
+        "rate = [\"30/min\"]",
+        "rate = [\"30/min\", \"500/day\"]\nmemory_mb = 16",
     )
     .unwrap();
+    assert!(
+        toml::from_str::<PluginManifest>(&format!("{WASM_MANIFEST}bogus = 1\n")).is_err(),
+        "unknown [capabilities] keys are rejected"
+    );
+}
+
+#[test]
+fn removed_tables_get_a_targeted_error() {
+    for table in ["isolation", "package"] {
+        let f = write_toml(&format!(
+            "{}\n[{table}]\nmode = \"x\"\n",
+            valid_manifest_toml()
+        ));
+        let err = parse_manifest(f.path()).unwrap_err();
+        assert!(
+            matches!(&err, ManifestError::Invalid(msg)
+                if msg.starts_with(&format!("[{table}] was removed in plugin API 2.2"))),
+            "got {err:?}"
+        );
+    }
 }

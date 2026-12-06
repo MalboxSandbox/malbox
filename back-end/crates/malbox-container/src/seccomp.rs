@@ -1,4 +1,4 @@
-//! Seccomp profile for restricted plugin containers.
+//! Seccomp profile for hardened containers.
 //!
 //! Derived from Podman's default profile (vendored in `seccomp/`) by
 //! removing syscalls that widen the kernel attack surface or let a process

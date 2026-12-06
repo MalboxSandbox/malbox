@@ -49,40 +49,16 @@ pub struct PluginEntry {
     pub api: ApiVersion,
     /// Resolved runtime settings (defaults filled in).
     pub runtime_config: ResolvedRuntimeConfig,
-    /// Effective isolation; always [`Isolation::Privileged`] for guests.
-    pub isolation: Isolation,
     /// How the plugin is started.
     pub launch: Launch,
     /// How many instances run and how long each one lives.
     pub pool: PoolPolicy,
-    /// Hex SHA-256 over the plugin version, pinned image and pinned
-    /// datasets; part of the result-cache key.
+    /// Hex SHA-256 over the plugin version, pinned datasets and, for WASM
+    /// plugins, the `wasm:<sha256>` component hash; part of the result-cache
+    /// key.
     pub fingerprint: String,
-    /// Install-time pins of the image digest and dataset hashes.
+    /// Install-time pins of the dataset hashes.
     pub pins: Pins,
-}
-
-/// How a host plugin is isolated from the host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(
-    clippy::exhaustive_enums,
-    reason = "the two operator isolation levels; matched exhaustively"
-)]
-pub enum Isolation {
-    /// A native process with the daemon user's privileges.
-    Privileged,
-    /// A hardened rootless-Podman container.
-    Restricted,
-}
-
-impl Isolation {
-    /// Lowercase name, as in the operator configuration.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Privileged => "privileged",
-            Self::Restricted => "restricted",
-        }
-    }
 }
 
 /// How the daemon starts a plugin.
@@ -96,39 +72,21 @@ pub enum Launch {
         /// Python interpreter running `program`, if any.
         interpreter: Option<PathBuf>,
     },
-    /// A restricted container.
-    Container(ContainerLaunch),
+    /// A WebAssembly component run in the daemon with these grants.
+    Wasm(malbox_plugin_wasm::Grants),
     /// Inside an analysis VM, registered per detonation.
     Guest,
 }
 
-/// Everything needed to start a restricted container instance.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContainerLaunch {
-    /// Image the container runs.
-    pub image: ImageRef,
-    /// Entrypoint overriding the image's own; `None` keeps it.
-    pub entrypoint: Option<Vec<String>>,
-    /// `(host, port)` destinations the plugin may reach, sorted.
-    pub egress: Vec<(String, u16)>,
-    /// Memory limit in MiB.
-    pub memory_mb: u32,
-    /// CPU count limit.
-    pub cpus: u32,
-    /// Process count limit.
-    pub pids: u32,
-    /// Size of the `/tmp` tmpfs in MiB.
-    pub tmp_mb: u32,
-}
-
-/// Which image a restricted container runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ImageRef {
-    /// The plugin's own image, pinned at install.
-    Pinned(String),
-    /// The operator's base image.
-    Base,
+impl Launch {
+    /// Runtime label: `native`, `wasm` or `guest`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Process { .. } => "native",
+            Self::Wasm(_) => "wasm",
+            Self::Guest => "guest",
+        }
+    }
 }
 
 /// How many instances of a plugin run and how long each one lives.

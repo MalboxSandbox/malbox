@@ -14,6 +14,7 @@ directories = "6.0.0"
 toml.workspace = true
 regex = { workspace = true }
 url = "2"
+malbox-plugin-manifest = { path = "../malbox-plugin-manifest" }
 
 [lints]
 workspace = true

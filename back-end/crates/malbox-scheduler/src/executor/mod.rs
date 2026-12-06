@@ -10,14 +10,13 @@ use malbox_database::repositories::artifacts::{self, TaskArtifact};
 use malbox_database::repositories::jobs::{self, Job};
 use malbox_database::repositories::result_cache;
 use malbox_database::repositories::tasks::{self, Task};
-use time::OffsetDateTime;
 use tokio::sync::Notify;
 use tracing::{error, warn};
 
 use crate::Shared;
 use crate::actor::{ErrorClass, JobFinished, JobOutcome};
 use crate::cache::is_cacheable;
-use crate::config::to_i64;
+use crate::config::{secs_from_now, to_i64};
 use crate::coordinator::Command;
 use crate::error::{Result, SchedulerError};
 use crate::ingest::{IngestContext, IngestSummary, ingest_outputs};
@@ -26,6 +25,10 @@ use crate::plan::JobKindPlan;
 use crate::routing::AnalyzerSpec;
 use crate::runner::{JobRunError, LAUNCH_FAILURE_PLUGIN, PluginOutputs};
 use crate::submission::task_params;
+
+/// Longest wait a plugin can impose on a job with one `malbox.defer` or
+/// retry-after request (a day); longer waits are clamped to it.
+const MAX_WAIT_SECS: u64 = 86_400;
 
 /// Wake-ups for the executor loops.
 #[derive(Default)]
@@ -54,7 +57,9 @@ impl Executors {
 fn class_of(e: &JobRunError) -> ErrorClass {
     match e {
         JobRunError::Timeout(_) => ErrorClass::Timeout,
-        JobRunError::Recoverable(_) | JobRunError::Canceled => ErrorClass::Recoverable,
+        JobRunError::Recoverable(_) | JobRunError::Canceled | JobRunError::RetryAfter { .. } => {
+            ErrorClass::Recoverable
+        }
         JobRunError::Nonrecoverable(_) => ErrorClass::Nonrecoverable,
         JobRunError::MachineLost(_) => ErrorClass::MachineLost,
     }
@@ -262,7 +267,43 @@ async fn store_cache_entry(
     }
 }
 
+/// Put a job its plugin deferred back in the queue with the plugin's
+/// `state`, to run again after `after_secs` (clamped to
+/// 1..=[`MAX_WAIT_SECS`]), and report it as retrying.
+pub(crate) async fn defer(shared: &Shared, job: &Job, state: &str, after_secs: u64) {
+    let not_before = secs_from_now(after_secs.clamp(1, MAX_WAIT_SECS));
+    if let Err(e) = jobs::defer_job(&shared.core.db, job.id, state, not_before).await {
+        error!(job_id = job.id, error = %e, "failed to record job deferral");
+        let message = format!("failed to record deferral: {e}");
+        fail_job(shared, job, ErrorClass::Recoverable, message).await;
+        return;
+    }
+    shared
+        .live
+        .publish(LiveEvent::job_state(job, "ready", None));
+    let _ = shared
+        .commands
+        .send(Command::JobRetrying(job.task_id, job.id));
+}
+
 async fn handle_error(shared: &Shared, job: &Job, e: JobRunError) -> Result<Option<JobOutcome>> {
+    if let JobRunError::RetryAfter { after, message } = &e {
+        // Waiting is not failing: no attempt is consumed. The artifact and
+        // task deadlines bound the total wait.
+        let backoff = std::time::Duration::from_secs(shared.core.settings.retry_backoff_secs);
+        let wait = (*after).max(backoff).clamp(
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(MAX_WAIT_SECS),
+        );
+        let not_before = secs_from_now(wait.as_secs());
+        jobs::schedule_wait(&shared.core.db, job.id, message, not_before).await?;
+        let class = ErrorClass::Recoverable.as_str();
+        shared
+            .live
+            .publish(LiveEvent::job_state(job, "ready", Some(class)));
+        warn!(job_id = job.id, wait_secs = wait.as_secs(), error = %message, "plugin asked to retry later");
+        return Ok(None);
+    }
     let class = class_of(&e);
     let message = e.to_string();
     if class != ErrorClass::Nonrecoverable && job.attempts < job.max_attempts {
@@ -271,7 +312,7 @@ async fn handle_error(shared: &Shared, job: &Job, e: JobRunError) -> Result<Opti
             .settings
             .retry_backoff_secs
             .saturating_mul(u64::from(job.attempts.max(0).unsigned_abs()));
-        let not_before = OffsetDateTime::now_utc() + time::Duration::seconds(to_i64(backoff));
+        let not_before = secs_from_now(backoff);
         jobs::schedule_retry(
             &shared.core.db,
             job.id,

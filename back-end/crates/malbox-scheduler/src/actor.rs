@@ -20,7 +20,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::admission::{Admission, AdmissionInput, admit};
 use crate::cache::{ScanFlags, cache_key, is_cacheable};
-use crate::config::{EffectiveLimits, to_i64};
+use crate::config::{EffectiveLimits, secs_from_now};
 use crate::coordinator::Command;
 use crate::error::{Result, SchedulerError};
 use crate::ingest::IngestSummary;
@@ -477,8 +477,7 @@ impl TaskActor {
     }
 
     fn artifact_deadline(&self) -> OffsetDateTime {
-        OffsetDateTime::now_utc()
-            + time::Duration::seconds(to_i64(self.limits.max_artifact_time_secs))
+        secs_from_now(self.limits.max_artifact_time_secs)
     }
 
     /// Re-open a finished artifact (rerun / rescan) with a fresh deadline.

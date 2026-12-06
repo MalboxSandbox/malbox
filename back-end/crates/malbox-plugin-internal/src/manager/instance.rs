@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -103,15 +103,6 @@ impl fmt::Display for PluginLifecycle {
     }
 }
 
-/// How [`stop_instance`] ends an instance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StopMode {
-    /// Let the plugin shut down cleanly where its channel supports it.
-    Graceful,
-    /// End it immediately.
-    Kill,
-}
-
 /// A running plugin instance: what runs it, how to reach it, and its
 /// lifecycle metadata.
 pub(crate) struct PluginInstance {
@@ -153,21 +144,18 @@ impl PluginInstance {
     pub(crate) fn control_client(&self) -> Option<Arc<Mutex<GrpcClient>>> {
         match &self.channel {
             Channel::Rpc(client) => Some(Arc::new(Mutex::new(client.clone()))),
-            Channel::Ipc { .. } => None,
+            Channel::Ipc { .. } | Channel::Wasm(_) => None,
         }
     }
 
     /// Run one task on this instance.
     ///
-    /// A restricted instance gets the sample staged into its read-only
-    /// `/in` mount for the duration of the task. An instance that announces
-    /// an unsupported plugin API is stopped and marked
-    /// [`Failed`](PluginLifecycle::Failed), so it is never reused.
+    /// An instance that announces an unsupported plugin API is stopped and
+    /// marked [`Failed`](PluginLifecycle::Failed), so it is never reused.
     ///
     /// # Errors
     ///
-    /// [`ManagerError::ExecutionFailed`] when the sample cannot be staged,
-    /// and any error of [`Channel::execute_task`].
+    /// Any error of [`Channel::execute_task`].
     pub(crate) async fn execute_task(
         &mut self,
         task_id: i32,
@@ -176,37 +164,20 @@ impl PluginInstance {
         timeout: Duration,
         observers: TaskObservers,
     ) -> Result<Vec<PluginOutput>> {
-        let staged = match &self.workload {
-            Workload::Container(container) => Some(
-                container
-                    .stage_sample(task_id, Path::new(sample_path))
-                    .map_err(|e| {
-                        ManagerError::ExecutionFailed(
-                            self.entry.id.clone(),
-                            format!("staging sample: {e}"),
-                        )
-                    })?,
-            ),
-            Workload::Process(_) | Workload::Guest => None,
-        };
-        let path = staged
-            .as_ref()
-            .map_or(sample_path, |s| s.container_path.as_str());
         let result = self
             .channel
             .execute_task(
                 &self.entry.id,
                 task_id,
-                path,
+                sample_path,
                 config,
                 timeout,
                 observers,
                 &RPC_LIMITS,
             )
             .await;
-        drop(staged);
         if let Err(ManagerError::IncompatibleApi(_, err)) = &result {
-            stop_instance(self, StopMode::Kill).await;
+            stop_instance(self).await;
             self.lifecycle = PluginLifecycle::Failed {
                 reason: err.to_string(),
             };
@@ -220,6 +191,7 @@ impl fmt::Debug for PluginInstance {
         let channel = match &self.channel {
             Channel::Ipc { .. } => "ipc",
             Channel::Rpc(_) => "rpc",
+            Channel::Wasm(_) => "wasm",
         };
         f.debug_struct("PluginInstance")
             .field("plugin_id", &self.entry.id)
@@ -238,15 +210,13 @@ impl fmt::Debug for PluginInstance {
 /// Stopping an already stopped instance does nothing.
 ///
 /// A process is killed with its whole session, reaped, and its ipc
-/// channels are dropped. The ipc channel has no shutdown request, so both
-/// modes kill. A container is asked to shut down first when graceful, then
-/// killed and removed with everything it owns on the host. A guest's
-/// process belongs to its VM and is left alone.
-pub(crate) async fn stop_instance(instance: &mut PluginInstance, mode: StopMode) {
+/// channels are dropped. A WASM instance has nothing running between
+/// tasks, and a guest's process belongs to its VM: both are left alone.
+pub(crate) async fn stop_instance(instance: &mut PluginInstance) {
     if instance.lifecycle == PluginLifecycle::Stopped {
         return;
     }
-    debug!(plugin = %instance.entry.id, ?mode, "stopping plugin instance");
+    debug!(plugin = %instance.entry.id, "stopping plugin instance");
     instance.lifecycle = PluginLifecycle::Stopping;
     match &mut instance.workload {
         Workload::Process(child) => {
@@ -255,14 +225,7 @@ pub(crate) async fn stop_instance(instance: &mut PluginInstance, mode: StopMode)
                 reactor.remove_channels(key.clone());
             }
         }
-        Workload::Container(container) => {
-            let client = match &mut instance.channel {
-                Channel::Rpc(client) => Some(client),
-                Channel::Ipc { .. } => None,
-            };
-            container.stop(client, mode).await;
-        }
-        Workload::Guest => {}
+        Workload::Wasm | Workload::Guest => {}
     }
     instance.lifecycle = PluginLifecycle::Stopped;
 }

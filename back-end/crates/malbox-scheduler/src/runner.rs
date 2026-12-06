@@ -91,6 +91,15 @@ pub enum JobRunError {
     /// The run was canceled by the user or shutdown.
     #[error("canceled")]
     Canceled,
+    /// The plugin asked to be run again after `after`; retried without
+    /// consuming an attempt.
+    #[error("{message}")]
+    RetryAfter {
+        /// How long the plugin asked to wait.
+        after: Duration,
+        /// Why the plugin asked to wait.
+        message: String,
+    },
 }
 
 /// Runs host jobs; the production runner drives plugins via the plugin manager.
@@ -221,7 +230,7 @@ impl HostJobRunner for PluginManagerHostRunner {
                 Err(
                     e @ (ManagerError::PluginNotFound(_)
                     | ManagerError::IncompatibleApi(..)
-                    | ManagerError::RuntimeUnavailable(..)),
+                    | ManagerError::InvalidComponent(..)),
                 ) => {
                     return Err(JobRunError::Nonrecoverable(e.to_string()));
                 }
@@ -254,6 +263,13 @@ impl HostJobRunner for PluginManagerHostRunner {
             Some(Err(e @ ManagerError::Crashed(_))) => {
                 self.kill(handle).await;
                 Err(JobRunError::Recoverable(e.to_string()))
+            }
+            Some(Err(e @ ManagerError::Transient(_, after, _))) => {
+                handle.release().await;
+                Err(JobRunError::RetryAfter {
+                    after,
+                    message: e.to_string(),
+                })
             }
             Some(Err(e @ ManagerError::ProtocolViolation(..))) => {
                 self.kill(handle).await;

@@ -1,4 +1,4 @@
-//! `malbox-pins.json`: the image digest and dataset hashes an install pinned.
+//! `malbox-pins.json`: the dataset hashes an install pinned.
 
 use crate::error::ManifestError;
 use serde::{Deserialize, Serialize};
@@ -11,9 +11,6 @@ pub const PINS_FILE: &str = "malbox-pins.json";
 /// What an install pinned for a plugin.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pins {
-    /// Digest-pinned image reference, for plugins with `[package]`.
-    #[serde(default)]
-    pub image: Option<String>,
     /// SHA-256 of each installed dataset, keyed by dataset name.
     #[serde(default)]
     pub datasets: BTreeMap<String, String>,
@@ -62,10 +59,7 @@ mod tests {
     fn missing_file_is_default_and_round_trips() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(read_pins(dir.path()).unwrap(), Pins::default());
-        let mut pins = Pins {
-            image: Some("example.org/x@sha256:00".into()),
-            ..Pins::default()
-        };
+        let mut pins = Pins::default();
         pins.datasets.insert("rules".into(), "ab".repeat(32));
         write_pins(dir.path(), &pins).unwrap();
         assert_eq!(read_pins(dir.path()).unwrap(), pins);

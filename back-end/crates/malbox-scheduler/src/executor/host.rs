@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use malbox_database::repositories::jobs::{self, Job};
-use malbox_plugin_transport::job_config;
+use malbox_plugin_internal::manager::handle::{OutputFormat, PluginOutput};
+use malbox_plugin_transport::{DEFER_RESULT_NAME, job_config};
 use malbox_utils::blob::StorageError;
 use tokio::task::JoinSet;
 use tracing::{debug, warn};
 
-use super::{ErrorClass, fail_job, finish_job, load_job_inputs};
+use super::{ErrorClass, defer, fail_job, finish_job, load_job_inputs};
 use crate::Shared;
 use crate::jobctx::build_job_config;
 use crate::live::{LiveEvent, ProgressReporter};
@@ -154,6 +155,17 @@ async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
         // Shutdown: leave the job running; startup recovery re-queues it.
         return;
     }
+    if let Ok(outputs) = &result
+        && let Some(deferral) = outputs.iter().find(|o| is_deferral(o))
+    {
+        if let Ok(d) = serde_json::from_slice::<Deferral>(&deferral.data) {
+            defer(shared, &job, &d.state, d.after_secs).await;
+        } else {
+            let invalid = Err(JobRunError::Nonrecoverable("invalid deferral".into()));
+            finish_job(shared, task, job, artifact, None, invalid).await;
+        }
+        return;
+    }
     let cap_reached = result.as_ref().is_ok_and(|outputs| {
         let analysed = outputs
             .iter()
@@ -169,6 +181,19 @@ async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
     });
     let cache_spec = (!cap_reached).then_some(&spec);
     finish_job(shared, task, job, artifact, cache_spec, result).await;
+}
+
+/// The `malbox.defer` output a plugin returns to run the job again later.
+#[derive(serde::Deserialize)]
+struct Deferral {
+    state: String,
+    after_secs: u64,
+}
+
+fn is_deferral(output: &PluginOutput) -> bool {
+    output.artifact.is_none()
+        && output.format == OutputFormat::Json
+        && output.result_name == DEFER_RESULT_NAME
 }
 
 #[cfg(test)]

@@ -1,21 +1,23 @@
 //! Discovers plugins by reading each subdirectory's `plugin.toml` and
 //! validating its binary, runtime configuration and plugin API, then
-//! resolving it against the operator settings: isolation, launch, pool
-//! policy, install pins and fingerprint. Only plugins that pass every check
-//! become [`PluginEntry`] values.
+//! resolving it against the operator settings: launch, pool policy,
+//! install pins and fingerprint. Only plugins that pass every check become
+//! [`PluginEntry`] values.
 
 use std::collections::BTreeSet;
+use std::io::Read as _;
 use std::num::NonZeroU32;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use malbox_config::plugins::{IsolationLevel, PluginDefaults, PluginOverride};
+use malbox_config::plugins::{PluginDefaults, PluginOverride};
 use malbox_plugin_manifest::api::{ApiVersion, check_compatible};
 use malbox_plugin_manifest::binary::{parse_plugin_manifest, resolve_plugin_api};
-use malbox_plugin_manifest::{PYTHON_OCI_VENV_DIR, Pins, parse_egress, read_pins};
+use malbox_plugin_manifest::{DEFAULT_WASM_MEMORY_MB, Pins, parse_egress, parse_rate, read_pins};
 use malbox_plugin_transport::env::DATA_DIR_NAME;
+use malbox_plugin_wasm::Grants;
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
@@ -24,9 +26,7 @@ use super::manifest::{
     ExecutionContextConfig, PluginManifest, PluginStateConfig, PluginTypeConfig,
 };
 use super::settings::RegistrySettings;
-use super::types::{
-    ContainerLaunch, ImageRef, Isolation, Launch, PluginEntry, PluginId, PoolPolicy,
-};
+use super::types::{Launch, PluginEntry, PluginId, PoolPolicy};
 
 /// Reads plugin subdirectories of one root directory into [`PluginEntry`] values.
 pub(crate) struct Scanner {
@@ -94,9 +94,8 @@ impl Scanner {
     /// [`ScanError::Manifest`] for a manifest that fails to parse or names an
     /// unsupported plugin API, [`ScanError::Invalid`] for invalid runtime
     /// settings, a missing or non-executable entry point, an undeterminable
-    /// plugin API, a missing image pin, dataset or container
-    /// Python environment, or an isolation conflict with the operator
-    /// settings, and [`ScanError::Incompatible`] for an unsupported plugin API.
+    /// plugin API or a missing dataset or Python environment, and
+    /// [`ScanError::Incompatible`] for an unsupported plugin API.
     pub(crate) fn scan_one(&self, dir: &Path) -> Result<PluginEntry, ScanError> {
         // Diagnoses a newer-API compiled plugin whose manifest uses keys this
         // build does not know as unsupported rather than malformed.
@@ -121,22 +120,24 @@ impl Scanner {
         let pins = read_pins(dir).map_err(|e| invalid(e.to_string()))?;
         let plugins = &self.settings.plugins;
         let overrides = plugins.overrides.get(name);
-        let isolation = if plugin_type == PluginTypeConfig::Guest {
-            Isolation::Privileged
-        } else {
-            effective_isolation(&manifest, plugins.defaults.isolation, overrides)
-                .map_err(invalid)?
-        };
-        let (launch, api) =
-            self.resolve_launch(dir, &manifest, &binary_path, isolation, &pins, overrides)?;
+        let (launch, api) = self.resolve_launch(dir, &manifest, &binary_path, overrides)?;
         check_datasets(dir, &manifest, &pins).map_err(invalid)?;
-        let fingerprint = fingerprint(&manifest.plugin.version, &pins);
+        let component_sha256 = match &launch {
+            Launch::Wasm(grants) => Some(file_sha256(&grants.component).map_err(|e| {
+                invalid(format!(
+                    "cannot read component {}: {e}",
+                    grants.component.display()
+                ))
+            })?),
+            _ => None,
+        };
+        let fingerprint = fingerprint(&manifest.plugin.version, component_sha256.as_deref(), &pins);
         let pool = pool_policy(&manifest, &plugins.defaults, overrides);
 
         info!(
             plugin = %name,
             %api,
-            isolation = isolation.as_str(),
+            runtime = launch.kind(),
             dir = %dir.display(),
             "Plugin registered"
         );
@@ -147,7 +148,6 @@ impl Scanner {
             registered_at: SystemTime::now(),
             api,
             runtime_config,
-            isolation,
             launch,
             pool,
             fingerprint,
@@ -162,8 +162,6 @@ impl Scanner {
         dir: &Path,
         manifest: &PluginManifest,
         binary_path: &Path,
-        isolation: Isolation,
-        pins: &Pins,
         overrides: Option<&PluginOverride>,
     ) -> Result<(Launch, ApiVersion), ScanError> {
         if manifest.plugin.plugin_type == PluginTypeConfig::Guest {
@@ -175,16 +173,73 @@ impl Scanner {
             })?;
             return Ok((Launch::Guest, binary_api(manifest, binary_path)?));
         }
-
-        match isolation {
-            Isolation::Privileged => Self::process_launch(dir, manifest, binary_path),
-            Isolation::Restricted => {
-                self.container_launch(dir, manifest, binary_path, pins, overrides)
-            }
+        if manifest.is_wasm() {
+            return self.wasm_launch(manifest, binary_path, overrides);
         }
+        Self::process_launch(dir, manifest, binary_path)
     }
 
-    /// Launch of a privileged host plugin: its entry point or Python
+    /// Launch of a WASM plugin: its component and what its manifest's
+    /// `[capabilities]` grant, narrowed by the operator's egress override
+    /// and memory cap.
+    fn wasm_launch(
+        &self,
+        manifest: &PluginManifest,
+        component: &Path,
+        overrides: Option<&PluginOverride>,
+    ) -> Result<(Launch, ApiVersion), ScanError> {
+        let plugin = &manifest.plugin.name;
+        let invalid = |reason: String| ScanError::Invalid {
+            plugin: plugin.clone(),
+            reason,
+        };
+        check_component(component).map_err(invalid)?;
+        let api = binary_api(manifest, component)?;
+
+        let caps = &manifest.capabilities;
+        let parse = |entries: &[String]| {
+            entries
+                .iter()
+                .map(|e| {
+                    parse_egress(e)
+                        .map_err(|reason| format!("invalid egress entry '{e}': {reason}"))
+                })
+                .collect::<Result<BTreeSet<_>, _>>()
+        };
+        let mut egress = parse(&caps.egress).map_err(invalid)?;
+        if let Some(granted) = overrides.and_then(|o| o.egress.as_deref()) {
+            let granted = parse(granted).map_err(invalid)?;
+            egress = egress.intersection(&granted).cloned().collect();
+        }
+        let rate = caps
+            .rate
+            .iter()
+            .map(|r| parse_rate(r).map_err(|reason| format!("invalid rate entry '{r}': {reason}")))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(invalid)?;
+        let requested = caps.memory_mb.unwrap_or(DEFAULT_WASM_MEMORY_MB);
+        let cap = self.settings.plugins.wasm.memory_mb;
+        if requested > cap {
+            // Silent capping turns into unexplained traps at task time.
+            warn!(
+                plugin = %plugin,
+                requested,
+                cap,
+                "[capabilities] memory_mb capped by [plugins.wasm] memory_mb; raise it to grant the request"
+            );
+        }
+        let grants = Grants {
+            component: component.to_path_buf(),
+            sample: caps.sample,
+            egress,
+            secrets: caps.secrets.clone(),
+            rate,
+            memory_mb: requested.min(cap),
+        };
+        Ok((Launch::Wasm(grants), api))
+    }
+
+    /// Launch of a native host plugin: its entry point or Python
     /// interpreter.
     fn process_launch(
         dir: &Path,
@@ -213,116 +268,6 @@ impl Scanner {
         };
         Ok((launch, api))
     }
-
-    /// Launch of a restricted host plugin: image, entrypoint, granted egress
-    /// and capped resources.
-    fn container_launch(
-        &self,
-        dir: &Path,
-        manifest: &PluginManifest,
-        binary_path: &Path,
-        pins: &Pins,
-        overrides: Option<&PluginOverride>,
-    ) -> Result<(Launch, ApiVersion), ScanError> {
-        let invalid = |reason: String| ScanError::Invalid {
-            plugin: manifest.plugin.name.clone(),
-            reason,
-        };
-        let (image, entrypoint, api) = if manifest.package.is_some() {
-            let image = pinned_image(pins).map_err(invalid)?;
-            let api = manifest.plugin.api.ok_or_else(|| {
-                invalid("plugins packaged as an image must declare [plugin] api".to_owned())
-            })?;
-            check_compatible(api).map_err(|source| ScanError::Incompatible {
-                plugin: manifest.plugin.name.clone(),
-                source,
-            })?;
-            (ImageRef::Pinned(image), None, api)
-        } else {
-            let entry = container_entry_point(dir, binary_path).map_err(invalid)?;
-            let oci = manifest
-                .runtime
-                .python
-                .as_ref()
-                .map(|python| python.oci_interpreter(dir));
-            // A symlink to the image's interpreter: it only resolves
-            // inside the container.
-            if let Some(oci) = &oci
-                && std::fs::symlink_metadata(oci).is_err()
-            {
-                return Err(invalid(
-                        "container Python environment missing: reinstall the plugin with rootless Podman available"
-                            .to_owned(),
-                    ));
-            }
-            check_binary(binary_path, PluginTypeConfig::Host, oci.as_deref()).map_err(invalid)?;
-            let api = binary_api(manifest, binary_path)?;
-            let entrypoint = if oci.is_some() {
-                vec![
-                    format!("/plugin/{PYTHON_OCI_VENV_DIR}/bin/python"),
-                    "-E".to_owned(),
-                    "-s".to_owned(),
-                    entry,
-                ]
-            } else {
-                vec![entry]
-            };
-            (ImageRef::Base, Some(entrypoint), api)
-        };
-
-        let caps = &self.settings.plugins.containers;
-        let requested = &manifest.isolation;
-        let plugin = &manifest.plugin.name;
-        let capped = |field: &str, request: Option<u32>, cap: u32| match request {
-            Some(r) if r > cap => {
-                // Silent capping turns into unexplained OOM kills at task time.
-                warn!(
-                    plugin = %plugin,
-                    requested = r,
-                    cap,
-                    "[isolation] {field} capped by [plugins.containers] {field}; raise it to grant the request"
-                );
-                cap
-            }
-            Some(r) => r,
-            None => cap,
-        };
-        let launch = Launch::Container(ContainerLaunch {
-            image,
-            entrypoint,
-            egress: granted_egress(manifest, overrides).map_err(invalid)?,
-            memory_mb: capped("memory_mb", requested.memory_mb, caps.memory_mb),
-            cpus: capped("cpus", requested.cpus, caps.cpus),
-            pids: capped("pids", requested.pids, caps.pids),
-            tmp_mb: caps.tmp_mb,
-        });
-        Ok((launch, api))
-    }
-}
-
-/// The isolation a host plugin runs under: restricted when its manifest
-/// requires it (`[isolation] require` or an image package), otherwise the
-/// operator's override or default.
-fn effective_isolation(
-    manifest: &PluginManifest,
-    default: IsolationLevel,
-    overrides: Option<&PluginOverride>,
-) -> Result<Isolation, String> {
-    let explicit = overrides.and_then(|o| o.isolation);
-    let required = manifest.isolation.require.is_some() || manifest.package.is_some();
-    if required {
-        if explicit == Some(IsolationLevel::Privileged) {
-            return Err(format!(
-                "plugin requires restricted isolation but [plugins.overrides.{}] sets privileged",
-                manifest.plugin.name
-            ));
-        }
-        return Ok(Isolation::Restricted);
-    }
-    Ok(match explicit.unwrap_or(default) {
-        IsolationLevel::Privileged => Isolation::Privileged,
-        IsolationLevel::Restricted => Isolation::Restricted,
-    })
 }
 
 /// The plugin API of a plugin with an entry point: from its binary's info
@@ -342,51 +287,6 @@ fn binary_api(manifest: &PluginManifest, binary_path: &Path) -> Result<ApiVersio
     Ok(api)
 }
 
-/// The image digest the plugin was installed with.
-fn pinned_image(pins: &Pins) -> Result<String, String> {
-    pins.image.clone().ok_or_else(|| {
-        "image is not pinned: reinstall the plugin with malbox daemon plugin install".to_owned()
-    })
-}
-
-/// The entry point as the container sees it, under the `/plugin` mount.
-fn container_entry_point(dir: &Path, binary_path: &Path) -> Result<String, String> {
-    let outside = || "entry point must be inside the plugin directory".to_owned();
-    let rel = binary_path.strip_prefix(dir).map_err(|_| outside())?;
-    if !rel
-        .components()
-        .all(|c| matches!(c, std::path::Component::Normal(_)))
-    {
-        return Err(outside());
-    }
-    let rel = rel
-        .to_str()
-        .ok_or_else(|| format!("entry point is not valid UTF-8: {}", rel.display()))?;
-    Ok(format!("/plugin/{rel}"))
-}
-
-/// Egress destinations both requested by the manifest and granted by the
-/// operator override, sorted. Nothing is granted without an override.
-fn granted_egress(
-    manifest: &PluginManifest,
-    overrides: Option<&PluginOverride>,
-) -> Result<Vec<(String, u16)>, String> {
-    let parse = |entries: &[String]| {
-        entries
-            .iter()
-            .map(|e| {
-                parse_egress(e).map_err(|reason| format!("invalid egress entry '{e}': {reason}"))
-            })
-            .collect::<Result<BTreeSet<_>, _>>()
-    };
-    let Some(overrides) = overrides else {
-        return Ok(Vec::new());
-    };
-    let requested = parse(&manifest.isolation.egress)?;
-    let granted = parse(&overrides.egress)?;
-    Ok(requested.intersection(&granted).cloned().collect())
-}
-
 /// Check that every declared dataset was installed with the manifest's hash
 /// pinned and unpacked.
 fn check_datasets(dir: &Path, manifest: &PluginManifest, pins: &Pins) -> Result<(), String> {
@@ -401,18 +301,48 @@ fn check_datasets(dir: &Path, manifest: &PluginManifest, pins: &Pins) -> Result<
     }
 }
 
+/// First bytes of a WebAssembly component: the magic number, then version
+/// `0x0d` and layer `1`. A core module has version 1, layer 0 there.
+const COMPONENT_HEADER: [u8; 8] = [0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00];
+
+/// Check that `path` is a regular file starting with a component header.
+fn check_component(path: &Path) -> Result<(), String> {
+    let not_component = || format!("not a WebAssembly component: {}", path.display());
+    let metadata =
+        std::fs::metadata(path).map_err(|_| format!("component not found: {}", path.display()))?;
+    if !metadata.is_file() {
+        return Err(not_component());
+    }
+    let mut header = [0; COMPONENT_HEADER.len()];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .map_err(|_| not_component())?;
+    if header == COMPONENT_HEADER {
+        Ok(())
+    } else {
+        Err(not_component())
+    }
+}
+
+/// Hex SHA-256 of the file at `path`.
+fn file_sha256(path: &Path) -> std::io::Result<String> {
+    Ok(hex::encode(Sha256::digest(std::fs::read(path)?)))
+}
+
 /// Hex SHA-256 identifying what the plugin computes with: its version, its
-/// pinned image and its pinned datasets (sorted by name).
-fn fingerprint(version: &str, pins: &Pins) -> String {
+/// component's hash for a WASM plugin (`wasm:<sha256>`, empty otherwise, so
+/// native plugins keep the cache keys they had when the slot held an image
+/// pin) and its pinned datasets (sorted by name).
+fn fingerprint(version: &str, component_sha256: Option<&str>, pins: &Pins) -> String {
     let datasets = pins
         .datasets
         .iter()
         .map(|(name, sha)| format!("{name}={sha}"))
         .collect::<Vec<_>>()
         .join(",");
-    let image = pins.image.as_deref().unwrap_or("");
+    let code = component_sha256.map_or_else(String::new, |sha| format!("wasm:{sha}"));
     hex::encode(Sha256::digest(
-        format!("v1|{version}|{image}|{datasets}").as_bytes(),
+        format!("v1|{version}|{code}|{datasets}").as_bytes(),
     ))
 }
 
@@ -871,110 +801,12 @@ requirements = "requirements.txt"
         );
     }
 
-    fn image_manifest(name: &str) -> String {
-        format!(
-            r#"
-[plugin]
-name = "{name}"
-version = "1.0.0"
-type = "host"
-api = "2.0"
-
-[runtime]
-state = "persistent"
-execution = "parallel"
-
-[package]
-image = "example.org/{name}:1"
-"#
-        )
-    }
-
     #[test]
-    fn unpinned_image_is_invalid() {
-        let tmp = TempDir::new().unwrap();
-        let dir = create_plugin_dir(tmp.path(), "img", &image_manifest("img"));
-        match scanner().scan_one(&dir) {
-            Err(ScanError::Invalid { reason, .. }) => assert_eq!(
-                reason,
-                "image is not pinned: reinstall the plugin with malbox daemon plugin install"
-            ),
-            other => panic!("expected Invalid, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn pinned_image_runs_restricted_from_its_pin() {
-        let tmp = TempDir::new().unwrap();
-        let dir = create_plugin_dir(tmp.path(), "img", &image_manifest("img"));
-        let pinned = "example.org/img@sha256:abc";
-        let pins = Pins {
-            image: Some(pinned.to_owned()),
-            ..Pins::default()
-        };
-        write_pins(&dir, &pins).unwrap();
-
-        let entry = scanner().scan_one(&dir).unwrap();
-        assert_eq!(entry.isolation, Isolation::Restricted);
-        match entry.launch {
-            Launch::Container(launch) => {
-                assert_eq!(launch.image, ImageRef::Pinned(pinned.to_owned()));
-                assert_eq!(launch.entrypoint, None);
-            }
-            other => panic!("expected a container launch, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn image_with_privileged_override_conflicts() {
-        let tmp = TempDir::new().unwrap();
-        let dir = create_plugin_dir(tmp.path(), "img", &image_manifest("img"));
-        let scanner = scanner_with(|s| {
-            set_override(
-                s,
-                "img",
-                PluginOverride {
-                    isolation: Some(IsolationLevel::Privileged),
-                    ..PluginOverride::default()
-                },
-            );
-        });
-        match scanner.scan_one(&dir) {
-            Err(ScanError::Invalid { reason, .. }) => assert_eq!(
-                reason,
-                "plugin requires restricted isolation but [plugins.overrides.img] sets privileged"
-            ),
-            other => panic!("expected Invalid, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn required_restriction_beats_privileged_default() {
-        let tmp = TempDir::new().unwrap();
-        let manifest = format!(
-            "{}\n[isolation]\nrequire = \"restricted\"\n",
-            valid_manifest("strict")
-        );
-        let dir = create_plugin_dir(tmp.path(), "strict", &manifest);
-
-        let entry = scanner().scan_one(&dir).unwrap();
-        assert_eq!(entry.isolation, Isolation::Restricted);
-        match entry.launch {
-            Launch::Container(launch) => {
-                assert_eq!(launch.image, ImageRef::Base);
-                assert_eq!(launch.entrypoint, Some(vec!["/plugin/strict".to_owned()]));
-            }
-            other => panic!("expected a container launch, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn privileged_default_launches_the_binary() {
+    fn native_plugin_launches_its_binary() {
         let tmp = TempDir::new().unwrap();
         let dir = create_plugin_dir(tmp.path(), "native", &valid_manifest("native"));
 
         let entry = scanner().scan_one(&dir).unwrap();
-        assert_eq!(entry.isolation, Isolation::Privileged);
         assert_eq!(
             entry.launch,
             Launch::Process {
@@ -1050,6 +882,130 @@ image = "example.org/{name}:1"
         }
     }
 
+    const WASM_MANIFEST: &str = r#"
+[plugin]
+name = "wasm-malwarebazaar"
+version = "0.1.0"
+type = "host"
+api = "2.2"
+component = "wasm_malwarebazaar.wasm"
+
+[runtime]
+state = "persistent"
+execution = "sequential"
+
+[routing]
+stage = "static"
+accepts = ".*"
+
+[capabilities]
+egress = ["mb-api.abuse.ch:443"]
+secrets = ["auth_key"]
+rate = ["30/min"]
+"#;
+
+    /// A WASM plugin directory whose component file holds `component`.
+    fn wasm_plugin_dir(parent: &Path, component: &[u8]) -> PathBuf {
+        let dir = parent.join("wasm-malwarebazaar");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("plugin.toml"), WASM_MANIFEST).unwrap();
+        std::fs::write(dir.join("wasm_malwarebazaar.wasm"), component).unwrap();
+        dir
+    }
+
+    #[test]
+    fn wasm_plugin_launches_with_its_manifest_grants() {
+        let tmp = TempDir::new().unwrap();
+        let dir = wasm_plugin_dir(tmp.path(), &COMPONENT_HEADER);
+        let entry = scanner().scan_one(&dir).unwrap();
+        let Launch::Wasm(grants) = entry.launch else {
+            panic!("expected a wasm launch, got {:?}", entry.launch);
+        };
+        assert_eq!(grants.component, dir.join("wasm_malwarebazaar.wasm"));
+        assert_eq!(
+            grants.egress,
+            BTreeSet::from([("mb-api.abuse.ch".to_owned(), 443)])
+        );
+        assert_eq!(grants.secrets, ["auth_key"]);
+        assert_eq!(
+            grants.rate,
+            [malbox_plugin_manifest::RateLimit {
+                count: 30,
+                window_secs: 60
+            }]
+        );
+        assert_eq!(grants.memory_mb, DEFAULT_WASM_MEMORY_MB);
+        assert!(!grants.sample);
+        assert_eq!(entry.api.to_string(), "2.2");
+    }
+
+    #[test]
+    fn egress_override_narrows_the_grant() {
+        let tmp = TempDir::new().unwrap();
+        let dir = wasm_plugin_dir(tmp.path(), &COMPONENT_HEADER);
+        let scanner = scanner_with(|s| {
+            set_override(
+                s,
+                "wasm-malwarebazaar",
+                PluginOverride {
+                    egress: Some(vec![]),
+                    ..PluginOverride::default()
+                },
+            );
+            s.plugins.wasm.memory_mb = 64;
+        });
+        let Launch::Wasm(grants) = scanner.scan_one(&dir).unwrap().launch else {
+            panic!("expected a wasm launch");
+        };
+        assert!(grants.egress.is_empty());
+        assert_eq!(grants.memory_mb, 64, "the request is capped");
+    }
+
+    #[test]
+    fn core_module_is_not_a_component() {
+        let tmp = TempDir::new().unwrap();
+        let dir = wasm_plugin_dir(
+            tmp.path(),
+            &[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00],
+        );
+        match scanner().scan_one(&dir) {
+            Err(ScanError::Invalid { reason, .. }) => {
+                assert!(
+                    reason.starts_with("not a WebAssembly component: "),
+                    "{reason}"
+                );
+            }
+            other => panic!("expected Invalid, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn component_contents_change_the_fingerprint() {
+        let tmp = TempDir::new().unwrap();
+        let first = scanner()
+            .scan_one(&wasm_plugin_dir(tmp.path(), &COMPONENT_HEADER))
+            .unwrap()
+            .fingerprint;
+        let mut edited = COMPONENT_HEADER.to_vec();
+        edited.push(0);
+        let second = scanner()
+            .scan_one(&wasm_plugin_dir(tmp.path(), &edited))
+            .unwrap()
+            .fingerprint;
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn native_fingerprint_is_unchanged() {
+        let mut pins = Pins::default();
+        pins.datasets.insert("rules".to_owned(), "ab".repeat(32));
+        let datasets = format!("rules={}", "ab".repeat(32));
+        assert_eq!(
+            fingerprint("1.0.0", None, &pins),
+            hex::encode(Sha256::digest(format!("v1|1.0.0||{datasets}").as_bytes()))
+        );
+    }
+
     #[test]
     fn sequential_plugin_gets_one_instance() {
         let tmp = TempDir::new().unwrap();
@@ -1070,40 +1026,6 @@ image = "example.org/{name}:1"
         let pool = scanner.scan_one(&dir).unwrap().pool;
         assert_eq!(pool.max, 1);
         assert_eq!(pool.min, 1);
-    }
-
-    #[test]
-    fn restricted_python_accepts_a_dangling_container_interpreter() {
-        let tmp = TempDir::new().unwrap();
-        let dir = python_plugin_dir(tmp.path());
-        let oci = dir.join(".venv-oci/bin/python");
-        std::fs::create_dir_all(oci.parent().unwrap()).unwrap();
-        // Resolves only inside the base image.
-        std::os::unix::fs::symlink("/nonexistent/usr/bin/python3", &oci).unwrap();
-        let scanner = scanner_with(|s| {
-            set_override(
-                s,
-                "py-env",
-                PluginOverride {
-                    isolation: Some(IsolationLevel::Restricted),
-                    ..PluginOverride::default()
-                },
-            );
-        });
-
-        let entry = scanner.scan_one(&dir).unwrap();
-        match entry.launch {
-            Launch::Container(launch) => assert_eq!(
-                launch.entrypoint,
-                Some(vec![
-                    "/plugin/.venv-oci/bin/python".to_owned(),
-                    "-E".to_owned(),
-                    "-s".to_owned(),
-                    "/plugin/main.py".to_owned(),
-                ])
-            ),
-            other => panic!("expected a container launch, got {other:?}"),
-        }
     }
 }
 

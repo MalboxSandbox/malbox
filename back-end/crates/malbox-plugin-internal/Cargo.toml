@@ -12,11 +12,7 @@ plugin = []
 malbox-plugin-transport = { path = "../malbox-plugin-transport", features = ["ipc", "grpc-tls"] }
 malbox-plugin-manifest = { path = "../malbox-plugin-manifest", features = ["binary"] }
 malbox-config = { path = "../malbox-config" }
-malbox-container = { path = "../malbox-container" }
-
-bollard = "0.21"
-futures.workspace = true
-uuid = { workspace = true }
+malbox-plugin-wasm = { path = "../malbox-plugin-wasm" }
 
 tokio = { workspace = true }
 tokio-util = { workspace = true }
@@ -31,7 +27,7 @@ toml.workspace = true
 prost = "0.14.3"
 tonic = "0.14.6"
 tracing.workspace = true
-nix = { version = "0.31", features = ["process", "signal", "user"] }
+nix = { version = "0.31", features = ["process", "signal"] }
 
 sha2.workspace = true
 hex.workspace = true

@@ -1,16 +1,17 @@
 use crate::client::RegistryClient;
 use crate::error::{RegistryError, Result};
 use crate::index::PluginMetadata;
-use crate::install::{ExistingInstall, install_resolved_plugin};
+use crate::install::{ExistingInstall, install_resolved_plugin, load_manifest};
 use crate::lockfile::{InstallMethod, InstallSource, LockedPlugin, Lockfile, PinKind};
 use crate::resolve::{
     ApiCheck, Platform, PluginSpecifier, RefSelector, RequestedStrategy, ResolveOptions,
     SpecifierSource,
 };
-use malbox_config::plugins::ContainersConfig;
 use malbox_installer::Channel;
 use malbox_installer::github::GitHubClient;
 use malbox_installer::progress::NullObserver;
+use malbox_plugin_manifest::Capabilities;
+use std::path::Path;
 
 /// Whether an update proceeds only when something newer exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +57,38 @@ pub struct UpdateOutcome {
     pub new_version: String,
     /// Whether a reinstall actually happened.
     pub updated: bool,
+    /// How the update changed the plugin's `[capabilities]` grants; `None`
+    /// when they are unchanged or no reinstall happened.
+    pub capabilities: Option<CapabilityChange>,
+}
+
+/// A change to a WASM plugin's granted capabilities made by an update.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CapabilityChange {
+    /// The plugin now holds these grants (a [`Capabilities::summary`] line).
+    Granted(String),
+    /// The plugin no longer declares any capabilities.
+    Removed,
+}
+
+impl CapabilityChange {
+    /// The change between the grants before and after a reinstall, if any.
+    fn between(before: &Capabilities, after: &Capabilities) -> Option<Self> {
+        if before == after {
+            None
+        } else if *after == Capabilities::default() {
+            Some(Self::Removed)
+        } else {
+            Some(Self::Granted(after.summary()))
+        }
+    }
+}
+
+/// The installed plugin's capabilities; defaults when its manifest is
+/// missing or unreadable, so any grant the new version declares is reported.
+fn installed_capabilities(plugin_dir: &Path) -> Capabilities {
+    load_manifest(plugin_dir, ApiCheck::Ignore).map_or_default(|m| m.capabilities)
 }
 
 /// Whether `latest` is a strictly newer semver than `current`; unparsable
@@ -182,10 +215,9 @@ pub async fn update_plugin(
     name: &str,
     lockfile: &Lockfile,
     registry_client: &RegistryClient,
-    plugins_dir: &std::path::Path,
+    plugins_dir: &Path,
     platform: &Platform,
     options: UpdateOptions,
-    containers: &ContainersConfig,
 ) -> Result<UpdateOutcome> {
     let locked = lockfile
         .plugins
@@ -210,6 +242,7 @@ pub async fn update_plugin(
             old_version: locked.version.clone(),
             new_version: check.latest,
             updated: false,
+            capabilities: None,
         });
     }
 
@@ -248,13 +281,14 @@ pub async fn update_plugin(
             .await?;
     let old_version = locked.version.clone();
     let new_version = resolved.version.clone();
+    let install_dir = plugins_dir.join(name);
+    let before = installed_capabilities(&install_dir);
 
     install_resolved_plugin(
         resolved,
         plugins_dir,
         ExistingInstall::Replace,
         options.api_check,
-        containers,
         &NullObserver,
     )
     .await?;
@@ -264,5 +298,6 @@ pub async fn update_plugin(
         old_version,
         new_version,
         updated: true,
+        capabilities: CapabilityChange::between(&before, &installed_capabilities(&install_dir)),
     })
 }

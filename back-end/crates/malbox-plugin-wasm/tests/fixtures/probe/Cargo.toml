@@ -1,0 +1,21 @@
+[package]
+name = "malbox-wasm-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Test fixture: a WASM plugin exercising every host import"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+# A second build whose `report` mode says `ok-v2`, to tell components apart.
+v2 = []
+
+[dependencies]
+malbox-wasm-sdk = { path = "../../../../malbox-wasm-sdk" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"

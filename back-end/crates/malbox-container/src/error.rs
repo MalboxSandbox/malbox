@@ -1,6 +1,5 @@
 //! Engine error type and helpers for tolerating expected HTTP statuses.
 
-use std::time::Duration;
 use thiserror::Error;
 
 /// Error type for container engine operations.
@@ -10,9 +9,6 @@ pub enum EngineError {
     /// Error returned by the container engine API.
     #[error("Container engine error: {0}")]
     Docker(#[from] bollard::errors::Error),
-    /// Invalid engine configuration.
-    #[error("Configuration error: {0}")]
-    Config(String),
     /// Image could not be found, pulled or loaded.
     #[error("Image error: {0}")]
     Image(String),
@@ -22,14 +18,6 @@ pub enum EngineError {
     /// JSON (de)serialization error.
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
-    /// Timeout error.
-    #[error("Operation `{operation}` timed out after {duration:?}")]
-    Timeout {
-        /// Name of the operation that timed out.
-        operation: String,
-        /// How long the operation was allowed to run.
-        duration: Duration,
-    },
 }
 
 /// HTTP status code of an engine error response, if it is one.

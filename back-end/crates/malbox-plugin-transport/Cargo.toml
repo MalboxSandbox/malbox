@@ -5,7 +5,7 @@ edition = "2024"
 
 [features]
 default = []
-grpc = ["dep:tonic", "dep:prost", "dep:tonic-prost", "dep:tokio", "dep:tokio-stream", "dep:tonic-prost-build", "dep:hyper-util", "dep:tower"]
+grpc = ["dep:tonic", "dep:prost", "dep:tonic-prost", "dep:tokio", "dep:tokio-stream", "dep:tonic-prost-build"]
 grpc-tls = ["grpc", "tonic/tls-aws-lc"]
 ipc = ["dep:iceoryx2", "dep:postcard", "iceoryx2/tracing"]
 
@@ -19,18 +19,11 @@ prost = { version = "0.14.3", optional = true }
 tonic-prost = { version = "0.14.6", optional = true }
 tokio = { workspace = true, optional = true }
 tokio-stream = { workspace = true, optional = true }
-hyper-util = { version = "0.1.20", optional = true, features = ["tokio"] }
-tower = { version = "0.5.3", optional = true, features = ["util"] }
 
 thiserror.workspace = true
 
 [build-dependencies]
 tonic-prost-build = { version = "0.14.6", optional = true }
-
-[[bench]]
-name = "rpc_unix"
-harness = false
-required-features = ["grpc"]
 
 [lints]
 workspace = true

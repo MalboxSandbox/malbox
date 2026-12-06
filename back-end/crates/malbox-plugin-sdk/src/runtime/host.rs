@@ -249,6 +249,7 @@ impl<P: HostPlugin> HostRuntime<P> {
             request.config,
             emitter,
             Some(result_tx),
+            #[cfg(feature = "rpc")]
             None,
         );
 

@@ -66,15 +66,20 @@ pub enum ManagerError {
     #[error("plugin '{0}' is incompatible: {1}")]
     IncompatibleApi(PluginId, #[source] IncompatibleApi),
 
-    /// The plugin broke the rpc protocol, e.g. by exceeding an output limit;
+    /// The plugin broke the host's rules, e.g. by exceeding an output limit;
     /// the string says how. The instance must not be reused.
     #[error("plugin '{0}' violated the protocol: {1}")]
     ProtocolViolation(PluginId, String),
 
-    /// The plugin must run restricted but the restricted runtime is not
-    /// usable on this host; the string says why.
-    #[error("plugin '{0}' needs the restricted runtime, which is unavailable: {1}")]
-    RuntimeUnavailable(PluginId, String),
+    /// The plugin's WebAssembly component cannot be loaded; the string says
+    /// why.
+    #[error("plugin '{0}' has an invalid WebAssembly component: {1}")]
+    InvalidComponent(PluginId, String),
+
+    /// The plugin asked to be run again after the duration, for the reason
+    /// given.
+    #[error("plugin '{0}' asked to be retried in {1:?}: {2}")]
+    Transient(PluginId, std::time::Duration, String),
 }
 
 /// Result alias whose error is [`ManagerError`].

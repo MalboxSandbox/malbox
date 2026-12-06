@@ -34,3 +34,5 @@ pub const ANCESTRY: &str = "malbox.ancestry";
 pub const INDICATORS: &str = "malbox.indicators";
 /// JSON object of resolved plugin parameters.
 pub const PARAMS: &str = "malbox.params";
+/// State the job returned in its previous deferral; absent on a first run.
+pub const CONTINUATION: &str = "malbox.continuation";

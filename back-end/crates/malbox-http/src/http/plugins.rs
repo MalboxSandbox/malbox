@@ -10,6 +10,7 @@ use malbox_database::PgPool;
 use malbox_plugin_internal::registry::manifest::{
     ExecutionContextConfig, PluginStateConfig, PluginTypeConfig,
 };
+use malbox_plugin_internal::registry::types::{Launch, PluginEntry};
 use malbox_plugin_transport::api::ApiVersion;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -39,16 +40,50 @@ struct PluginInfo {
     plugin_dir: String,
     /// Plugin API the plugin targets.
     api: ApiVersion,
-    /// `privileged` or `restricted`; `None` for guest plugins.
-    isolation: Option<&'static str>,
-    /// Image digest pinned at install.
-    image: Option<String>,
+    /// `native` or `wasm`; `None` for guest plugins.
+    runtime: Option<&'static str>,
     /// Dataset hashes pinned at install, by dataset name.
     datasets: BTreeMap<String, String>,
     /// Most instances the plugin runs at once.
     instances_max: usize,
     /// Identity of what the plugin computes with; part of the result-cache key.
     fingerprint: String,
+    /// What a WASM plugin is granted; `None` for other plugins.
+    capabilities: Option<CapabilitiesInfo>,
+}
+
+/// The grants of a WASM plugin.
+#[derive(Serialize)]
+struct CapabilitiesInfo {
+    /// Granted `host:port` destinations.
+    egress: Vec<String>,
+    /// Secret names the plugin may use.
+    secrets: Vec<String>,
+    /// Whether the plugin may read the sample.
+    sample: bool,
+    /// Request rate limits as declared (`N/unit`).
+    rate: Vec<String>,
+    /// Linear-memory limit in MiB.
+    memory_mb: u32,
+}
+
+impl CapabilitiesInfo {
+    fn of(entry: &PluginEntry) -> Option<Self> {
+        let Launch::Wasm(grants) = &entry.launch else {
+            return None;
+        };
+        Some(Self {
+            egress: grants
+                .egress
+                .iter()
+                .map(|(host, port)| format!("{host}:{port}"))
+                .collect(),
+            secrets: grants.secrets.clone(),
+            sample: grants.sample,
+            rate: entry.manifest.capabilities.rate.clone(),
+            memory_mb: grants.memory_mb,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -62,8 +97,8 @@ struct HostPluginInfo {
     version: String,
     description: Option<String>,
     execution: ExecutionContextConfig,
-    /// `privileged` or `restricted`.
-    isolation: &'static str,
+    /// `native` or `wasm`.
+    runtime: &'static str,
 }
 
 #[derive(Serialize)]
@@ -111,12 +146,12 @@ async fn list_plugins(
             binary_path: e.binary_path.to_string_lossy().to_string(),
             plugin_dir: e.plugin_dir.to_string_lossy().to_string(),
             api: e.api,
-            isolation: (e.manifest.plugin.plugin_type == PluginTypeConfig::Host)
-                .then(|| e.isolation.as_str()),
-            image: e.pins.image.clone(),
+            runtime: (e.manifest.plugin.plugin_type == PluginTypeConfig::Host)
+                .then(|| e.launch.kind()),
             datasets: e.pins.datasets.clone(),
             instances_max: e.pool.max,
             fingerprint: e.fingerprint.clone(),
+            capabilities: CapabilitiesInfo::of(e),
         })
         .collect();
 
@@ -137,7 +172,7 @@ async fn available_plugins(
             version: e.manifest.plugin.version.clone(),
             description: e.manifest.plugin.description.clone(),
             execution: e.manifest.runtime.execution,
-            isolation: e.isolation.as_str(),
+            runtime: e.launch.kind(),
         })
         .collect();
 

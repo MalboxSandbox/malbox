@@ -5,7 +5,7 @@
 copied unmodified from
 <https://raw.githubusercontent.com/containers/common/v0.64.0/pkg/seccomp/seccomp.json>.
 
-malbox derives its plugin profile from it at runtime
+malbox derives the seccomp profile for the container machinery provider from it at runtime
 (`malbox_container::seccomp::malbox_profile`) by removing the syscalls in
 `DENIED_SYSCALLS`, allowing `clone` only without namespace flags and failing
 `clone3` with `ENOSYS`; the vendored file itself is never edited.

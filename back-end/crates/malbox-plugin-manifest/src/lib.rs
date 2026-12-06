@@ -11,22 +11,22 @@ pub use malbox_plugin_transport::api;
 /// Reading the plugin API from compiled plugin binaries.
 #[cfg(feature = "binary")]
 pub mod binary;
+/// `[capabilities]` of WASM plugins and rate entry parsing.
+pub mod capabilities;
+/// `[data]` section of host plugins and egress entry parsing.
+pub mod data;
 /// Manifest error type.
 pub mod error;
-/// `[isolation]`, `[package]` and `[data]` sections of host plugins.
-pub mod isolation;
 /// Top-level manifest schema, parsing and validation.
 pub mod manifest;
-/// Install-time pins of image digests and dataset hashes.
+/// Install-time pins of dataset hashes.
 pub mod pins;
 /// `[runtime]` section schema and default resolution.
 pub mod runtime;
 
+pub use capabilities::{Capabilities, DEFAULT_WASM_MEMORY_MB, RateLimit, parse_rate};
+pub use data::{DatasetArchive, DatasetConfig, parse_egress};
 pub use error::ManifestError;
-pub use isolation::{
-    DatasetArchive, DatasetConfig, IsolationRequest, PackageConfig, RequiredIsolation,
-    SignatureConfig, parse_egress,
-};
 pub use manifest::{
     ExecutionContextConfig, ParameterConfig, ParameterKind, PluginInfo, PluginManifest,
     PluginStateConfig, PluginTypeConfig, ResultConfig, RoutingConfig, ScopeConfig, Stage,
@@ -35,6 +35,6 @@ pub use manifest::{
 pub use pins::{PINS_FILE, Pins, read_pins, write_pins};
 pub use runtime::{
     AutoCollectConfig, AutoCollectRuleConfig, AutoCollectSectionConfig, DEFAULT_REQUIRES_PYTHON,
-    PYTHON_OCI_VENV_DIR, PYTHON_VENV_DIR, PathsConfig, PythonConfig, ResolvedAutoCollectRule,
+    PYTHON_VENV_DIR, PathsConfig, PythonConfig, ResolvedAutoCollectRule,
     ResolvedAutoCollectSection, ResolvedRuntimeConfig, RuntimeConfig, StashConfig,
 };

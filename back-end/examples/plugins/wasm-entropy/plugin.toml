@@ -1,0 +1,28 @@
+# Build the component and put it next to this file:
+#   cargo build --release --target wasm32-wasip2
+#   cp target/wasm32-wasip2/release/wasm_entropy.wasm .
+[plugin]
+name = "wasm-entropy"
+version = "0.1.0"
+description = "Shannon entropy of the sample, computed in a sandboxed WebAssembly component"
+authors = ["Malbox Team"]
+type = "host"
+api = "2.2"
+component = "wasm_entropy.wasm"
+
+[runtime]
+state = "persistent"
+execution = "parallel"
+
+[routing]
+stage = "static"
+accepts = ".*"
+
+[capabilities]
+sample = true
+
+[results.report]
+description = "Size and Shannon entropy of the sample"
+user_visible = true
+display_name = "Entropy"
+render = "report"

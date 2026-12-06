@@ -1,14 +1,13 @@
 //! What runs a plugin instance (its [`Workload`]) and how the daemon talks to
 //! it (its [`Channel`]).
 //!
-//! The valid combinations are `(Process, Ipc)` for privileged host plugins,
-//! `(Container, Rpc)` for restricted host plugins and `(Guest, Rpc)` for
-//! guest plugins; the manager never builds any other.
+//! The valid combinations are `(Process, Ipc)` for native host plugins,
+//! `(Wasm, Wasm)` for WASM plugins and `(Guest, Rpc)` for guest plugins; the
+//! manager never builds any other.
 
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
 
-use crate::manager::container::ContainerInstance;
 use crate::manager::ipc_reactor::IpcReactorHandle;
 use crate::transport::daemon::GrpcClient;
 
@@ -18,25 +17,26 @@ pub(crate) enum Workload {
     /// and process group so stopping it also stops everything it spawned,
     /// even descendants that moved to process groups of their own.
     Process(tokio::process::Child),
-    /// Hardened rootless-Podman container.
-    Container(ContainerInstance),
+    /// WebAssembly component run in the daemon; each task gets a fresh
+    /// instance, so there is no process to watch.
+    Wasm,
     /// Plugin inside an analysis VM; its process belongs to the VM.
     Guest,
 }
 
 impl Workload {
-    /// Isolation label used in logs and health-check failure reasons.
+    /// Runtime label used in logs and health-check failure reasons.
     pub(crate) fn kind(&self) -> &'static str {
         match self {
-            Self::Process(_) => "privileged",
-            Self::Container(_) => "restricted",
+            Self::Process(_) => "native",
+            Self::Wasm => "wasm",
             Self::Guest => "guest",
         }
     }
 
     /// Whether the workload is still running. Never reaps an exited process:
     /// its pid stays reserved, so stopping it still kills its session.
-    pub(crate) async fn is_alive(&mut self) -> bool {
+    pub(crate) fn is_alive(&mut self) -> bool {
         match self {
             Self::Process(child) => child
                 .id()
@@ -50,8 +50,7 @@ impl Workload {
                         Ok(WaitStatus::StillAlive)
                     )
                 }),
-            Self::Container(container) => container.is_running().await,
-            Self::Guest => true,
+            Self::Wasm | Self::Guest => true,
         }
     }
 }
@@ -73,4 +72,6 @@ pub(crate) enum Channel {
     },
     /// The gRPC `PluginService`.
     Rpc(GrpcClient),
+    /// Calls into the compiled component.
+    Wasm(malbox_plugin_wasm::Component),
 }

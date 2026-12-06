@@ -49,17 +49,9 @@ impl From<EngineError> for ContainerError {
     fn from(e: EngineError) -> Self {
         match e {
             EngineError::Docker(e) => Self::Docker(e),
-            EngineError::Config(m) => Self::Config(m),
             EngineError::Image(m) => Self::Image(m),
             EngineError::Io(e) => Self::Io(e),
             EngineError::Json(e) => Self::Json(e),
-            EngineError::Timeout {
-                operation,
-                duration,
-            } => Self::Timeout {
-                operation,
-                duration,
-            },
             // `EngineError` is non-exhaustive; future variants surface as text.
             other => Self::Config(other.to_string()),
         }

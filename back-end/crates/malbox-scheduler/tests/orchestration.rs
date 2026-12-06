@@ -131,6 +131,8 @@ type HostScript = dyn Fn(&str, &str, u32) -> Reply + Send + Sync;
 struct FakeHostRunner {
     script: Box<HostScript>,
     calls: Mutex<HashMap<(String, String), u32>>,
+    /// The job config of every run, in call order.
+    configs: Mutex<Vec<HashMap<String, String>>>,
 }
 
 impl FakeHostRunner {
@@ -138,6 +140,7 @@ impl FakeHostRunner {
         Arc::new(Self {
             script: Box::new(script),
             calls: Mutex::default(),
+            configs: Mutex::default(),
         })
     }
 
@@ -159,6 +162,7 @@ impl HostJobRunner for FakeHostRunner {
         cancel: CancellationToken,
     ) -> Result<Vec<PluginOutput>, JobRunError> {
         let name = req.config[job_config::ARTIFACT_NAME].clone();
+        self.configs.lock().unwrap().push(req.config.clone());
         let n = {
             let mut calls = self.calls.lock().unwrap();
             let c = calls
@@ -328,6 +332,15 @@ fn report(plugin: &str, labels: &[&str]) -> PluginOutput {
     PluginOutput {
         result_name: "report".into(),
         data: serde_json::to_vec(&body).unwrap(),
+        format: OutputFormat::Json,
+        artifact: None,
+    }
+}
+
+fn deferral(state: &str, after_secs: u64) -> PluginOutput {
+    PluginOutput {
+        result_name: malbox_plugin_transport::DEFER_RESULT_NAME.into(),
+        data: serde_json::to_vec(&json!({"state": state, "after_secs": after_secs})).unwrap(),
         format: OutputFormat::Json,
         artifact: None,
     }
@@ -773,6 +786,97 @@ async fn recoverable_retry() {
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].state, "completed");
     assert_eq!(jobs[0].attempts, 3);
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deferred_job_reruns_with_its_state() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, _, n| {
+        if n == 0 {
+            Reply::Outputs(vec![deferral(r#"{"n":1}"#, 2)])
+        } else {
+            Reply::Outputs(vec![report(analyzer, &[])])
+        }
+    });
+    let run = env
+        .start(
+            routing(vec![spec("pe", Stage::Static, "executable/.*")], vec![]),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let task_id = env
+        .submit(&run, b"MZ d", "d.exe", SubmissionParams::default())
+        .await;
+
+    let mut deferred = None;
+    for _ in 0..100 {
+        let jobs = env.jobs(task_id).await;
+        if let Some(j) = jobs.into_iter().find(|j| j.continuation.is_some()) {
+            deferred = Some(j);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let deferred = deferred.expect("the job is deferred after its first run");
+    assert_eq!(deferred.state, "ready");
+    assert_eq!(deferred.attempts, 0, "a deferral consumes no attempt");
+    assert_eq!(deferred.continuation.as_deref(), Some(r#"{"n":1}"#));
+    assert!(
+        deferred
+            .not_before
+            .is_some_and(|t| t > time::OffsetDateTime::now_utc()),
+        "the rerun waits: {:?}",
+        deferred.not_before
+    );
+    assert_eq!(host.calls("pe", "d.exe"), 1);
+
+    let task = env.wait_terminal(task_id).await;
+    assert_eq!(task.status, TaskState::Completed);
+    let configs = host.configs.lock().unwrap().clone();
+    assert_eq!(configs.len(), 2);
+    assert!(!configs[0].contains_key(job_config::CONTINUATION));
+    assert_eq!(configs[1][job_config::CONTINUATION], r#"{"n":1}"#);
+    let jobs = env.jobs(task_id).await;
+    assert_eq!(jobs[0].state, "completed");
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn retry_after_does_not_consume_attempts() {
+    let Some(env) = Env::new(|c| c.max_attempts = 3).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, _, n| {
+        if n < 5 {
+            Reply::Fail(JobRunError::RetryAfter {
+                after: Duration::ZERO,
+                message: "rate limited".into(),
+            })
+        } else {
+            Reply::Outputs(vec![report(analyzer, &[])])
+        }
+    });
+    let run = env
+        .start(
+            routing(vec![spec("pe", Stage::Static, "executable/.*")], vec![]),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let task_id = env
+        .submit(&run, b"MZ w", "w.exe", SubmissionParams::default())
+        .await;
+    let task = env.wait_terminal(task_id).await;
+
+    assert_eq!(task.status, TaskState::Completed);
+    assert_eq!(host.calls("pe", "w.exe"), 6);
+    let jobs = env.jobs(task_id).await;
+    assert_eq!(jobs[0].state, "completed");
+    assert_eq!(jobs[0].attempts, 1);
     env.finish(run).await;
 }
 

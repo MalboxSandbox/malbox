@@ -1,8 +1,7 @@
 //! Directories the daemon hands to a host plugin.
 //!
 //! The daemon tells every host plugin where its plugin directory is, as the
-//! plugin sees it: the install directory for a native process, `/plugin`
-//! inside a restricted container. Datasets declared under `[data]` in
+//! plugin sees it: its install directory. Datasets declared under `[data]` in
 //! `plugin.toml` are installed below it.
 
 use malbox_plugin_transport::env;

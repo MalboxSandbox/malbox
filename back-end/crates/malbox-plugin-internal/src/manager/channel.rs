@@ -1,7 +1,11 @@
 //! Task dispatch and responsiveness probes over a plugin's [`Channel`].
 
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
+
+use malbox_plugin_wasm::{OutputLimits, RunError, RunRequest};
 
 use prost::Message as _;
 use tokio_stream::{Stream, StreamExt as _};
@@ -9,7 +13,9 @@ use tonic::Status;
 use tracing::{debug, info};
 
 use crate::manager::error::{ManagerError, Result};
-use crate::manager::handle::{OutputFormat, PluginOutput, TaskObservers, forward_progress};
+use crate::manager::handle::{
+    OutputFormat, PluginOutput, TaskObservers, TaskProgress, forward_progress,
+};
 use crate::manager::limits::{OutputBudget, RpcLimits, sanitize_name};
 use crate::manager::workload::Channel;
 use crate::registry::types::PluginId;
@@ -22,13 +28,15 @@ const RPC_HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Channel {
     /// Run one task to completion and return every output the plugin
-    /// produced. `timeout` bounds the task; rpc outputs are held to `limits`.
+    /// produced. `timeout` bounds the task; rpc and wasm outputs are held to
+    /// `limits`.
     ///
     /// # Errors
     ///
     /// [`ManagerError::Timeout`], [`ManagerError::Crashed`],
     /// [`ManagerError::Reported`], [`ManagerError::IncompatibleApi`] (ipc
-    /// handshake), [`ManagerError::ProtocolViolation`] (rpc limits) and
+    /// handshake), [`ManagerError::ProtocolViolation`] (output limits),
+    /// [`ManagerError::Transient`] (a WASM plugin asking to be retried) and
     /// [`ManagerError::ExecutionFailed`] for dispatch or transport failures.
     #[expect(
         clippy::too_many_arguments,
@@ -81,15 +89,63 @@ impl Channel {
                 .await
                 .map_err(|_| ManagerError::Timeout(plugin_id.clone()))?
             }
+            Self::Wasm(component) => {
+                debug!(plugin = %plugin_id, task_id, "executing task in wasm component");
+                let progress = observers.progress.map(|sink| {
+                    let forward: Arc<dyn Fn(f64, String) + Send + Sync> =
+                        Arc::new(move |progress, message| sink(TaskProgress { progress, message }));
+                    forward
+                });
+                let req = RunRequest {
+                    task_id,
+                    sample_path: PathBuf::from(sample_path),
+                    config,
+                    timeout,
+                    progress,
+                    limits: OutputLimits {
+                        max_output_bytes: limits.max_output_bytes,
+                        max_task_bytes: limits.max_task_bytes,
+                        max_outputs: limits.max_outputs,
+                    },
+                };
+                let outputs = component.run(req).await.map_err(|e| match e {
+                    RunError::Timeout => ManagerError::Timeout(plugin_id.clone()),
+                    RunError::Transient { after, reason } => {
+                        ManagerError::Transient(plugin_id.clone(), after, reason)
+                    }
+                    RunError::Failed(message) => ManagerError::Reported(plugin_id.clone(), message),
+                    RunError::Violation(message) => {
+                        ManagerError::ProtocolViolation(plugin_id.clone(), message)
+                    }
+                    other => ManagerError::ExecutionFailed(plugin_id.clone(), other.to_string()),
+                })?;
+                Ok(outputs
+                    .into_iter()
+                    .map(|o| PluginOutput {
+                        result_name: if o.artifact.is_some() {
+                            sanitize_name(&o.name)
+                        } else {
+                            o.name
+                        },
+                        data: o.data,
+                        format: if o.json {
+                            OutputFormat::Json
+                        } else {
+                            OutputFormat::Bytes
+                        },
+                        artifact: o.artifact,
+                    })
+                    .collect())
+            }
         }
     }
 
     /// Whether the plugin answers on its channel. Always `true` for ipc,
-    /// whose liveness is the workload's concern; a health check bounded by
-    /// five seconds for rpc.
+    /// whose liveness is the workload's concern, and for wasm, which runs
+    /// only during a task; a health check bounded by five seconds for rpc.
     pub(crate) async fn check_responsive(&mut self) -> bool {
         match self {
-            Self::Ipc { .. } => true,
+            Self::Ipc { .. } | Self::Wasm(_) => true,
             Self::Rpc(client) => matches!(
                 tokio::time::timeout(RPC_HEALTH_TIMEOUT, client.health_check()).await,
                 Ok(Ok(_))
@@ -274,8 +330,10 @@ async fn pull_result_chunks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transport::daemon::{GuestClientTls, GuestEndpoint};
     use crate::transport::plugin::{
         LogEntryStream, PluginService, PluginServiceServer, ResultChunkStream, TaskResultStream,
+        guest_server_tls,
     };
     use tonic::{Request, Response};
 
@@ -429,18 +487,34 @@ mod tests {
 
     #[tokio::test]
     async fn stalled_result_pull_times_out() {
-        let (client_end, server_end) = tokio::net::UnixStream::pair().expect("socket pair");
-        let server = tokio::spawn(async move {
-            let incoming = tokio_stream::once(Ok::<_, std::io::Error>(server_end))
-                .chain(tokio_stream::pending());
-            tonic::transport::Server::builder()
-                .add_service(PluginServiceServer::new(StalledPull))
-                .serve_with_incoming(incoming)
-                .await
-        });
-        let client = GrpcClient::from_unix_stream(client_end)
+        let dir = tempfile::tempdir().expect("temp dir");
+        let pki = malbox_pki::GuestPki::load_or_create(dir.path()).expect("guest CA");
+        let cert = pki.issue_guest_server("m").expect("server cert");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
-            .expect("client over the socket pair");
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().expect("listener address");
+        let router = tonic::transport::Server::builder()
+            .tls_config(guest_server_tls(
+                pki.ca_pem(),
+                &cert.cert_pem,
+                &cert.key_pem,
+            ))
+            .expect("server TLS")
+            .add_service(PluginServiceServer::new(StalledPull));
+        let server = tokio::spawn(
+            router.serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+        );
+        let daemon = pki.daemon_cert();
+        let client = GrpcClient::connect(
+            &GuestEndpoint {
+                addr,
+                server_name: malbox_pki::guest_server_name("m"),
+            },
+            &GuestClientTls::from_pem(pki.ca_pem(), &daemon.cert_pem, &daemon.key_pem),
+        )
+        .await
+        .expect("client over mTLS");
         let mut channel = Channel::Rpc(client);
 
         let id = PluginId::new("p");

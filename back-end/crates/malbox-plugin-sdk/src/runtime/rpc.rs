@@ -2,9 +2,8 @@
 //!
 //! [`PluginServiceImpl`] implements the `PluginService` RPCs (lifecycle, task
 //! execution, logs, stashed results, events) once for every runtime that
-//! speaks gRPC: guest plugins in a VM and restricted host plugins in a
-//! container. What differs between them - how a task runs and how a sample
-//! path is resolved - sits behind [`TaskDriver`]. [`GuestAgentImpl`] serves
+//! speaks gRPC (guest plugins in a VM). How a task runs and how a sample
+//! path is resolved sits behind [`TaskDriver`]. [`GuestAgentImpl`] serves
 //! the guest-only file and command RPCs.
 
 use crate::context::ResultSender;

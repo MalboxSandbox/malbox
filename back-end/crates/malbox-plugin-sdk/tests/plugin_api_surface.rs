@@ -1,8 +1,8 @@
 //! Guards `PLUGIN_API`: any change to what plugin binaries depend on must bump it.
 //!
 //! The test renders the plugin-facing surface (wire types, IPC service names,
-//! postcard encodings, the gRPC proto, the C ABI, the manifest schema and the
-//! report schema) into `plugin_api_surface.snap` and compares it with the
+//! postcard encodings, the gRPC proto, the WASM plugin world, the C ABI, the
+//! manifest schema and the report schema) into `plugin_api_surface.snap` and compares it with the
 //! committed copy, whose first line records the `PLUGIN_API` it belongs to.
 //!
 //! - Surface changed, `PLUGIN_API` unchanged: fails. Bump `PLUGIN_API` (minor
@@ -157,6 +157,18 @@ fn proto(out: &mut Vec<String>) {
     }
 }
 
+/// The `malbox:plugin` world WASM plugins implement, comments dropped.
+fn wit(out: &mut Vec<String>) {
+    let path = crates_dir().join("malbox-wasm-sdk/wit/plugin.wit");
+    let source = fs::read_to_string(&path).expect("reading plugin.wit");
+    for line in source.lines() {
+        let code = line.split("//").next().unwrap_or_default().trim();
+        if !code.is_empty() {
+            out.push(format!("wit: {code}"));
+        }
+    }
+}
+
 fn locked_version(package: &str) -> String {
     let lock = fs::read_to_string(crates_dir().join("../Cargo.lock")).expect("reading Cargo.lock");
     let marker = format!("name = \"{package}\"\nversion = \"");
@@ -261,7 +273,12 @@ fn surface() -> String {
     );
     rust_items(
         "malbox-plugin-manifest",
-        &["src/manifest.rs", "src/runtime.rs", "src/isolation.rs"],
+        &[
+            "src/manifest.rs",
+            "src/runtime.rs",
+            "src/data.rs",
+            "src/capabilities.rs",
+        ],
         Structs::Include,
         &mut out,
     );
@@ -283,6 +300,7 @@ fn surface() -> String {
         &mut out,
     );
     proto(&mut out);
+    wit(&mut out);
     runtime_facts(&mut out);
     out.join("\n")
 }

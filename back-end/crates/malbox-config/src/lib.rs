@@ -51,8 +51,7 @@ pub use orchestration::{
     validate_orchestration,
 };
 pub use plugins::{
-    ContainersConfig, IsolationLevel, PluginDefaults, PluginOverride, PluginsConfig,
-    RegistryConfig, UserMapping, validate_plugins,
+    PluginDefaults, PluginOverride, PluginsConfig, RegistryConfig, WasmConfig, validate_plugins,
 };
 pub use providers::ProvidersConfig;
 pub use provisioning::ProvisionStep;

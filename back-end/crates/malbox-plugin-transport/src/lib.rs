@@ -35,3 +35,8 @@ pub const SHARED_RESULT_NAME: &str = "malbox.shared";
 /// Reserved `result_name` (JSON `{}`) asking the daemon to skip this
 /// artifact's later stages.
 pub const DROP_RESULT_NAME: &str = "malbox.drop";
+
+/// Reserved `result_name` (JSON `{"state": <string>, "after_secs": <n>}`)
+/// asking the daemon to run this job again after `after_secs`, passing
+/// `state` back as [`job_config::CONTINUATION`].
+pub const DEFER_RESULT_NAME: &str = "malbox.defer";

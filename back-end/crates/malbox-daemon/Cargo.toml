@@ -26,6 +26,7 @@ malbox-machinery = { path = "../malbox-machinery" }
 malbox-resources = { path = "../malbox-resources" }
 malbox-plugin-internal = { path = "../malbox-plugin-internal" }
 malbox-plugin-registry = { path = "../malbox-plugin-registry" }
+malbox-plugin-wasm = { path = "../malbox-plugin-wasm" }
 malbox-pki = { path = "../malbox-pki" }
 
 # Provider implementations (optional, feature-gated)
@@ -37,6 +38,8 @@ malbox-provider-container = { path = "../malbox-provider-container", optional = 
 # Provisioner implementations (optional, feature-gated)
 malbox-provisioner-ansible = { path = "../malbox-provisioner-ansible", optional = true }
 
+async-trait = { workspace = true }
+time = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 thiserror = { workspace = true }

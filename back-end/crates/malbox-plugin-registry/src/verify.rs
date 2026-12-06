@@ -2,9 +2,7 @@ use crate::error::Result;
 use crate::install::{extract_tarball, find_extracted_subdir, same_version};
 use malbox_installer::github::Release;
 use malbox_plugin_manifest::api::{ApiVersion, check_compatible};
-use malbox_plugin_manifest::binary::{
-    PluginApiError, PluginApiSource, ResolvedPluginApi, parse_plugin_manifest, resolve_plugin_api,
-};
+use malbox_plugin_manifest::binary::{PluginApiSource, parse_plugin_manifest, resolve_plugin_api};
 use malbox_plugin_manifest::{ManifestError, PluginManifest};
 use serde::{Serialize, Serializer};
 use std::path::Path;
@@ -137,7 +135,7 @@ fn read_manifest(dir: &Path, report: &mut VerifyReport) -> Option<PluginManifest
 /// Resolve the plugin API of the plugin in `dir` and check it against this
 /// host, finding the entry point as an install under the plugin's name would.
 fn check_api(manifest: &PluginManifest, dir: &Path, report: &mut VerifyReport) {
-    match manifest_api(manifest, &manifest.installed_entry_point(dir)) {
+    match resolve_plugin_api(manifest.plugin.api, &manifest.installed_entry_point(dir)) {
         Ok(resolved) => {
             report.api = Some(resolved.api);
             report.api_source = Some(resolved.source);
@@ -148,30 +146,6 @@ fn check_api(manifest: &PluginManifest, dir: &Path, report: &mut VerifyReport) {
         }
         Err(e) => report.problems.push(e.to_string()),
     }
-}
-
-/// The plugin API a plugin targets, resolved like the daemon's scanner does:
-///
-/// - a plugin packaged as an image has no entry point on the host and must
-///   declare `[plugin] api`;
-/// - any other plugin is resolved from `entry_point` by
-///   [`resolve_plugin_api`].
-pub(crate) fn manifest_api(
-    manifest: &PluginManifest,
-    entry_point: &Path,
-) -> std::result::Result<ResolvedPluginApi, PluginApiError> {
-    let declared = manifest.plugin.api;
-    if manifest.package.is_some() {
-        return declared
-            .map(|api| ResolvedPluginApi {
-                api,
-                source: PluginApiSource::Manifest,
-            })
-            .ok_or_else(|| PluginApiError::MissingDeclaration {
-                path: entry_point.to_path_buf(),
-            });
-    }
-    resolve_plugin_api(declared, entry_point)
 }
 
 /// Serialize where a plugin API was read from as `binary` or `manifest`.

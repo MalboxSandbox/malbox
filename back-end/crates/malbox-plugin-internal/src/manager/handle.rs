@@ -13,7 +13,7 @@ use tokio::sync::{Mutex, oneshot};
 use tracing::{debug, instrument};
 
 use crate::manager::error::Result;
-use crate::manager::instance::{PluginInstance, PluginLifecycle, StopMode, stop_instance};
+use crate::manager::instance::{PluginInstance, PluginLifecycle, stop_instance};
 use crate::manager::pool::Pool;
 use crate::registry::manifest::PluginStateConfig;
 use crate::registry::types::{PluginEntry, PluginId, PoolPolicy};
@@ -187,7 +187,8 @@ impl PluginHandle {
     /// [`ManagerError::IncompatibleApi`] if a host plugin announces an
     /// unsupported plugin API (the instance is then stopped and marked
     /// failed, so it is never reused), [`ManagerError::ProtocolViolation`]
-    /// if an rpc plugin exceeds an output limit, and
+    /// if an rpc or wasm plugin exceeds an output limit,
+    /// [`ManagerError::Transient`] if a wasm plugin asks to be retried, and
     /// [`ManagerError::ExecutionFailed`], [`ManagerError::Transport`] or
     /// [`ManagerError::Reactor`] for dispatch or transport failures.
     ///
@@ -254,7 +255,7 @@ impl PluginHandle {
             return;
         }
         debug!(plugin = %self.plugin_id, tasks_served = served, "retiring plugin instance");
-        stop_instance(&mut instance, StopMode::Graceful).await;
+        stop_instance(&mut instance).await;
         drop(instance);
         pool.lock()
             .await
@@ -269,7 +270,7 @@ impl PluginHandle {
             self.release_unpooled().await;
             return;
         };
-        stop_instance(&mut *self.instance.lock().await, StopMode::Kill).await;
+        stop_instance(&mut *self.instance.lock().await).await;
         pool.lock()
             .await
             .instances
