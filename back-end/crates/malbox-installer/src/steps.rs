@@ -12,8 +12,6 @@ pub mod daemon;
 pub mod frontend;
 /// Checks or provisions the `OpenSearch` search backend.
 pub mod opensearch;
-/// Enables the Podman API socket and builds the restricted plugin base image.
-pub mod plugin_runtime;
 /// Connects to or provisions the `PostgreSQL` database.
 pub mod postgres;
 /// Installs and enables systemd user services.

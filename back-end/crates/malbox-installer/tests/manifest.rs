@@ -197,22 +197,20 @@ fn manifest_resumability_tracking() {
 }
 
 #[test]
-fn plugin_runtime_step_resumes_between_config_and_systemd() {
-    assert_eq!(Step::ORDER.len(), 7);
-    assert!(Step::PluginRuntime.is_after(Step::Config));
-    assert!(Step::Systemd.is_after(Step::PluginRuntime));
-    assert_eq!(Step::PluginRuntime.to_string(), "plugin-runtime");
-    assert_eq!(
-        malbox_installer::progress::step_label(Step::PluginRuntime),
-        "Setting up the restricted plugin runtime"
-    );
+fn removed_plugin_runtime_step_resumes_at_systemd() {
+    assert_eq!(Step::ORDER.len(), 6);
+    assert!(Step::Systemd.is_after(Step::Config));
 
-    // A manifest interrupted after the new step resumes at systemd.
+    // A manifest that recorded the removed `PluginRuntime` step loads as
+    // having completed `Config`, so the install resumes at systemd.
     let tmp = TempDir::new().unwrap();
     let path = tmp.path().join("manifest.toml");
     let mut manifest = sample_manifest();
-    manifest.mark_step_completed(Step::PluginRuntime);
+    manifest.mark_step_completed(Step::Config);
     manifest.save(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("\"Config\""), "{text}");
+    std::fs::write(&path, text.replace("\"Config\"", "\"PluginRuntime\"")).unwrap();
     let loaded = Manifest::load(&path).unwrap();
-    assert_eq!(loaded.last_completed_step, Some(Step::PluginRuntime));
+    assert_eq!(loaded.last_completed_step, Some(Step::Config));
 }

@@ -352,8 +352,7 @@ async fn run_steps(
     Ok(manifest)
 }
 
-/// The configuration and restricted plugin runtime steps, recording each in
-/// the manifest once it ran.
+/// The configuration step, recorded in the manifest once it ran.
 async fn run_setup_steps(
     config: &InstallConfig,
     manifest: &mut Manifest,
@@ -378,16 +377,6 @@ async fn run_setup_steps(
             .await,
         )?;
         manifest.mark_step_completed(Step::Config);
-        manifest.save(manifest_path)?;
-    }
-
-    if should_run(Step::PluginRuntime) {
-        observe(
-            Step::PluginRuntime,
-            observer,
-            crate::steps::plugin_runtime::execute(observer).await,
-        )?;
-        manifest.mark_step_completed(Step::PluginRuntime);
         manifest.save(manifest_path)?;
     }
     Ok(())
