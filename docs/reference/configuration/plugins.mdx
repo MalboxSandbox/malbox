@@ -280,7 +280,7 @@ Declares result entries that this plugin may produce. Each key under `[results]`
 
 ## `[capabilities]`
 
-[WASM plugins](/plugin-system/configuration#wasm-plugins) only (`[plugin] component` set). Everything the plugin may do beyond computing on its job; anything not listed is denied. Installing the plugin grants these capabilities. The operator can narrow `egress` in [`[plugins.overrides.<name>]`](/reference/cli/malbox-daemon#plugin-pool-and-wasm-configuration).
+[WASM plugins](/plugin-system/configuration#wasm-plugins) only (`[plugin] component` set). Lists everything the plugin may do beyond computing on its job. The daemon denies anything not listed. Installing the plugin grants these capabilities. The operator can narrow `egress` in [`[plugins.overrides.<name>]`](/reference/cli/malbox-daemon#plugin-pool-and-wasm-configuration).
 
 ```toml
 [capabilities]
