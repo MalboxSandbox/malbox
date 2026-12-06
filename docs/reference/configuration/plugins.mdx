@@ -86,14 +86,15 @@ Core plugin identity. This section is required.
 | `authors` | `string[]` | No | List of author names. |
 | `type` | `string` | Yes | Plugin type: `"host"` or `"guest"`. |
 | `binary` | `string` | No | Executable filename. Defaults to the plugin directory name. Relevant for Python plugins (`"main.py"`). |
-| `api` | `string` | Python plugins | Plugin API the plugin targets, as `"MAJOR.MINOR"` (e.g. `"1.0"`). See [Plugin API](#plugin-api). |
+| `component` | `string` | No | WebAssembly component file, relative to the plugin directory. Makes the plugin a [WASM plugin](/plugin-system/configuration#wasm-plugins). Host plugins only; cannot be combined with `binary`, `[runtime.python]` or `[data]`, and requires `api`. The file must be a component, not a core module. |
+| `api` | `string` | Python and WASM plugins | Plugin API the plugin targets, as `"MAJOR.MINOR"` (e.g. `"1.0"`). See [Plugin API](#plugin-api). |
 
 ### Plugin API
 
 The plugin API is the compatibility contract between Malbox and its plugins. The daemon only runs plugins whose API it supports: the same major version, and no newer than its own API.
 
 - **Compiled plugins** (Rust, C++) get the API from the SDK they were built with, which embeds it in the binary. `api` is optional. If you set it, it must match the API in the binary.
-- **Python and other interpreted plugins** must set `api`, because a script carries no embedded API.
+- **Python and other interpreted plugins** and **WASM plugins** must set `api`, because a script or component carries no embedded API.
 
 A plugin that declares, or whose binary was built against, an unsupported API is never registered. The daemon logs a warning that says whether to upgrade Malbox or rebuild the plugin, and the plugin doesn't appear in plugin lists or plugin selection.
 
@@ -118,7 +119,7 @@ Controls how the plugin runtime behaves. For guest plugins, the build process ba
 | Type | Description |
 |------|-------------|
 | `"guest"` | Executes inside a sandboxed VM. Communicates via gRPC. Terminated with the sandbox after task completion. |
-| `"host"` | Executes directly on the host system via iceoryx2 IPC. Can persist across multiple tasks. |
+| `"host"` | Executes on the host system: a native process over iceoryx2 IPC, or a [WASM plugin](/plugin-system/configuration#wasm-plugins) inside the daemon. Can persist across multiple tasks. |
 
 ### Execution contexts
 
@@ -224,7 +225,6 @@ requirements = "requirements.txt"
 - **SDK wheel.** Each release ships one abi3 wheel (`malbox_plugin_sdk-<version>-cp310-abi3-manylinux_2_28_x86_64.whl`) for every Python from 3.10 up. `malbox daemon install` (or `upgrade`) puts it in `share/malbox/python/` next to the `bin/` holding `malbox`, `~/.local/share/malbox/python/` by default. A source install builds it with `maturin` when that is on `PATH`. Plugin install looks in `MALBOX_PYTHON_SDK_WHEEL` (a file or a directory) first, then `<prefix>/share/malbox/python/` next to the `malbox` binary, then `~/.local/share/malbox/python/`, and takes the wheel matching its own version. For a development build, run `maturin build --release -o ~/.local/share/malbox/python` in `back-end/crates/malbox-plugin-sdk-python`.
 - **At run time** the daemon starts `.venv/bin/python -E -s <entry>` with `.venv/bin` first on `PATH` and `VIRTUAL_ENV` set, so command-line tools installed by the requirements are found. The entry point does not need to be executable.
 - A plugin whose `.venv` is missing is skipped at scan time; reinstall it to recreate the environment.
-- **Restricted isolation.** When rootless Podman and the plugin base image are available, install also builds a second environment, `.venv-oci`, inside the base image. The plugin uses it when it runs [restricted](/plugin-system/configuration#isolation). Without them, install skips it, and the plugin can only run privileged until you reinstall it. For a plugin that requires restricted isolation, a failed build fails the install.
 - Host plugins only.
 
 ## `[routing]`
@@ -278,49 +278,30 @@ Declares result entries that this plugin may produce. Each key under `[results]`
 | `display_name` | `string` | No | Human-readable name for display in the UI. |
 | `render` | `string` | No | Rendering hint for the frontend (e.g. `"json"`). |
 
-## `[isolation]`
+## `[capabilities]`
 
-Host plugins only. States what the plugin asks of its sandbox when it runs [restricted](/plugin-system/configuration#isolation). The operator's `[plugins]` settings in `malbox.toml` decide the effective isolation and cap every limit.
+[WASM plugins](/plugin-system/configuration#wasm-plugins) only (`[plugin] component` set). Everything the plugin may do beyond computing on its job; anything not listed is denied. Installing the plugin grants these capabilities. The operator can narrow `egress` in [`[plugins.overrides.<name>]`](/reference/cli/malbox-daemon#plugin-pool-and-wasm-configuration).
 
 ```toml
-[isolation]
-require = "restricted"
-egress = ["api.example.com:443"]
-memory_mb = 2048
-cpus = 1
-pids = 64
+[capabilities]
+sample = true
+egress = ["mb-api.abuse.ch:443"]
+secrets = ["auth_key"]
+rate = ["30/min", "1000/day"]
+memory_mb = 256
 ```
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `require` | `string` | none | `"restricted"`: the plugin only runs in a restricted container, whatever the operator's default. Without it, the operator chooses. |
-| `egress` | `string[]` | `[]` | Outbound `host:port` destinations the plugin needs when restricted. The host is a DNS name or an IPv4 address. A destination is only reachable when the operator also grants it in `[plugins.overrides.<name>] egress`. |
-| `memory_mb` | `integer` | `[plugins.containers] memory_mb` | Memory limit in MiB. Must be at least 1. |
-| `cpus` | `integer` | `[plugins.containers] cpus` | CPU limit. Must be at least 1. |
-| `pids` | `integer` | `[plugins.containers] pids` | Process limit. Must be at least 1. |
-
-A request above the operator's cap is lowered to the cap, and the daemon logs a warning that names the field.
-
-## `[package]`
-
-Host plugins only. The plugin ships as an OCI image instead of an entry point in its directory. A plugin with `[package]` always runs restricted, must declare `[plugin] api`, and cannot use `[runtime.python]`.
-
-```toml
-[package]
-image = "ghcr.io/acme/my-tool:1.4"
-signature = { key = "cosign.pub" }
-```
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `image` | `string` | Yes | Image reference. `malbox daemon plugin install` pins it to a digest, and the daemon always runs that digest. |
-| `signature` | `table` | No | Signature the image must carry, verified with [cosign](https://github.com/sigstore/cosign) at install time. Set either `key` (a public key file, relative to the plugin directory) or both `identity` and `issuer` (keyless certificate identity and OIDC issuer). |
-
-`cosign` must be on `PATH` (or set `MALBOX_COSIGN` to its path) when a signature is declared or the operator sets `[plugins.containers] require_signatures = true`. Without a verified signature, such an install fails.
+| `sample` | `bool` | `false` | May read the sample bytes. |
+| `egress` | `string[]` | `[]` | `host:port` destinations the plugin may reach, over HTTPS only. The host is a DNS name or an IPv4 address. Host-local destinations are refused: `localhost`, `*.localhost`, and loopback (`127.0.0.0/8`), unspecified (`0.0.0.0`) and link-local (`169.254.0.0/16`) addresses. Private ranges such as `10.0.0.0/8` are allowed. A name that resolves to a host-local address is refused when the request is made. |
+| `secrets` | `string[]` | `[]` | Names of the [secrets](/plugin-system/configuration#secrets) the plugin may use. Each matches `[A-Za-z0-9_]+`; names must be unique. |
+| `rate` | `string[]` | `[]` | HTTP request limits as `"N/unit"`, where `N` is from 1 to 2147483647 and `unit` is `s`, `min`, `h`, `day` or `week`. At most one entry per unit. A request over a limit is denied with the seconds until its window ends. |
+| `memory_mb` | `integer` | `256` | Linear memory in MiB. At least 16. Capped by the operator's `[plugins.wasm] memory_mb`. |
 
 ## `[data.<name>]`
 
-Host plugins only. Each table declares a dataset, such as a rule set or model, that `malbox daemon plugin install` downloads, checks and unpacks into `malbox-data/<name>/` in the plugin directory. The name may only contain `A-Z`, `a-z`, `0-9`, `_` and `-`.
+Native host plugins only; a WASM plugin has no filesystem to read a dataset from. Each table declares a dataset, such as a rule set or model, that `malbox daemon plugin install` downloads, checks and unpacks into `malbox-data/<name>/` in the plugin directory. The name may only contain `A-Z`, `a-z`, `0-9`, `_` and `-`.
 
 ```toml
 [data.rules]
@@ -334,19 +315,20 @@ sha256 = "<64 lowercase hex characters>"
 | `sha256` | `string` | required | Expected SHA-256 of the download, 64 lowercase hex characters. The install fails on a mismatch. |
 | `archive` | `string` | `"tar.gz"` | `"tar.gz"` unpacks a gzip-compressed tarball; `"none"` stores the file as is. |
 
-The daemon passes the plugin directory in `MALBOX_PLUGIN_DIR` (`/plugin` inside a restricted container). In Rust, `malbox_plugin_sdk::data_dir("<name>")` returns a dataset's directory. The install records the image digest and dataset hashes in `malbox-pins.json`. Together with the plugin version, they form the plugin's fingerprint, which is part of the [result cache](/task-management/orchestration#result-cache) key.
+The daemon passes the plugin directory in `MALBOX_PLUGIN_DIR`. In Rust, `malbox_plugin_sdk::data_dir("<name>")` returns a dataset's directory. The install records the dataset hashes in `malbox-pins.json`. Together with the plugin version (and, for WASM plugins, the SHA-256 of the component), they form the plugin's fingerprint, which is part of the [result cache](/task-management/orchestration#result-cache) key. Editing a WASM plugin's component therefore invalidates its cached results.
 
 ## Validation
 
 The daemon validates each plugin directory when scanning and registers only plugins that pass every check. It skips every other directory and logs a warning that names the reason. A skipped plugin never appears in `malbox plugin list`, `GET /v1/plugins` or plugin selection in the web UI. A plugin is skipped when:
 
-- its manifest is not valid TOML, contains unknown keys, or breaks a name, version, scope, routing, or parameter rule below;
+- its manifest is not valid TOML, contains unknown keys (including the `[isolation]` and `[package]` tables removed in plugin API 2.2), or breaks a name, version, scope, routing, or parameter rule below;
 - its runtime settings are invalid;
-- its entry point is missing, or (for host plugins without `[runtime.python]`) not executable;
+- its entry point is missing, or (for host plugins without `[runtime.python]` or `component`) not executable;
 - it declares `[runtime.python]` but its `.venv` interpreter is missing;
-- it uses `[isolation]`, `[package]` or `[data]` as a guest plugin, breaks a rule in those sections, or has a dataset or (with `[package]`) an image digest that was not pinned at install;
-- it must run restricted (`[isolation] require` or `[package]`) but `[plugins.overrides.<name>]` sets `isolation = "privileged"`;
-- a compiled binary has no embedded plugin API (not built with the malbox SDK), its `api` differs from the binary's, or a Python plugin has no `api`;
+- its `component` is not a WebAssembly component (for example, a core module);
+- it uses `[data]` as a guest or WASM plugin, breaks a rule in that section, or has a dataset that was not pinned at install;
+- it sets `component` together with `binary` or `[runtime.python]`, or as a guest plugin, or has `[capabilities]` without `component`, or breaks a `[capabilities]` rule;
+- a compiled binary has no embedded plugin API (not built with the malbox SDK), its `api` differs from the binary's, or a Python or WASM plugin has no `api`;
 - its plugin API is one this Malbox does not support.
 
 The daemon enforces the following constraints:
@@ -368,6 +350,12 @@ The daemon enforces the following constraints:
 | Parameter names | Must match `[A-Za-z0-9_]+`. |
 | Parameter defaults | Must match the declared `type`. |
 | Auto-collect rules | `relation` must be a known relation other than `root`; globs must be valid; only allowed under `artifacts`. |
+| `[plugin] component` | Host plugins only; relative path inside the plugin directory; not with `binary`, `[runtime.python]` or `[data]`; requires `api`. |
+| `[capabilities]` | Only with `[plugin] component`. |
+| `capabilities.egress` | Each entry `host:port`, the host a DNS name or an IPv4 address; not `localhost`, `*.localhost`, or a loopback, unspecified or link-local address. |
+| `capabilities.secrets` | Non-empty, `[A-Za-z0-9_]+`, unique. |
+| `capabilities.rate` | Each entry `N/unit` with `N` from 1 to 2147483647 and `unit` one of `s`, `min`, `h`, `day`, `week`; no two entries with the same unit. |
+| `capabilities.memory_mb` | Must be >= 16. |
 
 <Note>
 Changing any runtime setting requires rebuilding the plugin (for guest plugins) or restarting the daemon (for host plugins).

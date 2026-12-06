@@ -1,0 +1,156 @@
+---
+title: "Creating a WASM plugin"
+description: "Build a sandboxed host plugin as a WebAssembly component with the Malbox WASM SDK"
+---
+
+## Getting started
+
+A WASM plugin is a host plugin built as a WebAssembly component. The daemon runs it in-process with wasmtime, in a sandbox: it can only do what its manifest declares in [`[capabilities]`](/reference/configuration/plugins#capabilities). Use it for plugins that call remote services or that you do not want to run with the daemon's privileges. See [WASM plugins](/plugin-system/configuration#wasm-plugins) for the sandbox, secrets, and scheduling behaviour.
+
+## Prerequisites
+
+- A Rust toolchain with the `wasm32-wasip2` target: `rustup target add wasm32-wasip2`
+- The `malbox-wasm-sdk` crate from `back-end/crates/malbox-wasm-sdk` in the Malbox repository
+
+## Project structure
+
+<Tree>
+  <Tree.Folder name="wasm-echo/" defaultOpen>
+    <Tree.File name="Cargo.toml" />
+    <Tree.File name="plugin.toml" />
+    <Tree.Folder name="src" defaultOpen>
+      <Tree.File name="lib.rs" />
+    </Tree.Folder>
+  </Tree.Folder>
+</Tree>
+
+### `Cargo.toml`
+
+```toml
+[package]
+name = "wasm-echo"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+malbox-wasm-sdk = { path = "../malbox/back-end/crates/malbox-wasm-sdk" }
+serde_json = "1"   # for the HTTP example below
+```
+
+### `plugin.toml`
+
+`[plugin] component` names the component file and makes this a WASM plugin. WASM plugins must declare `api`.
+
+```toml
+[plugin]
+name = "wasm-echo"
+version = "0.1.0"
+type = "host"
+api = "2.2"
+component = "wasm_echo.wasm"
+
+[runtime]
+state = "persistent"
+execution = "parallel"
+
+[routing]
+stage = "static"
+accepts = ".*"
+
+[capabilities]
+sample = true
+```
+
+### `src/lib.rs`
+
+Implement `Plugin::run` and export the type with `export_plugin!`:
+
+```rust
+use malbox_wasm_sdk::{Failure, Job, Outcome, Plugin};
+
+struct Echo;
+
+impl Plugin for Echo {
+    fn run(job: Job) -> Result<Outcome, Failure> {
+        malbox_wasm_sdk::log::info(&format!("analysing {}", job.artifact.sha256));
+        Ok(Outcome::Nothing)
+    }
+}
+
+malbox_wasm_sdk::export_plugin!(Echo);
+```
+
+## Build and install
+
+```bash
+cargo build --release --target wasm32-wasip2
+cp target/wasm32-wasip2/release/wasm_echo.wasm .
+malbox daemon plugin install ./
+```
+
+Installing a local WASM plugin never runs a build: Malbox copies the directory as is, so build the component first. The install grants the plugin's capabilities and shows them in a `Granting capabilities` step. With [`watch = true`](/reference/cli/malbox-daemon#plugin-registry-configuration), copying the directory into the plugins directory works too.
+
+## Results
+
+`run` returns one of:
+
+| Return value | Effect |
+|--------------|--------|
+| `Outcome::Report(json)` | A report. Build it with `malbox_wasm_sdk::report` (the same types as `malbox_plugin_sdk::report`) and `Outcome::from_report(&report)`. |
+| `Outcome::Nothing` | Nothing to report. |
+| `Outcome::later(&state, after_secs)` | Run the job again after `after_secs` (1 s to 1 day), passing `state` (up to 64 KiB) back as `job.state::<T>()`. Artifacts emitted and `drop_current()` called during this run are discarded. |
+| `Err(Failure::retry(secs, reason))` | Retry later (`Failure::Transient`); `0` uses the scheduler's default delay, and waits are capped at one day. The reason is shown as the job's message. |
+| `Err(Failure::Failed(message))` | The job fails. |
+
+Deferrals and transient retries consume no attempt. See [Deferral and transient failures](/plugin-system/configuration#deferral-and-transient-failures).
+
+## SDK helpers
+
+| Helper | Description |
+|--------|-------------|
+| `job.params::<T>()`, `job.state::<T>()`, `job.indicators()` | Resolved parameters, the state of the last deferral, and indicators (with `routing.uses_indicators`). |
+| `sample::read(offset, len)`, `sample::read_all()` | Read the sample. Needs `sample = true`. `read_all` fails with `Failure::Failed` when the sample does not fit in the plugin's memory; read large samples in pieces. |
+| `log::{debug, info, warn, error}`, `log::progress(fraction, message)` | Logs and job progress. |
+| `artifact::emit(name, data, Relation, Disposition::Analyze \| Store)`, `artifact::drop_current()` | Emit a child artifact; drop the current artifact from further analysis. |
+| `kv::get(key)?`, `kv::put(key, value, ttl_secs)` | The plugin's [key/value store](/plugin-system/configuration#key-value-store-and-rate-limits). `get` returns `Failure::Transient` when the store is unavailable, so a plugin never mistakes an outage for a missing key. There is no delete; put with `ttl_secs` `Some(0)` to expire a key. |
+| `http::Request::{get, post, new}` | HTTPS request to a granted `egress` destination, with `.header`, `.body`, `.form(&[(k, v)])`, `.json(&v)?` and `.send()`. The host sets `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` and the other hop-by-hop headers; a request that sets them is denied. |
+| `Response::{status, header, bytes, text, json::<T>(), raise_for_status()}` | Read a response. `raise_for_status` turns 429 and 5xx into `Failure::Transient` (after `Retry-After`, at most one day, else 60 s) and other 4xx into `Failure::Failed`. |
+
+`send` turns a rate-limit denial into `Failure::Transient` with the window's wait, a network error into `Failure::Transient` with the error as reason, and a denied request into `Failure::Failed`.
+
+### Secrets
+
+Declare a secret in `[capabilities] secrets` and reference it as `{secret.NAME}` in a URL or header value. The daemon substitutes the value, which the plugin never sees:
+
+```rust
+use malbox_wasm_sdk::http::Request;
+
+let answer: serde_json::Value = Request::post("https://mb-api.abuse.ch/api/v1/")
+    .header("Auth-Key", "{secret.auth_key}")
+    .form(&[("query", "get_info"), ("hash", &job.artifact.sha256)])
+    .send()?
+    .raise_for_status()?
+    .json()?;
+```
+
+The operator writes the value to `<secrets_dir>/<plugin>/<name>`. See [Secrets](/plugin-system/configuration#secrets).
+
+## Interface
+
+The plugin implements the WIT world `malbox:plugin@1.0.0` in `back-end/crates/malbox-wasm-sdk/wit/plugin.wit`. Components built with other languages implement the same world. The component exports `run(job) -> result<outcome, failure>`:
+
+- `job`: `task-id`, `job-id`, `artifact` (`sha256`, `kind`, `name`, `depth`, `size`), `params` (JSON object), `indicators` (JSON array, `"[]"` unless `routing.uses_indicators`), `state` (the state of the previous deferral).
+- `outcome`: `report(json)`, `nothing`, or `deferred({state, after-secs})`.
+- `failure`: `transient({after-secs, reason})` or `failed(message)`.
+
+Host imports: `log`, `progress`, `sample-read`, `emit-artifact`, `drop-artifact`, `http` (errors `denied`, `network`, `quota(secs)`), `kv-get` (`result<option<list<u8>>, string>`), and `kv-put` (key up to 256 bytes, value up to 1 MiB, 10 000 keys per plugin).
+
+A plugin's linear memories together may not exceed its `memory_mb`; a component that grows past it traps.
+
+## Examples
+
+- `back-end/examples/plugins/wasm-entropy`: reads the sample and reports its Shannon entropy.
+- `back-end/examples/plugins/wasm-malwarebazaar`: looks up the sample's hash on MalwareBazaar with an API key secret and a rate limit.

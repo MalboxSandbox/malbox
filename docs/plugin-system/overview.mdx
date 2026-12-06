@@ -21,7 +21,7 @@ Explore the available configurations in the [plugin configuration pages](/plugin
 
 Malbox's plugin system uses [iceoryx2](https://github.com/eclipse-iceoryx/iceoryx2), an inter-process communication (IPC) library with notable features such as zero-copy and lock-free communication. Each plugin runs as a dedicated process that communicates with the core system and other plugins through iceoryx2.
 
-<Note>Host plugins use iceoryx2 IPC as described below. [Restricted](/plugin-system/configuration#isolation) host plugins run in a container and talk to the daemon over gRPC on a unix socket instead. Guest plugins run inside VMs and communicate with the daemon over gRPC instead - see the [guest plugin guide](/plugin-guides/creating-a-rust-plugin) for details.</Note>
+<Note>Native host plugins use iceoryx2 IPC as described below. [WASM plugins](/plugin-system/configuration#wasm-plugins) run inside the daemon with wasmtime instead, in a sandbox. Guest plugins run inside VMs and communicate with the daemon over gRPC instead - see the [guest plugin guide](/plugin-guides/creating-a-rust-plugin) for details.</Note>
 
 ### IPC architecture
 

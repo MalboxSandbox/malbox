@@ -11,7 +11,7 @@ Plugins can run either on the host system or inside a sandboxed (guest) environm
 
 | Type | Transport | Lifecycle | Use case |
 |------|-----------|-----------|----------|
-| **Host** | iceoryx2 IPC (shared memory); gRPC over a unix socket when [restricted](#isolation) | Can persist across tasks | Analysis that needs host-level access or long-lived state (ML models, signature databases) |
+| **Host** | iceoryx2 IPC (shared memory) for native plugins; in-process calls for [WASM plugins](#wasm-plugins) | Can persist across tasks | Analysis that needs host-level access or long-lived state (ML models, signature databases), or sandboxed analysis and remote services ([WASM](#wasm-plugins)) |
 | **Guest** | gRPC | Terminated with sandbox after each task | Analysis inside a VM that monitors the sample at runtime (ETW, syscall tracing) |
 
 Host plugins implement the `HostPlugin` trait with `on_task`, `on_start`, `on_stop`, `on_event`, and `health_check` handlers. Guest plugins implement the `GuestPlugin` trait with `on_start`, `on_stop`, `execute_sample`, and `health_check` handlers. In detonations run by the daemon, the daemon launches the sample after every guest plugin's `on_start` returns, so `execute_sample` is not called; see [Sample launch](/task-management/orchestration#sample-launch).
@@ -96,24 +96,51 @@ description = "Extra passwords to try"
 
 Your plugin reads the resolved values (defaults overlaid with the submission's overrides) through `params()` on the task info. See the [`[parameters]` reference](/reference/configuration/plugins#parameters).
 
-## Isolation
+## WASM plugins
 
-The operator decides how each host plugin is isolated from the host, in the `[plugins]` section of `malbox.toml` (see [Plugin isolation configuration](/reference/cli/malbox-daemon#plugin-isolation-configuration)):
+A host plugin runs either as a **native** process (Rust, Python or C++, over iceoryx2, with the daemon user's privileges) or as a **WASM** plugin: a WebAssembly component that the daemon runs in-process with [wasmtime](https://wasmtime.dev/), in a sandbox. Setting [`[plugin] component`](/reference/configuration/plugins#plugin) makes a plugin a WASM plugin. See [Creating a WASM plugin](/plugin-guides/creating-a-wasm-plugin) to build one.
 
-| Isolation | How the plugin runs |
-|-----------|---------------------|
-| `privileged` (default) | A native process with the daemon user's privileges. |
-| `restricted` | A hardened rootless Podman container: no network, a read-only root filesystem, no capabilities, a Malbox seccomp profile, and memory, CPU and process limits. The plugin directory is mounted read-only at `/plugin`, and each sample is staged read-only under `/in`. The plugin talks to the daemon over gRPC on a unix socket. |
-
-A plugin always runs restricted when its manifest sets `[isolation] require = "restricted"` or ships as an image with `[package]`. Plugins declare what they need inside the container in [`[isolation]`](/reference/configuration/plugins#isolation): resource requests and the `host:port` destinations they must reach. A restricted container reaches only the destinations that both the manifest requests and the operator grants, through a proxy that Malbox passes to the plugin in `HTTPS_PROXY` and `HTTP_PROXY`.
+A WASM plugin can do nothing it does not declare in [`[capabilities]`](/reference/configuration/plugins#capabilities):
 
 ```toml
-[isolation]
-egress = ["api.example.com:443"]
-memory_mb = 2048
+[capabilities]
+sample = true                      # read the sample bytes
+egress = ["mb-api.abuse.ch:443"]   # HTTPS destinations
+secrets = ["auth_key"]             # secret names
+rate = ["30/min"]                  # request limits
 ```
 
-Restricted plugins run in the plugin base image (`localhost/malbox-plugin-base:1`) unless they ship their own image. Datasets declared in [`[data.<name>]`](/reference/configuration/plugins#data-%3Cname%3E) are downloaded and checked at install time, so the plugin needs no network to fetch them.
+Egress never reaches the daemon host itself: `localhost`, `*.localhost`, and loopback, unspecified and link-local addresses (such as `127.0.0.1`, `0.0.0.0` and `169.254.169.254`) are refused in `plugin.toml` and in overrides, and a name that resolves to such an address is refused when the request is made. Private ranges such as `10.0.0.0/8` stay allowed for internal services.
+
+Installing the plugin grants its capabilities, and `malbox daemon plugin update` prints the grants whenever an update changes them. The operator can only narrow its egress, with `egress` in [`[plugins.overrides.<name>]`](/reference/cli/malbox-daemon#plugin-pool-and-wasm-configuration).
+
+### Sandbox
+
+- No filesystem, sockets, DNS, environment variables or inherited stdio.
+- A fresh instance for every job, so no guest state survives a job.
+- The job times out at the plugin's timeout. Linear memory is limited to the granted `memory_mb`; exceeding it stops the plugin, not the daemon.
+- Outputs are bounded like those of other plugins (256 MiB per output, 1 GiB per job, 4096 outputs).
+- HTTP goes only to granted destinations over HTTPS. Redirects are returned to the plugin, not followed. Each request has 30 s and a 16 MiB response cap, with user agent `malbox/<version>`.
+- Logs have secrets redacted and control characters stripped, and are cut at 4096 characters per line and 1000 lines per run.
+
+### Secrets
+
+The daemon reads a secret from `<secrets_dir>/<plugin>/<name>` (default `secrets_dir`: `<paths.config_dir>/secrets`), trimming trailing whitespace, at every run, so rotating a secret needs no restart. A missing file leaves the secret unset.
+
+The plugin never sees secret values. It writes `{secret.NAME}` in a request URL or header value, and the daemon substitutes it; bodies are never substituted. Secret values of 4 characters or more are replaced by `[secret]` in responses, logs and error text. A request that names an unset secret fails with `secret NAME is not set (expected file <path>)`.
+
+### Deferral and transient failures
+
+A WASM plugin can end a job in two more ways than with a report or nothing:
+
+- **Defer**: run the job again after a delay (1 s to 1 day) and hand the plugin a state string (up to 64 KiB). Use it to poll a remote analysis.
+- **Transient failure**: retry later, after the delay the plugin asks for or [`retry_backoff_secs`](/reference/configuration/orchestration#retries-and-re-runs), whichever is longer. The job keeps the state of its last deferral. The Rust guest SDK turns an HTTP quota denial from `rate` into a transient failure.
+
+Neither consumes an attempt, so `max_attempts` does not bound them. The artifact and task deadlines do: raise [`max_artifact_time_secs`](/reference/configuration/orchestration#per-task-limits) for long remote analyses.
+
+### Key-value store and rate limits
+
+Each WASM plugin has a key/value store persisted in PostgreSQL: keys up to 256 bytes, values up to 1 MiB, an optional TTL, and at most 10 000 keys per plugin. `rate` limits count HTTP requests in fixed windows that start at the first request. They are persisted in PostgreSQL and shared by all instances of the plugin.
 
 ## Instance pools
 
