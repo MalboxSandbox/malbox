@@ -1,0 +1,14 @@
+[package]
+name = "malbox-report"
+version.workspace = true
+edition = "2024"
+description = "The malbox report envelope: a structured, frontend-renderable plugin result"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

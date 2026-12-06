@@ -7,7 +7,7 @@
 //! `ready_unix` first.
 
 use malbox_plugin_manifest::parse_manifest_unchecked;
-use malbox_plugin_sdk::report::SCHEMA_VERSION;
+use malbox_plugin_sdk::report::{IntoPluginResult, SCHEMA_VERSION};
 use malbox_plugin_sdk::{Context, HealthStatus, HostPlugin, Plugin, PluginMeta, Report, SdkError};
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};

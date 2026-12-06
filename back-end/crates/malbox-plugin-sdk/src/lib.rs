@@ -73,9 +73,9 @@ pub mod prelude {
     pub use crate::plugin::{GuestPlugin, HostPlugin, LaunchResult, Plugin};
     pub use crate::report::{
         ArtifactRef, Block, CalloutLevel, Classification, Column, Confidence, GraphEdge, GraphNode,
-        Indicator, IndicatorKind, IndicatorKindError, KvPair, PluginInfo, REPORT_RESULT_NAME,
-        Report, ReportBuilder, ReportSource, ReportView, SCHEMA_VERSION, Section, SectionBuilder,
-        TimelineEvent, TreeNode, TreeStyle, Ttp, Verdict,
+        Indicator, IndicatorKind, IndicatorKindError, IntoPluginResult, KvPair, PluginInfo,
+        REPORT_RESULT_NAME, Report, ReportBuilder, ReportSource, ReportView, SCHEMA_VERSION,
+        Section, SectionBuilder, TimelineEvent, TreeNode, TreeStyle, Ttp, Verdict,
     };
     pub use crate::result::PluginResult;
 
@@ -95,8 +95,8 @@ pub use meta::{ExecutionContext, PluginMeta, PluginState};
 pub use paths::{data_dir, plugin_dir};
 pub use plugin::{GuestPlugin, HostPlugin, LaunchResult, Plugin};
 pub use report::{
-    CustomKind, IndicatorKind, IndicatorKindError, REPORT_RESULT_NAME, Report, ReportBuilder,
-    SCHEMA_VERSION, SectionBuilder, Verdict,
+    CustomKind, IndicatorKind, IndicatorKindError, IntoPluginResult, REPORT_RESULT_NAME, Report,
+    ReportBuilder, SCHEMA_VERSION, SectionBuilder, Verdict,
 };
 pub use result::PluginResult;
 #[cfg(feature = "host-rpc")]

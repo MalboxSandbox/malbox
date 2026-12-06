@@ -1,6 +1,6 @@
 use malbox_plugin_sdk::report::{
-    ArtifactRef, Classification, Confidence, Indicator, Report, ReportBuilder, ReportSource,
-    ReportView, Section, SectionBuilder, Ttp,
+    ArtifactRef, Classification, Confidence, Indicator, IntoPluginResult, Report, ReportBuilder,
+    ReportSource, ReportView, Section, SectionBuilder, Ttp,
 };
 use malbox_plugin_sdk::result::PluginResult;
 use pyo3::prelude::*;

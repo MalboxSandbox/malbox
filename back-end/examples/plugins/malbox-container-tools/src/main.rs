@@ -201,8 +201,8 @@ impl Tools {
         let tools = config::load_tools(&paths.config_dir, &settings);
         let socket = match &settings.socket {
             Some(socket) => socket.clone(),
-            None => malbox_config::plugins::ContainersConfig::default()
-                .socket_uri()
+            None => malbox_config::storage::runtime_dir()
+                .map(|d| format!("unix://{}/podman/podman.sock", d.display()))
                 .map_err(|e| format!("cannot locate the rootless Podman socket: {e}"))?,
         };
         let instance = Instance::create(&paths.state_dir)?;

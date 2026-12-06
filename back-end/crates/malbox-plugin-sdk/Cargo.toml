@@ -14,6 +14,7 @@ testkit = []
 [dependencies]
 malbox-plugin-transport = { path = "../malbox-plugin-transport" }
 malbox-plugin-macros = { path = "../malbox-plugin-macros" }
+malbox-report = { path = "../malbox-report" }
 
 serde = { workspace = true }
 serde_json = { workspace = true }

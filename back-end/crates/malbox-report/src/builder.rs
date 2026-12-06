@@ -2,7 +2,7 @@
 //!
 //! Use [`ReportBuilder`] to assemble a report from its parts and
 //! [`SectionBuilder`] (via [`ReportBuilder::section`]) to add presentation
-//! blocks. See the parent [`report`](super) module for how the envelope
+//! blocks. See the [crate root](crate) for how the envelope
 //! is structured.
 
 use super::{
@@ -227,7 +227,7 @@ impl ReportBuilder {
         self
     }
 
-    /// Register a sibling [`PluginResult`](crate::result::PluginResult) as an artifact.
+    /// Register a sibling plugin result as an artifact.
     #[must_use]
     pub fn artifact(mut self, artifact: ArtifactRef) -> Self {
         self.report.artifacts.push(artifact);
