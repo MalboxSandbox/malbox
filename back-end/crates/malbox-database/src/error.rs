@@ -36,6 +36,9 @@ pub enum DatabaseError {
     /// A result cache repository operation failed.
     #[error("{0}")]
     ResultCache(#[from] ResultCacheError),
+    /// A WASM plugin store operation failed.
+    #[error("{0}")]
+    PluginStore(#[from] PluginStoreError),
     /// Database has an applied migration whose checksum differs from this build's.
     #[error(
         "database schema was created by an incompatible malbox version (migration {version} \
@@ -352,6 +355,10 @@ crud_error!(JobError, "Failures of operations on the `jobs` table.");
 crud_error!(
     ResultCacheError,
     "Failures of operations on the `result_cache` table."
+);
+crud_error!(
+    PluginStoreError,
+    "Failures of operations on the `plugin_kv` and `plugin_rate_windows` tables."
 );
 
 /// Failures of operations on the `plugin_reports` table.

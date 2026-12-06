@@ -12,6 +12,8 @@ pub mod jobs;
 pub mod machinery;
 /// Reports produced by plugins for tasks, samples, and artifacts.
 pub mod plugin_reports;
+/// Key/value store and rate-limit windows of WASM plugins.
+pub mod plugin_store;
 /// Records of machine provisioning attempts.
 pub mod provision_runs;
 /// Provisioning recipes describing how machines are built.

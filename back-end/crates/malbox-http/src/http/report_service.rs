@@ -1224,6 +1224,7 @@ mod tests {
             started_on: None,
             completed_on: None,
             created_on: OffsetDateTime::now_utc(),
+            continuation: None,
         }
     }
 

@@ -16,7 +16,7 @@ const JOB_COLUMNS: &str = "id, task_id, artifact_id, kind::text as kind, analyze
     stage::text as stage, priority, state::text as state, attempts, max_attempts, reruns, \
     ignore_cache, error_class::text as error_class, error_message, cache_key, cached_from_job_id, \
     drop_requested, machine_id, snapshot_id, guest_plugins, detonation, not_before, started_on, \
-    completed_on, created_on";
+    completed_on, created_on, continuation";
 
 /// Terminal job states.
 pub const TERMINAL_STATES: [&str; 5] = ["completed", "failed", "skipped", "cached", "canceled"];
@@ -74,6 +74,9 @@ pub struct Job {
     pub completed_on: Option<OffsetDateTime>,
     /// When the row was inserted.
     pub created_on: OffsetDateTime,
+    /// State the plugin returned when it last deferred this job; passed to
+    /// its next run.
+    pub continuation: Option<String>,
 }
 
 impl Job {
@@ -260,7 +263,7 @@ pub async fn reset_job_for_rerun(
     sqlx::query(
         "update jobs set state = 'ready', reruns = reruns + 1, ignore_cache = $2, \
          error_class = null, error_message = null, started_on = null, completed_on = null, \
-         drop_requested = false, \
+         drop_requested = false, continuation = null, \
          not_before = null where id = $1",
     )
     .bind(id)
@@ -290,7 +293,7 @@ pub async fn reset_job_for_rescan(
     sqlx::query(
         "update jobs set state = 'blocked', attempts = 0, ignore_cache = $2, \
          error_class = null, error_message = null, started_on = null, completed_on = null, \
-         drop_requested = false, \
+         drop_requested = false, continuation = null, \
          not_before = null where id = $1",
     )
     .bind(id)
@@ -319,6 +322,61 @@ pub async fn schedule_retry(
     )
     .bind(id)
     .bind(error_class)
+    .bind(error_message)
+    .bind(not_before)
+    .execute(conn)
+    .await
+    .map_err(|e| update_err(format_args!("job {id}"), e))?;
+    Ok(())
+}
+
+/// Put a running job back in the queue because its plugin deferred it: it
+/// runs again with `continuation` not before `not_before`. The claim's
+/// attempt is given back, since waiting is not failing.
+///
+/// # Errors
+///
+/// Returns [`JobError::UpdateFailed`] when the update fails.
+pub async fn defer_job(
+    conn: impl PgExecutor<'_>,
+    id: i64,
+    continuation: &str,
+    not_before: OffsetDateTime,
+) -> Result<()> {
+    sqlx::query(
+        "update jobs set state = 'ready', attempts = greatest(attempts - 1, 0), \
+         continuation = $2, not_before = $3, started_on = null, error_class = null, \
+         error_message = null where id = $1",
+    )
+    .bind(id)
+    .bind(continuation)
+    .bind(not_before)
+    .execute(conn)
+    .await
+    .map_err(|e| update_err(format_args!("job {id}"), e))?;
+    Ok(())
+}
+
+/// Put a running job back in the queue because its plugin asked to be
+/// retried later: it runs again, with its continuation kept, not before
+/// `not_before`. The claim's attempt is given back, since waiting is not
+/// failing; the error is recorded as recoverable.
+///
+/// # Errors
+///
+/// Returns [`JobError::UpdateFailed`] when the update fails.
+pub async fn schedule_wait(
+    conn: impl PgExecutor<'_>,
+    id: i64,
+    error_message: &str,
+    not_before: OffsetDateTime,
+) -> Result<()> {
+    sqlx::query(
+        "update jobs set state = 'ready', attempts = greatest(attempts - 1, 0), \
+         not_before = $3, started_on = null, \
+         error_class = 'recoverable'::job_error_class, error_message = $2 where id = $1",
+    )
+    .bind(id)
     .bind(error_message)
     .bind(not_before)
     .execute(conn)
