@@ -108,7 +108,7 @@ A failed job does not fail its task. A task is `failed` only when every job of t
 
 ### Result cache
 
-Host job results are cached by artifact SHA-256, plugin name, plugin fingerprint, resolved parameters, and the `deep_scan` and `ignore_filtering` submission flags. The fingerprint combines the plugin version with the image digest and dataset hashes pinned at [install](/reference/configuration/plugins#data-%3Cname%3E). When an identical job runs again, Malbox copies the earlier report and child artifacts instead of running the plugin, and marks the job `cached`.
+Host job results are cached by artifact SHA-256, plugin name, plugin fingerprint, resolved parameters, and the `deep_scan` and `ignore_filtering` submission flags. The fingerprint combines the plugin version, the SHA-256 of the component for [WASM plugins](/plugin-system/configuration#wasm-plugins), and the dataset hashes pinned at [install](/reference/configuration/plugins#data-%3Cname%3E). When an identical job runs again, Malbox copies the earlier report and child artifacts instead of running the plugin, and marks the job `cached`.
 
 A plugin is not cached when it sets `cacheable = false`, sets `uses_indicators = true`, or declares `monitored_keys`. A submission with `ignore_cache` bypasses the cache. Detonations are never cached.
 
