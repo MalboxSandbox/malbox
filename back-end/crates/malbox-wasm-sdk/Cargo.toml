@@ -1,0 +1,14 @@
+[package]
+name = "malbox-wasm-sdk"
+version.workspace = true
+edition = "2024"
+description = "Guest SDK for malbox WASM plugins (wasm32-wasip2 components)"
+
+[dependencies]
+malbox-report = { path = "../malbox-report" }
+wit-bindgen = "0.64"
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

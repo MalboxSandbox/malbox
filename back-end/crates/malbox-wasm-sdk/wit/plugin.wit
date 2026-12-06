@@ -1,0 +1,83 @@
+package malbox:plugin@1.0.0;
+
+interface types {
+  record artifact {
+    sha256: string,
+    kind: string,
+    name: string,
+    depth: u32,
+    size: u64,
+  }
+
+  record job {
+    task-id: s32,
+    job-id: s64,
+    artifact: artifact,
+    /// JSON object: manifest parameters overlaid with the submission's.
+    params: string,
+    /// JSON array of report indicators; "[]" unless routing.uses_indicators.
+    indicators: string,
+    /// State this job returned in its previous `deferred` outcome.
+    state: option<string>,
+  }
+
+  record deferral {
+    state: string,
+    after-secs: u32,
+  }
+
+  record retry {
+    /// Seconds to wait (0 = scheduler default).
+    after-secs: u32,
+    /// Why the job should run again, e.g. the network error.
+    reason: string,
+  }
+
+  variant outcome {
+    /// A report as JSON (malbox report schema).
+    report(string),
+    /// Nothing to report.
+    nothing,
+    /// Run this job again after `after-secs`, passing `state` back. Outputs
+    /// emitted during this run, and a `drop-artifact` request, are discarded.
+    deferred(deferral),
+  }
+
+  variant failure {
+    /// Retry later, without consuming an attempt.
+    transient(retry),
+    failed(string),
+  }
+}
+
+interface host {
+  enum log-level { debug, info, warn, error }
+  log: func(level: log-level, message: string);
+  progress: func(fraction: f64, message: string);
+
+  /// Up to `len` bytes of the sample at `offset`; empty at end of file.
+  sample-read: func(offset: u64, len: u32) -> result<list<u8>, string>;
+
+  enum relation { extracted, dropped, unpacked, memdump, downloaded, pcap, output }
+  emit-artifact: func(name: string, data: list<u8>, relation: relation, analyze: bool) -> result<_, string>;
+  /// Ask the scheduler to drop the artifact from further analysis.
+  drop-artifact: func();
+
+  record header { name: string, value: string }
+  record request { method: string, url: string, headers: list<header>, body: option<list<u8>> }
+  record response { status: u16, headers: list<header>, body: list<u8> }
+  variant http-error { denied(string), network(string), quota(u32) }
+  http: func(req: request) -> result<response, http-error>;
+
+  /// The live value of `key`, if any; `err` when the store is unavailable.
+  kv-get: func(key: string) -> result<option<list<u8>>, string>;
+  /// Store `value` under `key` for `ttl-secs` (forever when none). A plugin
+  /// holds at most 10 000 keys; `err` when the store is full or unavailable.
+  kv-put: func(key: string, value: list<u8>, ttl-secs: option<u32>) -> result<_, string>;
+}
+
+world plugin {
+  import host;
+  use types.{job, outcome, failure};
+  export run: func(job: job) -> result<outcome, failure>;
+}

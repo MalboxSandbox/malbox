@@ -62,6 +62,8 @@
           "x86_64-pc-windows-gnu"
           "x86_64-unknown-linux-gnu"
           "x86_64-unknown-linux-musl"
+          # WASM plugins and their guest SDK.
+          "wasm32-wasip2"
         ];
       };
 
