@@ -3,6 +3,7 @@ malbox-plugin-transport/src/lib.rs: pub const REPORT_RESULT_NAME : & str = "repo
 malbox-plugin-transport/src/lib.rs: pub const SHARED_RESULT_NAME : & str = "malbox.shared" ;
 malbox-plugin-transport/src/lib.rs: pub const DROP_RESULT_NAME : & str = "malbox.drop" ;
 malbox-plugin-transport/src/lib.rs: pub const DEFER_RESULT_NAME : & str = "malbox.defer" ;
+malbox-plugin-transport/src/lib.rs: pub const SAMPLE_RESULT_NAME : & str = "malbox.sample" ;
 malbox-plugin-transport/src/api.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , PartialOrd , Ord , Hash)] pub struct ApiVersion { pub major : u16 , pub minor : u16 , }
 malbox-plugin-transport/src/api.rs: # [derive (Debug , Clone , PartialEq , Eq , thiserror :: Error)] # [error ("invalid plugin API version '{0}': expected MAJOR.MINOR, e.g. \"1.0\"")] pub struct ParseApiVersionError (String) ;
 malbox-plugin-transport/src/api.rs: const _ : () = assert ! (PLUGIN_API_MIN_SUPPORTED . major == PLUGIN_API . major && PLUGIN_API . minor . checked_sub (PLUGIN_API_MIN_SUPPORTED . minor) . is_some () , "PLUGIN_API_MIN_SUPPORTED must share PLUGIN_API's major and not be newer") ;
@@ -37,6 +38,8 @@ malbox-plugin-transport/src/job_config.rs: pub const ANCESTRY : & str = "malbox.
 malbox-plugin-transport/src/job_config.rs: pub const INDICATORS : & str = "malbox.indicators" ;
 malbox-plugin-transport/src/job_config.rs: pub const PARAMS : & str = "malbox.params" ;
 malbox-plugin-transport/src/job_config.rs: pub const CONTINUATION : & str = "malbox.continuation" ;
+malbox-plugin-transport/src/job_config.rs: pub const TASK_SUMMARY : & str = "malbox.task_summary" ;
+malbox-plugin-transport/src/job_config.rs: pub const FETCH_HASH : & str = "malbox.fetch_hash" ;
 malbox-plugin-transport/src/messages/events.rs: # [derive (Debug , Clone , PartialEq , Eq)] pub enum Event { TaskCreated { task_id : i32 , } , TaskStarting { task_id : i32 , } , TaskCompleted { task_id : i32 , } , TaskFailed { task_id : i32 , } , TaskCanceled { task_id : i32 , } , PluginStarted { plugin_id : i32 , } , PluginStopped { plugin_id : i32 , } , SampleStarted { sample_id : i32 , } , SampleStopped { sample_id : i32 , } , SampleResultProduced { sample_id : i32 , } , DaemonShutdown , ConfigReloaded , }
 malbox-plugin-transport/src/ipc/headers.rs: # [derive (Debug , Clone , Copy , Default , ZeroCopySend)] # [type_name ("malbox::TaskRequestHeader")] # [repr (C)] pub struct TaskRequestHeader { pub task_id : i32 , pub request_type : u8 , pub reserved : [u8 ; 3] , }
 malbox-plugin-transport/src/ipc/headers.rs: # [derive (Debug , Clone , Copy , Default , ZeroCopySend)] # [type_name ("malbox::TaskResponseHeader")] # [repr (C)] pub struct TaskResponseHeader { pub task_id : i32 , pub kind : u8 , pub format : u8 , pub flags : u8 , pub name_len : u8 , pub chunk_index : u32 , pub total_size : u64 , }
@@ -72,14 +75,14 @@ malbox-plugin-transport/src/ipc/daemon_notify.rs: # [derive (Debug , Clone , Cop
 malbox-plugin-transport/src/ipc/reactor_wakeup.rs: const REACTOR_WAKEUP_SERVICE_NAME : & str = "malbox/daemon/reactor-wakeup" ;
 malbox-plugin-transport/src/ipc/reactor_wakeup.rs: const MAX_NOTIFIERS : usize = 2 ;
 malbox-plugin-transport/src/ipc/reactor_wakeup.rs: const MAX_LISTENERS : usize = 2 ;
-malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct PluginManifest { pub plugin : PluginInfo , # [serde (default)] pub scope : Option < ScopeConfig > , # [serde (default)] pub results : HashMap < String , ResultConfig > , pub runtime : RuntimeConfig , # [serde (default)] pub routing : RoutingConfig , # [serde (default)] pub parameters : BTreeMap < String , ParameterConfig > , # [serde (default)] pub data : BTreeMap < String , DatasetConfig > , # [serde (default)] pub capabilities : Capabilities , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct PluginManifest { pub plugin : PluginInfo , # [serde (default)] pub scope : Option < ScopeConfig > , # [serde (default)] pub results : HashMap < String , ResultConfig > , pub runtime : RuntimeConfig , # [serde (default)] pub routing : RoutingConfig , # [serde (default)] pub parameters : BTreeMap < String , ParameterConfig > , # [serde (default)] pub data : BTreeMap < String , DatasetConfig > , # [serde (default)] pub capabilities : Capabilities , # [serde (default)] pub connector : Option < ConnectorConfig > , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct PluginInfo { pub name : String , pub version : String , # [serde (default)] pub description : Option < String > , # [serde (default)] pub authors : Vec < String > , # [serde (rename = "type")] pub plugin_type : PluginTypeConfig , # [serde (default)] pub binary : Option < String > , # [serde (default)] pub api : Option < ApiVersion > , # [serde (default)] pub component : Option < String > , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Serialize , Deserialize)] # [serde (rename_all = "lowercase")] pub enum PluginTypeConfig { Host , Guest , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Serialize , Deserialize)] # [serde (rename_all = "lowercase")] pub enum PluginStateConfig { Persistent , Ephemeral , Scoped , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Serialize , Deserialize)] # [serde (rename_all = "lowercase")] pub enum ExecutionContextConfig { Exclusive , Sequential , Parallel , Unrestricted , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct ScopeConfig { # [serde (default)] pub plugins : Vec < String > , # [serde (default)] pub task_types : Vec < String > , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct ResultConfig { # [serde (default)] pub description : Option < String > , # [serde (default)] pub user_visible : Option < bool > , # [serde (default)] pub display_name : Option < String > , # [serde (default)] pub render : Option < String > , }
-malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Hash , PartialOrd , Ord , Deserialize , Serialize)] # [serde (rename_all = "lowercase")] # [non_exhaustive] pub enum Stage { Filter , Extract , Static , Dynamic , Post , Review , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Hash , PartialOrd , Ord , Deserialize , Serialize)] # [serde (rename_all = "lowercase")] # [non_exhaustive] pub enum Stage { Filter , Extract , Static , Dynamic , Post , Review , Final , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , PartialEq , Deserialize)] # [serde (deny_unknown_fields)] pub struct RoutingConfig { # [serde (default = "default_stage")] pub stage : Stage , # [serde (default)] pub category : Option < String > , # [serde (default = "default_accepts")] pub accepts : String , # [serde (default)] pub rejects : String , # [serde (default)] pub sources_exclude : Vec < String > , # [serde (default)] pub timeout : Option < u64 > , # [serde (default = "default_true")] pub cacheable : bool , # [serde (default)] pub recursion_prevention : Vec < String > , # [serde (default)] pub uses_indicators : bool , # [serde (default)] pub monitored_keys : Vec < String > , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Deserialize)] # [serde (deny_unknown_fields)] pub struct ParameterConfig { # [serde (rename = "type")] pub kind : ParameterKind , pub default : toml :: Value , # [serde (default)] pub description : Option < String > , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Deserialize)] # [serde (rename_all = "lowercase")] pub enum ParameterKind { Bool , Int , String , List , }
@@ -369,6 +372,41 @@ wit: world plugin {
 wit: import host;
 wit: use types.{job, outcome, failure};
 wit: export run: func(job: job) -> result<outcome, failure>;
+wit: }
+wit: interface connector-types {
+wit: use types.{artifact, deferral};
+wit: record context {
+wit: task-id: s32,
+wit: job-id: s64,
+wit: params: string,
+wit: state: option<string>,
+wit: }
+wit: record indicator-batch {
+wit: artifact: artifact,
+wit: indicators: string,
+wit: }
+wit: record completed-task {
+wit: artifact: artifact,
+wit: summary: string,
+wit: }
+wit: variant event {
+wit: artifact(artifact),
+wit: indicators(indicator-batch),
+wit: task(completed-task),
+wit: fetch(string),
+wit: }
+wit: variant outcome {
+wit: report(string),
+wit: nothing,
+wit: deferred(deferral),
+wit: sample(list<u8>),
+wit: }
+wit: }
+wit: world connector {
+wit: import host;
+wit: use types.{failure};
+wit: use connector-types.{context, event, outcome};
+wit: export handle: func(ctx: context, event: event) -> result<outcome, failure>;
 wit: }
 layout: TaskRequestHeader size=8 align=4
 layout: TaskResponseHeader size=24 align=8
