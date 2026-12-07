@@ -1,6 +1,7 @@
 //! `plugin.toml` schema types and structural validation.
 
 use crate::capabilities::{Capabilities, parse_rate};
+use crate::connector::ConnectorConfig;
 use crate::data::{DatasetConfig, parse_egress};
 use crate::error::ManifestError;
 use crate::runtime::RuntimeConfig;
@@ -36,6 +37,9 @@ pub struct PluginManifest {
     /// What a WASM plugin is granted when it is installed.
     #[serde(default)]
     pub capabilities: Capabilities,
+    /// Makes a WASM plugin a connector and names its trigger.
+    #[serde(default)]
+    pub connector: Option<ConnectorConfig>,
 }
 
 /// Core plugin metadata.
@@ -230,17 +234,21 @@ pub enum Stage {
     Post,
     /// Final review and scoring.
     Review,
+    /// Task connectors, once the rest of the task is done; reserved, not
+    /// selectable by plugins.
+    Final,
 }
 
 impl Stage {
     /// Every stage in execution order.
-    pub const ALL: [Stage; 6] = [
+    pub const ALL: [Stage; 7] = [
         Stage::Filter,
         Stage::Extract,
         Stage::Static,
         Stage::Dynamic,
         Stage::Post,
         Stage::Review,
+        Stage::Final,
     ];
 
     /// Lowercase name as used in manifests and as the default category.
@@ -253,6 +261,7 @@ impl Stage {
             Stage::Dynamic => "dynamic",
             Stage::Post => "post",
             Stage::Review => "review",
+            Stage::Final => "final",
         }
     }
 }
@@ -431,6 +440,11 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), ManifestError>
             "routing.stage = dynamic is reserved for detonation".into(),
         ));
     }
+    if routing.stage == Stage::Final {
+        return Err(ManifestError::Invalid(
+            "routing.stage = final is reserved for task connectors".into(),
+        ));
+    }
     if manifest.plugin.plugin_type == PluginTypeConfig::Guest
         && *routing != RoutingConfig::default()
     {
@@ -466,11 +480,77 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), ManifestError>
 
     validate_host_sections(manifest)?;
     validate_wasm(manifest)?;
+    validate_connector(manifest)?;
     Ok(())
 }
 
 fn invalid(message: impl Into<String>) -> ManifestError {
     ManifestError::Invalid(message.into())
+}
+
+/// `[connector]` rules.
+fn validate_connector(manifest: &PluginManifest) -> Result<(), ManifestError> {
+    let Some(connector) = &manifest.connector else {
+        return Ok(());
+    };
+    if !manifest.is_wasm() {
+        return Err(invalid(
+            "[connector] is only valid for WASM plugins ([plugin] component)",
+        ));
+    }
+    if manifest
+        .plugin
+        .api
+        .is_some_and(|api| api < ApiVersion::new(2, 2))
+    {
+        return Err(invalid("[connector] requires [plugin] api 2.2 or later"));
+    }
+    let routing = &manifest.routing;
+    match connector {
+        ConnectorConfig::Artifact { .. } => {}
+        ConnectorConfig::Indicator { kinds } => {
+            if kinds.is_empty() {
+                return Err(invalid(
+                    "[connector] kinds must list at least one indicator kind",
+                ));
+            }
+            for kind in kinds {
+                if kind.parse::<malbox_report::IndicatorKind>().is_err() {
+                    return Err(invalid(format!(
+                        "[connector] kinds: unknown indicator kind '{kind}'"
+                    )));
+                }
+            }
+            if !matches!(routing.stage, Stage::Post | Stage::Review) {
+                return Err(invalid(
+                    "an indicator connector runs after the plugins whose indicators it reads: set [routing] stage to post or review",
+                ));
+            }
+            if routing.uses_indicators {
+                return Err(invalid(
+                    "[routing] uses_indicators cannot be combined with an indicator connector",
+                ));
+            }
+        }
+        ConnectorConfig::Task {} | ConnectorConfig::Fetch { .. } => {
+            let without_timeout = RoutingConfig {
+                timeout: None,
+                ..routing.clone()
+            };
+            if without_timeout != RoutingConfig::default() {
+                return Err(invalid(format!(
+                    "[routing] of a {} connector may only set timeout",
+                    connector.trigger_name()
+                )));
+            }
+            if matches!(connector, ConnectorConfig::Fetch { .. }) && manifest.capabilities.sample {
+                return Err(invalid(
+                    "a fetch connector has no sample: remove [capabilities] sample",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `[data]` rules.

@@ -3828,6 +3828,7 @@ version = "0.1.0"
 dependencies = [
  "globset",
  "malbox-plugin-transport",
+ "malbox-report",
  "object 0.37.3",
  "regex",
  "semver",

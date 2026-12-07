@@ -1,9 +1,9 @@
 //! Tests for `plugin.toml` parsing, validation and runtime resolution.
 
 use malbox_plugin_manifest::{
-    AutoCollectConfig, ManifestError, ParameterKind, PathsConfig, PluginManifest,
-    PluginStateConfig, PluginTypeConfig, ResolvedRuntimeConfig, RuntimeConfig, Stage, StashConfig,
-    parse_manifest, validate_manifest,
+    AutoCollectConfig, ConnectorConfig, ManifestError, ParameterKind, PathsConfig, PluginManifest,
+    PluginStateConfig, PluginTypeConfig, ResolvedRuntimeConfig, RoutingConfig, RuntimeConfig,
+    Stage, StashConfig, parse_manifest, validate_manifest,
 };
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -484,6 +484,14 @@ fn rejects_dynamic_stage() {
 }
 
 #[test]
+fn rejects_final_stage() {
+    assert_invalid(
+        parse_str("[routing]\nstage = \"final\"\n", HOST_HEAD),
+        "routing.stage = final is reserved for task connectors",
+    );
+}
+
+#[test]
 fn rejects_routing_on_guest() {
     let head = HOST_HEAD.replace("type = \"host\"", "type = \"guest\"");
     assert_invalid(
@@ -784,6 +792,164 @@ fn rejects_bad_wasm_manifests() {
         toml::from_str::<PluginManifest>(&format!("{WASM_MANIFEST}bogus = 1\n")).is_err(),
         "unknown [capabilities] keys are rejected"
     );
+}
+
+/// `WASM_MANIFEST` with `from` replaced by `to` and a `[connector]` table appended.
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "a `from` missing from the fixture is a broken test, not a manifest error"
+)]
+fn connector_manifest(
+    from: &str,
+    to: &str,
+    connector: &str,
+) -> Result<PluginManifest, ManifestError> {
+    assert!(WASM_MANIFEST.contains(from), "{from}");
+    parse_str(
+        &format!("\n[connector]\n{connector}\n"),
+        &WASM_MANIFEST.replace(from, to),
+    )
+}
+
+const STATIC_STAGE: &str = "stage = \"static\"";
+
+#[test]
+fn parses_one_connector_per_trigger() {
+    assert_eq!(parse_str("", WASM_MANIFEST).unwrap().connector, None);
+
+    let m = connector_manifest(STATIC_STAGE, STATIC_STAGE, "trigger = \"artifact\"").unwrap();
+    assert_eq!(
+        m.connector,
+        Some(ConnectorConfig::Artifact { max_depth: None })
+    );
+    let m = connector_manifest(
+        STATIC_STAGE,
+        STATIC_STAGE,
+        "trigger = \"artifact\"\nmax_depth = 0",
+    )
+    .unwrap();
+    assert_eq!(
+        m.connector,
+        Some(ConnectorConfig::Artifact { max_depth: Some(0) })
+    );
+
+    let m = connector_manifest(
+        STATIC_STAGE,
+        "stage = \"review\"",
+        "trigger = \"indicator\"\nkinds = [\"network.domain\", \"custom.ticket\"]",
+    )
+    .unwrap();
+    assert_eq!(
+        m.connector,
+        Some(ConnectorConfig::Indicator {
+            kinds: vec!["network.domain".into(), "custom.ticket".into()]
+        })
+    );
+
+    let m = connector_manifest(
+        STATIC_STAGE,
+        "timeout = 30\nstage = \"static\"",
+        "trigger = \"task\"",
+    )
+    .unwrap();
+    assert_eq!(m.connector, Some(ConnectorConfig::Task {}));
+    assert_eq!(m.connector.as_ref().unwrap().trigger_name(), "task");
+    assert_eq!(
+        RoutingConfig {
+            timeout: None,
+            ..m.routing
+        },
+        RoutingConfig::default()
+    );
+
+    let m = connector_manifest(STATIC_STAGE, STATIC_STAGE, "trigger = \"fetch\"").unwrap();
+    assert_eq!(m.connector, Some(ConnectorConfig::Fetch { priority: 0 }));
+    let m = connector_manifest(
+        STATIC_STAGE,
+        STATIC_STAGE,
+        "trigger = \"fetch\"\npriority = -3",
+    )
+    .unwrap();
+    assert_eq!(m.connector, Some(ConnectorConfig::Fetch { priority: -3 }));
+}
+
+#[test]
+fn rejects_bad_connector_manifests() {
+    assert_invalid(
+        parse_str("\n[connector]\ntrigger = \"task\"\n", HOST_HEAD),
+        "[connector] is only valid for WASM plugins ([plugin] component)",
+    );
+    assert_invalid(
+        connector_manifest("api = \"2.2\"", "api = \"2.1\"", "trigger = \"artifact\""),
+        "[connector] requires [plugin] api 2.2 or later",
+    );
+
+    let indicator = |from: &str, to: &str, kinds: &str| {
+        connector_manifest(
+            from,
+            to,
+            &format!("trigger = \"indicator\"\nkinds = {kinds}"),
+        )
+    };
+    assert_invalid(
+        indicator(STATIC_STAGE, "stage = \"post\"", "[]"),
+        "[connector] kinds must list at least one indicator kind",
+    );
+    assert_invalid(
+        indicator(STATIC_STAGE, "stage = \"post\"", "[\"network.domian\"]"),
+        "[connector] kinds: unknown indicator kind 'network.domian'",
+    );
+    assert_invalid(
+        indicator(STATIC_STAGE, STATIC_STAGE, "[\"network.domain\"]"),
+        "an indicator connector runs after the plugins whose indicators it reads: set [routing] stage to post or review",
+    );
+    assert_invalid(
+        indicator(
+            STATIC_STAGE,
+            "stage = \"post\"\nuses_indicators = true",
+            "[\"network.domain\"]",
+        ),
+        "[routing] uses_indicators cannot be combined with an indicator connector",
+    );
+
+    assert_invalid(
+        connector_manifest(STATIC_STAGE, "stage = \"post\"", "trigger = \"task\""),
+        "[routing] of a task connector may only set timeout",
+    );
+    assert_invalid(
+        connector_manifest(
+            "accepts = \".*\"",
+            "accepts = \"archive/zip\"",
+            "trigger = \"fetch\"",
+        ),
+        "[routing] of a fetch connector may only set timeout",
+    );
+    assert_invalid(
+        connector_manifest(
+            "rate = [\"30/min\"]",
+            "rate = [\"30/min\"]\nsample = true",
+            "trigger = \"fetch\"",
+        ),
+        "a fetch connector has no sample: remove [capabilities] sample",
+    );
+
+    // Keys of another trigger, an unknown trigger and a missing one do not parse.
+    for connector in [
+        "trigger = \"task\"\nkinds = [\"network.domain\"]",
+        "trigger = \"artifact\"\npriority = 1",
+        "trigger = \"fetch\"\nmax_depth = 1",
+        "trigger = \"indicator\"",
+        "trigger = \"webhook\"",
+        "priority = 1",
+    ] {
+        assert!(
+            matches!(
+                connector_manifest(STATIC_STAGE, STATIC_STAGE, connector),
+                Err(ManifestError::Parse(_))
+            ),
+            "{connector}"
+        );
+    }
 }
 
 #[test]

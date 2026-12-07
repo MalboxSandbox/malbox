@@ -146,6 +146,7 @@ mod tests {
                 runtime,
                 data: std::collections::BTreeMap::default(),
                 capabilities: malbox_plugin_manifest::Capabilities::default(),
+                connector: None,
             },
             binary_path: PathBuf::from(format!("/plugins/{name}/{name}")),
             plugin_dir: PathBuf::from(format!("/plugins/{name}")),

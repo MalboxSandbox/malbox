@@ -17,6 +17,7 @@ regex = { workspace = true }
 globset = { workspace = true }
 object = { version = "0.37", default-features = false, features = ["read", "std"], optional = true }
 malbox-plugin-transport = { path = "../malbox-plugin-transport", default-features = false }
+malbox-report = { path = "../malbox-report" }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]

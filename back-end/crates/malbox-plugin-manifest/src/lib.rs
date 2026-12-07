@@ -13,6 +13,8 @@ pub use malbox_plugin_transport::api;
 pub mod binary;
 /// `[capabilities]` of WASM plugins and rate entry parsing.
 pub mod capabilities;
+/// `[connector]` table of WASM plugins.
+pub mod connector;
 /// `[data]` section of host plugins and egress entry parsing.
 pub mod data;
 /// Manifest error type.
@@ -25,6 +27,7 @@ pub mod pins;
 pub mod runtime;
 
 pub use capabilities::{Capabilities, DEFAULT_WASM_MEMORY_MB, RateLimit, parse_rate};
+pub use connector::ConnectorConfig;
 pub use data::{DatasetArchive, DatasetConfig, parse_egress};
 pub use error::ManifestError;
 pub use manifest::{
