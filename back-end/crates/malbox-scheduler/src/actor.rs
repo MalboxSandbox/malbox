@@ -63,6 +63,8 @@ pub(crate) enum JobOutcome {
         message: String,
     },
     Canceled,
+    /// Closed without running: there was nothing to run on.
+    Skipped,
 }
 
 /// `job_error_class`, ordered by severity.
@@ -111,6 +113,12 @@ fn stage_of(job: &Job) -> Stage {
         .into_iter()
         .find(|s| s.as_str() == job.stage)
         .unwrap_or(Stage::Review)
+}
+
+/// A task connector's job: it runs on the closed root artifact once the rest
+/// of the task is quiet, driven by [`TaskActor::try_finish`] only.
+fn is_final(job: &Job) -> bool {
+    stage_of(job) == Stage::Final
 }
 
 fn internal(e: SchedulerError) -> ControlError {
@@ -637,6 +645,7 @@ impl TaskActor {
         };
         let planned = plan_artifact(&PlanInput {
             artifact_type: &art.artifact_type,
+            depth: u32::try_from(art.depth).unwrap_or(0),
             is_root,
             task: &selection,
             params: &self.params,
@@ -1010,7 +1019,8 @@ impl TaskActor {
                 return Ok(());
             }
             let (state, depth) = (art.state.clone(), art.depth);
-            let all: Vec<Job> = self.jobs_of(id).cloned().collect();
+            // Final jobs are invisible to the artifact's progression.
+            let all: Vec<Job> = self.jobs_of(id).filter(|j| !is_final(j)).cloned().collect();
             let open: Vec<&Job> = all.iter().filter(|j| !j.is_terminal()).collect();
             if open.is_empty() {
                 if all.is_empty() && state == "pending" {
@@ -1286,7 +1296,7 @@ impl TaskActor {
                 debug!(task_id = self.task.id, job_id = f.job_id, class = class.as_str(), %message, "job failed");
                 self.dirty.insert(artifact_id);
             }
-            JobOutcome::Canceled => {
+            JobOutcome::Canceled | JobOutcome::Skipped => {
                 self.dirty.insert(artifact_id);
             }
         }
@@ -1450,7 +1460,14 @@ impl TaskActor {
             self.cancel_artifact(id, DescendantPolicy::Cancel, by)
                 .await?;
         }
-        Ok(())
+        // Final jobs run on the closed root artifact, which canceling it skips.
+        let finals: Vec<i64> = self
+            .jobs
+            .values()
+            .filter(|j| is_final(j) && !j.is_terminal())
+            .map(|j| j.id)
+            .collect();
+        self.cancel_jobs(&finals).await
     }
 
     async fn cancel_job(&mut self, job_id: i64) -> Result<(), ControlError> {
@@ -1487,6 +1504,7 @@ impl TaskActor {
 
         if !art.analyze {
             self.user_canceled = false;
+            self.reset_final_jobs().await.map_err(internal)?;
             let sample = ensure_sample_for_artifact(&self.shared.core, &art)
                 .await
                 .map_err(internal)?;
@@ -1499,17 +1517,26 @@ impl TaskActor {
 
         let targets: Vec<Job> = self
             .jobs_of(id)
+            .filter(|j| !is_final(j))
             .filter(|j| plugins.is_empty() || plugins.contains(&j.analyzer))
             .filter(|j| j.is_terminal())
             .cloned()
             .collect();
-        if targets.is_empty() {
+        let names_final = self
+            .jobs_of(id)
+            .any(|j| is_final(j) && plugins.contains(&j.analyzer));
+        if targets.is_empty() && !names_final {
             return Err(ControlError::Conflict(
                 "no finished jobs match the rescan request".into(),
             ));
         }
-        // Rescanning reopens the task; it no longer counts as canceled.
+        // Rescanning reopens the task; it no longer counts as canceled, and
+        // its task connectors push again once it completes.
         self.user_canceled = false;
+        self.reset_final_jobs().await.map_err(internal)?;
+        if targets.is_empty() {
+            return Ok(());
+        }
         // Reopen first: if a reset below fails, the artifact is open and
         // progression (or recovery) still handles the reset jobs.
         self.reopen_artifact(id).await.map_err(internal)?;
@@ -1524,6 +1551,23 @@ impl TaskActor {
             self.publish_job(j.id);
         }
         self.dirty.insert(id);
+        Ok(())
+    }
+
+    /// Put every finished final job back to `blocked`, for
+    /// [`try_finish`](Self::try_finish) to release once the task is quiet.
+    async fn reset_final_jobs(&mut self) -> Result<()> {
+        let finished: Vec<i64> = self
+            .jobs
+            .values()
+            .filter(|j| is_final(j) && j.is_terminal())
+            .map(|j| j.id)
+            .collect();
+        for id in finished {
+            jobs::reset_job_for_rescan(&self.shared.core.db, id, true).await?;
+            self.refresh_job(id).await?;
+            self.publish_job(id);
+        }
         Ok(())
     }
 
@@ -1581,32 +1625,35 @@ impl TaskActor {
     // ----- completion -----------------------------------------------------------
 
     /// Finalize the task when no work is left. Returns `true` when finished.
+    ///
+    /// Once everything else is quiet, the task connectors run (when the task
+    /// completed) and the task finalizes after them.
     async fn try_finish(&mut self) -> Result<bool> {
         let busy = self
             .jobs
             .values()
-            .any(|j| matches!(j.state.as_str(), "blocked" | "ready" | "running"));
+            .any(|j| !is_final(j) && matches!(j.state.as_str(), "blocked" | "ready" | "running"));
         if busy || !self.candidates.is_empty() || self.artifacts.values().any(awaiting_admission) {
             return Ok(false);
         }
 
-        let task_id = self.task.id;
-        let root_jobs: Vec<&Job> = self
-            .artifacts
+        let status = self.final_status();
+        self.release_final_jobs(status).await?;
+        if self
+            .jobs
             .values()
-            .find(|a| a.depth == 0)
-            .map(|root| self.jobs_of(root.id).collect())
-            .unwrap_or_default();
-        let status = if self.user_canceled {
-            TaskState::Canceled
-        } else if self.deadline_hit {
-            TaskState::Completed
-        } else if !root_jobs.is_empty() && root_jobs.iter().all(|j| j.state == "failed") {
-            TaskState::Failed
-        } else {
-            TaskState::Completed
-        };
-        let error_count = self.jobs.values().filter(|j| j.state == "failed").count();
+            .any(|j| is_final(j) && matches!(j.state.as_str(), "ready" | "running"))
+        {
+            return Ok(false);
+        }
+
+        let task_id = self.task.id;
+        // Like the status, the error count leaves task connectors out.
+        let error_count = self
+            .jobs
+            .values()
+            .filter(|j| !is_final(j) && j.state == "failed")
+            .count();
         let artifact_count = self.artifacts.values().filter(|a| a.analyze).count();
         let partial = self.deadline_hit
             || self
@@ -1649,5 +1696,85 @@ impl TaskActor {
             _ => Event::TaskCompleted { task_id },
         });
         Ok(true)
+    }
+
+    /// The state the task finalizes in. Final jobs do not count: a failing
+    /// task connector never fails the task.
+    fn final_status(&self) -> TaskState {
+        let root_jobs: Vec<&Job> = self
+            .artifacts
+            .values()
+            .find(|a| a.depth == 0)
+            .map(|root| self.jobs_of(root.id).filter(|j| !is_final(j)).collect())
+            .unwrap_or_default();
+        if self.user_canceled {
+            TaskState::Canceled
+        } else if self.deadline_hit {
+            TaskState::Completed
+        } else if !root_jobs.is_empty() && root_jobs.iter().all(|j| j.state == "failed") {
+            TaskState::Failed
+        } else {
+            TaskState::Completed
+        }
+    }
+
+    /// Start the task connectors of a task that completed on its own, or
+    /// skip their blocked jobs when it did not.
+    async fn release_final_jobs(&mut self, status: TaskState) -> Result<()> {
+        let eligible = status == TaskState::Completed && !self.deadline_hit && !self.user_canceled;
+        if eligible && let Some(root) = self.artifacts.values().find(|a| a.depth == 0).cloned() {
+            let routing = self.shared.routing.load_full();
+            let existing: HashSet<String> =
+                self.jobs_of(root.id).map(|j| j.analyzer.clone()).collect();
+            let max_attempts =
+                i16::try_from(self.shared.core.settings.max_attempts).unwrap_or(i16::MAX);
+            // The task's plugin selection does not gate task connectors.
+            let missing: Vec<String> = routing
+                .task_connectors()
+                .filter(|c| !self.task.excluded_plugins.contains(&c.name))
+                .filter(|c| !existing.contains(&c.name))
+                .map(|c| c.name.clone())
+                .collect();
+            for name in missing {
+                let job = jobs::insert_job(
+                    &self.shared.core.db,
+                    &NewJob {
+                        task_id: self.task.id,
+                        artifact_id: root.id,
+                        kind: JobKindPlan::Host.as_str(),
+                        analyzer: &name,
+                        stage: Stage::Final.as_str(),
+                        priority: root.priority,
+                        state: "blocked",
+                        max_attempts,
+                        ignore_cache: true,
+                        cache_key: None,
+                        snapshot_id: None,
+                        guest_plugins: None,
+                        detonation: None,
+                    },
+                )
+                .await?;
+                self.publish(LiveEvent::job(&job));
+                self.put_job(job);
+            }
+        }
+        let blocked: Vec<i64> = self
+            .jobs
+            .values()
+            .filter(|j| is_final(j) && j.state == "blocked")
+            .map(|j| j.id)
+            .collect();
+        if blocked.is_empty() {
+            return Ok(());
+        }
+        if eligible {
+            self.release(&blocked, JobKindPlan::Host).await
+        } else {
+            for id in blocked {
+                self.skip_job(id, "skipped: task did not complete").await?;
+            }
+            Ok(())
+        }
     }
 }

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use malbox_plugin_manifest::ConnectorConfig;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -45,6 +46,11 @@ pub(crate) fn is_cacheable(spec: &AnalyzerSpec, params: &SubmissionParams) -> bo
         && !spec.uses_indicators
         && spec.monitored_keys.is_empty()
         && !params.ignore_cache
+        // Indicator and task connectors read other plugins' output.
+        && matches!(
+            spec.connector,
+            None | Some(ConnectorConfig::Artifact { .. })
+        )
 }
 
 #[cfg(test)]

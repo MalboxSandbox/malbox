@@ -8,7 +8,7 @@ use malbox_config::DetonationProfileConfig;
 use malbox_database::repositories::machinery::{MachineArch, MachinePlatform};
 use malbox_plugin_internal::registry::manifest::PluginTypeConfig;
 use malbox_plugin_internal::registry::snapshot::PluginSnapshot;
-use malbox_plugin_manifest::{ParameterConfig, Stage};
+use malbox_plugin_manifest::{ConnectorConfig, ParameterConfig, Stage};
 use regex::Regex;
 
 use crate::error::SchedulerError;
@@ -43,6 +43,8 @@ pub struct AnalyzerSpec {
     pub monitored_keys: Vec<String>,
     /// Declared submission parameters, by name.
     pub parameters: BTreeMap<String, ParameterConfig>,
+    /// The connector trigger, for a WASM connector; `None` for a plugin.
+    pub connector: Option<ConnectorConfig>,
 }
 
 impl AnalyzerSpec {
@@ -53,6 +55,15 @@ impl AnalyzerSpec {
                 .rejects
                 .as_ref()
                 .is_some_and(|r| r.is_match(artifact_type))
+    }
+
+    /// Whether jobs are planned per artifact: every plugin and the
+    /// artifact and indicator connectors.
+    pub fn per_artifact(&self) -> bool {
+        !matches!(
+            self.connector,
+            Some(ConnectorConfig::Task {} | ConnectorConfig::Fetch { .. })
+        )
     }
 }
 
@@ -151,7 +162,12 @@ impl RoutingTable {
                         .unwrap_or(entry.runtime_config.analysis_timeout);
                     analyzers.push(AnalyzerSpec {
                         fingerprint: entry.fingerprint.clone(),
-                        stage: routing.stage,
+                        // Task connectors run once the rest of the task is done.
+                        stage: if manifest.connector == Some(ConnectorConfig::Task {}) {
+                            Stage::Final
+                        } else {
+                            routing.stage
+                        },
                         category: routing.category().to_string(),
                         accepts,
                         rejects,
@@ -162,6 +178,7 @@ impl RoutingTable {
                         uses_indicators: routing.uses_indicators,
                         monitored_keys: routing.monitored_keys.clone(),
                         parameters: manifest.parameters.clone(),
+                        connector: manifest.connector.clone(),
                         name,
                     });
                 }
@@ -195,6 +212,28 @@ impl RoutingTable {
     /// Host analyzer with the given plugin name.
     pub fn analyzer(&self, name: &str) -> Option<&AnalyzerSpec> {
         self.analyzers.get(name)
+    }
+
+    /// Task connectors, in name order.
+    pub fn task_connectors(&self) -> impl Iterator<Item = &AnalyzerSpec> {
+        self.analyzers
+            .values()
+            .filter(|a| a.connector == Some(ConnectorConfig::Task {}))
+    }
+
+    /// Fetch connectors, highest priority first, then by name.
+    pub fn fetchers(&self) -> Vec<&AnalyzerSpec> {
+        let mut fetchers: Vec<(i32, &AnalyzerSpec)> = self
+            .analyzers
+            .values()
+            .filter_map(|a| match a.connector {
+                Some(ConnectorConfig::Fetch { priority }) => Some((priority, a)),
+                _ => None,
+            })
+            .collect();
+        // Stable: equal priorities keep the map's name order.
+        fetchers.sort_by_key(|(priority, _)| std::cmp::Reverse(*priority));
+        fetchers.into_iter().map(|(_, a)| a).collect()
     }
 
     /// Host analyzers in name order.

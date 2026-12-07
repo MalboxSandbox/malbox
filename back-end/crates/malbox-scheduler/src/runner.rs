@@ -24,7 +24,7 @@ use malbox_plugin_internal::manager::error::ManagerError;
 use malbox_plugin_internal::manager::handle::{PluginHandle, PluginOutput, TaskObservers};
 use malbox_plugin_internal::registry::types::PluginId;
 use malbox_plugin_internal::transport::daemon::{ExecMode, GrpcClient, GuestEndpoint};
-use malbox_plugin_transport::job_config;
+use malbox_plugin_transport::{SAMPLE_RESULT_NAME, job_config};
 use malbox_resources::{AcquireOutcome, MachinePool, MachineRequest, ResolvedTransport};
 use thiserror::Error;
 use tokio::sync::{Semaphore, oneshot};
@@ -116,6 +116,16 @@ pub trait HostJobRunner: Send + Sync {
     fn capacity(&self, _analyzer: &str) -> usize {
         1
     }
+
+    /// Ask fetch connector `spec` for a sample; `config` carries
+    /// `FETCH_HASH` and `PARAMS`. `Ok(None)`: it does not have the sample.
+    async fn fetch(
+        &self,
+        _spec: &AnalyzerSpec,
+        _config: HashMap<String, String>,
+    ) -> Result<Option<Vec<u8>>, JobRunError> {
+        Ok(None)
+    }
 }
 
 /// Everything a detonation runner needs to run one detonation job.
@@ -204,20 +214,18 @@ impl PluginManagerHostRunner {
     async fn kill(&self, handle: PluginHandle) {
         self.manager.kill_handle(handle).await;
     }
-}
 
-#[async_trait]
-impl HostJobRunner for PluginManagerHostRunner {
-    async fn run(
+    /// An instance of plugin `id` for `task_id`, retrying while it is busy.
+    async fn acquire(
         &self,
-        req: HostJobRequest,
-        cancel: CancellationToken,
-    ) -> Result<Vec<PluginOutput>, JobRunError> {
-        let id = PluginId::new(&req.spec.name);
+        id: &PluginId,
+        task_id: i32,
+        cancel: &CancellationToken,
+    ) -> Result<PluginHandle, JobRunError> {
         let give_up = Instant::now() + PLUGIN_ACQUIRE_TIMEOUT;
-        let handle = loop {
-            match self.manager.acquire(&id, req.task_id).await {
-                Ok(h) => break h,
+        loop {
+            match self.manager.acquire(id, task_id).await {
+                Ok(h) => return Ok(h),
                 Err(ManagerError::PluginBusy(_)) => {
                     if Instant::now() >= give_up {
                         return Err(JobRunError::Recoverable("plugin not ready".into()));
@@ -236,15 +244,27 @@ impl HostJobRunner for PluginManagerHostRunner {
                 }
                 Err(e) => return Err(JobRunError::Recoverable(e.to_string())),
             }
-        };
+        }
+    }
 
-        let sample_path = req.sample_path.to_string_lossy().into_owned();
-        let observers = TaskObservers {
-            ready: None,
-            progress: Some(req.progress.sink(&req.spec.name)),
-        };
+    /// Run one task on `handle` and give the instance back (or kill it, when
+    /// its state is unknown).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the arguments of `PluginHandle::execute_task`, plus the handle and the cancel token"
+    )]
+    async fn execute(
+        &self,
+        handle: PluginHandle,
+        task_id: i32,
+        sample_path: &str,
+        config: HashMap<String, String>,
+        timeout: Duration,
+        observers: TaskObservers,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<PluginOutput>, JobRunError> {
         let outcome = tokio::select! {
-            r = handle.execute_task(req.task_id, &sample_path, req.config, req.spec.timeout, observers) => Some(r),
+            r = handle.execute_task(task_id, sample_path, config, timeout, observers) => Some(r),
             () = cancel.cancelled() => None,
         };
         match outcome {
@@ -289,9 +309,62 @@ impl HostJobRunner for PluginManagerHostRunner {
             }
         }
     }
+}
+
+#[async_trait]
+impl HostJobRunner for PluginManagerHostRunner {
+    async fn run(
+        &self,
+        req: HostJobRequest,
+        cancel: CancellationToken,
+    ) -> Result<Vec<PluginOutput>, JobRunError> {
+        let handle = self
+            .acquire(&PluginId::new(&req.spec.name), req.task_id, &cancel)
+            .await?;
+        let sample_path = req.sample_path.to_string_lossy().into_owned();
+        let observers = TaskObservers {
+            ready: None,
+            progress: Some(req.progress.sink(&req.spec.name)),
+        };
+        self.execute(
+            handle,
+            req.task_id,
+            &sample_path,
+            req.config,
+            req.spec.timeout,
+            observers,
+            &cancel,
+        )
+        .await
+    }
 
     fn capacity(&self, analyzer: &str) -> usize {
         self.manager.capacity(&PluginId::new(analyzer))
+    }
+
+    async fn fetch(
+        &self,
+        spec: &AnalyzerSpec,
+        config: HashMap<String, String>,
+    ) -> Result<Option<Vec<u8>>, JobRunError> {
+        // A fetch belongs to no task yet and has no sample.
+        let cancel = CancellationToken::new();
+        let handle = self.acquire(&PluginId::new(&spec.name), 0, &cancel).await?;
+        let outputs = self
+            .execute(
+                handle,
+                0,
+                "",
+                config,
+                spec.timeout,
+                TaskObservers::default(),
+                &cancel,
+            )
+            .await?;
+        Ok(outputs
+            .into_iter()
+            .find(|o| o.result_name == SAMPLE_RESULT_NAME && o.artifact.is_none())
+            .map(|o| o.data))
     }
 }
 

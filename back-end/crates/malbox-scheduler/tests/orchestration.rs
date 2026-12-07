@@ -23,12 +23,13 @@ use malbox_database::repositories::samples::{self, Sample};
 use malbox_database::repositories::tasks::{self, Task, TaskState};
 use malbox_identify::{Identification, Identify, IdentifyTrace};
 use malbox_plugin_internal::manager::handle::{OutputFormat, PluginOutput, TaskProgress};
-use malbox_plugin_manifest::Stage;
+use malbox_plugin_manifest::{ConnectorConfig, Stage};
 use malbox_plugin_transport::artifact::{ArtifactMeta, ArtifactRelation};
 use malbox_plugin_transport::job_config;
+use malbox_scheduler::fetch::FetchError;
 use malbox_scheduler::routing::anchored;
 use malbox_scheduler::{
-    AcquireResult, AnalyzerSpec, ChildDetonation, DescendantPolicy, DetonationJobRequest,
+    AcquireResult, AnalyzerSpec, CacheUse, ChildDetonation, DescendantPolicy, DetonationJobRequest,
     DetonationProfile, DetonationRunner, HostJobRequest, HostJobRunner, JobRunError, Lease,
     LiveEvent, NewSubmission, OrchestratorCore, OrchestratorHandle, PluginOutputs, RoutingTable,
     SubmissionParams, create_task, start_with_runners,
@@ -126,21 +127,41 @@ enum Reply {
 }
 
 type HostScript = dyn Fn(&str, &str, u32) -> Reply + Send + Sync;
+type FetchScript = dyn Fn(&str, &str) -> Result<Option<Vec<u8>>, JobRunError> + Send + Sync;
 
-/// Scripted host runner: `script(analyzer, artifact name, call index)`.
+/// Scripted host runner: `script(analyzer, artifact name, call index)`,
+/// and `fetch(connector, hash)` for fetch connectors.
 struct FakeHostRunner {
     script: Box<HostScript>,
+    fetch: Option<Box<FetchScript>>,
     calls: Mutex<HashMap<(String, String), u32>>,
     /// The job config of every run, in call order.
     configs: Mutex<Vec<HashMap<String, String>>>,
+    /// Fetch connectors asked, in call order.
+    fetches: Mutex<Vec<String>>,
 }
 
 impl FakeHostRunner {
     fn new(script: impl Fn(&str, &str, u32) -> Reply + Send + Sync + 'static) -> Arc<Self> {
         Arc::new(Self {
             script: Box::new(script),
+            fetch: None,
             calls: Mutex::default(),
             configs: Mutex::default(),
+            fetches: Mutex::default(),
+        })
+    }
+
+    /// A runner that only fetches, with `fetch(connector, hash)`.
+    fn fetching(
+        fetch: impl Fn(&str, &str) -> Result<Option<Vec<u8>>, JobRunError> + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            script: Box::new(|_, _, _| Reply::Outputs(vec![])),
+            fetch: Some(Box::new(fetch)),
+            calls: Mutex::default(),
+            configs: Mutex::default(),
+            fetches: Mutex::default(),
         })
     }
 
@@ -190,6 +211,18 @@ impl HostJobRunner for FakeHostRunner {
                 }
                 Ok(vec![])
             }
+        }
+    }
+
+    async fn fetch(
+        &self,
+        spec: &AnalyzerSpec,
+        config: HashMap<String, String>,
+    ) -> Result<Option<Vec<u8>>, JobRunError> {
+        self.fetches.lock().unwrap().push(spec.name.clone());
+        match &self.fetch {
+            Some(fetch) => fetch(&spec.name, &config[job_config::FETCH_HASH]),
+            None => Ok(None),
         }
     }
 }
@@ -337,6 +370,25 @@ fn report(plugin: &str, labels: &[&str]) -> PluginOutput {
     }
 }
 
+/// A report without a verdict carrying `indicators` as `(kind, value)`.
+fn ioc_report(plugin: &str, indicators: &[(&str, &str)]) -> PluginOutput {
+    let indicators: Vec<_> = indicators
+        .iter()
+        .map(|(kind, value)| json!({"kind": kind, "value": value}))
+        .collect();
+    let body = json!({
+        "schema_version": malbox_plugin_sdk::report::SCHEMA_VERSION,
+        "plugin": {"id": plugin, "version": "1.0.0"},
+        "indicators": indicators,
+    });
+    PluginOutput {
+        result_name: "report".into(),
+        data: serde_json::to_vec(&body).unwrap(),
+        format: OutputFormat::Json,
+        artifact: None,
+    }
+}
+
 fn deferral(state: &str, after_secs: u64) -> PluginOutput {
     PluginOutput {
         result_name: malbox_plugin_transport::DEFER_RESULT_NAME.into(),
@@ -370,6 +422,7 @@ fn spec(name: &str, stage: Stage, accepts: &str) -> AnalyzerSpec {
         uses_indicators: false,
         monitored_keys: vec![],
         parameters: BTreeMap::new(),
+        connector: None,
     }
 }
 
@@ -1445,5 +1498,336 @@ async fn detonation_stages_archive_siblings() {
         );
     }
     assert_eq!(detonation.runs().len(), 2);
+    env.finish(run).await;
+}
+
+// ----- connectors ---------------------------------------------------------------
+
+/// `ioc` (static) and the indicator connector `intel` (review) reading
+/// `network.domain` indicators.
+fn intel_routing() -> RoutingTable {
+    routing(
+        vec![
+            spec("ioc", Stage::Static, ".*"),
+            // Runs alongside `intel`: its indicators must not reach it.
+            spec("late", Stage::Review, ".*"),
+            AnalyzerSpec {
+                connector: Some(ConnectorConfig::Indicator {
+                    kinds: vec!["network.domain".into()],
+                }),
+                ..spec("intel", Stage::Review, ".*")
+            },
+        ],
+        vec![],
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn indicator_connector_gets_its_artifacts_matching_indicators() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, _, _| match analyzer {
+        "ioc" => Reply::Outputs(vec![ioc_report(
+            "ioc",
+            &[
+                ("network.domain", "a.example"),
+                ("network.ipv4", "1.2.3.4"),
+                ("network.domain", "a.example"),
+            ],
+        )]),
+        "late" => Reply::Outputs(vec![ioc_report("late", &[("network.domain", "b.example")])]),
+        _ => Reply::Outputs(vec![]),
+    });
+    let run = env
+        .start(
+            intel_routing(),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let task_id = env
+        .submit(&run, b"text", "a.txt", SubmissionParams::default())
+        .await;
+    let task = env.wait_terminal(task_id).await;
+    assert_eq!(task.status, TaskState::Completed);
+
+    let configs = host.configs.lock().unwrap().clone();
+    let intel = configs
+        .iter()
+        .find(|c| c.contains_key(job_config::INDICATORS))
+        .expect("intel ran with indicators");
+    let indicators: serde_json::Value =
+        serde_json::from_str(&intel[job_config::INDICATORS]).unwrap();
+    assert_eq!(
+        indicators,
+        json!([{"kind": "network.domain", "value": "a.example"}])
+    );
+    let jobs = env.jobs(task_id).await;
+    let root = &env.artifacts(task_id).await["root"];
+    assert_eq!(job(&jobs, root, "intel").state, "completed");
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn indicator_connector_is_skipped_without_indicators() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, _, _| match analyzer {
+        "ioc" => Reply::Outputs(vec![ioc_report("ioc", &[("network.ipv4", "1.2.3.4")])]),
+        _ => Reply::Outputs(vec![]),
+    });
+    let run = env
+        .start(
+            intel_routing(),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let task_id = env
+        .submit(&run, b"text", "a.txt", SubmissionParams::default())
+        .await;
+    let task = env.wait_terminal(task_id).await;
+    assert_eq!(task.status, TaskState::Completed);
+
+    let jobs = env.jobs(task_id).await;
+    let root = &env.artifacts(task_id).await["root"];
+    let intel = job(&jobs, root, "intel");
+    assert_eq!(intel.state, "skipped");
+    assert_eq!(
+        intel.error_message.as_deref(),
+        Some("skipped: no matching indicators")
+    );
+    assert_eq!(host.calls("intel", "a.txt"), 0);
+    env.finish(run).await;
+}
+
+/// `zip_routing()` plus the task connector `push`.
+fn push_routing() -> RoutingTable {
+    let mut analyzers = vec![
+        spec("extractor", Stage::Extract, "archive/zip"),
+        spec("pe", Stage::Static, "executable/.*"),
+    ];
+    analyzers.push(AnalyzerSpec {
+        connector: Some(ConnectorConfig::Task {}),
+        ..spec("push", Stage::Final, ".*")
+    });
+    routing(analyzers, vec![])
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn task_connector_runs_after_everything_else() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(extract_two);
+    let run = env
+        .start(
+            push_routing(),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let task_id = env
+        .submit(&run, ZIP, "a.zip", SubmissionParams::default())
+        .await;
+    let task = env.wait_terminal(task_id).await;
+    assert_eq!(task.status, TaskState::Completed);
+
+    let jobs = env.jobs(task_id).await;
+    let root = &env.artifacts(task_id).await["root"];
+    let push = job(&jobs, root, "push");
+    assert_eq!(push.stage, "final");
+    assert_eq!(push.state, "completed");
+    assert_eq!(jobs.iter().filter(|j| j.analyzer == "push").count(), 1);
+
+    let configs = host.configs.lock().unwrap().clone();
+    let last = configs.last().expect("runner calls");
+    let summary: malbox_plugin_sdk::report::TaskSummary =
+        serde_json::from_str(&last[job_config::TASK_SUMMARY]).expect("a task summary");
+    assert_eq!(summary.task_id, task_id);
+    assert_eq!(summary.target, "a.zip");
+    assert_eq!(
+        configs
+            .iter()
+            .filter(|c| c.contains_key(job_config::TASK_SUMMARY))
+            .count(),
+        1,
+        "only push gets the summary"
+    );
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn failing_task_connector_keeps_the_task_completed() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, name, n| match analyzer {
+        "push" => Reply::Fail(JobRunError::Nonrecoverable("push refused".into())),
+        _ => extract_two(analyzer, name, n),
+    });
+    let run = env
+        .start(
+            push_routing(),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let task_id = env
+        .submit(&run, ZIP, "a.zip", SubmissionParams::default())
+        .await;
+    let task = env.wait_terminal(task_id).await;
+    assert_eq!(task.status, TaskState::Completed);
+    let jobs = env.jobs(task_id).await;
+    let root = &env.artifacts(task_id).await["root"];
+    assert_eq!(job(&jobs, root, "push").state, "failed");
+    assert_eq!(task.error_count, 0, "a failed push is not a task error");
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn failed_task_does_not_push() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, _, _| match analyzer {
+        "extractor" => Reply::Fail(JobRunError::Nonrecoverable("broken archive".into())),
+        _ => Reply::Outputs(vec![]),
+    });
+    let run = env
+        .start(
+            push_routing(),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let task_id = env
+        .submit(&run, ZIP, "a.zip", SubmissionParams::default())
+        .await;
+    let task = env.wait_terminal(task_id).await;
+    assert_eq!(task.status, TaskState::Failed);
+    let jobs = env.jobs(task_id).await;
+    assert!(
+        !jobs.iter().any(|j| j.analyzer == "push"),
+        "no push job: {jobs:?}"
+    );
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rescan_pushes_again() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, name, n| match analyzer {
+        "push" => Reply::Outputs(vec![ioc_report(
+            "push",
+            &[("network.domain", "push.example")],
+        )]),
+        _ => extract_two(analyzer, name, n),
+    });
+    let run = env
+        .start(
+            push_routing(),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let task_id = env
+        .submit(&run, ZIP, "a.zip", SubmissionParams::default())
+        .await;
+    assert_eq!(
+        env.wait_terminal(task_id).await.status,
+        TaskState::Completed
+    );
+    let root = env.artifacts(task_id).await["root"].clone();
+    run.handle
+        .rescan_artifact(task_id, root.id, vec!["extractor".into()], CacheUse::Bypass)
+        .await
+        .expect("rescan");
+    assert_eq!(
+        env.wait_terminal(task_id).await.status,
+        TaskState::Completed
+    );
+    assert_eq!(host.calls("push", "a.zip"), 2);
+    assert_eq!(host.calls("extractor", "a.zip"), 2);
+    // The second push does not read the first one's report.
+    let configs = host.configs.lock().unwrap().clone();
+    let last = configs.last().expect("runner calls");
+    let summary: malbox_plugin_sdk::report::TaskSummary =
+        serde_json::from_str(&last[job_config::TASK_SUMMARY]).unwrap();
+    assert!(
+        summary.indicators.iter().all(|i| i.value != "push.example"),
+        "{summary:?}"
+    );
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fetch_asks_connectors_by_priority_and_checks_the_digest() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let fetch_spec = |name: &str, priority: i32| AnalyzerSpec {
+        connector: Some(ConnectorConfig::Fetch { priority }),
+        ..spec(name, Stage::Static, ".*")
+    };
+    let wanted = b"the real sample";
+    let hash = hashing::get_sha256(wanted);
+    let host = FakeHostRunner::fetching(|connector, _| match connector {
+        "high" => Ok(Some(b"something else".to_vec())),
+        "low" => Ok(Some(b"the real sample".to_vec())),
+        _ => Ok(None),
+    });
+    let run = env
+        .start(
+            routing(vec![fetch_spec("low", 1), fetch_spec("high", 5)], vec![]),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let fetched = run.handle.fetch_sample(&hash).await.unwrap().unwrap();
+    assert_eq!(fetched.data, wanted);
+    assert_eq!(fetched.connector, "low");
+    assert_eq!(*host.fetches.lock().unwrap(), ["high", "low"]);
+    // Any case is accepted; anything but a digest is refused without asking.
+    let upper = run.handle.fetch_sample(&hash.to_uppercase()).await.unwrap();
+    assert_eq!(upper.map(|f| f.data), Some(wanted.to_vec()));
+    assert!(matches!(
+        run.handle.fetch_sample("abcd").await,
+        Err(FetchError::InvalidHash(_))
+    ));
+    assert_eq!(host.fetches.lock().unwrap().len(), 4);
+
+    // Nobody has it: the wrong digest is reported as a failure.
+    let missing = run.handle.fetch_sample(&"0".repeat(64)).await;
+    match missing {
+        Err(FetchError::Failed(message)) => assert!(
+            message.starts_with("high: returned a sample whose digest is "),
+            "{message}"
+        ),
+        other => panic!("expected a failure, got {other:?}"),
+    }
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fetch_without_connectors() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let run = env
+        .start(
+            zip_routing(),
+            FakeHostRunner::fetching(|_, _| Ok(None)),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    assert!(matches!(
+        run.handle.fetch_sample(&"a".repeat(64)).await,
+        Err(FetchError::NoConnector)
+    ));
     env.finish(run).await;
 }

@@ -7,12 +7,13 @@ use std::time::Duration;
 
 use malbox_database::repositories::jobs::{self, Job};
 use malbox_plugin_internal::manager::handle::{OutputFormat, PluginOutput};
+use malbox_plugin_manifest::ConnectorConfig;
 use malbox_plugin_transport::{DEFER_RESULT_NAME, job_config};
 use malbox_utils::blob::StorageError;
 use tokio::task::JoinSet;
 use tracing::{debug, warn};
 
-use super::{ErrorClass, defer, fail_job, finish_job, load_job_inputs};
+use super::{ErrorClass, defer, fail_job, finish_job, load_job_inputs, skip_job};
 use crate::Shared;
 use crate::jobctx::build_job_config;
 use crate::live::{LiveEvent, ProgressReporter};
@@ -117,6 +118,14 @@ async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
             return;
         }
     };
+    if matches!(spec.connector, Some(ConnectorConfig::Indicator { .. }))
+        && config
+            .get(job_config::INDICATORS)
+            .is_none_or(|indicators| indicators == "[]")
+    {
+        skip_job(shared, &job, "skipped: no matching indicators").await;
+        return;
+    }
     // `malbox.max_artifacts` is capped by the task's remaining artifact
     // budget. Output that reached the cap depends on this task.
     let artifact_cap = config

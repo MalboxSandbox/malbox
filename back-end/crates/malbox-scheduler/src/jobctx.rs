@@ -4,13 +4,16 @@ use std::collections::{HashMap, HashSet};
 
 use malbox_database::PgPool;
 use malbox_database::repositories::artifacts::{self, ArtifactEdge, TaskArtifact};
-use malbox_database::repositories::jobs::Job;
-use malbox_database::repositories::plugin_reports;
+use malbox_database::repositories::jobs::{self, Job};
+use malbox_database::repositories::plugin_reports::{self, DbClassification, PluginReport};
 use malbox_database::repositories::tasks::Task;
+use malbox_plugin_manifest::{ConnectorConfig, Stage};
+use malbox_plugin_sdk::report::{Classification, TaskSummary};
 use malbox_plugin_transport::job_config;
 use serde_json::{Value, json};
 
 use crate::OrchestratorCore;
+use crate::aggregate::rollup_plugin_reports;
 use crate::error::Result;
 use crate::params::resolve_plugin_params;
 use crate::plan::DetonationRequest;
@@ -232,7 +235,128 @@ pub(crate) async fn build_job_config_with(
         );
     }
 
+    if let Some(AnalyzerSpec {
+        stage,
+        connector: Some(ConnectorConfig::Indicator { kinds }),
+        ..
+    }) = spec
+    {
+        // Only earlier stages are done when this one starts: reports of its
+        // own stage (its own previous answer among them) would make the
+        // input depend on timing.
+        let stages = job_stages(core, task.id).await?;
+        let reports = plugin_reports::fetch_plugin_reports_for_artifact(&core.db, artifact.id)
+            .await?
+            .into_iter()
+            .filter(|r| report_stage(r, &stages).is_none_or(|s| s < *stage));
+        let indicators = matching_indicators(reports.map(|r| r.indicators), kinds);
+        config.insert(
+            job_config::INDICATORS.to_string(),
+            Value::Array(indicators).to_string(),
+        );
+    }
+
+    if spec.is_some_and(|s| s.connector == Some(ConnectorConfig::Task {})) {
+        let summary = task_summary(core, task, artifact).await?;
+        config.insert(
+            job_config::TASK_SUMMARY.to_string(),
+            serde_json::to_string(&summary).unwrap_or_else(|_| "{}".to_owned()),
+        );
+    }
+
     Ok(config)
+}
+
+/// The completed `task`, whose root artifact is `root`, as a task connector
+/// receives it. Reports of task connectors are left out: they run together,
+/// after everything the summary describes.
+async fn task_summary(
+    core: &OrchestratorCore,
+    task: &Task,
+    root: &TaskArtifact,
+) -> Result<TaskSummary> {
+    let stages = job_stages(core, task.id).await?;
+    let reports: Vec<PluginReport> =
+        plugin_reports::fetch_plugin_reports_for_task(&core.db, task.id)
+            .await?
+            .into_iter()
+            .filter(|r| report_stage(r, &stages) != Some(Stage::Final))
+            .collect();
+    // Labels in a borrowed pass: the rollup consumes the reports.
+    let mut labels: Vec<String> = Vec::new();
+    for label in reports.iter().flat_map(|r| &r.labels) {
+        if !labels.contains(label) {
+            labels.push(label.clone());
+        }
+    }
+    let rollup = rollup_plugin_reports(reports);
+    Ok(TaskSummary {
+        task_id: task.id,
+        target: task.target.clone(),
+        sha256: root.sha256.clone(),
+        tags: task.tags.clone().unwrap_or_default(),
+        verdict: rollup.verdict.map(sdk_classification),
+        score: rollup.score,
+        labels,
+        indicators: rollup.indicators,
+        ttps: rollup.ttps,
+    })
+}
+
+fn sdk_classification(c: DbClassification) -> Classification {
+    match c {
+        DbClassification::Clean => Classification::Clean,
+        DbClassification::Unknown => Classification::Unknown,
+        DbClassification::Suspicious => Classification::Suspicious,
+        DbClassification::Malicious => Classification::Malicious,
+    }
+}
+
+/// The stage of every job of task `task_id`, by job id.
+async fn job_stages(core: &OrchestratorCore, task_id: i32) -> Result<HashMap<i64, Stage>> {
+    Ok(jobs::fetch_task_jobs(&core.db, task_id)
+        .await?
+        .into_iter()
+        .filter_map(|j| {
+            let stage = Stage::ALL.into_iter().find(|s| s.as_str() == j.stage)?;
+            Some((j.id, stage))
+        })
+        .collect())
+}
+
+/// The stage of the job that wrote `report`; `None` when it is not a job
+/// of this task.
+fn report_stage(report: &PluginReport, stages: &HashMap<i64, Stage>) -> Option<Stage> {
+    report.job_id.and_then(|id| stages.get(&id).copied())
+}
+
+/// The indicators among the JSON arrays `reports` whose `kind` is one of
+/// `kinds`, deduplicated by kind and value, at most [`MAX_INDICATORS`].
+fn matching_indicators(reports: impl Iterator<Item = Value>, kinds: &[String]) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    let mut matching = Vec::new();
+    for item in reports
+        .filter_map(|r| match r {
+            Value::Array(items) => Some(items),
+            _ => None,
+        })
+        .flatten()
+    {
+        let (Some(kind), Some(value)) = (
+            item.get("kind").and_then(Value::as_str),
+            item.get("value").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        if !kinds.iter().any(|k| k == kind) || !seen.insert((kind.to_owned(), value.to_owned())) {
+            continue;
+        }
+        matching.push(item);
+        if matching.len() >= MAX_INDICATORS {
+            break;
+        }
+    }
+    matching
 }
 
 #[cfg(test)]

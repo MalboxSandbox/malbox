@@ -116,6 +116,21 @@ pub(crate) async fn fail_job(shared: &Shared, job: &Job, class: ErrorClass, mess
     );
 }
 
+/// Close a job that has nothing to run on, without calling its plugin.
+pub(crate) async fn skip_job(shared: &Shared, job: &Job, message: &str) {
+    if let Err(e) = set_state(shared, job, "skipped", None, Some(message)).await {
+        error!(job_id = job.id, error = %e, "failed to mark job skipped");
+    }
+    send_finished(
+        shared,
+        job.task_id,
+        JobFinished {
+            job_id: job.id,
+            outcome: JobOutcome::Skipped,
+        },
+    );
+}
+
 /// Record a run's result: ingest outputs, set the job state, store the
 /// cache entry, schedule a retry or report the outcome.
 ///

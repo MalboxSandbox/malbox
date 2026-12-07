@@ -74,7 +74,7 @@ pub(crate) async fn launch(
     info!(purged, recovered, "orchestrator recovered state");
 
     let executors = vec![
-        tokio::spawn(executor::host::run(Arc::clone(&shared), host)),
+        tokio::spawn(executor::host::run(Arc::clone(&shared), Arc::clone(&host))),
         tokio::spawn(executor::detonation::run(
             Arc::clone(&shared),
             detonation,
@@ -98,6 +98,7 @@ pub(crate) async fn launch(
             routing,
             core,
             live,
+            host,
         },
         join,
     ))

@@ -3,13 +3,13 @@
 use std::collections::BTreeSet;
 
 use malbox_database::repositories::machinery::{MachineArch, MachinePlatform};
-use malbox_plugin_manifest::Stage;
+use malbox_plugin_manifest::{ConnectorConfig, Stage};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::params::{DetonateMode, DetonationOverrides, SubmissionParams};
 use crate::recursion::DYNAMIC;
-use crate::routing::{DetonationProfile, RoutingTable};
+use crate::routing::{AnalyzerSpec, DetonationProfile, RoutingTable};
 
 pub(crate) use malbox_config::orchestration::{SUBMISSION_PROFILE, UNMATCHED_PROFILE};
 
@@ -66,6 +66,8 @@ pub(crate) struct TaskSelection {
 #[derive(Debug)]
 pub(crate) struct PlanInput<'a> {
     pub(crate) artifact_type: &'a str,
+    /// Depth of the artifact in the task tree; 0 is the root.
+    pub(crate) depth: u32,
     pub(crate) is_root: bool,
     pub(crate) task: &'a TaskSelection,
     pub(crate) params: &'a SubmissionParams,
@@ -147,10 +149,14 @@ pub(crate) fn plan_artifact(input: &PlanInput<'_>) -> Vec<PlannedJob> {
     let selects_host = selection
         .selected
         .iter()
-        .any(|s| routing.analyzer(s).is_some());
+        .any(|s| routing.analyzer(s).is_some_and(AnalyzerSpec::per_artifact));
 
     let mut jobs: Vec<PlannedJob> = routing
         .analyzers()
+        .filter(|a| a.per_artifact())
+        .filter(|a| {
+            !matches!(a.connector, Some(ConnectorConfig::Artifact { max_depth: Some(d) }) if input.depth > d)
+        })
         .filter(|a| !selects_host || selection.selected.contains(&a.name))
         .filter(|a| !selection.excluded.contains(&a.name))
         .filter(|a| !(input.params.ignore_filtering && a.stage == Stage::Filter))
@@ -227,7 +233,7 @@ fn plan_detonation(input: &PlanInput<'_>) -> Option<DetonationRequest> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::routing::{AnalyzerSpec, anchored};
+    use crate::routing::anchored;
     use std::collections::BTreeMap;
     use std::time::Duration;
 
@@ -246,6 +252,7 @@ mod tests {
             uses_indicators: false,
             monitored_keys: vec![],
             parameters: BTreeMap::new(),
+            connector: None,
         }
     }
 
@@ -273,6 +280,7 @@ mod tests {
         forbidden: BTreeSet<String>,
         sources: BTreeSet<String>,
         picked: bool,
+        depth: u32,
     }
 
     impl Fixture {
@@ -284,6 +292,7 @@ mod tests {
                 forbidden: BTreeSet::new(),
                 sources: BTreeSet::new(),
                 picked: false,
+                depth: 0,
             }
         }
 
@@ -299,6 +308,7 @@ mod tests {
         ) -> Vec<PlannedJob> {
             plan_artifact(&PlanInput {
                 artifact_type: t,
+                depth: self.depth,
                 is_root,
                 task: &self.selection,
                 params: &self.params,
@@ -552,5 +562,31 @@ mod tests {
         let req = jobs[0].detonation.as_ref().unwrap();
         assert_eq!(req.package.as_deref(), Some("dll"));
         assert_eq!(req.dll_function.as_deref(), Some("Run"));
+    }
+
+    #[test]
+    fn connectors_planned_by_trigger() {
+        let connector = |name: &str, connector: ConnectorConfig| AnalyzerSpec {
+            connector: Some(connector),
+            ..analyzer(name, Stage::Static, ".*")
+        };
+        let mut f = Fixture::new(table(
+            vec![
+                connector("fetch", ConnectorConfig::Fetch { priority: 0 }),
+                connector("lookup", ConnectorConfig::Artifact { max_depth: Some(0) }),
+                connector("push", ConnectorConfig::Task {}),
+            ],
+            vec![],
+        ));
+        assert_eq!(f.names("executable/windows/pe32", true), vec!["lookup"]);
+        f.depth = 1;
+        assert_eq!(
+            f.names("executable/windows/pe32", false),
+            Vec::<String>::new()
+        );
+        // Selecting a task connector does not narrow the per-artifact plan.
+        f.depth = 0;
+        f.selection.selected = vec!["push".into()];
+        assert_eq!(f.names("executable/windows/pe32", true), vec!["lookup"]);
     }
 }

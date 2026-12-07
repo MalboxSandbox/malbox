@@ -351,6 +351,7 @@ mod tests {
                 uses_indicators: false,
                 monitored_keys: vec![],
                 parameters,
+                connector: None,
             }],
             BTreeSet::new(),
             vec![DetonationProfile {

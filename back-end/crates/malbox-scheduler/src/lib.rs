@@ -33,6 +33,8 @@ mod config;
 mod coordinator;
 mod error;
 mod executor;
+/// Fetching samples by hash from the fetch connectors.
+pub mod fetch;
 mod ingest;
 mod interest;
 mod jobctx;
@@ -170,6 +172,8 @@ pub struct OrchestratorHandle {
     routing: Arc<ArcSwap<RoutingTable>>,
     core: Arc<OrchestratorCore>,
     live: Arc<LiveEvents>,
+    /// Runs fetch connectors.
+    host: Arc<dyn HostJobRunner>,
 }
 
 impl std::fmt::Debug for OrchestratorHandle {
