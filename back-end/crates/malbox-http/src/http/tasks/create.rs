@@ -10,10 +10,11 @@ use axum_typed_multipart::{FieldData, TryFromMultipart, TypedMultipart};
 use malbox_database::repositories::{
     artifacts::TaskArtifact,
     machinery::{MachinePlatform, fetch_machine},
-    samples::{Sample, SampleEntity, fetch_sample_by_id, insert_sample},
+    samples::{Sample, SampleEntity, fetch_sample_by_hash, fetch_sample_by_id, insert_sample},
     tasks::Task,
 };
 use malbox_identify::{Identification, Identifier, Identify};
+use malbox_scheduler::fetch::FetchError;
 use malbox_scheduler::{NewSubmission, SubmissionParams, create_task as orchestrator_create_task};
 use malbox_utils::blob::StorageError;
 use malbox_utils::hashing::{get_crc32, get_md5, get_sha1, get_sha256, get_sha512, get_ssdeep};
@@ -87,14 +88,11 @@ impl StringList {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-// `Url`/`Hash` payloads are deserialized to preserve the request contract but
-// not yet consumed (ingestion is unimplemented); they are rejected at runtime.
-#[expect(
-    dead_code,
-    reason = "Url/Hash payloads are parsed but ingestion is unimplemented"
-)]
 enum TaskSource {
     SampleId(i64),
+    // Deserialized to keep the request contract; ingestion by URL is
+    // unimplemented and rejected at runtime.
+    #[expect(dead_code, reason = "URL ingestion is unimplemented")]
     Url(String),
     Hash(String),
 }
@@ -332,35 +330,8 @@ async fn create_from_upload(state: &AppState, request: UploadFields) -> Result<R
         .file_name
         .clone()
         .unwrap_or_else(|| "data.bin".to_string());
-    let contents = request.file.contents.clone();
-    let name_for_identify = file_name.clone();
-    let identifier = Arc::clone(&state.identifier);
-    let (sample, identification) = tokio::task::spawn_blocking(move || {
-        let identification = identifier.identify(&contents, Some(&name_for_identify));
-        let sample = Sample {
-            file_size: i64::try_from(contents.len()).expect("in-memory buffer length fits in i64"),
-            file_type: identification.description.clone(),
-            md5: get_md5(&contents),
-            crc32: get_crc32(&contents),
-            sha1: get_sha1(&contents),
-            sha256: get_sha256(&contents),
-            sha512: get_sha512(&contents),
-            ssdeep: get_ssdeep(&contents),
-        };
-        (sample, identification)
-    })
-    .await
-    .map_err(|e| Error::Internal(format!("hashing task failed: {e}")))?;
-
-    state
-        .blobs
-        .put_sample(&sample.sha256, request.file.contents.clone())
-        .await
-        .map_err(|e| Error::Internal(format!("Failed to store sample file: {e}")))?;
-
-    let sample = insert_sample(&state.pool, sample)
-        .await
-        .map_err(|e| Error::Internal(format!("Failed to insert sample: {e}")))?;
+    let (sample, identification) =
+        store_sample(state, request.file.contents.clone(), file_name.clone()).await?;
 
     let target = request.target_filename.clone().unwrap_or(file_name);
     let opts = SubmitOptions {
@@ -385,6 +356,124 @@ async fn create_from_upload(state: &AppState, request: UploadFields) -> Result<R
     };
 
     let (task, root) = submit(state, sample.clone(), identification, target, opts, None).await?;
+    Ok(created_response(&task, &root, sample))
+}
+
+/// Hash, identify (as `name`) and store `contents`, and record the sample.
+async fn store_sample(
+    state: &AppState,
+    contents: Bytes,
+    name: String,
+) -> Result<(SampleEntity, Identification)> {
+    let data = contents.clone();
+    let identifier = Arc::clone(&state.identifier);
+    let (sample, identification) = tokio::task::spawn_blocking(move || {
+        let identification = identifier.identify(&data, Some(&name));
+        let sample = Sample {
+            file_size: i64::try_from(data.len()).expect("in-memory buffer length fits in i64"),
+            file_type: identification.description.clone(),
+            md5: get_md5(&data),
+            crc32: get_crc32(&data),
+            sha1: get_sha1(&data),
+            sha256: get_sha256(&data),
+            sha512: get_sha512(&data),
+            ssdeep: get_ssdeep(&data),
+        };
+        (sample, identification)
+    })
+    .await
+    .map_err(|e| Error::Internal(format!("hashing task failed: {e}")))?;
+
+    state
+        .blobs
+        .put_sample(&sample.sha256, contents)
+        .await
+        .map_err(|e| Error::Internal(format!("Failed to store sample file: {e}")))?;
+
+    let sample = insert_sample(&state.pool, sample)
+        .await
+        .map_err(|e| Error::Internal(format!("Failed to insert sample: {e}")))?;
+    Ok((sample, identification))
+}
+
+/// Submit the sample with `hash`: the stored one when it exists, else one
+/// the fetch connectors return.
+async fn create_from_hash(
+    state: &AppState,
+    hash: &str,
+    options: SubmitOptionsBody,
+) -> Result<Response> {
+    let hash = hash.trim().to_ascii_lowercase();
+    let column = match hash.len() {
+        32 => "md5",
+        40 => "sha1",
+        64 => "sha256",
+        _ => "",
+    };
+    if column.is_empty() || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::unprocessable_entity([(
+            "source.hash",
+            "expected an MD5, SHA-1 or SHA-256 hex digest",
+        )]));
+    }
+
+    let known = fetch_sample_by_hash(&state.pool, column, &hash)
+        .await
+        .map_err(|e| Error::Internal(format!("Failed to fetch sample: {e}")))?;
+    if let Some(sample) = known
+        && state
+            .blobs
+            .sample_exists(&sample.sha256)
+            .await
+            .map_err(|e| Error::Internal(format!("Failed to check sample store: {e}")))?
+    {
+        return create_from_sample(state, sample.id, options).await;
+    }
+
+    let fetched = match state.orchestrator.fetch_sample(&hash).await {
+        Ok(Some(fetched)) => fetched,
+        Ok(None) => {
+            return Err(Error::unprocessable_entity([(
+                "source.hash",
+                "no fetch connector has a sample with this hash",
+            )]));
+        }
+        Err(FetchError::NoConnector) => {
+            return Err(Error::NotImplemented(
+                "hash ingestion needs a fetch connector; none is installed".to_string(),
+            ));
+        }
+        Err(FetchError::InvalidHash(_)) => {
+            return Err(Error::unprocessable_entity([(
+                "source.hash",
+                "expected an MD5, SHA-1 or SHA-256 hex digest",
+            )]));
+        }
+        Err(e) => return Err(Error::ServiceUnavailable(e.to_string())),
+    };
+    if fetched.data.len() > state.config.http.max_upload_size {
+        return Err(Error::unprocessable_entity([(
+            "source.hash",
+            "the fetched sample exceeds the upload size limit",
+        )]));
+    }
+    info!(connector = %fetched.connector, %hash, "fetched sample by hash");
+
+    let target = options
+        .target_filename
+        .clone()
+        .unwrap_or_else(|| hash.clone());
+    let (sample, identification) =
+        store_sample(state, Bytes::from(fetched.data), target.clone()).await?;
+    let (task, root) = submit(
+        state,
+        sample.clone(),
+        identification,
+        target,
+        options.into(),
+        None,
+    )
+    .await?;
     Ok(created_response(&task, &root, sample))
 }
 
@@ -442,8 +531,9 @@ async fn create_task(State(state): State<AppState>, body: CreateTaskBody) -> Res
         CreateTaskBody::Upload(fields) => create_from_upload(&state, fields).await,
         CreateTaskBody::Reference(body) => match body.source {
             TaskSource::SampleId(id) => create_from_sample(&state, id, body.options).await,
-            TaskSource::Url(_) | TaskSource::Hash(_) => Err(Error::NotImplemented(
-                "url/hash ingestion not implemented".to_string(),
+            TaskSource::Hash(hash) => create_from_hash(&state, &hash, body.options).await,
+            TaskSource::Url(_) => Err(Error::NotImplemented(
+                "url ingestion not implemented".to_string(),
             )),
         },
     }
