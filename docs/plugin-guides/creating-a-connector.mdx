@@ -1,0 +1,180 @@
+---
+title: "Creating a connector"
+description: "Connect an external service to Malbox: enrich artifacts and indicators, push finished tasks, or fetch samples by hash"
+---
+
+## Getting started
+
+A connector is a [WASM plugin](/plugin-guides/creating-a-wasm-plugin) with a [`[connector]`](/reference/configuration/plugins#connector) table in its `plugin.toml`. The table names its one trigger:
+
+| Trigger | Called with | Use it to |
+|---------|-------------|-----------|
+| `artifact` | Each artifact `[routing]` selects | Look a file up by hash, or submit it to a service |
+| `indicator` | Each indicator of the kinds in `kinds` that plugins of earlier stages reported on an artifact | Enrich domains, addresses, URLs or hashes; the answers become one report per artifact |
+| `task` | The summary of each task that completed | Push results to a SIEM, ticketing system or threat-intelligence platform |
+| `fetch` | A hash submitted with `POST /v1/tasks` that Malbox does not have | Download the sample from a repository |
+
+Connectors use the sandbox, secrets, egress, rate limits and key/value store of every WASM plugin. A service with several triggers is installed several times, once per trigger, under different plugin names.
+
+## Prerequisites
+
+- A Rust toolchain with the `wasm32-wasip2` target: `rustup target add wasm32-wasip2`
+- The `malbox-connector-sdk` crate from `back-end/crates/malbox-connector-sdk` in the Malbox repository
+
+## Example: an indicator connector
+
+### `Cargo.toml`
+
+```toml
+[package]
+name = "intel-lookup"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+malbox-connector-sdk = { path = "../malbox/back-end/crates/malbox-connector-sdk" }
+serde_json = "1"
+```
+
+### `plugin.toml`
+
+An indicator connector reads what other plugins reported, so it runs in the `post` or `review` stage.
+
+```toml
+[plugin]
+name = "intel-lookup"
+version = "0.1.0"
+type = "host"
+api = "2.2"
+component = "intel_lookup.wasm"
+
+[runtime]
+state = "persistent"
+execution = "parallel"
+
+[routing]
+stage = "review"
+
+[connector]
+trigger = "indicator"
+kinds = ["network.domain"]
+
+[capabilities]
+egress = ["intel.example.com:443"]
+secrets = ["api_key"]
+rate = ["60/min"]
+```
+
+### `src/lib.rs`
+
+Implement the `Connector` method of the trigger and export the type with `export_connector!`:
+
+```rust
+use malbox_connector_sdk::http::Request;
+use malbox_connector_sdk::report::{Classification, Indicator};
+use malbox_connector_sdk::{Artifact, Connector, Context, Enrichment, Failure};
+
+struct IntelLookup;
+
+impl Connector for IntelLookup {
+    /// Answers, found or not, are cached for a day.
+    const INDICATOR_CACHE_SECS: u32 = 86_400;
+
+    fn indicator(
+        _ctx: &Context,
+        _artifact: &Artifact,
+        indicator: &Indicator,
+    ) -> Result<Option<Enrichment>, Failure> {
+        let url = format!("https://intel.example.com/v1/domains/{}", indicator.value);
+        let response = Request::get(&url)
+            .header("Authorization", "Bearer {secret.api_key}")
+            .send()?;
+        if response.status() == 404 {
+            return Ok(None);
+        }
+        let answer: serde_json::Value = response.raise_for_status()?.json()?;
+        Ok(Some(
+            Enrichment::new()
+                .verdict(
+                    Classification::Malicious,
+                    answer["score"].as_u64().and_then(|s| u8::try_from(s).ok()),
+                )
+                .summary("listed as phishing")
+                .field("first seen", answer["first_seen"].as_str().unwrap_or("-")),
+        ))
+    }
+}
+
+malbox_connector_sdk::export_connector!(IntelLookup);
+```
+
+The SDK calls `indicator` once per indicator and merges the answers into one report: the worst classification and highest score with low confidence, the summary `N of M indicators known`, and one section per known indicator under the [Threat intelligence](/reference/plugin-sdk/results#topics) topic. Without a known indicator, nothing is reported. With no matching indicator on an artifact, the job is skipped.
+
+## Triggers
+
+| Method | Returns |
+|--------|---------|
+| `artifact(ctx, artifact)` | `Outcome::Report(report)` (or `report.into()`), `Outcome::Nothing`, or `Outcome::later(&state, after_secs)?` |
+| `indicator(ctx, artifact, indicator)` | `Some(Enrichment)` when the service knows the indicator, else `None` |
+| `task(ctx, summary)` | As `artifact`. The report's verdict is dropped: a push never moves the task verdict. |
+| `fetch(ctx, hash)` | `Some(bytes)` when the service has the sample, else `None`. `hash.kind` is `Md5`, `Sha1` or `Sha256`. |
+
+Every method may return `Err(Failure::retry(secs, reason))` to be retried later or `Err(Failure::Failed(message))` to fail. A method of another trigger fails with a message pointing at `[connector] trigger`.
+
+`ctx.params::<T>()` and `ctx.state::<T>()` read the parameters and the state of the last deferral; `ctx.report()` starts a report builder carrying the connector's name and version. `cache::cached(key, ttl_secs, || ...)` caches any successful answer in the key/value store.
+
+### Task connectors
+
+A task connector runs once all other jobs of a task are done, as a job in the `final` stage on the task's root artifact, and the task completes after it. It runs only for tasks that completed: not for failed or canceled tasks, nor after the task's deadline. Its failure leaves the task completed and does not count in the task's error count. A rescan that completes the task again runs it again. The task's plugin selection does not apply to task connectors; `excluded_plugins` does.
+
+The summary carries `task_id`, `target`, `sha256`, `tags`, the worst `verdict` and highest `score`, and the deduplicated `labels`, `indicators` and `ttps` of every report except those of task connectors.
+
+### Fetch connectors
+
+Submitting `{"source": {"hash": "<md5, sha1 or sha256>"}}` to `POST /v1/tasks` uses the stored sample when there is one. Otherwise the daemon asks the fetch connectors in `priority` order, highest first, checks the digest of each returned sample, and submits the first that matches. The request answers:
+
+| Status | When |
+|--------|------|
+| 201 | A sample was found or fetched |
+| 422 (`source.hash`) | The hash is malformed, no connector has the sample, or it exceeds the upload size limit |
+| 501 | No fetch connector is installed |
+| 503 | No connector had the sample and at least one failed or returned a sample with another digest |
+
+The fetch runs within the request, bounded by each connector's `[routing] timeout`; responses are capped at 16 MiB.
+
+## Test locally
+
+[`malbox connector test`](/reference/cli/malbox#connector-test) runs a connector through the same runtime as the daemon, with `--redirect` sending a granted host to a local mock server:
+
+```bash
+cargo build --release --target wasm32-wasip2
+cp target/wasm32-wasip2/release/intel_lookup.wasm .
+malbox connector test . --indicator network.domain=evil.example \
+    --secrets-dir ./secrets --redirect intel.example.com=http://127.0.0.1:8080
+```
+
+Install it like any WASM plugin: `malbox daemon plugin install ./`.
+
+## Interface
+
+A connector implements the `connector` world of `malbox:plugin@1.0.0` in `back-end/crates/malbox-wasm-sdk/wit/plugin.wit`, with the same host imports as a plugin. It exports `handle(ctx, event) -> result<outcome, failure>`:
+
+- `ctx`: `task-id` and `job-id` (0 for `fetch`), `params` (JSON object), `state`.
+- `event`: `artifact(artifact)`, `indicators({artifact, indicators})` (a JSON array of the matching indicators), `task({artifact, summary})` (JSON), or `fetch(hash)`.
+- `outcome`: `report(json)`, `nothing`, `deferred({state, after-secs})`, or `sample(bytes)` (`fetch` only; a fetch connector returns a sample or nothing).
+
+## Examples
+
+One example per trigger, in `back-end/examples/plugins`:
+
+| Example | Trigger | What it does |
+|---------|---------|--------------|
+| `wasm-malwarebazaar` | `artifact` | Looks the submitted sample up on MalwareBazaar, with an API key secret, a rate limit and a day-long cache. |
+| `wasm-urlhaus` | `indicator` | Looks domains, IPv4 addresses and URLs up on URLhaus: malicious while a URL is online, suspicious otherwise, with threat tags as labels and payload hashes as related indicators. |
+| `wasm-slack-notify` | `task` | Posts tasks whose verdict is at least `min_verdict` to a Slack incoming webhook, whose secret path the host fills into the URL, with a link to the web UI. |
+| `wasm-malwarebazaar-fetch` | `fetch` | Downloads samples from MalwareBazaar, resolving an MD5 or SHA-1 to the SHA-256 first, and unpacks the `infected` archive. |
+
+The two MalwareBazaar examples show how one service with two triggers is installed as two connectors.

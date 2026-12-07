@@ -233,7 +233,7 @@ Host plugins only. Decides which artifacts the plugin runs on and in which stage
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `stage` | `string` | `"static"` | `"filter"`, `"extract"`, `"static"`, `"post"`, or `"review"`. `"dynamic"` is reserved for detonations. |
+| `stage` | `string` | `"static"` | `"filter"`, `"extract"`, `"static"`, `"post"`, or `"review"`. `"dynamic"` is reserved for detonations and `"final"` for [task connectors](#connector). |
 | `category` | `string` | stage name | Category used by other plugins' `recursion_prevention`. |
 | `accepts` | `string` | `".*"` | Regular expression over the [artifact type](/task-management/orchestration#file-types). Anchored: it must match the whole type. |
 | `rejects` | `string` | `""` | Regular expression over the artifact type; matching artifacts are skipped. Empty rejects nothing. |
@@ -299,6 +299,25 @@ memory_mb = 256
 | `rate` | `string[]` | `[]` | HTTP request limits as `"N/unit"`, where `N` is from 1 to 2147483647 and `unit` is `s`, `min`, `h`, `day` or `week`. At most one entry per unit. A request over a limit is denied with the seconds until its window ends. |
 | `memory_mb` | `integer` | `256` | Linear memory in MiB. At least 16. Capped by the operator's `[plugins.wasm] memory_mb`. |
 
+## `[connector]`
+
+[WASM plugins](/plugin-system/configuration#wasm-plugins) only, on plugin API 2.2 or later. Makes the plugin a [connector](/plugin-guides/creating-a-connector) with one trigger; its component implements the `connector` world instead of `plugin`.
+
+```toml
+[connector]
+trigger = "indicator"
+kinds = ["network.domain", "network.url"]
+```
+
+| `trigger` | Other keys | Runs |
+|-----------|------------|------|
+| `"artifact"` | `max_depth` (integer, optional): skip artifacts deeper than this; `0` is the submitted sample | Per artifact, as `[routing]` selects. |
+| `"indicator"` | `kinds` (string[], required): [indicator kinds](/reference/plugin-sdk/results#indicator-kinds) to look up | Per artifact that has indicators of these kinds in reports of earlier stages; reports of its own stage are not read, since they may not be done yet. `[routing] stage` must be `"post"` or `"review"`, and `uses_indicators` cannot be set. A job without matching indicators is skipped. |
+| `"task"` | none | Once per task that completed, after every other job, on the root artifact. `[routing]` may only set `timeout`. The report's verdict is dropped, and a failure neither fails the task nor counts in its error count. |
+| `"fetch"` | `priority` (integer, default `0`): higher is asked first | When a task is submitted by hash and the sample is unknown. `[routing]` may only set `timeout`; `[capabilities] sample` cannot be set. |
+
+Keys of another trigger are rejected.
+
 ## `[data.<name>]`
 
 Native host plugins only; a WASM plugin has no filesystem to read a dataset from. Each table declares a dataset, such as a rule set or model, that `malbox daemon plugin install` downloads, checks and unpacks into `malbox-data/<name>/` in the plugin directory. The name may only contain `A-Z`, `a-z`, `0-9`, `_` and `-`.
@@ -328,6 +347,8 @@ The daemon validates each plugin directory when scanning and registers only plug
 - its `component` is not a WebAssembly component (for example, a core module);
 - it uses `[data]` as a guest or WASM plugin, breaks a rule in that section, or has a dataset that was not pinned at install;
 - it sets `component` together with `binary` or `[runtime.python]`, or as a guest plugin, or has `[capabilities]` without `component`, or breaks a `[capabilities]` rule;
+- it has `[connector]` without `component` or breaks a `[connector]` rule;
+- its `[connector]` and its component disagree: a component implementing the `plugin` world with `[connector]`, or the `connector` world without it;
 - a compiled binary has no embedded plugin API (not built with the malbox SDK), its `api` differs from the binary's, or a Python or WASM plugin has no `api`;
 - its plugin API is one this Malbox does not support.
 

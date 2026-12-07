@@ -264,6 +264,35 @@ malbox plugin list [options]
 |------|------|----------|---------|-------------|
 | `--type` | `string` | No | - | Filter by plugin type (for example, `guest` or `host`) |
 
+## connector
+
+Develop [connectors](/plugin-guides/creating-a-connector) locally.
+
+### connector test
+
+Run a connector once through the daemon's WASM runtime, without a daemon. The trigger comes from the manifest's `[connector]` table; pass its flag. The key/value store is in memory, so every run starts with an empty cache.
+
+```bash
+malbox connector test <DIR> [options]
+```
+
+| Flag | Type | Required | Default | Description |
+|------|------|----------|---------|-------------|
+| `--artifact` | `path` | `artifact` trigger | - | Sample file. Optional for the `indicator` and `task` triggers. |
+| `--type` | `string` | No | `unknown` | Artifact type passed with the sample |
+| `--indicator` | `KIND=VALUE` | `indicator` trigger | - | Indicator to look up; repeatable |
+| `--task` | `path` | `task` trigger | - | Task summary JSON file |
+| `--hash` | `string` | `fetch` trigger | - | MD5, SHA-1 or SHA-256 to fetch |
+| `--out` | `path` | No | - | Write a fetched sample to this file |
+| `--params` | `JSON` | No | - | Object overlaid on the `[parameters]` defaults |
+| `--state` | `string` | No | - | State of a previous deferral |
+| `--follow` | `bool` | No | `false` | On a deferral, run again with the returned state (waiting at most 2 s), up to 100 runs |
+| `--redirect` | `HOST=URL` | No | - | Send requests for a granted host to a local base URL (plain `http` allowed); repeatable |
+| `--secrets-dir` | `path` | No | `[plugins.wasm] secrets_dir`, else `<config_dir>/secrets` | Secrets, read as `<DIR>/<plugin>/<name>` |
+| `--timeout` | `integer` | No | `[routing] timeout`, else `60` | Seconds one run may take |
+
+It prints the report as JSON, `ok: nothing to report`, `deferred: run again in <n>s with --state '<state>'`, or `ok: sample of <n> bytes, sha256 <hex>`, after a line per emitted artifact. With `--format json` it prints one object with `outcome` (`report`, `nothing`, `deferred` or `sample`). A failed run exits non-zero with `transient: ...`, `failed: ...`, `timed out after <n>s`, or `violation: ...`.
+
 ## completion
 
 Generate shell completions.

@@ -71,7 +71,8 @@
                             "plugin-guides/creating-a-rust-plugin",
                             "plugin-guides/creating-a-cpp-plugin",
                             "plugin-guides/creating-a-python-plugin",
-                            "plugin-guides/creating-a-wasm-plugin"
+                            "plugin-guides/creating-a-wasm-plugin",
+                            "plugin-guides/creating-a-connector"
                         ]
                     }
                 ]

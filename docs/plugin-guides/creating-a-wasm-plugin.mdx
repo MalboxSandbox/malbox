@@ -116,7 +116,7 @@ Deferrals and transient retries consume no attempt. See [Deferral and transient 
 | `log::{debug, info, warn, error}`, `log::progress(fraction, message)` | Logs and job progress. |
 | `artifact::emit(name, data, Relation, Disposition::Analyze \| Store)`, `artifact::drop_current()` | Emit a child artifact; drop the current artifact from further analysis. |
 | `kv::get(key)?`, `kv::put(key, value, ttl_secs)` | The plugin's [key/value store](/plugin-system/configuration#key-value-store-and-rate-limits). `get` returns `Failure::Transient` when the store is unavailable, so a plugin never mistakes an outage for a missing key. There is no delete; put with `ttl_secs` `Some(0)` to expire a key. |
-| `http::Request::{get, post, new}` | HTTPS request to a granted `egress` destination, with `.header`, `.body`, `.form(&[(k, v)])`, `.json(&v)?` and `.send()`. The host sets `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` and the other hop-by-hop headers; a request that sets them is denied. |
+| `http::Request::{get, post, new}` | HTTPS request to a granted `egress` destination, with `.header`, `.body`, `.form(&[(k, v)])`, `.multipart(&[Part::text(name, value), Part::file(name, file_name, data)])`, `.json(&v)?` and `.send()`. The host sets `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` and the other hop-by-hop headers; a request that sets them is denied. |
 | `Response::{status, header, bytes, text, json::<T>(), raise_for_status()}` | Read a response. `raise_for_status` turns 429 and 5xx into `Failure::Transient` (after `Retry-After`, at most one day, else 60 s) and other 4xx into `Failure::Failed`. |
 
 `send` turns a rate-limit denial into `Failure::Transient` with the window's wait, a network error into `Failure::Transient` with the error as reason, and a denied request into `Failure::Failed`.
@@ -153,4 +153,4 @@ A plugin's linear memories together may not exceed its `memory_mb`; a component 
 ## Examples
 
 - `back-end/examples/plugins/wasm-entropy`: reads the sample and reports its Shannon entropy.
-- `back-end/examples/plugins/wasm-malwarebazaar`: looks up the sample's hash on MalwareBazaar with an API key secret and a rate limit.
+- `back-end/examples/plugins/wasm-malwarebazaar`, `wasm-urlhaus`, `wasm-slack-notify` and `wasm-malwarebazaar-fetch`: [connectors](/plugin-guides/creating-a-connector#examples), one per trigger.
