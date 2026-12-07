@@ -1,0 +1,35 @@
+# Build the component and put it next to this file:
+#   cargo build --release --target wasm32-wasip2
+#   cp target/wasm32-wasip2/release/wasm_urlhaus.wasm .
+# The abuse.ch API key goes in <config_dir>/secrets/wasm-urlhaus/auth_key.
+[plugin]
+name = "wasm-urlhaus"
+version = "0.1.0"
+description = "Looks the domains, addresses and URLs other plugins found up on URLhaus"
+authors = ["Malbox Team"]
+type = "host"
+api = "2.2"
+component = "wasm_urlhaus.wasm"
+
+[runtime]
+state = "persistent"
+execution = "sequential"
+
+# Reads the indicators of the plugins that ran before it.
+[routing]
+stage = "review"
+
+[connector]
+trigger = "indicator"
+kinds = ["network.domain", "network.ipv4", "network.url"]
+
+[capabilities]
+egress = ["urlhaus-api.abuse.ch:443"]
+secrets = ["auth_key"]
+rate = ["60/min"]
+
+[results.report]
+description = "What URLhaus knows about the indicators"
+user_visible = true
+display_name = "URLhaus"
+render = "report"

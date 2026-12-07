@@ -1,0 +1,18 @@
+[package]
+name = "wasm-urlhaus"
+version = "0.1.0"
+edition = "2024"
+description = "Example indicator connector: looks domains, addresses and URLs up on URLhaus"
+authors = ["Malbox Team"]
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+malbox-connector-sdk = { path = "../../../crates/malbox-connector-sdk" }
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = "s"
+strip = true
