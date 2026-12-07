@@ -9,6 +9,7 @@ use malbox_database::repositories::artifacts::fetch_root_artifact_ids;
 use malbox_database::repositories::samples::{SampleEntity, fetch_sample_by_id};
 use malbox_database::repositories::tasks::Task;
 use malbox_plugin_sdk::report::{Indicator, Ttp};
+use malbox_scheduler::aggregate::ReportRollup;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -135,6 +136,22 @@ pub(crate) struct Aggregate {
     pub ttps: Vec<Ttp>,
     pub plugin_count: u32,
     pub report_count: u32,
+}
+
+impl Aggregate {
+    /// `rollup` on the wire; `plugin_count` is the caller's (declared
+    /// plugins for a task, distinct reported plugins for a sample).
+    pub(crate) fn new(rollup: ReportRollup, plugin_count: u32) -> Self {
+        Self {
+            verdict: rollup.verdict.map(|c| c.label().to_string()),
+            score: rollup.score,
+            classifications: rollup.classifications,
+            indicators: rollup.indicators,
+            ttps: rollup.ttps,
+            plugin_count,
+            report_count: rollup.report_count,
+        }
+    }
 }
 
 /// One plugin's view within a report. `source_task_id` is populated only on the

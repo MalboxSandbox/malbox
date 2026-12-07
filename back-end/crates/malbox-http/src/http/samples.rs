@@ -15,11 +15,12 @@ use malbox_database::repositories::{
 use serde::{Deserialize, Serialize};
 
 use super::AppState;
-use crate::http::dto::{ReportBody, SampleDto, SampleReportResponse, SinglePluginReportResponse};
-use crate::http::report_service::{
-    ReportDetail, aggregate_plugin_reports, sample_plugin_views, single_plugin_view,
+use crate::http::dto::{
+    Aggregate, ReportBody, SampleDto, SampleReportResponse, SinglePluginReportResponse,
 };
+use crate::http::report_service::{ReportDetail, sample_plugin_views, single_plugin_view};
 use crate::http::{Result, error::Error};
+use malbox_scheduler::aggregate::rollup_plugin_reports;
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
@@ -220,10 +221,10 @@ async fn get_sample_report(
         .await
         .map_err(|e| Error::Internal(e.to_string()))?;
 
-    // Per-plugin views (borrowed pass) before `aggregate_plugin_reports` consumes `reports`.
+    // Per-plugin views (borrowed pass) before `rollup_plugin_reports` consumes `reports`.
     let plugins = sample_plugin_views(&state.pool, &state.blobs, &reports, detail).await?;
     let plugin_count = u32::try_from(plugins.len()).unwrap_or(u32::MAX);
-    let aggregate = aggregate_plugin_reports(reports, plugin_count);
+    let aggregate = Aggregate::new(rollup_plugin_reports(reports), plugin_count);
 
     Ok(Json(SampleReportResponse {
         sample: SampleDto::from(sample),

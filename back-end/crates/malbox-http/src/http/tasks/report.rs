@@ -13,12 +13,11 @@ use std::collections::BTreeSet;
 
 use super::super::AppState;
 use crate::http::dto::{
-    ReportBody, SinglePluginReportResponse, TaskReportResponse, attach_one_task,
+    Aggregate, ReportBody, SinglePluginReportResponse, TaskReportResponse, attach_one_task,
 };
-use crate::http::report_service::{
-    ReportDetail, aggregate_plugin_reports, plugin_views_for_artifact, single_plugin_view,
-};
+use crate::http::report_service::{ReportDetail, plugin_views_for_artifact, single_plugin_view};
 use crate::http::{Result, error::Error};
+use malbox_scheduler::aggregate::rollup_plugin_reports;
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
@@ -99,7 +98,7 @@ async fn get_task_report(
         .chain(reports.iter().map(|r| r.plugin_name.as_str()))
         .collect();
     let plugin_count = u32::try_from(plugin_names.len()).unwrap_or(u32::MAX);
-    let aggregate = aggregate_plugin_reports(reports, plugin_count);
+    let aggregate = Aggregate::new(rollup_plugin_reports(reports), plugin_count);
     let task_dto = attach_one_task(&state.pool, task).await;
 
     Ok(Json(TaskReportResponse {

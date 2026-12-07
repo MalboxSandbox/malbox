@@ -25,6 +25,8 @@ use tokio_util::sync::CancellationToken;
 
 mod actor;
 mod admission;
+/// Cross-plugin rollup of plugin reports.
+pub mod aggregate;
 mod cache;
 mod companions;
 mod config;

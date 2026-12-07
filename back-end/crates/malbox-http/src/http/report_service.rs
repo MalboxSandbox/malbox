@@ -6,19 +6,15 @@ use malbox_database::error::DatabaseError;
 use malbox_database::repositories::{
     artifacts::{ArtifactEdge, TaskArtifact, fetch_edges_from_job},
     jobs::{Job, fetch_task_jobs},
-    plugin_reports::{
-        DbClassification, PluginReport, fetch_plugin_report, fetch_plugin_reports_for_artifact,
-    },
+    plugin_reports::{PluginReport, fetch_plugin_report, fetch_plugin_reports_for_artifact},
 };
-use malbox_plugin_sdk::report::{
-    ArtifactRef, Block, Indicator, IndicatorKind, PluginInfo, Report, SCHEMA_VERSION, Section, Ttp,
-};
+use malbox_plugin_sdk::report::{ArtifactRef, Block, PluginInfo, Report, SCHEMA_VERSION, Section};
 use malbox_utils::BlobStore;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use crate::http::dto::{Aggregate, PluginReportView};
+use crate::http::dto::PluginReportView;
 use crate::http::error::Error;
 
 /// Full plugin reports read from the blob store at once while embedding them
@@ -58,68 +54,6 @@ pub(crate) struct ArtifactLink {
     pub url: String,
     pub artifact_id: i64,
     pub analyze: bool,
-}
-
-// ---------------------------------------------------------------------------
-// Aggregation
-// ---------------------------------------------------------------------------
-
-/// Fold a set of plugin reports into a cross-plugin aggregate. Consumes the
-/// reports so each row's `indicators`/`ttps` JSONB is moved out and parsed once
-/// (no clone). `plugin_count` is supplied by the caller (declared plugins for a
-/// task; distinct reported plugins for a sample).
-pub(crate) fn aggregate_plugin_reports(reports: Vec<PluginReport>, plugin_count: u32) -> Aggregate {
-    let mut out = Aggregate {
-        plugin_count,
-        ..Default::default()
-    };
-
-    let mut worst: Option<DbClassification> = None;
-    let mut max_score: Option<u8> = None;
-    let mut seen_iocs: BTreeSet<(IndicatorKind, String)> = BTreeSet::new();
-    let mut seen_ttps: BTreeSet<String> = BTreeSet::new();
-
-    for mut r in reports {
-        out.report_count += 1;
-
-        if let Some(c) = r.classification {
-            *out.classifications
-                .entry(c.label().to_string())
-                .or_insert(0) += 1;
-            worst = Some(match worst {
-                Some(w) if w.severity() >= c.severity() => w,
-                _ => c,
-            });
-        }
-
-        if let Some(s) = r.score {
-            // Scores are 0..=100; clamp anything out of range into `u8`.
-            let s = u8::try_from(s.clamp(0, i16::from(u8::MAX))).expect("clamped into u8 range");
-            max_score = Some(max_score.map_or(s, |m| m.max(s)));
-        }
-
-        let indicators = std::mem::take(&mut r.indicators);
-        if let Ok(inds) = serde_json::from_value::<Vec<Indicator>>(indicators) {
-            for ind in inds {
-                if seen_iocs.insert((ind.kind.clone(), ind.value.clone())) {
-                    out.indicators.push(ind);
-                }
-            }
-        }
-
-        let ttps = std::mem::take(&mut r.ttps);
-        if let Ok(ts) = serde_json::from_value::<Vec<Ttp>>(ttps) {
-            for ttp in ts {
-                if seen_ttps.insert(ttp.id.clone()) {
-                    out.ttps.push(ttp);
-                }
-            }
-        }
-    }
-
-    out.verdict = worst.map(|w| w.label().to_string());
-    out.score = max_score;
-    out
 }
 
 pub(crate) fn build_plugin_report_envelope(report: &PluginReport) -> serde_json::Value {
@@ -785,6 +719,8 @@ pub(crate) struct SinglePluginView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use malbox_database::repositories::plugin_reports::DbClassification;
+    use malbox_plugin_sdk::report::{Indicator, Ttp};
     use time::OffsetDateTime;
 
     fn make_report(
@@ -814,67 +750,6 @@ mod tests {
             artifact_count: 0,
             created_on: OffsetDateTime::now_utc(),
         }
-    }
-
-    #[test]
-    fn aggregate_picks_worst_verdict() {
-        let reports = vec![
-            make_report("a", Some(DbClassification::Clean), Some(10), &[], &[]),
-            make_report("b", Some(DbClassification::Malicious), Some(80), &[], &[]),
-            make_report("c", Some(DbClassification::Suspicious), Some(50), &[], &[]),
-        ];
-        let agg = aggregate_plugin_reports(reports, 3);
-        assert_eq!(agg.verdict.as_deref(), Some("malicious"));
-        assert_eq!(agg.score, Some(80));
-        assert_eq!(agg.classifications.get("malicious"), Some(&1));
-        assert_eq!(agg.classifications.get("clean"), Some(&1));
-        assert_eq!(agg.classifications.get("suspicious"), Some(&1));
-        assert_eq!(agg.report_count, 3);
-    }
-
-    #[test]
-    fn aggregate_dedupes_indicators_and_ttps() {
-        let reports = vec![
-            make_report(
-                "a",
-                None,
-                None,
-                &[
-                    Indicator::new(IndicatorKind::HashSha256, "deadbeef"),
-                    Indicator::new(IndicatorKind::NetworkIpv4, "1.2.3.4"),
-                ],
-                &[Ttp::new("T1055", "Process Injection")],
-            ),
-            make_report(
-                "b",
-                None,
-                None,
-                &[
-                    Indicator::new(IndicatorKind::HashSha256, "deadbeef"), // dup
-                    Indicator::new(IndicatorKind::NetworkDomain, "evil.tld"),
-                ],
-                &[
-                    Ttp::new("T1055", "Process Injection (dup)"), // dup by id
-                    Ttp::new("T1027", "Obfuscated Files"),
-                ],
-            ),
-        ];
-        let agg = aggregate_plugin_reports(reports, 2);
-        assert_eq!(agg.indicators.len(), 3);
-        assert_eq!(agg.ttps.len(), 2);
-        let ttp_ids: BTreeSet<_> = agg.ttps.iter().map(|t| t.id.as_str()).collect();
-        assert!(ttp_ids.contains("T1055"));
-        assert!(ttp_ids.contains("T1027"));
-    }
-
-    #[test]
-    fn aggregate_handles_no_verdicts() {
-        let reports = vec![make_report("a", None, None, &[], &[])];
-        let agg = aggregate_plugin_reports(reports, 1);
-        assert!(agg.verdict.is_none());
-        assert!(agg.score.is_none());
-        assert_eq!(agg.report_count, 1);
-        assert_eq!(agg.plugin_count, 1);
     }
 
     #[test]
