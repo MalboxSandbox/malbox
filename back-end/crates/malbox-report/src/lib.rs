@@ -531,6 +531,33 @@ pub struct GraphEdge {
     pub label: Option<String>,
 }
 
+/// A completed task as a task connector receives it.
+///
+/// Missing fields deserialize to their defaults, so a connector built
+/// against a newer SDK still reads the summary of an older host.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TaskSummary {
+    /// The task's id.
+    pub task_id: i32,
+    /// Name the sample was submitted under.
+    pub target: String,
+    /// SHA-256 of the submitted sample.
+    pub sha256: String,
+    /// Tags the task was submitted with.
+    pub tags: Vec<String>,
+    /// Worst classification any plugin gave.
+    pub verdict: Option<Classification>,
+    /// Highest score any plugin gave.
+    pub score: Option<u8>,
+    /// Labels of every report, deduplicated, in first-seen order.
+    pub labels: Vec<String>,
+    /// Indicators of every report, deduplicated by (kind, value).
+    pub indicators: Vec<Indicator>,
+    /// Techniques of every report, deduplicated by id.
+    pub ttps: Vec<Ttp>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -602,6 +629,15 @@ mod tests {
     fn divider_block_has_no_extra_fields() {
         let v = serde_json::to_value(Block::Divider).unwrap();
         assert_eq!(v, json!({"type": "divider"}));
+    }
+
+    #[test]
+    fn task_summary_tolerates_missing_fields() {
+        let summary: TaskSummary =
+            serde_json::from_value(json!({"task_id": 7, "verdict": "malicious"})).unwrap();
+        assert_eq!(summary.task_id, 7);
+        assert_eq!(summary.verdict, Some(Classification::Malicious));
+        assert!(summary.indicators.is_empty() && summary.target.is_empty());
     }
 
     #[test]
