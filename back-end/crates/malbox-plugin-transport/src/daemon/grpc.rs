@@ -14,7 +14,6 @@ use crate::messages::events::Event;
 use std::collections::HashMap;
 #[cfg(feature = "grpc-tls")]
 use std::net::SocketAddr;
-#[cfg(unix)]
 #[cfg(feature = "grpc-tls")]
 use tonic::transport::{Certificate, ClientTlsConfig, Identity};
 use tonic::transport::{Channel, Endpoint};
