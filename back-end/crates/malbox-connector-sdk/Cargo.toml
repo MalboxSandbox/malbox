@@ -1,0 +1,14 @@
+[package]
+name = "malbox-connector-sdk"
+version.workspace = true
+edition = "2024"
+description = "Guest SDK for malbox connectors: WASM plugins with a [connector] trigger"
+
+[dependencies]
+malbox-wasm-sdk = { path = "../malbox-wasm-sdk" }
+wit-bindgen = "0.64"
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

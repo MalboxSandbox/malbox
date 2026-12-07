@@ -3591,6 +3591,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "malbox-connector-sdk"
+version = "0.1.0"
+dependencies = [
+ "malbox-wasm-sdk",
+ "serde",
+ "serde_json",
+ "wit-bindgen 0.64.0",
+]
+
+[[package]]
 name = "malbox-container"
 version = "0.1.0"
 dependencies = [
