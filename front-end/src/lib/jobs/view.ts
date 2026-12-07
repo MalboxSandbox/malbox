@@ -66,7 +66,15 @@ const STATE_ORDER: JobState[] = [
 	'skipped',
 	'canceled'
 ];
-const STAGE_ORDER: AnalysisStage[] = ['filter', 'extract', 'static', 'dynamic', 'post', 'review'];
+const STAGE_ORDER: AnalysisStage[] = [
+	'filter',
+	'extract',
+	'static',
+	'dynamic',
+	'post',
+	'review',
+	'final'
+];
 
 function duration(j: TaskJob): number | null {
 	if (!j.started_on || !j.completed_on) return null;

@@ -5,6 +5,7 @@
 export const TOPICS = [
 	{ id: 'summary', label: 'File summary' },
 	{ id: 'detections', label: 'Detections' },
+	{ id: 'intel', label: 'Threat intelligence' },
 	{ id: 'capabilities', label: 'Capabilities' },
 	{ id: 'structure', label: 'File structure' },
 	{ id: 'imports', label: 'Imports & libraries' },

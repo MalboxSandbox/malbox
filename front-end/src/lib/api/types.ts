@@ -84,7 +84,14 @@ export type JobState =
 	| 'skipped'
 	| 'cached'
 	| 'canceled';
-export type AnalysisStage = 'filter' | 'extract' | 'static' | 'dynamic' | 'post' | 'review';
+export type AnalysisStage =
+	| 'filter'
+	| 'extract'
+	| 'static'
+	| 'dynamic'
+	| 'post'
+	| 'review'
+	| 'final';
 export type JobErrorClass = 'recoverable' | 'nonrecoverable' | 'timeout' | 'machine_lost';
 
 export interface TaskArtifact {
