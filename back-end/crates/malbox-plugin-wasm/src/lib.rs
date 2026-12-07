@@ -1,10 +1,11 @@
 //! WebAssembly component plugins, run by wasmtime inside the daemon.
 //!
-//! A WASM plugin is a component implementing the `malbox:plugin` world
-//! (`crates/malbox-wasm-sdk/wit/plugin.wit`). It runs sandboxed: no
-//! filesystem, sockets or environment; everything it may do beyond computing
-//! goes through the host imports and is checked against its [`Grants`],
-//! which come from its manifest's `[capabilities]`.
+//! A WASM plugin is a component implementing the `plugin` world of the
+//! `malbox:plugin` package (`crates/malbox-wasm-sdk/wit/plugin.wit`), or its
+//! `connector` world when the manifest has a `[connector]` table. It runs
+//! sandboxed: no filesystem, sockets or environment; everything it may do
+//! beyond computing goes through the host imports and is checked against its
+//! [`Grants`], which come from its manifest's `[capabilities]`.
 //!
 //! [`Runtime`] owns the engine and compiles components into [`Component`]s;
 //! [`Component::run`] runs one job in a fresh instance.
@@ -22,8 +23,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use component::Component;
-pub use malbox_plugin_manifest::RateLimit;
+pub use malbox_plugin_manifest::{ConnectorConfig, RateLimit};
+use malbox_plugin_manifest::{DEFAULT_WASM_MEMORY_MB, PluginManifest, parse_egress, parse_rate};
 pub use malbox_plugin_transport::artifact::ArtifactMeta;
+pub use malbox_plugin_transport::{
+    DEFER_RESULT_NAME, DROP_RESULT_NAME, REPORT_RESULT_NAME, SAMPLE_RESULT_NAME, job_config,
+};
 pub use runtime::Runtime;
 pub use store::{HostStore, MemoryStore, StoreError};
 
@@ -62,6 +67,43 @@ pub struct Grants {
     pub rate: Vec<RateLimit>,
     /// Linear-memory limit in MiB.
     pub memory_mb: u32,
+    /// The connector trigger the component serves through the `connector`
+    /// world; `None` for a plugin (`plugin` world).
+    pub connector: Option<ConnectorConfig>,
+}
+
+impl Grants {
+    /// What `manifest` asks for, for the component at `component`:
+    /// `[capabilities]` (egress and rate parsed, `memory_mb` defaulted to
+    /// [`DEFAULT_WASM_MEMORY_MB`]) and `[connector]`.
+    ///
+    /// # Errors
+    ///
+    /// The reason an egress or rate entry does not parse.
+    pub fn from_manifest(manifest: &PluginManifest, component: PathBuf) -> Result<Self, String> {
+        let caps = &manifest.capabilities;
+        let egress = caps
+            .egress
+            .iter()
+            .map(|e| {
+                parse_egress(e).map_err(|reason| format!("invalid egress entry '{e}': {reason}"))
+            })
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        let rate = caps
+            .rate
+            .iter()
+            .map(|r| parse_rate(r).map_err(|reason| format!("invalid rate entry '{r}': {reason}")))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            component,
+            sample: caps.sample,
+            egress,
+            secrets: caps.secrets.clone(),
+            rate,
+            memory_mb: caps.memory_mb.unwrap_or(DEFAULT_WASM_MEMORY_MB),
+            connector: manifest.connector.clone(),
+        })
+    }
 }
 
 /// One job for a WASM plugin.
@@ -102,6 +144,23 @@ pub struct OutputLimits {
     pub max_outputs: usize,
 }
 
+impl OutputLimits {
+    /// The daemon's limits for every plugin: 256 MiB per output, 1 GiB per
+    /// job, 4096 outputs.
+    pub const DAEMON: Self = Self {
+        max_output_bytes: 256 << 20,
+        max_task_bytes: 1 << 30,
+        max_outputs: 4096,
+    };
+}
+
+impl Default for OutputLimits {
+    /// [`OutputLimits::DAEMON`].
+    fn default() -> Self {
+        Self::DAEMON
+    }
+}
+
 /// One result of a job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Output {
@@ -125,7 +184,8 @@ pub enum WasmError {
         /// What failed, with its causes.
         reason: String,
     },
-    /// The file is not a component implementing the `malbox:plugin` world.
+    /// The file is not a component implementing the world its manifest
+    /// selects: `plugin`, or `connector` when it has a `[connector]` table.
     #[error("invalid component {}: {reason}", path.display())]
     InvalidComponent {
         /// The component file.

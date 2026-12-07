@@ -1,0 +1,16 @@
+[package]
+name = "malbox-connector-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Test fixture: a connector answering every trigger"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+malbox-connector-sdk = { path = "../../../../malbox-connector-sdk" }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"

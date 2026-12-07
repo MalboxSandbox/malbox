@@ -4,12 +4,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use malbox_plugin_manifest::ConnectorConfig;
 use malbox_plugin_transport::job_config;
-use malbox_plugin_transport::{DEFER_RESULT_NAME, REPORT_RESULT_NAME};
+use malbox_plugin_transport::{DEFER_RESULT_NAME, REPORT_RESULT_NAME, SAMPLE_RESULT_NAME};
 use wasmtime::{Engine, Store, Trap, UpdateDeadline};
 
 use crate::bindings::PluginPre;
-use crate::bindings::malbox::plugin::types::{Artifact, Failure, Job, Outcome};
+use crate::bindings::connector::ConnectorPre;
+use crate::bindings::connector::malbox::plugin::connector_types::{
+    CompletedTask, Context, Event, IndicatorBatch, Outcome,
+};
+use crate::bindings::malbox::plugin::types::{self, Artifact, Failure, Job};
 use crate::host::{RunLimits, RunState, State};
 use crate::http::Secrets;
 use crate::runtime::Shared;
@@ -20,9 +25,9 @@ const MAX_DEFER_STATE: usize = 64 << 10;
 /// Longest deferral, in seconds.
 const MAX_DEFER_SECS: u32 = 86_400;
 
-/// A compiled WASM plugin checked against the `malbox:plugin` world. Every
-/// [`run`](Self::run) gets a fresh instance: no guest state survives a job.
-/// Cheap to clone.
+/// A compiled WASM plugin checked against the `plugin` or `connector` world
+/// of `malbox:plugin`. Every [`run`](Self::run) gets a fresh instance: no
+/// guest state survives a job. Cheap to clone.
 #[derive(Clone)]
 pub struct Component {
     inner: Arc<Inner>,
@@ -32,8 +37,23 @@ struct Inner {
     plugin: String,
     grants: Grants,
     engine: Engine,
-    pre: PluginPre<State>,
+    pre: Pre,
     shared: Arc<Shared>,
+}
+
+/// The component, checked against the world it implements.
+pub(crate) enum Pre {
+    /// `plugin` world: `run(job)`.
+    Plugin(PluginPre<State>),
+    /// `connector` world: `handle(ctx, event)`, with the trigger that
+    /// decides the event.
+    Connector(ConnectorPre<State>, ConnectorConfig),
+}
+
+/// One call of a component's export, with its arguments.
+enum Call<'a> {
+    Run(&'a PluginPre<State>, Job),
+    Handle(&'a ConnectorPre<State>, &'a ConnectorConfig, Context, Event),
 }
 
 impl std::fmt::Debug for Component {
@@ -60,7 +80,7 @@ impl Component {
         plugin: String,
         grants: Grants,
         engine: Engine,
-        pre: PluginPre<State>,
+        pre: Pre,
         shared: Arc<Shared>,
     ) -> Self {
         Self {
@@ -110,7 +130,13 @@ impl Inner {
         handle: tokio::runtime::Handle,
     ) -> Result<Vec<Output>, RunError> {
         let deadline = Instant::now() + req.timeout;
-        let job = job_record(&req);
+        let call = match &self.pre {
+            Pre::Plugin(pre) => Call::Run(pre, job_record(&req)),
+            Pre::Connector(pre, connector) => {
+                let (ctx, event) = event_record(&req, connector);
+                Call::Handle(pre, connector, ctx, event)
+            }
+        };
         let secrets = Secrets::load(
             self.shared.secrets_dir.join(&self.plugin),
             &self.grants.secrets,
@@ -156,13 +182,22 @@ impl Inner {
             )
         });
 
-        let result = self
-            .pre
-            .instantiate(&mut store)
-            .and_then(|plugin| plugin.call_run(&mut store, &job));
+        let (result, connector) = match call {
+            Call::Run(pre, job) => (
+                pre.instantiate(&mut store)
+                    .and_then(|plugin| plugin.call_run(&mut store, &job))
+                    .map(|result| result.map(connector_outcome)),
+                None,
+            ),
+            Call::Handle(pre, connector, ctx, event) => (
+                pre.instantiate(&mut store)
+                    .and_then(|plugin| plugin.call_handle(&mut store, &ctx, &event)),
+                Some(connector),
+            ),
+        };
         let run = store.into_data().run;
         match result {
-            Ok(Ok(outcome)) => outputs(run, outcome),
+            Ok(Ok(outcome)) => outputs(run, outcome, connector),
             Ok(Err(Failure::Transient(retry))) => Err(RunError::Transient {
                 after: Duration::from_secs(u64::from(retry.after_secs)),
                 reason: run.secrets.redact(&retry.reason),
@@ -180,36 +215,130 @@ impl Inner {
     }
 }
 
-/// The `job` record the guest receives, from the job config.
-fn job_record(req: &RunRequest) -> Job {
-    let get = |key: &str| req.config.get(key).cloned();
-    let size = std::fs::metadata(&req.sample_path).map_or(0, |m| m.len());
-    Job {
-        task_id: req.task_id,
-        job_id: get(job_config::JOB_ID)
+/// The job id of the job config; 0 when absent.
+fn job_id(req: &RunRequest) -> i64 {
+    req.config
+        .get(job_config::JOB_ID)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// `key` of the job config, else `default`.
+fn config_or(req: &RunRequest, key: &str, default: &str) -> String {
+    req.config
+        .get(key)
+        .map_or_else(|| default.to_owned(), Clone::clone)
+}
+
+/// The `artifact` record of the job config and the sample file.
+fn artifact_record(req: &RunRequest) -> Artifact {
+    Artifact {
+        sha256: config_or(req, job_config::ARTIFACT_SHA256, ""),
+        kind: config_or(req, job_config::ARTIFACT_TYPE, ""),
+        name: config_or(req, job_config::ARTIFACT_NAME, ""),
+        depth: req
+            .config
+            .get(job_config::ARTIFACT_DEPTH)
             .and_then(|v| v.parse().ok())
             .unwrap_or(0),
-        artifact: Artifact {
-            sha256: get(job_config::ARTIFACT_SHA256).unwrap_or_default(),
-            kind: get(job_config::ARTIFACT_TYPE).unwrap_or_default(),
-            name: get(job_config::ARTIFACT_NAME).unwrap_or_default(),
-            depth: get(job_config::ARTIFACT_DEPTH)
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0),
-            size,
-        },
-        params: get(job_config::PARAMS).unwrap_or_else(|| "{}".to_owned()),
-        indicators: get(job_config::INDICATORS).unwrap_or_else(|| "[]".to_owned()),
-        state: get(job_config::CONTINUATION),
+        size: std::fs::metadata(&req.sample_path).map_or(0, |m| m.len()),
     }
 }
 
-/// The run's outputs for a successful `outcome`. The report counts against
-/// the same limits as the outputs emitted during the run; a deferral
-/// discards those (the job runs again).
-fn outputs(mut run: RunState, outcome: Outcome) -> Result<Vec<Output>, RunError> {
+/// The `job` record a plugin receives, from the job config.
+fn job_record(req: &RunRequest) -> Job {
+    Job {
+        task_id: req.task_id,
+        job_id: job_id(req),
+        artifact: artifact_record(req),
+        params: config_or(req, job_config::PARAMS, "{}"),
+        indicators: config_or(req, job_config::INDICATORS, "[]"),
+        state: req.config.get(job_config::CONTINUATION).cloned(),
+    }
+}
+
+/// The context and the event a connector receives for its trigger, from
+/// the job config.
+fn event_record(req: &RunRequest, connector: &ConnectorConfig) -> (Context, Event) {
+    let ctx = Context {
+        task_id: req.task_id,
+        job_id: job_id(req),
+        params: config_or(req, job_config::PARAMS, "{}"),
+        state: req.config.get(job_config::CONTINUATION).cloned(),
+    };
+    let event = match connector {
+        ConnectorConfig::Artifact { .. } => Event::Artifact(artifact_record(req)),
+        ConnectorConfig::Indicator { .. } => Event::Indicators(IndicatorBatch {
+            artifact: artifact_record(req),
+            indicators: config_or(req, job_config::INDICATORS, "[]"),
+        }),
+        ConnectorConfig::Task {} => Event::Task(CompletedTask {
+            artifact: artifact_record(req),
+            summary: config_or(req, job_config::TASK_SUMMARY, "{}"),
+        }),
+        ConnectorConfig::Fetch { .. } => Event::Fetch(config_or(req, job_config::FETCH_HASH, "")),
+    };
+    (ctx, event)
+}
+
+/// A plugin's outcome as the connector world's, which has one more case.
+fn connector_outcome(outcome: types::Outcome) -> Outcome {
     match outcome {
+        types::Outcome::Report(report) => Outcome::Report(report),
+        types::Outcome::Nothing => Outcome::Nothing,
+        types::Outcome::Deferred(deferral) => Outcome::Deferred(deferral),
+    }
+}
+
+/// `report` without its top-level `verdict`: what a task connector reports
+/// never moves the task verdict. Anything but a JSON object is returned
+/// as is, for ingest to reject.
+fn without_verdict(report: String) -> String {
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(&report) else {
+        return report;
+    };
+    if fields.remove("verdict").is_none() {
+        return report;
+    }
+    serde_json::Value::Object(fields).to_string()
+}
+
+/// The run's outputs for a successful `outcome` of a plugin (`connector`
+/// is `None`) or of a connector. The report counts against the same limits
+/// as the outputs emitted during the run; a deferral discards those (the
+/// job runs again). A fetch connector outputs its sample or nothing.
+fn outputs(
+    mut run: RunState,
+    outcome: Outcome,
+    connector: Option<&ConnectorConfig>,
+) -> Result<Vec<Output>, RunError> {
+    let fetch = matches!(connector, Some(ConnectorConfig::Fetch { .. }));
+    match outcome {
+        Outcome::Sample(data) => {
+            if !fetch {
+                return Err(RunError::Violation(
+                    "a sample outcome is only valid for a fetch connector".to_owned(),
+                ));
+            }
+            run.admit(data.len())
+                .map_err(|reason| RunError::Violation(format!("sample rejected: {reason}")))?;
+            Ok(vec![Output {
+                name: SAMPLE_RESULT_NAME.to_owned(),
+                data,
+                json: false,
+                artifact: None,
+            }])
+        }
+        Outcome::Nothing if fetch => Ok(Vec::new()),
+        Outcome::Report(_) | Outcome::Deferred(_) if fetch => Err(RunError::Violation(
+            "a fetch connector returns a sample or nothing".to_owned(),
+        )),
         Outcome::Report(report) => {
+            let report = if matches!(connector, Some(ConnectorConfig::Task {})) {
+                without_verdict(report)
+            } else {
+                report
+            };
             let data = run.secrets.redact_bytes(report.into_bytes());
             run.admit(data.len())
                 .map_err(|reason| RunError::Violation(format!("report rejected: {reason}")))?;

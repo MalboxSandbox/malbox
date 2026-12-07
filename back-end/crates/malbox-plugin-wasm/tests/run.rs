@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use malbox_plugin_transport::artifact::{ArtifactMeta, ArtifactRelation};
 use malbox_plugin_transport::job_config;
 use malbox_plugin_wasm::{
-    Component, Grants, MemoryStore, Output, OutputLimits, RateLimit, RunError, RunRequest, Runtime,
-    WasmError, WasmSettings,
+    Component, ConnectorConfig, Grants, MemoryStore, Output, OutputLimits, RateLimit, RunError,
+    RunRequest, Runtime, WasmError, WasmSettings,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -30,9 +30,12 @@ fn enabled() -> bool {
     }
 }
 
-/// The probe component, built once per test process (a no-op when fresh).
-static PROBE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/probe");
+/// Build the fixture crate `name` for `wasm32-wasip2` (a no-op when fresh)
+/// and return the path of its component `file`.
+fn build_fixture(name: &str, file: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
     let status = Command::new(env!("CARGO"))
         .args([
             "build",
@@ -45,9 +48,17 @@ static PROBE: LazyLock<PathBuf> = LazyLock::new(|| {
         .arg(dir.join("Cargo.toml"))
         .status()
         .expect("run cargo");
-    assert!(status.success(), "building the probe component failed");
-    dir.join("target/wasm32-wasip2/release/malbox_wasm_probe.wasm")
-});
+    assert!(status.success(), "building the {name} component failed");
+    dir.join("target/wasm32-wasip2/release").join(file)
+}
+
+/// The probe component, built once per test process.
+static PROBE: LazyLock<PathBuf> =
+    LazyLock::new(|| build_fixture("probe", "malbox_wasm_probe.wasm"));
+
+/// The connector probe component, built once per test process.
+static CONNECTOR_PROBE: LazyLock<PathBuf> =
+    LazyLock::new(|| build_fixture("connector-probe", "malbox_connector_probe.wasm"));
 
 /// A runtime with its own cache and secrets, the probe's `key` secret set.
 struct Env {
@@ -83,12 +94,31 @@ impl Env {
             secrets: vec!["key".to_owned()],
             rate: Vec::new(),
             memory_mb: 64,
+            connector: None,
         };
         configure(&mut grants);
         self.runtime
             .load("probe", grants)
             .await
             .expect("load probe")
+    }
+
+    /// The connector probe serving `connector`'s trigger.
+    async fn load_connector(&self, connector: ConnectorConfig) -> Component {
+        let grants = connector_grants(CONNECTOR_PROBE.clone(), Some(connector));
+        self.runtime
+            .load("connector-probe", grants)
+            .await
+            .expect("load connector probe")
+    }
+
+    /// A request carrying `config` on top of the usual job config.
+    fn connector_request(&self, config: &[(&str, String)]) -> RunRequest {
+        let mut req = self.request(&json!({}), None, Duration::from_secs(30));
+        for (key, value) in config {
+            req.config.insert((*key).to_owned(), value.clone());
+        }
+        req
     }
 
     fn request(&self, params: &Value, state: Option<&str>, timeout: Duration) -> RunRequest {
@@ -135,6 +165,159 @@ fn summary(outputs: &[Output]) -> String {
     let report: malbox_report::Report =
         serde_json::from_slice(&report.data).expect("a valid report");
     report.summary.unwrap_or_default()
+}
+
+/// Grants with nothing granted, for `component` serving `connector`.
+fn connector_grants(component: PathBuf, connector: Option<ConnectorConfig>) -> Grants {
+    Grants {
+        component,
+        sample: false,
+        egress: BTreeSet::new(),
+        secrets: Vec::new(),
+        rate: Vec::new(),
+        memory_mb: 64,
+        connector,
+    }
+}
+
+/// The single report among `outputs`.
+fn report(outputs: &[Output]) -> malbox_report::Report {
+    let [output] = outputs else {
+        panic!("expected one output, got {outputs:?}");
+    };
+    assert_eq!(output.name, "report", "the only output is the report");
+    serde_json::from_slice(&output.data).expect("a valid report")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connector_gets_the_artifact() {
+    if !enabled() {
+        return;
+    }
+    let env = Env::new();
+    let connector = env
+        .load_connector(ConnectorConfig::Artifact { max_depth: None })
+        .await;
+    let outputs = connector.run(env.connector_request(&[])).await.unwrap();
+    assert_eq!(summary(&outputs), format!("artifact:{}", "ab".repeat(32)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connector_indicators_merge_into_one_report() {
+    if !enabled() {
+        return;
+    }
+    let env = Env::new();
+    let connector = env
+        .load_connector(ConnectorConfig::Indicator {
+            kinds: vec!["network.domain".to_owned()],
+        })
+        .await;
+    let indicators = json!([
+        {"kind": "network.domain", "value": "evil.example"},
+        {"kind": "network.domain", "value": "unknown.example"},
+    ]);
+    let outputs = connector
+        .run(env.connector_request(&[(job_config::INDICATORS, indicators.to_string())]))
+        .await
+        .unwrap();
+    let report = report(&outputs);
+    assert_eq!(report.summary.as_deref(), Some("1 of 2 indicators known"));
+    let verdict = report.verdict.expect("a verdict");
+    assert_eq!(
+        verdict.classification,
+        malbox_report::Classification::Malicious
+    );
+    assert_eq!(verdict.confidence, Some(malbox_report::Confidence::Low));
+    assert_eq!(report.sections.len(), 1);
+    assert_eq!(report.sections[0].topic.as_deref(), Some("intel"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn task_report_loses_its_verdict() {
+    if !enabled() {
+        return;
+    }
+    let env = Env::new();
+    let connector = env.load_connector(ConnectorConfig::Task {}).await;
+    let summary_json = serde_json::to_string(&malbox_report::TaskSummary {
+        task_id: 7,
+        target: "sample.exe".to_owned(),
+        sha256: "ab".repeat(32),
+        tags: Vec::new(),
+        verdict: None,
+        score: None,
+        labels: Vec::new(),
+        indicators: Vec::new(),
+        ttps: Vec::new(),
+    })
+    .unwrap();
+    let outputs = connector
+        .run(env.connector_request(&[(job_config::TASK_SUMMARY, summary_json)]))
+        .await
+        .unwrap();
+    let report = report(&outputs);
+    assert_eq!(report.summary.as_deref(), Some("task:7"));
+    assert!(report.verdict.is_none(), "{:?}", report.verdict);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fetch_returns_the_sample_or_nothing() {
+    if !enabled() {
+        return;
+    }
+    let env = Env::new();
+    let connector = env
+        .load_connector(ConnectorConfig::Fetch { priority: 0 })
+        .await;
+    let outputs = connector
+        .run(env.connector_request(&[(job_config::FETCH_HASH, "ab".repeat(32))]))
+        .await
+        .unwrap();
+    assert_eq!(
+        outputs,
+        [Output {
+            name: "malbox.sample".to_owned(),
+            data: b"sample-bytes".to_vec(),
+            json: false,
+            artifact: None,
+        }]
+    );
+    let outputs = connector
+        .run(env.connector_request(&[(job_config::FETCH_HASH, "00".repeat(32))]))
+        .await
+        .unwrap();
+    assert_eq!(outputs, [], "a missing sample is no output");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn worlds_do_not_mix() {
+    if !enabled() {
+        return;
+    }
+    let env = Env::new();
+    let plugin_as_connector = env
+        .runtime
+        .load(
+            "probe",
+            connector_grants(PROBE.clone(), Some(ConnectorConfig::Task {})),
+        )
+        .await;
+    assert!(
+        matches!(plugin_as_connector, Err(WasmError::InvalidComponent { .. })),
+        "{plugin_as_connector:?}"
+    );
+    let connector_as_plugin = env
+        .runtime
+        .load(
+            "connector-probe",
+            connector_grants(CONNECTOR_PROBE.clone(), None),
+        )
+        .await;
+    assert!(
+        matches!(connector_as_plugin, Err(WasmError::InvalidComponent { .. })),
+        "{connector_as_plugin:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -450,6 +633,7 @@ async fn truncated_component_is_invalid() {
         secrets: Vec::new(),
         rate: Vec::new(),
         memory_mb: 64,
+        connector: None,
     };
     let result = env.runtime.load("probe", grants).await;
     assert!(

@@ -233,6 +233,9 @@ fn relation(relation: Relation) -> ArtifactRelation {
 /// The `types` interface holds only types.
 impl crate::bindings::malbox::plugin::types::Host for State {}
 
+/// The `connector-types` interface holds only types.
+impl crate::bindings::connector::malbox::plugin::connector_types::Host for State {}
+
 impl host::Host for State {
     fn log(&mut self, level: LogLevel, message: String) {
         let run = &mut self.run;

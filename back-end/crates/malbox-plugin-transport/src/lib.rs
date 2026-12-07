@@ -40,3 +40,6 @@ pub const DROP_RESULT_NAME: &str = "malbox.drop";
 /// asking the daemon to run this job again after `after_secs`, passing
 /// `state` back as [`job_config::CONTINUATION`].
 pub const DEFER_RESULT_NAME: &str = "malbox.defer";
+
+/// Reserved `result_name` of the sample bytes a fetch connector returns.
+pub const SAMPLE_RESULT_NAME: &str = "malbox.sample";

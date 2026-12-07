@@ -17,6 +17,7 @@ exclude = [
     "examples/plugins/wasm-entropy",
     "examples/plugins/wasm-malwarebazaar",
     "crates/malbox-plugin-wasm/tests/fixtures/probe",
+    "crates/malbox-plugin-wasm/tests/fixtures/connector-probe",
     "xtask",
 ]
 

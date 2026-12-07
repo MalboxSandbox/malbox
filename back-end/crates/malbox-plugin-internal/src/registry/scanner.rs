@@ -15,7 +15,7 @@ use std::time::SystemTime;
 use malbox_config::plugins::{PluginDefaults, PluginOverride};
 use malbox_plugin_manifest::api::{ApiVersion, check_compatible};
 use malbox_plugin_manifest::binary::{parse_plugin_manifest, resolve_plugin_api};
-use malbox_plugin_manifest::{DEFAULT_WASM_MEMORY_MB, Pins, parse_egress, parse_rate, read_pins};
+use malbox_plugin_manifest::{Pins, parse_egress, read_pins};
 use malbox_plugin_transport::env::DATA_DIR_NAME;
 use malbox_plugin_wasm::Grants;
 use sha2::{Digest, Sha256};
@@ -196,46 +196,32 @@ impl Scanner {
         check_component(component).map_err(invalid)?;
         let api = binary_api(manifest, component)?;
 
-        let caps = &manifest.capabilities;
-        let parse = |entries: &[String]| {
-            entries
+        let mut grants =
+            Grants::from_manifest(manifest, component.to_path_buf()).map_err(invalid)?;
+        if let Some(granted) = overrides.and_then(|o| o.egress.as_deref()) {
+            let granted = granted
                 .iter()
                 .map(|e| {
                     parse_egress(e)
                         .map_err(|reason| format!("invalid egress entry '{e}': {reason}"))
                 })
                 .collect::<Result<BTreeSet<_>, _>>()
-        };
-        let mut egress = parse(&caps.egress).map_err(invalid)?;
-        if let Some(granted) = overrides.and_then(|o| o.egress.as_deref()) {
-            let granted = parse(granted).map_err(invalid)?;
-            egress = egress.intersection(&granted).cloned().collect();
+                .map_err(invalid)?;
+            grants
+                .egress
+                .retain(|destination| granted.contains(destination));
         }
-        let rate = caps
-            .rate
-            .iter()
-            .map(|r| parse_rate(r).map_err(|reason| format!("invalid rate entry '{r}': {reason}")))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(invalid)?;
-        let requested = caps.memory_mb.unwrap_or(DEFAULT_WASM_MEMORY_MB);
         let cap = self.settings.plugins.wasm.memory_mb;
-        if requested > cap {
+        if grants.memory_mb > cap {
             // Silent capping turns into unexplained traps at task time.
             warn!(
                 plugin = %plugin,
-                requested,
+                requested = grants.memory_mb,
                 cap,
                 "[capabilities] memory_mb capped by [plugins.wasm] memory_mb; raise it to grant the request"
             );
+            grants.memory_mb = cap;
         }
-        let grants = Grants {
-            component: component.to_path_buf(),
-            sample: caps.sample,
-            egress,
-            secrets: caps.secrets.clone(),
-            rate,
-            memory_mb: requested.min(cap),
-        };
         Ok((Launch::Wasm(grants), api))
     }
 
@@ -437,7 +423,7 @@ fn check_binary(
 mod tests {
     use super::*;
     use malbox_config::plugins::PluginOverride;
-    use malbox_plugin_manifest::write_pins;
+    use malbox_plugin_manifest::{ConnectorConfig, DEFAULT_WASM_MEMORY_MB, write_pins};
     use std::os::unix::fs::PermissionsExt;
     use tempfile::TempDir;
 
@@ -937,6 +923,24 @@ rate = ["30/min"]
         assert_eq!(grants.memory_mb, DEFAULT_WASM_MEMORY_MB);
         assert!(!grants.sample);
         assert_eq!(entry.api.to_string(), "2.2");
+    }
+
+    #[test]
+    fn wasm_connector_launches_with_its_trigger() {
+        let tmp = TempDir::new().unwrap();
+        let dir = wasm_plugin_dir(tmp.path(), &COMPONENT_HEADER);
+        std::fs::write(
+            dir.join("plugin.toml"),
+            format!("{WASM_MANIFEST}\n[connector]\ntrigger = \"fetch\"\npriority = 5\n"),
+        )
+        .unwrap();
+        let Launch::Wasm(grants) = scanner().scan_one(&dir).unwrap().launch else {
+            panic!("expected a wasm launch");
+        };
+        assert_eq!(
+            grants.connector,
+            Some(ConnectorConfig::Fetch { priority: 5 })
+        );
     }
 
     #[test]

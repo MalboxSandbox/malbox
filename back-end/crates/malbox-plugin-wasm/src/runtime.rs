@@ -11,8 +11,10 @@ use std::time::Duration;
 use wasmtime::component::{HasSelf, Linker};
 use wasmtime::{Cache, CacheConfig, Config, Engine};
 
+use crate::bindings::connector::ConnectorPre;
+use crate::bindings::connector::malbox::plugin::connector_types;
 use crate::bindings::{Plugin, PluginPre};
-use crate::component::Component;
+use crate::component::{Component, Pre};
 use crate::host::State;
 use crate::http::PublicResolver;
 use crate::{Grants, HostStore, WasmError, WasmSettings};
@@ -25,7 +27,8 @@ pub(crate) const EPOCH_TICK: Duration = Duration::from_millis(100);
 pub(crate) const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Runs WASM plugins: compiles their components (reusing cached machine
-/// code) and checks them against the `malbox:plugin` world. Cheap to clone.
+/// code) and checks them against the `plugin` or `connector` world of
+/// `malbox:plugin`. Cheap to clone.
 #[derive(Clone)]
 pub struct Runtime {
     inner: Arc<Inner>,
@@ -76,13 +79,13 @@ impl Runtime {
     }
 
     /// [`Runtime::new`], with requests for each granted host in `redirect`
-    /// sent to its base URL instead (plain http allowed). For tests that
-    /// serve a plugin's API locally.
+    /// sent to its base URL instead (plain http allowed). For tests and
+    /// `malbox connector test`, which serve a plugin's API locally.
     ///
     /// # Errors
     ///
     /// As [`Runtime::new`].
-    #[cfg(feature = "test-util")]
+    #[cfg(feature = "redirect")]
     pub fn with_redirect(
         settings: WasmSettings,
         redirect: BTreeMap<String, String>,
@@ -113,6 +116,10 @@ impl Runtime {
         let mut linker = Linker::new(&engine);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| engine_err(&e))?;
         Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |state| state)
+            .map_err(|e| engine_err(&e))?;
+        // The connector world adds one interface to the plugin world's
+        // imports; `Connector::add_to_linker` would define `host` again.
+        connector_types::add_to_linker::<State, HasSelf<State>>(&mut linker, |state| state)
             .map_err(|e| engine_err(&e))?;
 
         let client = reqwest::Client::builder()
@@ -152,7 +159,8 @@ impl Runtime {
     }
 
     /// Compile (or load cached code for) `grants.component` and check it
-    /// against the `malbox:plugin` world.
+    /// against the world `grants.connector` selects: `connector` when set,
+    /// else `plugin`.
     ///
     /// # Errors
     ///
@@ -162,9 +170,19 @@ impl Runtime {
     pub async fn load(&self, plugin: &str, grants: Grants) -> Result<Component, WasmError> {
         let inner = Arc::clone(&self.inner);
         let path = grants.component.clone();
-        let pre = tokio::task::spawn_blocking(move || -> wasmtime::Result<PluginPre<State>> {
+        let connector = grants.connector.clone();
+        let world = if connector.is_some() {
+            "connector"
+        } else {
+            "plugin"
+        };
+        let pre = tokio::task::spawn_blocking(move || -> wasmtime::Result<Pre> {
             let component = wasmtime::component::Component::from_file(&inner.engine, &path)?;
-            PluginPre::new(inner.linker.instantiate_pre(&component)?)
+            let instance = inner.linker.instantiate_pre(&component)?;
+            Ok(match connector {
+                None => Pre::Plugin(PluginPre::new(instance)?),
+                Some(connector) => Pre::Connector(ConnectorPre::new(instance)?, connector),
+            })
         })
         .await
         .map_err(|e| WasmError::Engine {
@@ -172,7 +190,7 @@ impl Runtime {
         })?
         .map_err(|e| WasmError::InvalidComponent {
             path: grants.component.clone(),
-            reason: format!("{e:#}"),
+            reason: format!("not a {world} component: {e:#}"),
         })?;
         Ok(Component::new(
             plugin.to_owned(),

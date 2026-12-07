@@ -5,8 +5,9 @@ edition = "2024"
 description = "Sandboxed WebAssembly component plugins for malbox, run by wasmtime"
 
 [features]
-# `Runtime::with_redirect`: serve granted hosts from local test servers.
-test-util = []
+# `Runtime::with_redirect`: serve granted hosts from local servers, for tests
+# and `malbox connector test`.
+redirect = []
 
 [dependencies]
 malbox-plugin-manifest = { path = "../malbox-plugin-manifest" }
@@ -22,7 +23,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-malbox-plugin-wasm = { path = ".", features = ["test-util"] }
+malbox-plugin-wasm = { path = ".", features = ["redirect"] }
 malbox-report = { path = "../malbox-report" }
 tempfile = { workspace = true }
 

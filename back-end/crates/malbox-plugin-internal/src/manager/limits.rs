@@ -4,6 +4,8 @@
 //! The plugin picks every size and name, so the daemon bounds them before
 //! allocating or storing anything.
 
+use malbox_plugin_wasm::OutputLimits;
+
 use crate::manager::error::{ManagerError, Result};
 use crate::registry::types::PluginId;
 
@@ -24,11 +26,12 @@ pub(crate) struct RpcLimits {
     pub(crate) max_progress_bytes: usize,
 }
 
-/// Limits applied to every plugin task.
+/// Limits applied to every plugin task: the WASM runtime's daemon limits,
+/// plus the progress cap of the rpc transport.
 pub(crate) const RPC_LIMITS: RpcLimits = RpcLimits {
-    max_output_bytes: 256 * 1024 * 1024,
-    max_task_bytes: 1024 * 1024 * 1024,
-    max_outputs: 4096,
+    max_output_bytes: OutputLimits::DAEMON.max_output_bytes,
+    max_task_bytes: OutputLimits::DAEMON.max_task_bytes,
+    max_outputs: OutputLimits::DAEMON.max_outputs,
     max_progress_bytes: 4096,
 };
 

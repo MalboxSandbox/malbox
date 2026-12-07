@@ -36,3 +36,7 @@ pub const INDICATORS: &str = "malbox.indicators";
 pub const PARAMS: &str = "malbox.params";
 /// State the job returned in its previous deferral; absent on a first run.
 pub const CONTINUATION: &str = "malbox.continuation";
+/// JSON task summary (`malbox_report::TaskSummary`); task connectors only.
+pub const TASK_SUMMARY: &str = "malbox.task_summary";
+/// Lowercase hex MD5, SHA-1 or SHA-256 to fetch; fetch connectors only.
+pub const FETCH_HASH: &str = "malbox.fetch_hash";
