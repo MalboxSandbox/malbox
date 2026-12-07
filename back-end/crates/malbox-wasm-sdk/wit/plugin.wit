@@ -81,3 +81,55 @@ world plugin {
   use types.{job, outcome, failure};
   export run: func(job: job) -> result<outcome, failure>;
 }
+
+interface connector-types {
+  use types.{artifact, deferral};
+
+  record context {
+    /// 0 for `fetch`.
+    task-id: s32,
+    /// 0 for `fetch`.
+    job-id: s64,
+    /// JSON object: manifest parameters overlaid with the submission's.
+    params: string,
+    /// State this job returned in its previous `deferred` outcome.
+    state: option<string>,
+  }
+
+  record indicator-batch {
+    artifact: artifact,
+    /// JSON array of the artifact's own report indicators whose kind is in
+    /// `[connector] kinds`; never empty.
+    indicators: string,
+  }
+
+  record completed-task {
+    /// The task's root artifact.
+    artifact: artifact,
+    /// JSON task summary (`malbox_report::TaskSummary`).
+    summary: string,
+  }
+
+  variant event {
+    artifact(artifact),
+    indicators(indicator-batch),
+    task(completed-task),
+    /// Lowercase hex MD5, SHA-1 or SHA-256 of the sample to fetch.
+    fetch(string),
+  }
+
+  variant outcome {
+    report(string),
+    nothing,
+    deferred(deferral),
+    /// The sample's bytes; valid for `fetch` only.
+    sample(list<u8>),
+  }
+}
+
+world connector {
+  import host;
+  use types.{failure};
+  use connector-types.{context, event, outcome};
+  export handle: func(ctx: context, event: event) -> result<outcome, failure>;
+}
