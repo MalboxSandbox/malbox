@@ -1,0 +1,19 @@
+[package]
+name = "wasm-slack-notify"
+version = "0.1.0"
+edition = "2024"
+description = "Example task connector: posts finished tasks to a Slack channel"
+authors = ["Malbox Team"]
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+malbox-connector-sdk = { path = "../../../crates/malbox-connector-sdk" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+strip = true

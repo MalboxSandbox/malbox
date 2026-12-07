@@ -1,0 +1,46 @@
+# Build the component and put it next to this file:
+#   cargo build --release --target wasm32-wasip2
+#   cp target/wasm32-wasip2/release/wasm_slack_notify.wasm .
+# Create a Slack incoming webhook and write the part after
+# https://hooks.slack.com/services/ (T…/B…/…) to
+# <config_dir>/secrets/wasm-slack-notify/webhook_path.
+[plugin]
+name = "wasm-slack-notify"
+version = "0.1.0"
+description = "Posts finished tasks with a suspicious or malicious verdict to Slack"
+authors = ["Malbox Team"]
+type = "host"
+api = "2.2"
+component = "wasm_slack_notify.wasm"
+
+[runtime]
+state = "persistent"
+execution = "sequential"
+
+# A task connector's [routing] may only set the timeout.
+[routing]
+timeout = 30
+
+[connector]
+trigger = "task"
+
+[parameters.min_verdict]
+type = "string"
+default = "suspicious"
+description = "Least severe verdict that is posted: clean, unknown, suspicious or malicious"
+
+[parameters.ui_url]
+type = "string"
+default = ""
+description = "Base URL of the Malbox web UI, to link the task; empty for no link"
+
+[capabilities]
+egress = ["hooks.slack.com:443"]
+secrets = ["webhook_path"]
+rate = ["1/s"]
+
+[results.report]
+description = "Whether the task was posted to Slack"
+user_visible = true
+display_name = "Slack"
+render = "report"
