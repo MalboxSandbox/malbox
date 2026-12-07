@@ -5,6 +5,7 @@
 //! responses.
 
 use std::fmt::Write as _;
+use std::hash::{BuildHasher as _, Hasher as _};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -88,6 +89,18 @@ impl Request {
         Ok(self.header("Content-Type", "application/json").body(body))
     }
 
+    /// Set a `multipart/form-data` body (RFC 7578).
+    #[must_use]
+    pub fn multipart(self, parts: &[Part<'_>]) -> Self {
+        let boundary = random_boundary();
+        let body = encode_multipart(&boundary, parts);
+        self.header(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(body)
+    }
+
     /// Send the request.
     ///
     /// # Errors
@@ -127,6 +140,87 @@ fn form_encode(text: &str) -> String {
         }
     }
     out
+}
+
+/// One field of a `multipart/form-data` body: a text value or a file.
+#[derive(Debug, Clone, Copy)]
+pub struct Part<'a> {
+    name: &'a str,
+    file_name: Option<&'a str>,
+    content_type: Option<&'a str>,
+    data: &'a [u8],
+}
+
+impl<'a> Part<'a> {
+    /// A text field `name` holding `value`.
+    pub fn text(name: &'a str, value: &'a str) -> Self {
+        Self {
+            name,
+            file_name: None,
+            content_type: None,
+            data: value.as_bytes(),
+        }
+    }
+
+    /// A file field `name` holding `data` as `file_name`, with
+    /// `Content-Type: application/octet-stream` unless overridden.
+    pub fn file(name: &'a str, file_name: &'a str, data: &'a [u8]) -> Self {
+        Self {
+            name,
+            file_name: Some(file_name),
+            content_type: Some("application/octet-stream"),
+            data,
+        }
+    }
+
+    /// Set the part's `Content-Type`.
+    #[must_use]
+    pub fn content_type(mut self, content_type: &'a str) -> Self {
+        self.content_type = Some(content_type);
+        self
+    }
+}
+
+/// `malbox-` and 32 random hex digits: no body realistically contains it.
+fn random_boundary() -> String {
+    let half = || {
+        std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish()
+    };
+    format!("malbox-{:016x}{:016x}", half(), half())
+}
+
+/// `text` as a quoted-string parameter value: `"`, CR and LF escaped as
+/// browsers do (RFC 7578 §4.2).
+fn quote_param(text: &str) -> String {
+    text.replace('"', "%22")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+}
+
+/// The `multipart/form-data` body of `parts`, delimited by `boundary`.
+fn encode_multipart(boundary: &str, parts: &[Part<'_>]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for part in parts {
+        let mut head = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"",
+            quote_param(part.name)
+        );
+        if let Some(file_name) = part.file_name {
+            let _ = write!(head, "; filename=\"{}\"", quote_param(file_name));
+        }
+        head.push_str("\r\n");
+        if let Some(content_type) = part.content_type {
+            let _ = write!(head, "Content-Type: {content_type}\r\n");
+        }
+        head.push_str("\r\n");
+        body.extend_from_slice(head.as_bytes());
+        body.extend_from_slice(part.data);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    body
 }
 
 /// An HTTP response.
@@ -195,11 +289,42 @@ impl Response {
 
 #[cfg(test)]
 mod tests {
-    use super::form_encode;
+    use super::{Part, encode_multipart, form_encode, random_boundary};
 
     #[test]
     fn form_fields_are_percent_encoded() {
         assert_eq!(form_encode("get_info"), "get_info");
         assert_eq!(form_encode("a b&c=d/é"), "a+b%26c%3Dd%2F%C3%A9");
+    }
+
+    #[test]
+    fn multipart_body_is_encoded() {
+        let body = encode_multipart(
+            "B",
+            &[
+                Part::text("query", "get_info"),
+                Part::file("file", "a\"b\r\n.exe", b"MZ\x00\x01"),
+            ],
+        );
+        let expected: &[u8] = b"--B\r\n\
+Content-Disposition: form-data; name=\"query\"\r\n\
+\r\n\
+get_info\r\n\
+--B\r\n\
+Content-Disposition: form-data; name=\"file\"; filename=\"a%22b%0D%0A.exe\"\r\n\
+Content-Type: application/octet-stream\r\n\
+\r\n\
+MZ\x00\x01\r\n\
+--B--\r\n";
+        assert_eq!(body, expected);
+    }
+
+    #[test]
+    fn boundary_is_random_hex() {
+        let boundary = random_boundary();
+        let digits = boundary.strip_prefix("malbox-").unwrap();
+        assert_eq!(digits.len(), 32);
+        assert!(digits.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(random_boundary(), boundary);
     }
 }
