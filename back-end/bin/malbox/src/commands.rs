@@ -4,6 +4,7 @@ use malbox_cli_common::error::Result;
 use malbox_cli_common::types::OutputFormat;
 
 pub(crate) mod completion;
+pub(crate) mod connector;
 pub(crate) mod daemon;
 pub(crate) mod image;
 pub(crate) mod machine;
@@ -47,6 +48,8 @@ pub(crate) enum Commands {
     Plugin(plugin::PluginCommand),
     /// Manage the malbox daemon
     Daemon(daemon::DaemonCommand),
+    /// Develop connectors
+    Connector(connector::ConnectorCommand),
     /// Generate shell completions
     Completion(completion::CompletionCommand),
 }
@@ -61,6 +64,7 @@ impl Command for Cli {
             Commands::Machine(cmd) => cmd.execute(ctx).await,
             Commands::Plugin(cmd) => cmd.execute(ctx).await,
             Commands::Daemon(cmd) => cmd.execute(ctx).await,
+            Commands::Connector(cmd) => cmd.execute(ctx).await,
             Commands::Completion(cmd) => cmd.execute(ctx).await,
         }
     }

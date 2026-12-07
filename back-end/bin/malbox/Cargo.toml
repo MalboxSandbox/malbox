@@ -9,6 +9,8 @@ malbox-config = { path = "../../crates/malbox-config" }
 malbox-installer = { path = "../../crates/malbox-installer" }
 malbox-plugin-registry = { path = "../../crates/malbox-plugin-registry" }
 malbox-plugin-manifest = { path = "../../crates/malbox-plugin-manifest" }
+malbox-plugin-wasm = { path = "../../crates/malbox-plugin-wasm", features = ["redirect"] }
+malbox-report = { path = "../../crates/malbox-report" }
 malbox-tracing = { path = "../../crates/malbox-tracing" }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
@@ -24,6 +26,8 @@ toml = { workspace = true }
 toml_edit = { workspace = true }
 which = "8.0.3"
 uuid = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
 
 [lints]
 workspace = true
