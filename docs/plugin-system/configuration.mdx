@@ -1,91 +1,96 @@
 ---
 title: "Configuration"
-description: "How to configure plugin behavior and execution"
+description: "How configuration shapes plugin execution, access, and cooperation"
 ---
 
-Malbox provides configuration options for controlling how plugins operate. Both the plugin system itself and individual plugins can be configured to fit specific use cases and requirements. All plugin configuration lives in `plugin.toml`, a manifest file that sits alongside the plugin binary.
+Malbox separates what a plugin declares from how you choose to run it. The plugin's `plugin.toml` describes its runtime, accepted work and available settings. The daemon's `malbox.toml` controls host instance pools and WASM limits, while a task submission can override settings the plugin exposes.
+
+This page explains how those controls affect the plugin system. For every field and validation rule, see the [manifest reference](/reference/configuration/plugins) and [daemon plugin settings](/reference/cli/malbox-daemon#plugin-pool-and-wasm-configuration).
 
 ## Plugin types
 
-Plugins can run either on the host system or inside a sandboxed (guest) environment:
+A plugin's type determines where it runs. Host plugins have two runtimes, with different access to the analysis server:
 
-| Type | Transport | Lifecycle | Use case |
-|------|-----------|-----------|----------|
-| **Host** | iceoryx2 IPC (shared memory) for native plugins; in-process calls for [WASM plugins](#wasm-plugins) | Can persist across tasks | Analysis that needs host-level access or long-lived state (ML models, signature databases), or sandboxed analysis and remote services ([WASM](#wasm-plugins)) |
-| **Guest** | gRPC | Terminated with sandbox after each task | Analysis inside a VM that monitors the sample at runtime (ETW, syscall tracing) |
+| Type | Where it runs | Suitable for |
+|------|---------------|--------------|
+| **Native host** | A separate process with the daemon user's privileges | Local tools, libraries and datasets; resources kept loaded between jobs |
+| **WASM host** | A restricted WebAssembly environment inside the daemon | Sandboxed file analysis and external-service integrations |
+| **Guest** | Inside the analysis VM | Observing the sample's behavior during detonation |
 
-Host plugins implement the `HostPlugin` trait with `on_task`, `on_start`, `on_stop`, `on_event`, and `health_check` handlers. Guest plugins implement the `GuestPlugin` trait with `on_start`, `on_stop`, `execute_sample`, and `health_check` handlers. In detonations run by the daemon, the daemon launches the sample after every guest plugin's `on_start` returns, so `execute_sample` is not called; see [Sample launch](/task-management/orchestration#sample-launch).
+Both host runtimes use `type = "host"`. A `component` entry selects a WebAssembly component instead of a native program. Guest plugins use `type = "guest"` and are started as part of a detonation, rather than routed to files as host plugins are.
+
+Choosing a host runtime does not decide which files the plugin analyzes. [Routing](#routing) makes that decision. See [Host plugins](/plugin-system/host-plugins) for native and WASM execution, or [Guest plugins](/plugin-system/guest-plugins) for the detonation environment.
 
 ## Execution contexts
 
-Execution contexts define how plugins coordinate with each other during task execution:
+Execution settings describe how work can be served, while the daemon's pool limits determine how many host instances are available. Each host instance handles one job at a time; concurrent jobs use separate instances.
 
-| Context | Description |
-|---------|-------------|
-| `exclusive` | Only one instance runs at a time across the entire daemon. Use when the plugin holds a global lock or exclusive resource. |
-| `sequential` | Tasks are dispatched one at a time, in order. The plugin processes tasks serially but the daemon can run other plugins concurrently. |
-| `parallel` | Multiple tasks may run concurrently within this plugin. Your handlers must be thread-safe (`Mutex`, `RwLock`, atomics). |
-| `unrestricted` | No constraints on concurrency or ordering. Use when the plugin is fully stateless. |
+| Context | Current behavior |
+|---------|------------------|
+| `sequential` | One instance handles jobs one at a time. Job priority still determines their order. |
+| `parallel` | Separate instances can work concurrently, up to the configured pool maximum. |
+| `unrestricted` | Uses the same pool and daemon-wide concurrency limits. |
+| `exclusive` | Uses the pool limits; daemon-wide exclusive execution is not currently enforced. |
 
-Set via `execution` in the `[runtime]` section of `plugin.toml`:
+For example, a plugin can allow concurrent work:
 
 ```toml
 [runtime]
 execution = "parallel"
 ```
 
-<Note>
-Each instance of a host plugin runs one job at a time. The daemon runs up to `instances_max` instances of a plugin at once (default `1`, see [Instance pools](#instance-pools)), whatever `execution` is set to. A `sequential` plugin is the exception: it always has a single instance. Concurrency across plugins is controlled by [`host_concurrency`](/reference/configuration/orchestration#concurrency).
-</Note>
+This does not create additional instances by itself. The default pool maximum is one, so you also need a larger `instances_max` to run multiple jobs at once. The daemon's overall [`host_concurrency`](/reference/configuration/orchestration#concurrency) limit still applies.
 
 ## State management
 
-State management controls how plugins maintain data across their lifecycle:
+State settings determine whether the runtime is reused after a job. This is most visible with native host plugins: loading a large model once can be much cheaper than loading it for every file.
 
-| Mode | Description |
-|------|-------------|
-| `persistent` | Stays running between tasks. The process is started once and reused. Host plugins only. Good for keeping ML models or signature databases loaded in memory. |
-| `ephemeral` | Spun up per task and torn down immediately after. Each task gets a clean plugin process. The default for guest plugins. |
-| `scoped` | Lives for the duration of an analysis scope (e.g. a batch of related tasks). Requires a `[scope]` section defining which plugins and task types share the scope. |
-
-<Warning>
-`scoped` state is not yet implemented. Plugins configured with `state = "scoped"` will fail to start.
-</Warning>
-
-Set via `state` in the `[runtime]` section of `plugin.toml`:
+| Mode | Behavior |
+|------|----------|
+| `persistent` | Keeps native host processes running between jobs, preserving their loaded data. |
+| `ephemeral` | Starts a native host process for a single job, then stops it. Guest plugins use this mode within their detonation environment. |
+| `scoped` | Intended to share state within an analysis scope, but not yet implemented. |
 
 ```toml
 [runtime]
 state = "persistent"
 ```
 
+For WASM plugins, a persistent pool does not preserve plugin memory. Every job gets a fresh component instance. Use the [key/value store](#key-value-store-and-rate-limits) for data shared across jobs, or [deferral state](#deferral-and-transient-failures) to continue the same job later.
+
+<Warning>
+Plugins configured with `state = "scoped"` cannot currently start.
+</Warning>
+
 ## Runtime configuration
 
-Guest plugins carry their runtime settings in the `[runtime]` section of their `plugin.toml`. The SDK bakes these values into the plugin binary at build time. Host plugins have the same `[runtime]` section, but the daemon reads it at registry scan time rather than baking it into the binary.
+Runtime settings cover practical concerns such as timeouts, logging and, for native plugins, working directories and automatic collection of output files. They let a plugin fit into the analysis environment without putting these details into its analysis logic.
 
-Key runtime settings include paths (sample directory, artifact directory, stash directory), stash behavior (threshold and TTL), analysis timeout, log filter, and auto-collection configuration for artifacts and external logs.
+Host settings are read from the manifest. With plugin watching enabled, changes reload automatically, and a busy persistent instance finishes its current job before restarting. With watching disabled, restart the daemon. Guest runtime settings are embedded when the plugin is built, so changing them requires a rebuild.
 
-To change a runtime setting, edit `plugin.toml` and rebuild the plugin (guest) or restart the daemon (host). See the [plugin configuration reference](/reference/configuration/plugins) for the full field list, defaults, and validation rules.
-
-The log filter is the exception. It only sets the default verbosity. Set `RUST_LOG` to a valid `EnvFilter` directive to override it at runtime without a rebuild. Host plugins also read `IOX2_LOG_LEVEL` (default `Info`) for the iceoryx2 transport log level. See [Logging](/reference/plugin-sdk/sdk#logging) in the SDK reference.
+Python host plugins can declare a dedicated environment and requirements through `[runtime.python]`. This keeps their dependencies separate from the daemon's Python environment. See the [Python runtime reference](/reference/configuration/plugins#runtime-python) and [plugin reload behavior](/reference/cli/malbox-daemon#plugin-registry-configuration).
 
 ## Routing
 
-Host plugins declare which artifacts they analyse and when, in the `[routing]` section. The orchestrator uses it to plan a job for every artifact whose [type](/task-management/orchestration#file-types) the plugin accepts:
+Routing decides which files a host analysis plugin works on and when it runs. A plugin that understands archives should not need to inspect every executable, image and log in a task.
+
+For example, an extractor can select ZIP and 7-Zip archives and run in the extraction stage:
 
 ```toml
 [routing]
-stage = "extract"                 # filter, extract, static (default), post, review
-accepts = "archive/(zip|7-zip)"   # regex over the artifact type, default ".*"
-rejects = ""                      # regex; empty rejects nothing
-monitored_keys = ["passwords"]    # re-run when these shared-data keys change
+stage = "extract"
+accepts = "archive/(zip|7-zip)"
 ```
 
-Without a `[routing]` section, a host plugin runs in the `static` stage on every analysed artifact. Guest plugins cannot have a `[routing]` section; they run during detonations. See the [`[routing]` reference](/reference/configuration/plugins#routing) for every field, and [Orchestration](/task-management/orchestration) for how stages, caching, and recursion prevention work.
+Without routing settings, a host analysis plugin runs in the `static` stage on every analyzed artifact. You can narrow that selection by accepted or rejected file types and by the plugins that produced a file.
+
+Stages also express dependencies. A plugin that needs earlier findings belongs in a later stage. Setting `uses_indicators = true` gives it indicators from earlier reports on the artifact and its ancestors. Native plugins can also monitor shared-data keys so new information, such as a recovered password, can trigger another run.
+
+Guest plugins run during detonation rather than through `[routing]`. Artifact and indicator connectors participate in artifact routing, while task and fetch connectors use their own [triggers](#connectors). See [Orchestration](/task-management/orchestration) for stage ordering and recursion controls.
 
 ## Plugin parameters
 
-Host plugins declare user-tunable settings in `[parameters]`. Each parameter has a type and a default, and a submission can override it per task through `params.plugin_params`:
+Parameters expose choices you may want to change for one analysis without changing the plugin's manifest. For example, an extractor can accept a list of additional passwords:
 
 ```toml
 [parameters.passwords]
@@ -94,70 +99,120 @@ default = []
 description = "Extra passwords to try"
 ```
 
-Your plugin reads the resolved values (defaults overlaid with the submission's overrides) through `params()` on the task info. See the [`[parameters]` reference](/reference/configuration/plugins#parameters).
+The manifest supplies the type and default value. A submission can override it through `params.plugin_params`, and the plugin receives the resolved values. This separates per-task choices from daemon-wide execution and security settings.
+
+See the [parameter reference](/reference/configuration/plugins#parameters) for supported types and submission structure.
+
+## Plugin datasets
+
+Some native plugins depend on data that is separate from their code, such as signatures, rules or a model. Declaring a dataset lets the installer download it and verify its checksum before making it available to the plugin.
+
+Datasets are stored inside the plugin's installation directory. Their recorded checksums also contribute to result caching, so results produced with different pinned data are not treated as identical. Guest and WASM plugins cannot declare these host datasets. See the [dataset reference](/reference/configuration/plugins#data-%3Cname%3E).
 
 ## WASM plugins
 
-A host plugin runs either as a **native** process (Rust, Python or C++, over iceoryx2, with the daemon user's privileges) or as a **WASM** plugin: a WebAssembly component that the daemon runs in-process with [wasmtime](https://wasmtime.dev/), in a sandbox. Setting [`[plugin] component`](/reference/configuration/plugins#plugin) makes a plugin a WASM plugin. See [Creating a WASM plugin](/plugin-guides/creating-a-wasm-plugin) to build one.
-
-A WASM plugin can do nothing it does not declare in [`[capabilities]`](/reference/configuration/plugins#capabilities):
+WASM plugins access samples and external services through the daemon rather than directly through the operating system. Their `[capabilities]` section describes the access they need:
 
 ```toml
 [capabilities]
-sample = true                      # read the sample bytes
-egress = ["mb-api.abuse.ch:443"]   # HTTPS destinations
-secrets = ["auth_key"]             # secret names
-rate = ["30/min"]                  # request limits
+sample = true
+egress = ["mb-api.abuse.ch:443"]
+secrets = ["auth_key"]
+rate = ["30/min", "1000/day"]
+memory_mb = 256
 ```
 
-Egress never reaches the daemon host itself. Malbox refuses `localhost`, `*.localhost`, and loopback, unspecified and link-local addresses (such as `127.0.0.1`, `0.0.0.0` and `169.254.169.254`) in `plugin.toml` and in overrides. The daemon also refuses a request to a name that resolves to such an address. Private ranges such as `10.0.0.0/8` stay allowed for internal services.
+This example allows sample reads, requests to one HTTPS destination, use of a named credential, and a bounded amount of memory. Request limits apply across the plugin's instances, not separately to each run.
 
-Installing the plugin grants its capabilities, and `malbox daemon plugin update` prints the grants whenever an update changes them. The operator can only narrow its egress, with `egress` in [`[plugins.overrides.<name>]`](/reference/cli/malbox-daemon#plugin-pool-and-wasm-configuration).
+Installing the plugin grants its declared capabilities. The operator can narrow its destinations and cap its memory through the daemon's settings. These controls do not apply to native plugins, which already run with host access.
+
+<Note>
+A plugin allowed to read the sample and contact a service can send sample data to that service. Review both capabilities together when deciding which integrations to enable.
+</Note>
 
 ### Sandbox
 
-- No filesystem, sockets, DNS, environment variables or inherited stdio.
-- A fresh instance for every job, so no guest state survives a job.
-- The job times out at the plugin's timeout. Linear memory is limited to the granted `memory_mb`; exceeding it stops the plugin, not the daemon.
-- Outputs are bounded like those of other plugins (256 MiB per output, 1 GiB per job, 4096 outputs).
-- HTTP goes only to granted destinations over HTTPS. Redirects are returned to the plugin, not followed. Each request has 30 s and a 16 MiB response cap, with user agent `malbox/<version>`.
-- Logs have secrets redacted and control characters stripped, and are cut at 4096 characters per line and 1000 lines per run.
+The sandbox provides no direct filesystem access, arbitrary sockets, environment variables or inherited standard input and output. A plugin cannot launch a local tool or browse the host's files. It receives sample access and HTTPS requests through Malbox's controlled interfaces instead.
+
+HTTPS requests are restricted to granted destinations. Loopback and link-local destinations, including common metadata-service addresses, are blocked; private-network services remain possible when explicitly granted. Redirects are returned to the plugin rather than followed automatically.
+
+Each job has fresh memory and is bounded by time, memory and output limits. Logging, progress updates, artifact emission and the plugin-local key/value store are available through the runtime. See the [capability reference](/reference/configuration/plugins#capabilities) for the individual grants.
 
 ### Secrets
 
-The daemon reads a secret from `<secrets_dir>/<plugin>/<name>` (default `secrets_dir`: `<paths.config_dir>/secrets`) at every run and trims trailing whitespace. Rotating a secret therefore needs no restart. A missing file leaves the secret unset.
+Secrets keep credentials out of the plugin's configuration and request-building code. The plugin names the credentials it needs, then uses a placeholder such as `{secret.auth_key}` in a request URL or header. The daemon reads the credential and substitutes it when making the request. Request bodies do not support this substitution.
 
-The plugin never sees secret values. It writes `{secret.NAME}` in a request URL or header value, and the daemon substitutes it. It never substitutes secrets in request bodies. The daemon also replaces secret values of 4 characters or more with `[secret]` in responses, logs and error text. A request that names an unset secret fails with `secret NAME is not set (expected file <path>)`.
+The operator stores each value at `<secrets_dir>/<plugin>/<name>`. Secrets are read for each run, so rotating a credential does not require restarting the daemon. A request using an unset secret fails.
+
+The runtime also redacts exact secret values of at least four bytes from returned text and logs. See [Daemon WASM settings](/reference/cli/malbox-daemon#plugin-pool-and-wasm-configuration) for the secrets directory and destination restrictions.
 
 ### Deferral and transient failures
 
-A WASM plugin can end a job in two more ways than with a report or nothing:
+Remote work may outlive one plugin run. A service might accept a file immediately but need several minutes to return an analysis. The plugin can **defer** its job, saving a small amount of continuation state, such as the remote job ID, and asking Malbox to run it again later.
 
-- **Defer**: run the job again after a delay (1 s to 1 day) and hand the plugin a state string (up to 64 KiB). Use it to poll a remote analysis.
-- **Transient failure**: retry later, after the delay the plugin asks for or [`retry_backoff_secs`](/reference/configuration/orchestration#retries-and-re-runs), whichever is longer. The job keeps the state of its last deferral. The Rust guest SDK turns an HTTP quota denial from `rate` into a transient failure.
+A **transient failure** means that the work should be tried again after a delay, for example because a service is temporarily unavailable or a request quota is exhausted. It preserves any state from the last deferral. A permanent failure ends the job instead.
 
-Neither consumes an attempt, so `max_attempts` does not bound them. The artifact and task deadlines do: raise [`max_artifact_time_secs`](/reference/configuration/orchestration#per-task-limits) for long remote analyses.
+Deferrals and transient waits do not consume the job's attempt allowance, but they remain subject to artifact and task deadlines. They do not keep a plugin instance busy while waiting.
+
+Deferring discards analysis outputs buffered during that run, but does not undo HTTP calls or key/value writes. Remote submissions therefore need to tolerate retries without creating unwanted duplicate work. Fetch connectors are different: they run during submission, so a failed fetch moves to the next connector rather than scheduling a later analysis job.
 
 ### Key-value store and rate limits
 
-Each WASM plugin has a key/value store persisted in PostgreSQL: keys up to 256 bytes, values up to 1 MiB, an optional TTL, and at most 10 000 keys per plugin. `rate` limits count HTTP requests in fixed windows that start at the first request. They are persisted in PostgreSQL and shared by all instances of the plugin.
+The key/value store lets a WASM plugin reuse data across otherwise independent runs. It can cache a service response, remember that a lookup found nothing, or retain information that should survive a daemon restart. Entries can expire after a chosen lifetime.
+
+Rate limits serve a different purpose: they bound how often the plugin calls a service. They are shared across its instances and survive restarts, so adding concurrency does not give the plugin a separate quota for each worker.
+
+This service-response cache is also separate from Malbox's [result cache](/task-management/orchestration#result-cache), which can reuse an entire earlier analysis result.
+
+## Connectors
+
+A [connector's trigger](/plugin-system/connectors) determines which part of the workflow calls it. It remains a WASM plugin and uses the same sandbox and capability settings:
+
+| Trigger | Input | Place in the workflow |
+|---------|-------|-----------------------|
+| `artifact` | A file and its metadata | A job selected by the file's routing rules |
+| `indicator` | Selected indicators reported on a file | Enrichment after earlier analysis stages |
+| `task` | A consolidated task summary | Delivery before successful task completion |
+| `fetch` | A requested sample hash | Retrieval before the analysis task is created |
+
+An artifact connector can limit itself to the submitted sample with `max_depth = 0`, or accept extracted children too. An indicator connector selects the kinds it understands:
+
+```toml
+[routing]
+stage = "review"
+
+[connector]
+trigger = "indicator"
+kinds = ["network.domain", "network.url"]
+```
+
+Indicator connectors run in `post` or `review` and read matching indicators from earlier reports on the current artifact, not its ancestors or its own stage. They do not use `uses_indicators`. When there are no matching indicators, there is no lookup to perform.
+
+Task and fetch connectors do not use ordinary artifact routing; only their timeout is configurable in `[routing]`. Fetch connectors cannot request sample access because the sample is what they are being asked to retrieve. Use separate connector configurations when one service needs multiple triggers.
+
+See [Task connectors](/plugin-system/connectors#task-connectors) for summary delivery and its failure behavior, and [Fetch connectors](/plugin-system/connectors#fetch-connectors) for sample retrieval by hash.
 
 ## Instance pools
 
-The daemon runs every host plugin as a pool of instances, each serving one task at a time. The operator sets the pool size with `instances_min` and `instances_max`, and `recycle_after_tasks` restarts a persistent instance after that many tasks:
+An instance pool is the daemon's set of workers for a host plugin. It lets you balance throughput against the cost of starting workers and keeping their resources loaded.
 
-| State | Instances |
-|-------|-----------|
-| `persistent` | At least `instances_min` (never fewer than one) kept running, up to `instances_max`. |
-| `ephemeral` | None kept running. Up to `instances_max` are started, each for a single task. |
-| `scoped` | At most one. |
+The minimum controls how many persistent instances stay available. The maximum bounds concurrent jobs for that plugin. Recycling replaces a persistent instance after a chosen number of jobs; zero disables it.
 
-A plugin with `execution = "sequential"` has at most one instance.
+```toml
+[plugins.defaults]
+instances_min = 1
+instances_max = 1
+recycle_after_tasks = 0
+
+[plugins.overrides.wasm-malwarebazaar]
+instances_max = 2
+recycle_after_tasks = 100
+```
+
+Defaults apply to every host plugin, while an override changes the named plugin's pool. Ephemeral plugins do not keep idle instances running, and `sequential` plugins are limited to one instance.
+
+Pooling does not change the WASM sandbox's state rules: each WASM job still starts with fresh memory. See [Daemon pool settings](/reference/cli/malbox-daemon#plugin-pool-and-wasm-configuration) for the individual controls.
 
 ## Event hooks
 
-Host plugins can react to system events such as task completion. No manifest configuration is needed. See [Event hooks](/plugin-system/event-hooks).
-
-## Reference
-
-For complete specifications, all available options, and validation rules, see the [plugin configuration reference](/reference/configuration/plugins).
+Native host plugins can observe task lifecycle notifications without declaring routing for those notifications. Hooks do not receive reports or create analysis jobs. Use a task connector when you need to deliver the consolidated results to another system. See [Event hooks](/plugin-system/event-hooks).

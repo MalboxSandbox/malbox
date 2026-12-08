@@ -1,0 +1,87 @@
+---
+title: "Connectors"
+description: "Understand how connectors enrich artifacts and indicators, deliver task summaries, and retrieve samples through controlled access to external services."
+keywords: ["connectors", "threat intelligence", "external services", "sample retrieval"]
+---
+
+Connectors integrate external services with the Malbox workflow. They can bring threat intelligence into an analysis, submit files to remote analyzers, send task summaries to other systems, or retrieve samples from repositories.
+
+A connector is a [WASM host plugin](/plugin-system/host-plugins#wasm-host-plugins) with a declared **trigger**. The trigger determines when it is called and what information it receives. It uses the same sandbox, capabilities, secrets and rate limits as other WASM plugins.
+
+## Place in the system
+
+An ordinary host analysis plugin works on artifacts selected by its routing rules. A connector adds a service-integration role: its input may be an artifact, indicators from earlier analysis, a consolidated task summary or a hash requested during submission.
+
+Each connector has one trigger. When a service supports several roles, such as looking up files and downloading them, those roles are configured as separate connectors under different plugin names.
+
+This keeps a lookup that contributes to an analysis separate from a notification that sends results elsewhere, even when both use the same service.
+
+## Artifact connectors
+
+An artifact connector works on a file selected by its routing rules. It might look up the file's hash in a reputation service, or submit the file to a remote analyzer and collect the result later.
+
+Like other host analysis plugins, it participates in the artifact's stages. Its findings become part of the analysis rather than a separate, unrelated lookup. It can work only on the submitted sample or include extracted child artifacts, depending on its depth and routing settings.
+
+The MalwareBazaar lookup example uses this trigger to ask what the service knows about a sample's hash. An integration that uploads a file also needs permission to read the sample and contact the service.
+
+## Indicator connectors
+
+An indicator connector enriches information that earlier plugins have already reported. Instead of inspecting the file itself, it can ask a service what it knows about a domain, address, URL or hash found in that file's analysis.
+
+The connector selects the indicator kinds it understands and runs in a later analysis stage. It reads matching indicators reported on the current artifact by earlier stages, not those on ancestor artifacts or from its own stage.
+
+Its SDK combines the answers into one report for the artifact, keeping external intelligence alongside the findings that prompted the lookup. If there are no matching indicators, there is no lookup to perform; if none are known to the service, there is nothing to report.
+
+The URLhaus example uses this trigger to enrich domains, IPv4 addresses and URLs reported by earlier analysis.
+
+## Task connectors
+
+A task connector receives the consolidated summary when analysis is otherwise ready to complete. Use it to send results to a SIEM, a ticketing system, a threat-intelligence platform or a notification service.
+
+The summary combines information across the task, including its target, sample hash, tags, verdict, score and reported findings. The connector does not need to assemble a task summary from individual plugin-completion notifications.
+
+Delivery runs as a tracked job before task finalization. The task waits for these jobs, but a delivery failure neither fails the task nor counts as an analysis error. Connector reports cannot change the analysis verdict. Failed, canceled and deadline-expired tasks do not enter this delivery step.
+
+Task connectors are independent of the task's analysis-plugin selection, though `excluded_plugins` can disable them. A completed rescan can deliver the summary again, so the receiving service should tolerate repeated delivery.
+
+The Slack example uses this trigger to send a notification about a completed analysis. It does not listen for the `TaskCompleted` event: task connector work happens first, and completion is announced afterward.
+
+## Fetch connectors
+
+A fetch connector brings samples into Malbox. When you submit an MD5, SHA-1 or SHA-256 rather than a file, Malbox first looks for an available stored copy. If it is unavailable, fetch connectors can download it from an external repository.
+
+The daemon asks fetch connectors in priority order, checks each returned file against the requested hash, and uses the first match. A missing sample, connector failure or mismatched file lets the next connector try.
+
+Fetching happens inside the submission request, before the analysis task is created. It is not a job on an existing artifact and is not deferred as background analysis. The connector receives the requested hash, not sample bytes: obtaining those bytes is its purpose.
+
+The MalwareBazaar fetch example retrieves a sample from the repository. See the [fetch connector guide](/plugin-guides/creating-a-connector#fetch-connectors) for submission response behavior.
+
+## Access to external services
+
+A connector declares the HTTPS destinations it needs and the credentials it may use. The daemon performs the requests through the WASM runtime and supplies named secrets without requiring credentials in the connector's request-building code.
+
+Capabilities are still important when a connector is only doing a lookup. Granting both sample access and a destination allows it to send sample data to that service. Review those permissions together with the service's data-handling requirements.
+
+See [WASM configuration](/plugin-system/configuration#wasm-plugins) for access controls, [Secrets](/plugin-system/configuration#secrets) for credentials, and [Connector configuration](/plugin-system/configuration#connectors) for trigger-specific settings.
+
+## Long-running work and failures
+
+A remote analyzer may accept a file immediately but need time to produce its answer. An artifact or task connector can defer its job, save a remote job ID and continue later. It does not need to occupy a running plugin instance while waiting.
+
+Temporary service failures and exhausted quotas can also delay scheduled work. Deferrals and transient waits remain subject to artifact and task deadlines. They preserve continuation state, not the component's memory: each run starts with a fresh WASM instance.
+
+HTTP calls and key/value writes are not undone when a run defers or is retried. Remote submissions and task delivery should therefore tolerate repeated calls. Fetch connectors are different: they run during submission, so a failed fetch moves to the next connector rather than scheduling a retry.
+
+See [Deferral and transient failures](/plugin-system/configuration#deferral-and-transient-failures) for how waiting work is handled.
+
+## Caching and request quotas
+
+A connector can use its plugin-local key/value store to cache service responses, including lookups that found nothing. Cached entries can expire so later analyses can obtain fresh information.
+
+Request quotas limit calls to the external service. They are shared across the connector's instances and survive daemon restarts, so increasing concurrency does not give each worker a separate quota. This is separate from caching an entire analysis result in Malbox.
+
+See [Key-value store and rate limits](/plugin-system/configuration#key-value-store-and-rate-limits) for these controls.
+
+## Next steps
+
+Use [Connector configuration](/plugin-system/configuration#connectors) to choose routing, indicator kinds and other trigger settings. [Creating a connector](/plugin-guides/creating-a-connector) provides development and local-testing instructions, along with one working example for each trigger. See [Event hooks](/plugin-system/event-hooks#hooks-or-connectors) for when a lightweight notification is more appropriate than a connector job.

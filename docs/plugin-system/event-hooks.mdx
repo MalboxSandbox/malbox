@@ -1,55 +1,64 @@
 ---
 title: "Event hooks"
-description: "How host plugins react to system events through hooks"
+description: "How task notifications differ from analysis jobs and connector triggers"
 ---
 
-Besides running jobs, host plugins can react to system events, such as a task completing or the daemon shutting down. Event hooks are notifications only: they are not tied to a job, carry at most one identifier, and cannot push results.
+Event hooks let native host plugins observe task lifecycle activity in addition to processing their own jobs. A plugin can use them to record that a task started, completed, failed or was canceled, without making that notification part of the analysis itself.
 
 ## How event hooks work
 
-The daemon broadcasts system-wide events on a shared channel (`malbox/events/daemon`) that every host plugin listens to. Each plugin also publishes its own lifecycle events (`PluginStarted`, `PluginStopped`) on its per-plugin channel (`malbox/events/plugin/{id}`).
+The daemon broadcasts task notifications to running native host instances. A plugin registers handlers for the events it wants to observe, and its runtime calls those handlers when the notifications arrive. No event subscription settings are needed in the manifest.
 
-The runtime uses a WaitSet-based reactor pattern. Your plugin sleeps until an event arrives, then routes it to the matching `#[malbox::on_event(...)]` handler, or to a catch-all `on_event` method if no specific handler exists. No manifest configuration is needed.
+A hook receives a notification, not a complete analysis context. Task events identify the task, but do not include its reports, extracted files or consolidated findings. A handler cannot return analysis results through the event.
 
-## Event categories
+This is a different role from a job handler. A job handler is asked to do work whose progress and results Malbox tracks. An event handler is told that something happened elsewhere in the system.
 
-Events are grouped into four categories based on what triggers them:
+## Task events
 
-| Category | Description |
-|----------|-------------|
-| **Task events** | Fired during task lifecycle stages |
-| **Plugin events** | Fired when plugin processes start or stop |
-| **Sample events** | Fired when samples are received or finish processing |
-| **System events** | Fired for system-wide occurrences like shutdown or configuration changes |
+The daemon emits these task lifecycle notifications:
+
+| Event | When it occurs |
+|-------|----------------|
+| `TaskCreated` | A task is created and queued |
+| `TaskStarting` | A task starts execution |
+| `TaskCompleted` | A task completes, after task connector jobs finish |
+| `TaskFailed` | A task fails |
+| `TaskCanceled` | A task is canceled manually or by a timeout |
+
+These events describe the task as a whole, not the completion of every individual plugin job. A task may contain many artifacts and many jobs before it reaches its final state.
 
 ## Handling events
 
-In your plugin code, use `#[malbox::on_event(...)]` handlers inside `#[malbox::handlers]` to react to specific event variants:
+In a native host plugin, handlers select the notifications you want to react to. For example, a completion handler can write a log entry when the daemon finishes a task, regardless of which plugins analyzed its files.
 
-```rust
-#[malbox::handlers]
-impl MyPlugin {
-    #[malbox::on_event(TaskCompleted)]
-    fn on_task_done(&self) -> Result<()> {
-        info!("A task completed");
-        Ok(())
-    }
-}
-```
+The SDK provides the event-handling interface; you do not need to arrange communication with other plugin processes yourself. See the [Rust plugin guide](/plugin-guides/creating-a-rust-plugin) and [SDK events reference](/reference/plugin-sdk/events) for handler syntax and event types.
 
 <Note>
-Event hooks are only available to host plugins. Guest plugins do not receive events.
+Hooks are available only to native host plugins. WASM plugins, connectors and guest plugins do not receive these notifications.
 </Note>
+
+## Delivery and lifecycle
+
+Event delivery is best-effort. A busy plugin can handle a notification late, and older notifications can be dropped if the receiving buffer fills up. A plugin also has to be running to listen; a hook is not a way to start an otherwise stopped plugin.
+
+Persistent native plugins are therefore a better fit for ongoing observation than processes that exist only for a single job. Even then, hooks should not be used for work that requires tracked completion or retries.
+
+## Hooks or connectors?
+
+Use an event hook when the notification itself is useful, such as recording task activity in a plugin's logs. The plugin is observing the task, not adding another analysis or delivery job to it.
+
+Use a [task connector](/plugin-system/connectors#task-connectors) when another system needs the analysis results. It receives the consolidated task summary and runs as a tracked job before the task is finalized. This is suitable for notifications containing findings, SIEM ingestion or ticket creation.
+
+A task connector is not triggered by the `TaskCompleted` hook. Its work happens first; completion is announced afterward. Delivery remains best-effort in the sense that a connector failure does not turn successful analysis into a failed task.
 
 ## Passing data between plugins
 
-Events do not carry plugin results. To build on another plugin's output, use the orchestrator instead:
+Use the analysis workflow, not event notifications, when one plugin needs another plugin's output:
 
-- Put your plugin in a later [stage](/task-management/orchestration#stages) with [`[routing]`](/reference/configuration/plugins#routing), so it runs after the plugins it depends on.
-- Read task-wide data that earlier plugins wrote with `shared_put`, and re-run automatically when a key changes with `monitored_keys`. See [Shared data between plugins](/task-management/orchestration#shared-data-between-plugins).
-- Read indicators from earlier reports with `uses_indicators = true`.
-- Receive files that other plugins extracted as their own jobs: a plugin that pushes an artifact with `push_artifact` makes it a child that is routed to every matching plugin.
+- **Files:** an extractor emits child artifacts, and Malbox routes those files to matching plugins.
+- **Indicators:** a later-stage plugin can receive earlier findings, or an indicator connector can enrich selected indicator kinds.
+- **Shared data:** native host plugins can exchange task-wide values through the daemon, such as passwords that another plugin should try.
 
-## Reference
+For example, an extractor that needs a recovered password should monitor the relevant shared-data key, rather than wait for a task-completion event. A reputation lookup should run after the plugins that produce its indicators, rather than try to recover their findings from a notification.
 
-For the complete list of available events, see the [events reference](/reference/plugin-sdk/events).
+See [Routing](/plugin-system/configuration#routing) and [Shared data between plugins](/task-management/orchestration#shared-data-between-plugins) for these forms of cooperation.

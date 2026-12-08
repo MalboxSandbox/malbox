@@ -1,0 +1,63 @@
+---
+title: "Host plugins"
+description: "Understand how native and WASM host plugins analyze artifacts, exchange results with the daemon, and manage access, state and concurrent work."
+keywords: ["host plugins", "native plugins", "WASM", "plugin lifecycle"]
+---
+
+Host plugins perform analysis on the same server as the Malbox daemon. They can inspect files, extract their contents, apply detection rules or interpret findings from earlier plugins, without needing a VM for that work.
+
+A host plugin runs either as a native program or as a sandboxed WebAssembly component. Both participate in the same analysis workflow; their access to the host and the way they communicate with the daemon differ.
+
+## Role in analysis
+
+A host analysis job runs one plugin on one artifact. The plugin's routing rules decide which file types it accepts and which stage it belongs to. An archive extractor can run before static analysis, while a plugin that interprets existing findings can run afterward.
+
+The daemon provides the work and collects its results. A plugin can return a report, emit files for further analysis, or keep files as supporting outputs. If an extractor finds an executable inside an archive, the executable becomes an artifact that other matching plugins can analyze.
+
+This means a host plugin does not need to discover or launch other plugins itself. It contributes its part, and the daemon coordinates the rest. See [Routing](/plugin-system/configuration#routing) for how selection and ordering are configured.
+
+## Native host plugins
+
+A native host plugin runs as a separate process alongside the daemon. It can use local libraries, launch tools, read installed datasets and keep expensive resources, such as models or signature databases, loaded between jobs.
+
+The daemon communicates with these processes through [iceoryx2](https://github.com/eclipse-iceoryx/iceoryx2), a shared-memory IPC library. IPC lets plugins remain independent programs while exchanging work and results efficiently on the same host. They do not need to be loaded into the daemon as libraries.
+
+Use this runtime when your analysis depends on existing command-line tools, native libraries or resources that need direct host access. Python plugins can also have their own dependency environment, separate from the daemon's environment.
+
+<Warning>
+Process separation is not a security sandbox. Native plugins run with the daemon user's privileges, so use them for code and tools you trust with host access.
+</Warning>
+
+## WASM host plugins
+
+A WASM plugin is a WebAssembly component that the daemon runs with [wasmtime](https://wasmtime.dev/). It executes inside the daemon process, but within a restricted environment rather than with the daemon's full access to the host.
+
+The plugin receives work through interfaces provided by Malbox. It has no direct filesystem access or unrestricted network access. Reading the sample, contacting an HTTPS service and using credentials depend on its declared capabilities. The daemon handles these operations on the plugin's behalf.
+
+This is useful for file analysis that fits within the sandbox, and for integrations that mainly exchange data with remote services. A WASM plugin cannot simply launch an installed command-line tool as a native plugin can.
+
+Logging, progress updates, artifact emission and a plugin-local key/value store are available through the runtime. [Connectors](/plugin-system/connectors) build on this environment with triggers for external-service integrations.
+
+See [WASM configuration](/plugin-system/configuration#wasm-plugins) for capabilities, secrets and access controls.
+
+## Lifecycle and state
+
+Running a plugin and running a job are not always the same thing. A persistent native plugin stays alive between jobs, so it can reuse loaded rules or models. An ephemeral native plugin starts for one job and stops afterward, giving the next job a fresh process.
+
+WASM plugins always start a job with fresh memory, even when their pool is persistent. Use the plugin-local key/value store for reusable data, or save continuation state when the same job needs to resume later. Persistent pooling does not preserve WASM globals.
+
+Host instance pools let the daemon serve concurrent jobs through separate instances. Each instance handles one job at a time; the pool maximum bounds how many jobs that plugin can handle at once.
+
+See [State management](/plugin-system/configuration#state-management), [Instance pools](/plugin-system/configuration#instance-pools) and [Deferral](/plugin-system/configuration#deferral-and-transient-failures) for these controls.
+
+## Working with other plugins
+
+Host plugins cooperate through the daemon rather than calling one another directly. Extracted files become inputs to other plugins, and later stages can receive indicators from earlier reports. Native plugins can also exchange task-wide data, such as recovered passwords, through the shared-data interface.
+
+For example, one plugin can recover a password and another can use it to retry extraction. An indicator connector can look up domains reported by an earlier analyzer. These dependencies belong in the analysis workflow, not in event notifications.
+
+Native host plugins can also observe task activity through [event hooks](/plugin-system/event-hooks). WASM plugins do not receive those hooks; use a [task connector](/plugin-system/connectors#task-connectors) when an external system needs the consolidated results.
+
+## Next steps
+
+See [Plugin configuration](/plugin-system/configuration) for routing, parameters, datasets and execution settings. Development guides are available for [Rust](/plugin-guides/creating-a-rust-plugin), [Python](/plugin-guides/creating-a-python-plugin), [C++](/plugin-guides/creating-a-cpp-plugin) and [WASM](/plugin-guides/creating-a-wasm-plugin) plugins.

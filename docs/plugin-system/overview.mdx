@@ -1,104 +1,62 @@
 ---
 title: "Overview"
-description: "An overview of the plugin system"
+description: "How plugins extend analysis, work together, and connect external services"
 ---
+
+The Malbox plugin system lets you extend analysis without changing the core application. A plugin can inspect a file, extract its contents, observe it running inside a VM, or bring in information from an external service. Malbox decides when to run that work and collects the results into the task.
 
 ## Purpose and scope
 
-The Malbox plugin system provides a robust, [event-driven](/plugin-system/event-hooks), extensible framework for implementing and executing analysis plugins. Plugins can be configured with different system and plugin-defined fields, while maintaining a consistent API and communication model across all configurations.
+Plugins provide the analysis logic; the daemon manages the work around it. This includes selecting plugins for each file, running them in the appropriate order, collecting reports and extracted files, and applying time and resource limits.
 
-Malbox aims to provide a comprehensive plugin SDK that facilitates analysis development through a sane, stable API. The library provides enough abstraction to let you focus exclusively on analysis logic, while maintaining backward compatibility and long-term stability.
+You can combine plugins with different purposes and runtimes in the same analysis. An archive extractor, a native file analyzer, a guest behavior monitor and a remote reputation lookup can all contribute to one task. They do not need to use the same language or communicate directly with each other.
+
+## How plugins fit into analysis
+
+When you submit a sample, Malbox creates a [**task**](/task-management/orchestration#how-a-task-runs). The submitted file is its first [**artifact**](/task-management/artifacts). Files extracted from it become additional artifacts, and each artifact selected for analysis gets its own work.
+
+A [**job**](/task-management/orchestration#jobs) is a unit of that work. A host analysis job runs one plugin on one artifact. A [detonation job](/task-management/orchestration#detonation) runs the sample in a VM with the selected guest plugins observing it. This distinction lets Malbox track progress and failures without treating the whole task as a single plugin run.
+
+Plugins are selected by the [file types](/task-management/artifacts#file-types) they accept and the task's settings. Work proceeds in [stages](/task-management/orchestration#stages), so extraction can happen before static analysis, and plugins that interpret earlier findings can run afterward. New files can go through the same process, within the task's [limits](/task-management/orchestration#limits).
+
+For example, an archive plugin can extract an executable from a ZIP file. A file analyzer can inspect the executable, and a later detonation lets guest plugins observe its behavior. An indicator connector can then look up domains reported by those earlier analyses. The daemon brings these contributions together; the plugins do not call one another.
+
+See [Orchestration](/task-management/orchestration) for how artifacts, stages and jobs are coordinated, and [How a task runs](/task-management/orchestration#how-a-task-runs) for a diagram of the components that run plugins.
+
+## Plugin roles
+
+Host and guest describe where a plugin runs. Connectors are a specialized kind of host plugin, with triggers for integrating external services:
+
+| Role | Where it runs | What it contributes |
+|------|---------------|---------------------|
+| [Host plugins](/plugin-system/host-plugins) | On the analysis server, natively or in a WASM sandbox | File inspection, extraction and analysis of earlier findings |
+| [Guest plugins](/plugin-system/guest-plugins) | Inside the analysis VM | Observations of the sample during detonation |
+| [Connectors](/plugin-system/connectors) | In the host's WASM runtime | External intelligence, remote analysis, task delivery and sample retrieval |
+
+These roles can contribute to the same task. Choosing a runtime changes the plugin's access and execution environment, not the format in which Malbox presents its findings.
+
+### Why different mechanisms?
+
+Native host plugins communicate with the daemon through shared-memory IPC, which lets independent local programs exchange work efficiently. WASM plugins use controlled interfaces inside the daemon, so access to samples and services remains restricted by the sandbox. Guest plugins use gRPC to exchange work and results across the VM boundary.
+
+The transport follows where the plugin runs and what access it needs. Scheduling and result collection remain the daemon's responsibility across all three runtimes. The dedicated pages explain each environment and its lifecycle.
+
+## Results and cooperation
+
+Plugins contribute [**reports**](/reference/plugin-sdk/results#reports) and [**artifacts**](/task-management/artifacts). A report describes findings: explanations, verdicts, scores, indicators and other analysis details. An artifact is a file, such as an extracted payload, a memory dump or a log. Some files are kept as supporting outputs; others are routed for further analysis.
+
+The report format lets Malbox present findings from different plugins together. An [**indicator**](/reference/plugin-sdk/results#indicator), such as a domain, URL or file hash, also gives later analysis something specific to investigate.
+
+There are several ways for plugins to build on earlier work:
+
+- **Extracted files** become inputs to other matching plugins.
+- **Earlier indicators** can be passed to plugins in later stages or looked up by indicator connectors.
+- [**Shared task data**](/task-management/orchestration#shared-data-between-plugins) lets native host plugins exchange information such as recovered passwords through the daemon.
+
+Ordering matters: a plugin that needs another plugin's findings should run in a later stage. [Event hooks](/plugin-system/event-hooks) are notifications about activity, not a way to transfer analysis results.
 
 ## Configuration
 
-Both the plugin system and individual plugins can be configured to fit specific use cases and requirements. Malbox provides an extensive set of configuration options to facilitate adaptation and granular control.
+A plugin's manifest describes what it does and what work it accepts. The [daemon's configuration](/plugin-system/configuration) controls how host plugins are managed and what limits apply. [Task parameters](/reference/tasks/submission-parameters) let you adjust settings exposed by a plugin for an individual analysis.
 
-You can expose custom settings specific to your plugin, in addition to the generic settings that apply to all plugins.
-
-Explore the available configurations in the [plugin configuration pages](/plugin-system/configuration). For technical details and schema definitions, see the [configuration reference](/reference/configuration/plugins).
-
-## Behind the scenes
-
-Malbox's plugin system uses [iceoryx2](https://github.com/eclipse-iceoryx/iceoryx2), an inter-process communication (IPC) library with notable features such as zero-copy and lock-free communication. Each plugin runs as a dedicated process that communicates with the core system and other plugins through iceoryx2.
-
-<Note>Native host plugins use iceoryx2 IPC as described below. [WASM plugins](/plugin-system/configuration#wasm-plugins) run inside the daemon with wasmtime instead, in a sandbox. Guest plugins run inside VMs and communicate with the daemon over gRPC instead - see the [guest plugin guide](/plugin-guides/creating-a-rust-plugin) for details.</Note>
-
-### IPC architecture
-
-The host plugin IPC layer uses three iceoryx2 services per plugin:
-
-- **Task channel** (`malbox/plugin/{id}/tasks`) - the daemon dispatches jobs to plugins and receives streamed results back via request/response. Uses postcard serialization directly into shared memory for zero-copy requests. Each host plugin serves one job at a time.
-- **Event channel** (`malbox/events/plugin/{id}`) - each plugin publishes its own lifecycle events on a lightweight pub/sub channel.
-- **Notification service** (`malbox/plugin/{id}/notify`) - an iceoryx2 event service that enables efficient WaitSet-based wakeup. The runtime uses `EventId` discriminants to signal which channel has data, so plugins sleep until signaled, consuming zero CPU when idle.
-
-In addition, there is a shared **daemon event channel** (`malbox/events/daemon`) that broadcasts system-wide events (like task completion and shutdown) from the daemon to all plugins simultaneously.
-
-### Data between plugins
-
-Plugins do not talk to each other directly. The daemon's [orchestrator](/task-management/orchestration) routes every file a plugin extracts to the plugins that accept its type, runs plugins in stage order, and passes task-wide shared data, the artifact's ancestry, and earlier indicators to later plugins.
-
-### Why IPC?
-
-We chose the IPC approach over more traditional approaches for several reasons:
-
-- **Unstable Rust ABI**: the Rust Abstract Binary Interface (ABI) is not stable, making it significantly harder to achieve a good developer experience with dynamic linking
-- **Process isolation**: a dedicated process architecture provides better control and guarantees over system behavior, resulting in more robust and reliable operation
-- **Future flexibility**: this architecture enables experimentation with new features such as decentralized analysis
-- **Performance**: iceoryx2 is highly efficient and provides excellent support for Linux, the primary platform for Malbox
-
-## Compatibility
-
-Plugins and Malbox agree on a **plugin API version** (`MAJOR.MINOR`). It covers everything a plugin binary depends on: the IPC and gRPC protocols, the `plugin.toml` schema, the report schema and the C ABI. Additive changes bump the minor version; breaking changes bump the major. A Malbox build accepts plugins with the same major version, from its oldest supported minor up to its own.
-
-You don't write the version yourself for compiled plugins. The Rust and C++ SDKs embed the API they were built against in a `.malbox` section of the plugin binary. Malbox reads it from there without running the plugin (guest plugins are Windows executables a Linux host can't run). Python plugins have no compiled binary, so they declare it in `plugin.toml` as `api = "2.1"`; the SDK exposes the current value as `malbox_plugin_sdk.PLUGIN_API`.
-
-An incompatible plugin is rejected as early as possible:
-
-| Stage | Check |
-|---|---|
-| Build | The Rust plugin macros reject an invalid `plugin.toml` or a declared `api` that differs from the SDK's. |
-| Publish | Registry CI runs `malbox daemon plugin verify` on each release asset (see below). |
-| Install | `malbox daemon plugin install` picks the newest compatible release and verifies the downloaded or built plugin before it replaces anything. |
-| Daemon scan | The daemon skips an incompatible plugin with a warning, so it is never registered, listed, selectable or run. |
-| Startup | The plugin announces its API when it starts; the daemon fails the task immediately on a mismatch. |
-
-Rebuild a plugin against a newer SDK when Malbox no longer supports its API; upgrade Malbox when the plugin targets a newer one.
-
-## Publishing to the registry
-
-The [plugin registry](/reference/cli/malbox-daemon#plugin-registry-configuration) lists each plugin in `plugins/<name>.json`. For every release, it also records the plugin API the release targets, so `malbox daemon plugin install` can pick the newest release a given Malbox can run:
-
-```json
-{
-  "schema_version": 2,
-  "name": "yara-scanner",
-  "releases": [
-    { "version": "1.2.0", "api": "1.0" },
-    { "version": "1.1.0", "api": "1.0" }
-  ]
-}
-```
-
-Registry CI fills in `releases` itself. It runs [`malbox --format json daemon plugin verify`](/reference/cli/malbox-daemon#plugin-verify) on each release asset, rejects the release if any asset reports a problem, and records the reported `api`. Name release assets `<plugin>-<tag>-<arch>-<os>.tar.gz`, and make the tag match the `version` in `plugin.toml`. Run `verify` on your assets before you publish to catch problems early.
-
-A minimal GitHub Actions step:
-
-```yaml
-- name: Verify release assets
-  env:
-    GH_TOKEN: ${{ github.token }}
-    PLUGIN: yara-scanner
-    REPO: malbox-plugins/yara-scanner
-    TAG: v1.2.0
-  run: |
-    gh release download "$TAG" --repo "$REPO" --pattern '*.tar.gz' --dir assets
-    for asset in assets/*.tar.gz; do
-      malbox --format json daemon plugin verify "$asset" > "$asset.json"
-    done
-    api=$(jq -r .api "$(ls assets/*.json | head -n 1)")
-    jq --arg version "${TAG#v}" --arg api "$api" \
-      '.releases += [{version: $version, api: $api}]' \
-      "plugins/$PLUGIN.json" > tmp.json && mv tmp.json "plugins/$PLUGIN.json"
-```
-
-`verify` exits with a non-zero status on any problem, which fails the step before anything is recorded.
+Continue with [Host plugins](/plugin-system/host-plugins), [Guest plugins](/plugin-system/guest-plugins) or [Connectors](/plugin-system/connectors) for how each participates in analysis. [Plugin configuration](/plugin-system/configuration) explains the available controls, and [Event hooks](/plugin-system/event-hooks) covers lightweight notifications.

@@ -1,0 +1,63 @@
+---
+title: "Guest plugins"
+description: "Understand how guest plugins run inside an analysis VM, prepare before sample execution, observe behavior, and return findings to the daemon."
+keywords: ["guest plugins", "detonation", "virtual machines", "behavior analysis"]
+---
+
+Guest plugins run inside the analysis VM, alongside the sample. They let you collect information from within the environment where the sample executes, such as operating-system events or system-call traces.
+
+Unlike a host analysis plugin, a guest plugin participates in a detonation rather than receiving a separate job for every matching file. Several guest plugins can observe the same sample execution and contribute different findings to the task.
+
+## Role in analysis
+
+Static inspection can describe a file without running it. Guest plugins serve a different purpose: observing what happens when Malbox launches the sample in an analysis environment.
+
+A detonation job brings together a suitable machine, the sample and the selected guest plugins. The daemon coordinates their startup and launches the sample once, so each plugin does not need to start its own copy of the sample.
+
+Host analysis can run before and after the detonation. An extractor might first recover an executable from a document, while a later analysis plugin or connector can interpret indicators reported by the guest plugins.
+
+## Preparing the guest environment
+
+Guest plugins need to be deployed into the analysis environment before they can take part in a detonation. Provisioning prepares the machine, installs the selected plugins and their connection credentials, and can save the prepared environment as a snapshot.
+
+When planning a detonation, Malbox needs a machine that matches the required platform, architecture and guest plugins. Installing a plugin on the daemon host alone does not make it available inside every VM.
+
+See [Provisioning](/machinery/provisioners) for preparing machines and [Detonation](/task-management/orchestration#detonation) for how a suitable environment is selected.
+
+## Execution lifecycle
+
+### Initialize before the sample
+
+The daemon starts the selected guest plugins and waits for them to initialize before launching the sample. This gives a monitoring plugin time to prepare its collectors before the behavior it needs to observe begins.
+
+Initialization is part of the detonation setup, not an instruction for each plugin to launch the sample itself. The daemon owns sample launch and chooses how to start it for the artifact type and platform.
+
+### Observe execution
+
+Once the plugins are ready, the daemon launches the sample. Each plugin performs its own analysis within the guest environment and returns the findings it collects.
+
+For example, one plugin can collect operating-system events while another records system calls. Both observe the same detonation, but their reports can describe different aspects of the sample's behavior.
+
+### Stop and collect
+
+When the detonation timeout is reached, the daemon tells the guest plugins to stop and collects their results. Plugins can finish their analysis and return supporting files, such as logs or other captured outputs.
+
+Their lifetime is tied to the detonation environment. They are not reusable host workers that keep models or analysis state loaded for unrelated tasks. See [Sample launch](/task-management/orchestration#sample-launch) for the daemon's startup and shutdown coordination.
+
+## Communication with the daemon
+
+Guest plugins communicate over gRPC rather than the shared-memory IPC used by native host plugins. Work and results need to cross the boundary between the daemon and the VM, rather than stay between processes on the same host.
+
+The SDK handles this communication so the plugin can focus on its analysis. Guest connections use credentials prepared for the machine; see [Guest plugin authentication](/machinery/provisioners#guest-plugin-authentication) for how that environment is set up.
+
+## Results and further analysis
+
+Guest findings enter the task as reports and artifacts, just as host plugin findings do. Reports can include verdicts, indicators and explanations. Output files can be retained as supporting evidence or routed for further analysis, depending on how they are emitted.
+
+For example, a file recovered during detonation can become input to a host analyzer, while a reported domain can become input to an indicator connector. The guest plugin does not need to contact those plugins or external services itself.
+
+Guest plugins do not receive the native host [event hooks](/plugin-system/event-hooks). Use [connectors](/plugin-system/connectors) when an external system needs enriched findings or the completed task summary.
+
+## Next steps
+
+See [Plugin configuration](/plugin-system/configuration#runtime-configuration) for guest runtime settings, [Provisioning](/machinery/provisioners) for deployment, and [Orchestration](/task-management/orchestration) for the surrounding analysis workflow. The [Rust plugin guide](/plugin-guides/creating-a-rust-plugin) provides SDK and development details.
