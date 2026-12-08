@@ -7,7 +7,7 @@ This page lists the stages, states, and error classes of jobs. See [Jobs](/task-
 
 ## Stages
 
-The jobs of an artifact are released stage by stage, in this order. A stage starts only after every job of the earlier stages on that artifact has finished.
+Analysis jobs are released stage by stage for each artifact. A stage starts only after every job of the earlier analysis stages on that artifact has finished. The reserved `final` stage runs task connectors on the root artifact after every other job of the task.
 
 | Stage | Typical use |
 |-------|-------------|
@@ -17,6 +17,7 @@ The jobs of an artifact are released stage by stage, in this order. A stage star
 | `dynamic` | Detonation. Reserved for detonation jobs. |
 | `post` | Analysis that needs dynamic results. |
 | `review` | Final scoring and summaries. |
+| `final` | [Task connectors](/plugin-guides/creating-a-connector#task-connectors). Reserved: runs once per completed task, on the root artifact, after every other job of the task. |
 
 A host plugin chooses its stage with [`[routing]`](/reference/configuration/plugins#routing).
 

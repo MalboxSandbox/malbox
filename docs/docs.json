@@ -26,6 +26,9 @@
                         "group": "Plugin System",
                         "pages": [
                             "plugin-system/overview",
+                            "plugin-system/host-plugins",
+                            "plugin-system/guest-plugins",
+                            "plugin-system/connectors",
                             "plugin-system/event-hooks",
                             "plugin-system/configuration"
                         ]
@@ -39,10 +42,10 @@
                         ]
                     },
                     {
-                        "group": "Task Management",
+                        "group": "Fundamentals",
                         "pages": [
                             "task-management/orchestration",
-                            "task-management/scheduling",
+                            "task-management/artifacts",
                             "task-management/search"
                         ]
                     },
@@ -100,6 +103,17 @@
                         ]
                     },
                     {
+                        "group": "Tasks",
+                        "pages": [
+                            "reference/tasks/tasks",
+                            "reference/tasks/artifacts",
+                            "reference/tasks/jobs",
+                            "reference/tasks/submission-parameters",
+                            "reference/tasks/artifact-types",
+                            "reference/tasks/api"
+                        ]
+                    },
+                    {
                         "group": "Plugin SDK",
                         "pages": [
                         "reference/plugin-sdk/sdk",
@@ -133,6 +147,14 @@
         {
             "source": "/reference/configuration/workers",
             "destination": "/reference/configuration/orchestration"
+        },
+        {
+            "source": "/task-management/scheduling",
+            "destination": "/task-management/orchestration"
+        },
+        {
+            "source": "/reference/tasks/model",
+            "destination": "/reference/tasks/tasks"
         }
     ],
     "logo": {

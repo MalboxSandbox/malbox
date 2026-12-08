@@ -3,7 +3,7 @@ title: "Search"
 description: "Search samples, tasks, and plugin results with one query language, from the web UI or the HTTP API"
 ---
 
-Malbox indexes every sample, task, and plugin result so you can search them with one query language. You can search from the **Search** page of the web UI or through the `/v1/search` HTTP API.
+Malbox indexes every sample, [task](/task-management/orchestration#how-a-task-runs), and [plugin result](/reference/plugin-sdk/results) so you can search them with one query language. You can search from the **Search** page of the web UI or through the [`/v1/search` HTTP API](#search).
 
 Search runs on PostgreSQL by default, with no extra service. For large deployments, you can switch to OpenSearch. See the [`[search]` reference](/reference/configuration/search) for the configuration.
 
@@ -13,9 +13,9 @@ There are three indexes. Each query runs against one of them.
 
 | Index | One entry per | Typical use |
 |-------|---------------|-------------|
-| `samples` | Submitted sample or analysed artifact, one entry per SHA256 | "Which files contacted this domain?" |
-| `tasks` | Submitted task | "Which of my tasks tagged `urgent` failed?" |
-| `results` | Plugin report on one artifact | "Which plugin reports mention this mutex?" |
+| `samples` | Submitted sample or [analysed artifact](/task-management/artifacts#analysis-and-supporting-outputs), one entry per SHA256 | "Which files contacted this domain?" |
+| `tasks` | Submitted [task](/task-management/orchestration#how-a-task-runs) | "Which of my tasks tagged `urgent` failed?" |
+| `results` | [Plugin report](/reference/plugin-sdk/results#reports) on one artifact | "Which plugin reports mention this mutex?" |
 
 Results are sorted newest first.
 
@@ -43,7 +43,7 @@ A banner appears while the index is being rebuilt (results may be incomplete) or
 
 ### Indicator pages
 
-Each indicator, such as a domain, IP address, or mutex, has its own page. It shows how many samples and findings contain the indicator, how many of those samples are malicious or suspicious, when it was first and last seen, and the samples seen per day. Its tabs list the samples, the findings, and **Relations**: other indicators reported in the same samples, grouped into network, host, file, and detection indicators.
+Each [indicator](/reference/plugin-sdk/results#indicator), such as a domain, IP address, or mutex, has its own page. It shows how many samples and findings contain the indicator, how many of those samples are malicious or suspicious, when it was first and last seen, and the samples seen per day. Its tabs list the samples, the findings, and **Relations**: other indicators reported in the same samples, grouped into network, host, file, and detection indicators.
 
 To open an indicator page, pick an indicator in the top bar's suggestions, or right-click an indicator on a sample page and choose **Open indicator page**. The same menu's **Search samples with it** opens a sample search for that indicator, such as `network.domain:"evil.example"`.
 
@@ -146,7 +146,7 @@ A query may be at most 4096 bytes, contain at most 256 predicates, and nest at m
 | `ssdeep` | keyword | | ssdeep fuzzy hash (`blocksize:hash1:hash2`), case-sensitive. Quote the value: `ssdeep:"3:aaX8v:aV"` |
 | `size` | integer | | Size in bytes |
 | `magic` | text | | File type description |
-| `type` | keyword | ✓ | [File type](/task-management/orchestration#file-types) of the latest artifact with this hash, such as `executable/windows/pe32` |
+| `type` | keyword | ✓ | [File type](/reference/tasks/artifact-types) of the latest artifact with this hash, such as `executable/windows/pe32` |
 | `created` | date | | When the sample was first stored |
 | `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | Sample verdict |
 | `score` | integer | | Sample score |
@@ -161,24 +161,24 @@ A query may be at most 4096 bytes, contain at most 256 predicates, and nest at m
 | Field | Type | Facet | Description |
 |-------|------|-------|-------------|
 | `id` | integer | | Task ID |
-| `status` | enum: `pending`, `running`, `completed`, `failed`, `canceled` | ✓ | Task status |
+| `status` | enum: `pending`, `running`, `completed`, `failed`, `canceled` | ✓ | [Task status](/reference/tasks/tasks#task-statuses) |
 | `target` | keyword | | Task target |
 | `platform` | enum: `windows`, `linux` | ✓ | Requested platform |
 | `owner` | keyword | ✓ | Task owner |
 | `tag` | keyword, multi | ✓ | Task tags |
 | `created`, `completed` | date | | When the task was created and completed |
-| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | Task verdict |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | [Task verdict](/task-management/orchestration#task-completion) |
 | `score` | integer | | Task score |
 | `error_count`, `artifact_count` | integer | | Number of errors and artifacts |
 | `sha256` | keyword, lowercased | | SHA256 of the submitted sample |
-| `partial` | boolean | | The task completed as partial |
+| `partial` | boolean | | The task completed as [partial](/task-management/orchestration#task-completion) |
 
 ### `results`
 
 | Field | Type | Facet | Description |
 |-------|------|-------|-------------|
 | `id` | integer | | Report ID |
-| `task_id`, `artifact_id` | integer | | Task and artifact the report belongs to |
+| `task_id`, `artifact_id` | integer | | Task and [artifact](/task-management/artifacts) the report belongs to |
 | `sha256` | keyword, lowercased | | SHA256 of the analysed artifact |
 | `type` | keyword | ✓ | File type of the analysed artifact |
 | `plugin` | keyword | ✓ | Plugin name |
@@ -189,7 +189,7 @@ A query may be at most 4096 bytes, contain at most 256 predicates, and nest at m
 | `label` | keyword, multi | ✓ | Report labels |
 | `summary` | text | | Report summary |
 | `ttp` | keyword, multi, uppercased | | MITRE ATT&CK technique IDs |
-| `source` | enum: `static`, `dynamic` | ✓ | `dynamic` for reports from a detonation, `static` for host plugins |
+| `source` | enum: `static`, `dynamic` | ✓ | `dynamic` for reports from a [detonation](/task-management/orchestration#detonation), `static` for [host plugins](/plugin-system/host-plugins) |
 | `created` | date | | When the report was stored |
 | [indicator kinds](#indicator-fields) | keyword, multi | ✓ | Indicator values in the report |
 
