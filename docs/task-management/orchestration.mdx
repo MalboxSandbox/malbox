@@ -101,7 +101,7 @@ A **host job** runs one [host plugin](/plugin-system/host-plugins) on one artifa
 
 See the [Jobs reference](/reference/tasks/jobs) for stages, states, and error classes.
 
-After a restart, interrupted jobs return to the queue if they have attempts remaining, otherwise, they are marked as failed.
+After a restart, interrupted jobs return to the queue if they have attempts remaining; otherwise, they are marked as failed.
 
 ### Stages
 
@@ -134,7 +134,7 @@ See the [job states](/reference/tasks/jobs#job-states) reference for details abo
 ### Retries
 
 Failures such as crashes, timeouts, or loss of an analysis machine can be retried, subject to `max_attempts`. The delay before a retry is `retry_backoff_secs` multiplied by the attempt count. 
-Other failures are final, a plugin that reports an error or returns an invalid report is not retried.
+Other failures are final: a plugin that reports an error or returns an invalid report is not retried.
 
 An individual job failure does not necessarily fail the task. The [task is marked `failed`](#task-completion) only when every job on the submitted sample failed.
 
@@ -179,7 +179,7 @@ A detonation job waits for an available machine with the required platform, arch
 
 ### Sample launch
 
-<Info> Sample launch is a work in progress, the logic around launching samples will be changed soon. Docs about this are empty for now.</Info>
+<Info> Sample launch is a work in progress. The logic around launching samples will be changed soon. Docs about this are empty for now.</Info>
 
 ### Archive siblings
 
