@@ -105,17 +105,7 @@ After a restart, interrupted jobs return to the queue if they have attempts rema
 
 ### Stages
 
-Jobs are released in six stages: `filter`, `extract`, `static`, `dynamic`, `post`, and `review`. For a given artifact, a stage starts only after all jobs in earlier stages have finished.
-
-| Stage | Typical use |
-|-------|-------------|
-| `filter` | Cheap checks that can stop further analysis, such as known-good lookups. |
-| `extract` | Unpacking archives, documents, and installers. |
-| `static` | Static analysis. The default for host plugins. |
-| `dynamic` | Detonation. Reserved for detonation jobs. |
-| `post` | Analysis that needs dynamic results. |
-| `review` | Final scoring and summaries. |
-| `final` | [Task connectors](/plugin-guides/creating-a-connector#task-connectors). Reserved: runs once per completed task, on the root artifact, after every other job of the task. |
+Jobs are released in order with six stages: `filter`, `extract`, `static`, `dynamic`, `post`, and `review`. For a given artifact, a stage starts only after all jobs in earlier stages have finished.
 
 This ordering lets plugins use earlier findings. A plugin in `post`, for example, runs after [detonation](#detonation) and can use the [shared data](#shared-data-between-plugins) and [indicators](/reference/plugin-sdk/results#indicator) produced in earlier stages. A host plugin's stage is set in its configuration file, under [`[routing]`](/reference/configuration/plugins#routing). The `dynamic` stage is reserved for detonation jobs, and `final` for task connectors.
 
