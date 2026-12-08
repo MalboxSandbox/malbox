@@ -1,0 +1,47 @@
+---
+title: "Jobs"
+description: "Reference for job stages, states, and error classes, including which failures are retried"
+---
+
+This page lists the stages, states, and error classes of jobs. See [Jobs](/task-management/orchestration#jobs) for how host and detonation jobs run on an artifact, and [Tasks](/reference/tasks/tasks) for the status of the task as a whole.
+
+## Stages
+
+The jobs of an artifact are released stage by stage, in this order. A stage starts only after every job of the earlier stages on that artifact has finished.
+
+| Stage | Typical use |
+|-------|-------------|
+| `filter` | Cheap checks that can stop further analysis, such as known-good lookups. |
+| `extract` | Unpacking archives, documents, and installers. |
+| `static` | Static analysis. The default for host plugins. |
+| `dynamic` | Detonation. Reserved for detonation jobs. |
+| `post` | Analysis that needs dynamic results. |
+| `review` | Final scoring and summaries. |
+
+A host plugin chooses its stage with [`[routing]`](/reference/configuration/plugins#routing).
+
+## Job states
+
+| State | Meaning |
+|-------|---------|
+| `blocked` | Waiting for an earlier stage. |
+| `ready` | Queued. |
+| `running` | Running now. |
+| `completed` | Finished successfully. |
+| `failed` | Failed and will not be retried. |
+| `skipped` | Not run: the artifact was dropped by a plugin, or the detonation budget was spent. |
+| `cached` | Not run: the result was copied from an earlier identical job. |
+| `canceled` | Canceled. |
+
+## Error classes
+
+A failed job is classified, and the class decides whether it is retried. Retried jobs run up to `max_attempts` times, with a delay of `retry_backoff_secs` multiplied by the attempt count. See [Retries and re-runs](/reference/configuration/orchestration#retries-and-re-runs).
+
+| Error class | Cause | Retried |
+|-------------|-------|---------|
+| `recoverable` | The plugin crashed, was not ready, or a transient error occurred. | Yes |
+| `timeout` | The plugin exceeded its timeout. The plugin process is killed. | Yes |
+| `machine_lost` | The machine failed to restore, boot, or receive the sample. A machine that fails to restore or boot is marked as failed. | Yes |
+| `nonrecoverable` | The plugin reported an error, returned an invalid report, or no machine can serve the detonation. | No |
+
+A failed job does not fail its task. A [task is `failed`](/reference/tasks/tasks#task-statuses) only when every job of the submitted sample failed.

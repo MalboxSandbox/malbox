@@ -1,0 +1,36 @@
+---
+title: "Artifacts"
+description: "Reference for artifact relations, default analysis choices, states, and drop reasons"
+---
+
+This page lists artifact relations and states. See [Artifacts](/task-management/artifacts) for how files are stored, linked, and managed within a task. Analysis progress is tracked through [jobs](/reference/tasks/jobs).
+
+## Relations
+
+Each edge from a parent artifact to a child has a relation. A plugin chooses the relation when it [pushes an artifact](/reference/plugin-sdk/sdk), and the relation decides whether the child is analysed by default.
+
+| Relation | Meaning | Analysed by default |
+|----------|---------|---------------------|
+| `root` | The submitted sample. Reserved; plugins cannot use it. | Yes |
+| `extracted` | Extracted from a container (archive, document, installer). | Yes |
+| `dropped` | Written to disk by the sample during detonation. | Yes |
+| `unpacked` | An unpacked or decrypted payload. | Yes |
+| `memdump` | A memory dump. | No |
+| `downloaded` | Downloaded by the sample. | Yes |
+| `pcap` | A network capture. | Yes |
+| `output` | Any other plugin output, such as a log. | No |
+
+Plugin outputs that are not reports and not pushed as artifacts are stored as `output` artifacts.
+
+## Artifact states
+
+| State | Meaning |
+|-------|---------|
+| `stored` | Kept, not analysed. |
+| `dropped` | Analysis was requested, but a limit prevented it. `drop_reason` says which one. |
+| `pending` | Analysed; jobs are being planned. |
+| `running` | Has unfinished jobs. |
+| `done` | All jobs finished. |
+| `canceled` | Canceled by a user, a deadline, or a canceled parent. |
+
+`drop_reason` is one of `too_large`, `max_depth`, `max_artifacts`, `max_total_bytes`, `max_artifacts_per_job`, or `filtered`. See [per-task limits](/reference/configuration/orchestration#per-task-limits) for the limits behind them.

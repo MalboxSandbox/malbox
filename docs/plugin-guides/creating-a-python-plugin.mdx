@@ -185,7 +185,7 @@ ctx.results().push_artifact("strings.txt", path="/tmp/strings.txt",
                             relation="output", analyze=False)
 ```
 
-Pass exactly one of `data` or `path`. `relation` is one of `extracted`, `dropped`, `unpacked`, `memdump`, `downloaded`, `pcap`, or `output`; it decides whether the artifact is [analysed by default](/task-management/orchestration#relations), and `analyze` overrides that. Once the job's artifact budget is spent, `push_artifact` raises `malbox.ArtifactLimitError`.
+Pass exactly one of `data` or `path`. `relation` is one of `extracted`, `dropped`, `unpacked`, `memdump`, `downloaded`, `pcap`, or `output`; it decides whether the artifact is [analysed by default](/reference/tasks/artifacts#relations), and `analyze` overrides that. Once the job's artifact budget is spent, `push_artifact` raises `malbox.ArtifactLimitError`.
 
 ## Reports
 

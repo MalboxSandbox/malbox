@@ -39,7 +39,7 @@ empty_result_cache_ttl_secs = 86400
 
 ### Per-task limits
 
-These are the defaults for every task. A submission can lower them through its [`params`](/task-management/orchestration#submission-parameters), but never raise them above the configured value.
+These are the defaults for every task. A submission can lower them through its [`params`](/reference/tasks/submission-parameters), but never raise them above the configured value.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -88,7 +88,7 @@ Before detonating a file extracted from an archive, Malbox copies the other file
 
 ## Detonation profiles
 
-A detonation profile decides which artifacts are detonated automatically and on which machine. The first profile, in file order, whose `accepts` matches an artifact's [type](/task-management/orchestration#file-types) is used. With no profiles configured, only submissions that name a platform, snapshot, or machine are detonated.
+A detonation profile decides which artifacts are detonated automatically and on which machine. The first profile, in file order, whose `accepts` matches an artifact's [type](/reference/tasks/artifact-types) is used. With no profiles configured, only submissions that name a platform, snapshot, or machine are detonated.
 
 ```toml
 [[orchestration.detonation_profiles]]

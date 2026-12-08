@@ -3,7 +3,7 @@ title: "Identify"
 description: "Reference for the [identify] section of malbox.toml and the identification sources it points at: mapping rows, YARA rules, magic rules, Magika labels and types"
 ---
 
-This page documents the `[identify]` section of `malbox.toml` and the user identification sources in the directory it names. Identification gives every stored file an [artifact type](/task-management/orchestration#file-types). Plugins and detonation profiles route on artifact types, so adding a rule is how a plugin for a new format gets its files.
+This page documents the `[identify]` section of `malbox.toml` and the user identification sources in the directory it names. Identification gives every stored file an [artifact type](/reference/tasks/artifact-types). Plugins and detonation profiles route on artifact types, so adding a rule is how a plugin for a new format gets its files.
 
 The section is optional. Without it, Malbox reads sources from `identify/` in the config directory (by default `~/.config/malbox/identify`) and watches that directory for changes. You can also edit the same sources in **Settings → Identification** or through `/v1/identify`.
 

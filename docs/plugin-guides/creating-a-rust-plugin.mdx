@@ -136,7 +136,7 @@ ctx.results().push_artifact(
 )?;
 ```
 
-The [relation](/task-management/orchestration#relations) decides whether the artifact is analysed by default; override it with `.analyze(bool)`. Each job may request analysis of a limited number of artifacts; once the budget is spent, `push_artifact` returns `SdkError::ArtifactLimit` and sends nothing.
+The [relation](/reference/tasks/artifacts#relations) decides whether the artifact is analysed by default; override it with `.analyze(bool)`. Each job may request analysis of a limited number of artifacts; once the budget is spent, `push_artifact` returns `SdkError::ArtifactLimit` and sends nothing.
 
 ## Job context
 

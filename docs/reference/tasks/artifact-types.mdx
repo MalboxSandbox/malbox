@@ -1,0 +1,61 @@
+---
+title: "Artifact types"
+description: "Reference for the stock artifact types Malbox assigns to files, and the launch package each type is detonated with"
+---
+
+Malbox gives every stored file an artifact type, such as `executable/windows/pe32`. Host plugins and detonation profiles [route](/task-management/orchestration#routing) on these types. To add your own types and rules, see [`[identify]`](/reference/configuration/identify).
+
+## Types
+
+The stock mapping table assigns these common types. The first matching row wins.
+
+| Artifact type | Detected from |
+|---------------|---------------|
+| `empty` | Zero-byte file |
+| `executable/windows/dotnet` | .NET assembly |
+| `executable/windows/dll64`, `executable/windows/dll32` | PE32+ / PE32 DLL |
+| `executable/windows/pe64`, `executable/windows/pe32` | PE32+ / PE32; MS-DOS executables are re-checked for a PE header (`executable/windows/dos` when there is none) |
+| `executable/linux/elf64`, `executable/linux/elf32` | 64-bit / 32-bit ELF |
+| `executable/macos/macho` | Mach-O |
+| `installer/windows/msi` | MSI installer |
+| `java/jar`, `android/apk`, `ios/ipa` | JAR/APK/IPA, also told apart from plain ZIPs by their members |
+| `document/office/word`, `document/office/excel`, `document/office/powerpoint` | OOXML or legacy Office documents |
+| `document/office/passwordprotected` | Encrypted Office documents |
+| `document/office/rtf` | RTF |
+| `document/office/onenote` | `.one` extension |
+| `document/office/ole` | Other OLE compound documents |
+| `document/pdf`, `document/pdf/passwordprotected`, `document/pdf/portfolio` | PDF |
+| `shortcut/windows` | Windows shortcut (`.lnk`) |
+| `archive/zip`, `archive/7-zip`, `archive/rar`, `archive/gzip`, `archive/bzip2`, `archive/xz`, `archive/tar`, `archive/cab`, `archive/iso` | Archive MIME types |
+| `network/pcap`, `network/pcapng` | Packet captures |
+| `code/powershell`, `code/javascript`, `code/vbs`, `code/batch`, `code/hta`, `code/python`, `code/shell` | Extensions, MIME types, or the stock YARA rules for files without a telling name |
+| `code/html` | HTML |
+| `text/json`, `text/xml`, `text/csv` | JSON, XML, CSV |
+| `image/<subtype>` | Any `image/*` MIME type, for example `image/png` |
+| `text/plain` | Any other `text/*` MIME type |
+| `unknown` | Anything else |
+
+The stock content also covers AssemblyLine's trusted MIME types and magic patterns.
+
+The type is stamped when the artifact is stored, so rule changes affect new artifacts only. Each artifact records which stage of identification decided its type, as `identification` in `GET /v1/tasks/{id}/tree`.
+
+## Launch packages
+
+In a detonation, the daemon starts the sample with a launch package chosen from the artifact type and the machine platform. See [Sample launch](/task-management/orchestration#sample-launch).
+
+| Platform | Package | Command | Default for |
+|----------|---------|---------|-------------|
+| Windows | `exe` | `cmd.exe /c <file>` | `executable/windows/pe32`, `pe64`, `dotnet` |
+| Windows | `dll` | `rundll32.exe <file>,<function>` (function defaults to `DllMain`) | `executable/windows/dll32`, `dll64` |
+| Windows | `msi` | `msiexec.exe /i <file> /quiet` | `installer/windows/msi` |
+| Windows | `powershell` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <file>` | `code/powershell` |
+| Windows | `wscript` | `wscript.exe <file>` | `code/javascript`, `code/vbs` |
+| Windows | `batch` | `cmd.exe /c <file>` | `code/batch` |
+| Windows | `hta` | `mshta.exe <file>` | `code/hta` |
+| Windows | `open` | `cmd.exe /c start "" <file>` | Everything else |
+| Linux | `elf` | `sh -c "chmod +x ./<file> && ./<file>"` | `executable/linux/*` |
+| Linux | `shell` | `sh <file>` | `code/shell` |
+| Linux | `python` | `python3 <file>` | `code/python` |
+| Linux | `open` | `xdg-open <file>` | Everything else |
+
+Override the package and the DLL export for the submitted sample with `params.detonation.package` and `params.detonation.dll_function`. See [Submission parameters](/reference/tasks/submission-parameters).

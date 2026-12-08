@@ -190,7 +190,7 @@ Rules push matching collected files as artifacts with a relation, so they can be
 |-------|------|----------|---------|-------------|
 | `include` | `string[]` | Yes | - | Glob patterns, relative to `artifact_dir`. |
 | `exclude` | `string[]` | No | `[]` | Glob patterns to skip. |
-| `relation` | `string` | Yes | - | One of `extracted`, `dropped`, `unpacked`, `memdump`, `downloaded`, `pcap`, `output`. See [Relations](/task-management/orchestration#relations). |
+| `relation` | `string` | Yes | - | One of `extracted`, `dropped`, `unpacked`, `memdump`, `downloaded`, `pcap`, `output`. See [Relations](/reference/tasks/artifacts#relations). |
 | `analyze` | `bool` | No | relation default | Request analysis of the file. Defaults to `true` for every relation except `memdump` and `output`. |
 
 Rules are only supported for `artifacts`, not `external_logs`.
@@ -235,7 +235,7 @@ Host plugins only. Decides which artifacts the plugin runs on and in which stage
 |-------|------|---------|-------------|
 | `stage` | `string` | `"static"` | `"filter"`, `"extract"`, `"static"`, `"post"`, or `"review"`. `"dynamic"` is reserved for detonations and `"final"` for [task connectors](#connector). |
 | `category` | `string` | stage name | Category used by other plugins' `recursion_prevention`. |
-| `accepts` | `string` | `".*"` | Regular expression over the [artifact type](/task-management/orchestration#file-types). Anchored: it must match the whole type. |
+| `accepts` | `string` | `".*"` | Regular expression over the [artifact type](/reference/tasks/artifact-types). Anchored: it must match the whole type. |
 | `rejects` | `string` | `""` | Regular expression over the artifact type; matching artifacts are skipped. Empty rejects nothing. |
 | `sources_exclude` | `string[]` | `[]` | Plugin names. Artifacts produced by these plugins are skipped. |
 | `timeout` | `integer` | `analysis_timeout`, else `300` | Job timeout in seconds. |

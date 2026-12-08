@@ -131,7 +131,7 @@ malbox::ArtifactOpts opts{.relation = malbox::ArtifactRelation::Output, .analyze
 ctx.results().push_artifact_file("strings.txt", "/tmp/strings.txt", opts);
 ```
 
-`ArtifactOpts::analyze` is `-1` (use the [relation](/task-management/orchestration#relations) default), `0`, or `1`. When the job's artifact budget is spent, the call throws `malbox::Error` with the message `artifact limit reached (N)`.
+`ArtifactOpts::analyze` is `-1` (use the [relation](/reference/tasks/artifacts#relations) default), `0`, or `1`. When the job's artifact budget is spent, the call throws `malbox::Error` with the message `artifact limit reached (N)`.
 
 ## Job context
 

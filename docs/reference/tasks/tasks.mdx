@@ -1,0 +1,26 @@
+---
+title: "Tasks"
+description: "Reference for task statuses, completion fields, and the task-wide verdict"
+---
+
+This page lists task statuses and completion fields. See [Task completion](/task-management/orchestration#task-completion) for how a task finishes, and the [Artifacts](/reference/tasks/artifacts) and [Jobs](/reference/tasks/jobs) references for the files and work within it.
+
+## Task statuses
+
+| Status | Meaning |
+|--------|---------|
+| `pending` | Created, not started yet. |
+| `running` | Jobs are queued or running. |
+| `completed` | Finished. Individual jobs may have failed; see `error_count`. |
+| `failed` | Every job on the submitted sample failed. |
+| `canceled` | Canceled by a user. |
+
+## Task fields
+
+| Field | Meaning |
+|-------|---------|
+| `error_count` | Number of failed jobs. |
+| `artifact_count` | Number of analysed artifacts. |
+| `partial` | True when an artifact was canceled or dropped, or a detonation was skipped for budget. |
+
+The task verdict is the most severe classification reported on any artifact in the tree. The verdict records which artifact it came from.

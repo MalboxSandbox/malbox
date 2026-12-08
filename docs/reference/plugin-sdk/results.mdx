@@ -24,7 +24,7 @@ The result `name` must match a key declared in `[results.<name>]` in your `plugi
 | Name `report` (JSON) | The plugin's report for the artifact it analysed. An invalid report fails the job. |
 | Name `malbox.shared` (JSON object) | Merged into the task's shared data. Sent by `shared_put`. |
 | Name `malbox.drop` | Skips the artifact's remaining stages. Sent by `drop_artifact`. |
-| Pushed with `push_artifact` | A child artifact with the relation you chose. See [Orchestration](/task-management/orchestration#artifacts). |
+| Pushed with `push_artifact` | A child artifact with the relation you chose. See [Artifact relations](/task-management/artifacts#relations). |
 | Anything else | A stored `output` child artifact, downloadable from the task's artifact tree. |
 
 The names `malbox.shared` and `malbox.drop` are reserved for these purposes.

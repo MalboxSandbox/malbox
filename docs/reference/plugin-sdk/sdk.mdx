@@ -203,7 +203,7 @@ ResultSink results() const;
 
 ### `progress()`
 
-Reports task progress to the runtime. The web UI shows it live as a percentage on the file in the sample page's **Artifacts** tab, and it is streamed to [`GET /v1/events`](/task-management/orchestration#live-updates). Updates are limited to four per second per job; the latest one is still shown, and `1.0` is always delivered immediately.
+Reports task progress to the runtime. The web UI shows it live as a percentage on the file in the sample page's **Artifacts** tab, and it is streamed to [`GET /v1/events`](/reference/tasks/api#events). Updates are limited to four per second per job; the latest one is still shown, and `1.0` is always delivered immediately.
 
 ```cpp
 void progress(double pct, const char* message) const;
