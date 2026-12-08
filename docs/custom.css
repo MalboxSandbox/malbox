@@ -125,3 +125,394 @@ html[data-current-path="/changelog"] a.nav-anchor[href="/changelog"] svg {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }
 }
+
+/*
+ * Task tree (snippets/task-tree.jsx).
+ * Every node is the same small chip: the task and files are outlined, plugins
+ * are filled grey with an icon in the primary color, and the machine of a
+ * detonation is dashed.
+ * Vertical (default): a file sits straight below what produced it. Jobs and guest
+ * plugins step right from their parent, joined by a rail and a rounded elbow.
+ * Horizontal (layout="horizontal", from 560px): a grid with files in column 1,
+ * jobs in column 2 and guest plugins in column 3.
+ * --tt-w, --tt-h: chip size.
+ * --tt-rail: x of the chip's icon centre, where vertical lines leave a chip.
+ * --tt-gap: vertical tree, gap above a job or guest plugin.
+ * --tt-drop: vertical tree, gap above a file.
+ * --tt-step: vertical tree, how far a job or guest plugin sits right of its parent's rail.
+ * --tt-colgap, --tt-rowgap: horizontal grid gaps.
+ */
+
+.tt,
+.tf {
+  --tt-fg: #18181b;
+  --tt-muted: #71717a;
+  --tt-line: #d4d4d8;
+  --tt-border: #e4e4e7;
+  --tt-dash: #a1a1aa;
+  --tt-card: #ffffff;
+  --tt-fill: #f4f4f5;
+  --tt-accent: rgb(var(--primary));
+  margin: 1.75rem 0;
+  color: var(--tt-fg);
+}
+
+.tt {
+  --tt-w: 168px;
+  --tt-h: 30px;
+  --tt-rail: 15px;
+  --tt-gap: 8px;
+  --tt-drop: 14px;
+  --tt-step: 18px;
+  --tt-colgap: 28px;
+  --tt-rowgap: 20px;
+  container: tt / inline-size;
+  font-size: 0.8125rem;
+  line-height: 1rem;
+}
+
+.dark .tt,
+.dark .tf {
+  --tt-fg: #fafafa;
+  --tt-muted: #a1a1aa;
+  --tt-line: #3f3f46;
+  --tt-border: rgba(255, 255, 255, 0.16);
+  --tt-dash: #71717a;
+  --tt-card: transparent;
+  --tt-fill: rgba(255, 255, 255, 0.07);
+  --tt-accent: rgb(var(--primary-light));
+}
+
+/* Chip */
+
+.tt-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: var(--tt-w);
+  max-width: 100%;
+  height: var(--tt-h);
+  padding: 0 10px 0 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-weight: 500;
+}
+
+.tt-chip--task,
+.tt-chip--artifact {
+  border-color: var(--tt-border);
+  background: var(--tt-card);
+}
+
+/* The task has the dashed outline of the machine, drawn in the primary color. */
+.tt-chip--task {
+  border: 1px dashed var(--tt-accent);
+  font-weight: 600;
+}
+
+.tt-chip--plugin {
+  background: var(--tt-fill);
+}
+
+.tt-chip--machine {
+  border: 1px dashed var(--tt-dash);
+  background: var(--tt-card);
+}
+
+.tt-name {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tt-tag {
+  margin-left: auto;
+  color: var(--tt-muted);
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+/* Mintlify paints icons with the primary color; use the chip's own colors instead. */
+.tt svg.icon {
+  flex: none;
+  background-color: var(--tt-muted);
+}
+
+.tt-chip--task svg.icon,
+.tt-chip--machine svg.icon {
+  background-color: currentColor;
+}
+
+.tt-chip--plugin svg.icon {
+  background-color: var(--tt-accent);
+}
+
+/* Lines */
+
+.tt-node {
+  position: relative;
+}
+
+/* A file: straight below its producer, joined by a short vertical line. */
+
+.tt-node--artifact {
+  margin-top: var(--tt-drop);
+}
+
+.tt-node--artifact::before {
+  content: "";
+  position: absolute;
+  left: var(--tt-rail);
+  top: calc(-1 * var(--tt-drop));
+  height: var(--tt-drop);
+  border-left: 1px solid var(--tt-line);
+}
+
+/* A producer with several files: the line carries on down to the next one. */
+.tt-node--artifact:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: var(--tt-rail);
+  top: var(--tt-h);
+  bottom: 0;
+  border-left: 1px solid var(--tt-line);
+}
+
+/* A job or guest plugin: one step right, joined by a rail and a rounded elbow. */
+
+.tt-node--job,
+.tt-node--guest {
+  margin-top: var(--tt-gap);
+  margin-left: calc(var(--tt-rail) + var(--tt-step));
+}
+
+.tt-node--job::before,
+.tt-node--guest::before {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--tt-step));
+  top: calc(-1 * var(--tt-gap));
+  width: var(--tt-step);
+  height: calc(var(--tt-gap) + var(--tt-h) / 2);
+  border-bottom: 1px solid var(--tt-line);
+  border-left: 1px solid var(--tt-line);
+  border-bottom-left-radius: 8px;
+}
+
+/* The rail carries on past this node to its next sibling. */
+.tt-node--job:not(:last-child)::after,
+.tt-node--guest:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--tt-step));
+  top: calc(-1 * var(--tt-gap));
+  bottom: 0;
+  border-left: 1px solid var(--tt-line);
+}
+
+/* Horizontal layout */
+
+@container tt (min-width: 560px) {
+  .tt-tree--h {
+    display: grid;
+    grid-template-columns: repeat(3, var(--tt-w));
+    gap: var(--tt-rowgap) var(--tt-colgap);
+  }
+
+  /* Every chip becomes a cell of the one grid; rows fill in reading order. */
+  .tt-tree--h .tt-list,
+  .tt-tree--h .tt-node {
+    display: contents;
+  }
+
+  .tt-tree--h .tt-node::before,
+  .tt-tree--h .tt-node::after {
+    content: none;
+  }
+
+  .tt-tree--h .tt-chip {
+    position: relative;
+    grid-column: 1;
+  }
+
+  .tt-tree--h .tt-node--job > .tt-chip {
+    grid-column: 2;
+  }
+
+  .tt-tree--h .tt-node--guest > .tt-chip {
+    grid-column: 3;
+  }
+
+  .tt-tree--h .tt-node > .tt-chip::before,
+  .tt-tree--h .tt-node > .tt-chip::after {
+    position: absolute;
+    border: 0 solid var(--tt-line);
+  }
+
+  /* Task to the submitted file: straight down. */
+  .tt-tree--h > .tt-list > .tt-node--artifact > .tt-chip::before {
+    content: "";
+    left: calc(var(--tt-rail) - 1px);
+    top: calc(-1px - var(--tt-rowgap));
+    height: var(--tt-rowgap);
+    border-left-width: 1px;
+  }
+
+  /* First job of a file, first guest plugin of a machine: straight across. */
+  .tt-tree--h :is(.tt-node--job, .tt-node--guest):first-child > .tt-chip::before {
+    content: "";
+    left: calc(-1px - var(--tt-colgap));
+    top: calc(var(--tt-h) / 2 - 1px);
+    width: var(--tt-colgap);
+    border-top-width: 1px;
+  }
+
+  /* Later ones: an elbow down from the line of the row above. */
+  .tt-tree--h :is(.tt-node--job, .tt-node--guest):not(:first-child) > .tt-chip::before {
+    content: "";
+    left: calc(-1px - var(--tt-colgap) / 2);
+    top: calc(-1px - var(--tt-rowgap) - var(--tt-h) / 2);
+    width: calc(var(--tt-colgap) / 2);
+    height: calc(var(--tt-rowgap) + var(--tt-h) + 1px);
+    border-bottom-width: 1px;
+    border-left-width: 1px;
+    border-bottom-left-radius: 8px;
+  }
+
+  /*
+   * Job to the file it produced: a short S across the column gap, from the job's
+   * icon down into the end of the file chip. Both ends sit --tt-rail in from the gap.
+   */
+  .tt-tree--h .tt-node--job > .tt-list > .tt-node--artifact > .tt-chip::before,
+  .tt-tree--h .tt-node--job > .tt-list > .tt-node--artifact > .tt-chip::after {
+    content: "";
+    width: calc(var(--tt-colgap) / 2 + var(--tt-rail) + 1px);
+  }
+
+  .tt-tree--h .tt-node--job > .tt-list > .tt-node--artifact > .tt-chip::before {
+    left: calc(var(--tt-w) - var(--tt-rail) - 2px);
+    top: calc(-1px - var(--tt-rowgap) / 2);
+    height: calc(var(--tt-rowgap) / 2);
+    border-top-width: 1px;
+    border-left-width: 1px;
+    border-top-left-radius: 8px;
+  }
+
+  .tt-tree--h .tt-node--job > .tt-list > .tt-node--artifact > .tt-chip::after {
+    left: calc(var(--tt-w) + var(--tt-colgap) / 2 - 1px);
+    top: calc(-1px - var(--tt-rowgap));
+    height: calc(var(--tt-rowgap) / 2 + 1px);
+    border-right-width: 1px;
+    border-bottom-width: 1px;
+    border-bottom-right-radius: 8px;
+  }
+}
+
+/*
+ * Task flow and orchestrator diagram (snippets/task-flow.jsx,
+ * snippets/orchestrator-diagram.jsx): SVGs that use the chip styles of the task
+ * tree. Steps and files are outlined, the entry and end of a task are dashed
+ * in the primary color, plugins are filled grey, and a machine is dashed grey.
+ */
+
+.tf {
+  --tf-label-bg: #f1f1f3;
+  overflow-x: auto;
+}
+
+.dark .tf {
+  --tf-label-bg: #232327;
+}
+
+.tf svg {
+  display: block;
+  width: 100%;
+  min-width: 520px;
+  max-width: 600px;
+  height: auto;
+  font-family: inherit;
+}
+
+.tf-box,
+.tf-task {
+  fill: var(--tt-card);
+  stroke: var(--tt-border);
+}
+
+.tf-task {
+  stroke: var(--tt-accent);
+  stroke-dasharray: 3 2.5;
+}
+
+.tf-task + .tf-text {
+  font-weight: 600;
+}
+
+.tf-box--machine {
+  stroke: var(--tt-dash);
+  stroke-dasharray: 3 2.5;
+}
+
+.tf-plugin {
+  fill: var(--tt-fill);
+  stroke: var(--tt-border);
+}
+
+.tf-group {
+  fill: rgba(127, 127, 127, 0.05);
+  stroke: var(--tt-border);
+}
+
+.tf-group--machine {
+  stroke: var(--tt-dash);
+  stroke-dasharray: 3 2.5;
+}
+
+.tf-line {
+  fill: none;
+  stroke: var(--tt-dash);
+}
+
+.tf-line--dashed {
+  stroke-dasharray: 3 3;
+}
+
+.tf-head {
+  fill: var(--tt-dash);
+}
+
+.tf-text {
+  fill: var(--tt-fg);
+  font-size: 13px;
+  font-weight: 500;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+/* Group titles. */
+.tf-title {
+  fill: var(--tt-muted);
+  font-size: 11px;
+  font-weight: 500;
+  dominant-baseline: central;
+}
+
+/* Line labels: HTML in a foreignObject, so the background fits the text. */
+.tf-edge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+}
+
+.tf-edge span {
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--tf-label-bg);
+  color: var(--tt-muted);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
