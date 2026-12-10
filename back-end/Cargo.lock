@@ -3996,7 +3996,7 @@ dependencies = [
  "inventory",
  "malbox-machinery",
  "malbox-machinery-macros",
- "quick-xml 0.40.1",
+ "quick-xml",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4589,7 +4589,7 @@ dependencies = [
  "nix",
  "parking_lot",
  "percent-encoding",
- "quick-xml 0.41.0",
+ "quick-xml",
  "rand 0.10.1",
  "reqwest",
  "rustls-pki-types",
@@ -5183,16 +5183,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
-]
-
-[[package]]
-name = "quick-xml"
-version = "0.40.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2474bd2e5029e7ccb6abb2ba48cf2383a333851dedf495901544281590c7da7f"
-dependencies = [
- "memchr",
- "serde",
 ]
 
 [[package]]
