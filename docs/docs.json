@@ -108,6 +108,8 @@
                             "reference/tasks/tasks",
                             "reference/tasks/artifacts",
                             "reference/tasks/jobs",
+                            "reference/tasks/detonation",
+                            "reference/tasks/orchestrator",
                             "reference/tasks/submission-parameters",
                             "reference/tasks/artifact-types",
                             "reference/tasks/api"

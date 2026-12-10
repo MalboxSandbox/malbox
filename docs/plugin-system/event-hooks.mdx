@@ -61,4 +61,4 @@ Use the analysis workflow, not event notifications, when one plugin needs anothe
 
 For example, an extractor that needs a recovered password should monitor the relevant shared-data key, rather than wait for a task-completion event. A reputation lookup should run after the plugins that produce its indicators, rather than try to recover their findings from a notification.
 
-See [Routing](/plugin-system/configuration#routing) and [Shared data between plugins](/task-management/orchestration#shared-data-between-plugins) for these forms of cooperation.
+See [Routing](/plugin-system/configuration#routing) and [Shared data between plugins](/reference/tasks/jobs#shared-data-between-plugins) for these forms of cooperation.

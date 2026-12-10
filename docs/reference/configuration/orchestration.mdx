@@ -54,7 +54,7 @@ These are the defaults for every task. A submission can lower them through its [
 
 ### Archive siblings
 
-Before detonating a file extracted from an archive, Malbox copies the other files extracted from the same archive into the guest. These keys cap what it copies for one detonation. Submissions cannot change them. See [Archive siblings](/task-management/orchestration#archive-siblings).
+Before detonating a file extracted from an archive, Malbox copies the other files extracted from the same archive into the guest. These keys cap what it copies for one detonation. Submissions cannot change them. See [Archive siblings](/reference/tasks/detonation#archive-siblings).
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -77,7 +77,7 @@ Before detonating a file extracted from an archive, Malbox copies the other file
 | `host_concurrency` | `integer` | `4` | Maximum number of host jobs running at once across the daemon. Must be at least 1. Each host plugin still runs at most one job at a time. |
 | `max_running_jobs_per_task` | `integer` | `8` | A host job is not started while its task already has this many running jobs. Must be at least 1. |
 | `max_concurrent_vm_boots` | `integer` | `2` | Maximum number of machines booting at once. Must be at least 1. |
-| `detonation_decision_window_secs` | `integer` | `60` | How long child artifacts wait for the detonation budget decision. The orchestrator decides earlier once static analysis of the task is finished. See [Detonation](/task-management/orchestration#detonation). |
+| `detonation_decision_window_secs` | `integer` | `60` | How long child artifacts wait for the detonation budget decision. The orchestrator decides earlier once static analysis of the task is finished. See [Detonation budget](/reference/tasks/detonation#detonation-budget). |
 
 ### Result cache
 

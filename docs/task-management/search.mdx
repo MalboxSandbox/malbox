@@ -3,7 +3,7 @@ title: "Search"
 description: "Search samples, tasks, and plugin results with one query language, from the web UI or the HTTP API"
 ---
 
-Malbox indexes every sample, [task](/task-management/orchestration#how-a-task-runs), and [plugin result](/reference/plugin-sdk/results) so you can search them with one query language. You can search from the **Search** page of the web UI or through the [`/v1/search` HTTP API](#search).
+Malbox indexes every sample, [task](/task-management/orchestration#planning-and-execution), and [plugin result](/reference/plugin-sdk/results) so you can search them with one query language. You can search from the **Search** page of the web UI or through the [`/v1/search` HTTP API](#search).
 
 Search runs on PostgreSQL by default, with no extra service. For large deployments, you can switch to OpenSearch. See the [`[search]` reference](/reference/configuration/search) for the configuration.
 
@@ -14,7 +14,7 @@ There are three indexes. Each query runs against one of them.
 | Index | One entry per | Typical use |
 |-------|---------------|-------------|
 | `samples` | Submitted sample or [analysed artifact](/task-management/artifacts#analysis-and-supporting-outputs), one entry per SHA256 | "Which files contacted this domain?" |
-| `tasks` | Submitted [task](/task-management/orchestration#how-a-task-runs) | "Which of my tasks tagged `urgent` failed?" |
+| `tasks` | Submitted [task](/task-management/orchestration#planning-and-execution) | "Which of my tasks tagged `urgent` failed?" |
 | `results` | [Plugin report](/reference/plugin-sdk/results#reports) on one artifact | "Which plugin reports mention this mutex?" |
 
 Results are sorted newest first.
@@ -167,11 +167,11 @@ A query may be at most 4096 bytes, contain at most 256 predicates, and nest at m
 | `owner` | keyword | ✓ | Task owner |
 | `tag` | keyword, multi | ✓ | Task tags |
 | `created`, `completed` | date | | When the task was created and completed |
-| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | [Task verdict](/task-management/orchestration#task-completion) |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | [Task verdict](/reference/tasks/tasks#task-fields) |
 | `score` | integer | | Task score |
 | `error_count`, `artifact_count` | integer | | Number of errors and artifacts |
 | `sha256` | keyword, lowercased | | SHA256 of the submitted sample |
-| `partial` | boolean | | The task completed as [partial](/task-management/orchestration#task-completion) |
+| `partial` | boolean | | The task completed as [partial](/reference/tasks/tasks#task-fields) |
 
 ### `results`
 
@@ -189,7 +189,7 @@ A query may be at most 4096 bytes, contain at most 256 predicates, and nest at m
 | `label` | keyword, multi | ✓ | Report labels |
 | `summary` | text | | Report summary |
 | `ttp` | keyword, multi, uppercased | | MITRE ATT&CK technique IDs |
-| `source` | enum: `static`, `dynamic` | ✓ | `dynamic` for reports from a [detonation](/task-management/orchestration#detonation), `static` for [host plugins](/plugin-system/host-plugins) |
+| `source` | enum: `static`, `dynamic` | ✓ | `dynamic` for reports from a [detonation](/reference/tasks/detonation), `static` for [host plugins](/plugin-system/host-plugins) |
 | `created` | date | | When the report was stored |
 | [indicator kinds](#indicator-fields) | keyword, multi | ✓ | Indicator values in the report |
 

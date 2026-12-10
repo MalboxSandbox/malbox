@@ -1,0 +1,49 @@
+---
+title: "Orchestrator"
+description: "Reference for the daemon's coordinator, task actors, executors, restart recovery, concurrency limits, cancellation, and shutdown behavior"
+---
+
+The Malbox orchestrator uses Tokio to coordinate analysis through a coordinator, task actors, a job queue, and executors. See [Planning and execution](/task-management/orchestration#planning-and-execution) for the conceptual overview and diagram.
+
+PostgreSQL stores tasks, artifacts, their [relationships](/task-management/artifacts#relations), [jobs](/reference/tasks/jobs), and the [result cache](/reference/tasks/jobs#result-cache). The in-memory components can be rebuilt from that stored state.
+
+## Coordinator
+
+The coordinator receives submissions and control commands, including cancellation, rescans, and priority changes, from the HTTP API. It routes each request to the relevant [task actor](#task-actors).
+
+On startup, the coordinator also restores work interrupted by a restart:
+
+1. Purges expired result-cache entries, and does so again every hour.
+2. Returns jobs that were running when the daemon stopped to the queue, or fails them if they have no attempts left.
+3. Starts a task actor for every task that is still `pending` or `running`.
+
+See [Retries](/reference/tasks/jobs#retries) and [Error classes](/reference/tasks/jobs#error-classes) for retry limits and eligible failures.
+
+## Task actors
+
+Each active task has an actor responsible for changes to the task's status and its [artifacts' states](/task-management/artifacts#artifact-states). The actor:
+
+- Plans jobs for each new analysed artifact, using plugin [routing](/reference/tasks/jobs#routing) and the [detonation profiles](/reference/configuration/orchestration#detonation-profiles).
+- Releases each artifact's jobs one [stage](/reference/tasks/jobs#stages) at a time, replaying [cached results](/reference/tasks/jobs#result-cache) when possible.
+- Admits or drops the child artifacts that finished jobs produced, applying the task's [limits](/reference/configuration/orchestration#per-task-limits).
+- Decides which child artifacts use the [detonation budget](/reference/tasks/detonation#detonation-budget).
+- Enforces task and artifact deadlines, and reloads its state from the database if nothing happens for `stall_check_secs`. See [Retries and re-runs](/reference/configuration/orchestration#retries-and-re-runs).
+- [Finalizes the task](/reference/tasks/tasks), its counts, and its verdict when no job is left.
+
+An actor exits when its task finishes. If the task is rescanned later, a new actor starts.
+
+## Executors
+
+Two executors claim [jobs released to the queue](/reference/tasks/jobs#job-states).
+
+The **host executor** claims ready host jobs in priority order, with up to `host_concurrency` running at once. Each plugin also has an [`instances_max`](/plugin-system/configuration#instance-pools) limit, which defaults to one concurrent job. A task that reaches `max_running_jobs_per_task` must wait for one of its jobs to finish before another host job can start.
+
+The **detonation executor** scans ready detonation jobs, acquires matching machines, and runs the sessions. At most `max_concurrent_vm_boots` machines can boot at once. Jobs remain queued while all matching machines are busy. See [Concurrency](/reference/configuration/orchestration#concurrency) for daemon-wide configuration and [Detonation](/reference/tasks/detonation#selection) for machine selection.
+
+After a job finishes, its executor stores [reports](/reference/plugin-sdk/results#reports), merges [shared data](/reference/tasks/jobs#shared-data-between-plugins), registers file outputs as child artifacts, and notifies the task actor.
+
+## Cancellation
+
+Each running job has a cancellation token. Canceling a task, artifact, or job marks the affected queued jobs as canceled in the database and signals the affected running jobs. A canceled host plugin process is killed and, if persistent, restarted. A canceled detonation stops its guest plugins and releases the machine.
+
+During shutdown, the coordinator cancels running jobs and waits up to 20 seconds for the executors. On the next startup, interrupted jobs return to the queue only if they have attempts remaining; otherwise, they fail. The same [retry rules](/reference/tasks/jobs#retries) and [error-class qualifications](/reference/tasks/jobs#error-classes) apply.

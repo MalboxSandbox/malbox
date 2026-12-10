@@ -1,9 +1,11 @@
 ---
 title: "Tasks"
-description: "Reference for task statuses, completion fields, and the task-wide verdict"
+description: "Reference for task statuses, completion fields, the task-wide verdict, and analysis limits"
 ---
 
-This page lists task statuses and completion fields. See [Task completion](/task-management/orchestration#task-completion) for how a task finishes, and the [Artifacts](/reference/tasks/artifacts) and [Jobs](/reference/tasks/jobs) references for the files and work within it.
+This page lists task statuses, completion fields, and limits. See [Task completion](/task-management/orchestration#task-completion) for the conceptual overview, and the [Artifacts](/reference/tasks/artifacts) and [Jobs](/reference/tasks/jobs) references for the files and work within a task.
+
+A task finishes when no jobs remain queued or running. A completed task can include failed jobs; the fields below record failures and partial analysis.
 
 ## Task statuses
 
@@ -24,3 +26,11 @@ This page lists task statuses and completion fields. See [Task completion](/task
 | `partial` | True when an artifact was canceled or dropped, or a detonation was skipped for budget. |
 
 The task verdict is the most severe classification reported on any artifact in the tree. The verdict records which artifact it came from.
+
+## Limits
+
+Task limits bound artifact depth, the number of analysed artifacts, total stored bytes, artifact size, detonations, and deadlines. Configure them in [`[orchestration]`](/reference/configuration/orchestration#per-task-limits).
+
+Reaching a limit does not fail the task. A child artifact that exceeds a limit is recorded as `dropped`, with a `drop_reason`, and the task is marked partial. Whether the file content is retained depends on the [limit reached](/task-management/artifacts#when-limits-affect-storage).
+
+A submission can lower configured limits through its [parameters](/reference/tasks/submission-parameters), but cannot raise them. See the [per-task limits reference](/reference/configuration/orchestration#per-task-limits) for each field, its default, and its effect on analysis.

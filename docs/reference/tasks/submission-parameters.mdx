@@ -3,7 +3,7 @@ title: "Submission parameters"
 description: "Reference for the params object of a submission: detonation, limits, caching, plugin parameters, and archive passwords"
 ---
 
-A submission accepts an optional `params` object that changes how its task is analysed. For what the settings do in context, see [Orchestration](/task-management/orchestration#submission-parameters).
+A submission accepts an optional `params` object that changes how its task is analysed. See [Orchestration](/task-management/orchestration) for the conceptual overview.
 
 From the CLI, set the parameters with the [`malbox task submit`](/reference/cli/malbox#task-submit) flags. Over HTTP, send `params` as a JSON-encoded multipart field or as `params` in a JSON body.
 
@@ -13,7 +13,7 @@ Every field is optional.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `detonate` | `auto` \| `always` \| `never` | `auto` | Whether the submitted sample is detonated. See [Detonation](/task-management/orchestration#detonation). |
+| `detonate` | `auto` \| `always` \| `never` | `auto` | Whether the submitted sample is detonated. See [Detonation](/reference/tasks/detonation). |
 | `detonate_children` | `extracted` \| `none` \| `all` | `extracted` | Which child artifacts may be detonated. See [`detonate_children`](#detonate_children). |
 | `max_depth`, `max_artifacts`, `max_detonations`, `max_total_bytes`, `max_artifact_time_secs` | `integer` | config value | Lower a [per-task limit](/reference/configuration/orchestration#per-task-limits). Values above the configured limit are rejected. |
 | `deadline_secs` | `integer` | `task_deadline_secs` | Task deadline. Cannot exceed `task_deadline_secs`. |
@@ -22,13 +22,13 @@ Every field is optional.
 | `ignore_recursion_prevention` | `bool` | `false` | Ignore plugin `recursion_prevention` lists. |
 | `ignore_filtering` | `bool` | `false` | Skip `filter`-stage plugins and ignore `drop_artifact()` requests. |
 | `ignore_size` | `bool` | `false` | Analyse artifacts above `max_file_size`. |
-| `detonate_alone` | `bool` | `false` | Detonate each file without copying its [archive siblings](/task-management/orchestration#archive-siblings) into the guest. |
+| `detonate_alone` | `bool` | `false` | Detonate each file without copying its [archive siblings](/reference/tasks/detonation#archive-siblings) into the guest. |
 | `plugin_params` | `object` | `{}` | Plugin parameter overrides, keyed by plugin then parameter name. Each parameter must be declared in the plugin's [`[parameters]`](/reference/configuration/plugins#parameters) with a matching type. |
-| `initial_data.passwords` | `string[]` | `[]` | Passwords for encrypted content, placed in [shared data](/task-management/orchestration#shared-data-between-plugins) under `passwords`. |
+| `initial_data.passwords` | `string[]` | `[]` | Passwords for encrypted content, placed in [shared data](/reference/tasks/jobs#shared-data-between-plugins) under `passwords`. |
 | `detonation.profile` | `string` | - | [Detonation profile](/reference/configuration/orchestration#detonation-profiles) to use for the submitted sample. |
 | `detonation.package` | `string` | type default | [Launch package](/reference/tasks/artifact-types#launch-packages) for the submitted sample. |
 | `detonation.dll_function` | `string` | `DllMain` | Export to call with the `dll` package. |
-| `detonation.pick` | `string[]` | `[]` | Glob patterns for the archive members to detonate instead of the submitted file. At most 32 patterns. See [Picking archive members](/task-management/orchestration#picking-archive-members). |
+| `detonation.pick` | `string[]` | `[]` | Glob patterns for the archive members to detonate instead of the submitted file. At most 32 patterns. See [Picking archive members](/reference/tasks/detonation#picking-archive-members). |
 
 ### `detonate_children`
 

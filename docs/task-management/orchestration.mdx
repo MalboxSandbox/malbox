@@ -1,6 +1,6 @@
 ---
 title: "Orchestration"
-description: "How submissions become tasks, how artifacts and jobs are coordinated, and which settings control analysis"
+description: "How Malbox coordinates files, plugins, and analysis machines, from a submitted sample to the results of a task"
 ---
 
 import { TaskTree, TaskArtifact, TaskJob, TaskPlugin } from "/snippets/task-tree.jsx"
@@ -9,9 +9,9 @@ import { OrchestratorDiagram } from "/snippets/orchestrator-diagram.jsx"
 
 ## Overview
 
-Orchestration is the daemon's work of coordinating an analysis: selecting plugins, scheduling [jobs](#jobs), collecting [results](/reference/plugin-sdk/results#reports), and deciding when the [task is finished](#task-completion). Analysis can include both the submitted file and files produced by plugins, such as extracted executables or memory dumps.
+Orchestration is the daemon's work of coordinating an analysis: selecting plugins, scheduling work, collecting results, and deciding when the task is finished. Analysis can include both the submitted file and files produced by plugins, such as extracted executables or memory dumps.
 
-When you submit a sample, Malbox creates a [**task**](#how-a-task-runs). The submitted file is its first [**artifact**](/task-management/artifacts), and files produced during analysis become child artifacts. Each artifact selected for analysis gets [**jobs**](#jobs) for the [host plugins](/plugin-system/host-plugins) that match it and, when applicable, one [detonation job](#detonation) on an analysis machine.
+When you submit a sample, Malbox creates a **task**. The submitted file is its first [**artifact**](/task-management/artifacts), and files produced during analysis become child artifacts. Each artifact selected for analysis gets [**jobs**](#jobs) for the plugins that can work on it.
 
 <TaskTree label="New Task" layout="horizontal">
   <TaskArtifact name="invoice.zip" type="archive/zip" icon="file-archive">
@@ -42,7 +42,17 @@ task #7
 
 In this example, `archive-extractor` extracts `invoice.exe` from the ZIP. The executable becomes a child artifact with two jobs: `static-analysis` inspects the file on the host, and `win10-default` runs a detonation in which the guest plugin `dynamic-analysis` observes its behavior.
 
-Files produced by those jobs can become inputs to further analysis. For example, a file dropped by `invoice.exe` can receive its own jobs, subject to the task's settings and [limits](#limits).
+Files produced by those jobs can become inputs to further analysis. For example, a file dropped by `invoice.exe` can receive its own jobs within the same task. The result is a record of how the files relate to one another, along with the findings for each file.
+
+## Jobs
+
+Before scheduling work, Malbox identifies an artifact's file type and decides whether to analyse it, using the type and the task's settings. A log or memory dump may be kept as a supporting output without further analysis. Limits can also prevent a file from being analysed.
+
+### Stages
+
+An analysed artifact's work is organised into **stages**. The sequence starts with filtering and extraction, continues with static analysis and detonation, and ends with post-processing and review. This lets later analysis use findings from earlier work. Only applicable jobs are scheduled, so not every artifact needs work in every stage.
+
+Each stage groups the **jobs** for that part of the analysis. A job is an individual piece of work on the artifact. The next stage waits for all jobs in earlier stages on that artifact to finish. This ordering applies per artifact, rather than making every file in the task wait at the same stage.
 
 <TaskFlow />
 
@@ -61,12 +71,19 @@ Submission
 
 </Visibility>
 
-Malbox identifies each artifact's [file type](/task-management/artifacts#file-types) and determines whether to analyse it or [store it without analysis](/task-management/artifacts#analysis-and-supporting-outputs). Jobs for an analysed artifact proceed through six [stages](#stages). Host plugins can run in all stages except `dynamic`, which is reserved for [detonation](#detonation). After the analysis jobs finish, [task connectors](/plugin-system/connectors#task-connectors) run before the task completes.
+### Work within a stage
 
+Most stages run **host jobs**, each running one plugin on the analysis server against the artifact. The `dynamic` stage instead uses a **detonation job**: the sample runs in an analysis VM, with guest plugins observing the same execution.
 
-## How a task runs
+Jobs contribute reports and may produce child artifacts. Those new files return to the identification and analysis decision shown in the diagram. A child selected for analysis gets its own stages and jobs; it does not simply continue from its parent's current stage.
 
-The orchestrator coordinates work through a [coordinator](#coordinator), [task actors](#task-actors), a job queue, and [executors](#executors).
+Plugins can also pass information through the task. For example, a password recovered by one plugin can let an archive extractor try a file again. The daemon coordinates this exchange; plugins do not need to call one another directly.
+
+For a task that completes normally, task connectors run after the analysis jobs across the whole artifact tree have finished. This is a task-level step before completion, not a stage repeated for every artifact.
+
+## Planning and execution
+
+The orchestrator separates planning from execution. A coordinator receives requests, a task actor manages the work for one task, and executors run jobs from a queue.
 
 <OrchestratorDiagram />
 
@@ -89,212 +106,21 @@ Executors <-> WASM host plugins         (wasmtime)
 
 </Visibility>
 
-A submission reaches the [coordinator](#coordinator) through the HTTP API. The coordinator starts a [task actor](#task-actors), which plans jobs and releases them into the queue. [Executors](#executors) claim ready jobs and run the host analysis or detonation.
+A submission reaches the **coordinator** through the HTTP API. The coordinator starts a **task actor**, which plans jobs and releases them into the queue when they are ready. **Executors** claim those jobs and run the host analysis or detonation, waiting for an available plugin instance or analysis machine as needed.
 
-When a job finishes, its [executor](#executors) stores the [reports](/reference/plugin-sdk/results#reports) and [artifacts](/task-management/artifacts) and notifies the [task actor](#task-actors). The actor plans work for any new child artifacts and determines whether the task can finish. The [orchestration in depth](#orchestration-in-depth) section describes these components in more detail.
+When a job finishes, its executor stores the reports and artifacts and notifies the task actor. The actor plans work for any new child artifacts and releases the next stages. This repeats as plugins produce new files or findings.
 
-See [Host plugins](/plugin-system/host-plugins) and [Guest plugins](/plugin-system/guest-plugins) for more information about plugins.
-
-## Jobs
-
-A **host job** runs one [host plugin](/plugin-system/host-plugins) on one artifact. A [**detonation job**](#detonation) boots an analysis machine, copies the artifact into it, starts the selected [guest plugins](/plugin-system/guest-plugins), launches the sample once, and collects the guest plugins' observations.
-
-See the [Jobs reference](/reference/tasks/jobs) for stages, states, and error classes.
-
-After a restart, interrupted jobs return to the queue if they have attempts remaining; otherwise, they are marked as failed.
-
-### Stages
-
-Jobs are released in order with six stages: `filter`, `extract`, `static`, `dynamic`, `post`, and `review`. For a given artifact, a stage starts only after all jobs in earlier stages have finished.
-
-This ordering lets plugins use earlier findings. A plugin in `post`, for example, runs after [detonation](#detonation) and can use the [shared data](#shared-data-between-plugins) and [indicators](/reference/plugin-sdk/results#indicator) produced in earlier stages. A host plugin's stage is set in its configuration file, under [`[routing]`](/reference/configuration/plugins#routing). The `dynamic` stage is reserved for detonation jobs, and `final` for task connectors.
-
-A plugin can stop further analysis of an artifact. It skips the artifact's remaining stages and marks waiting jobs as `skipped`. Set `ignore_filtering` on a submission to ignore these requests.
-
-See the [stages](/reference/tasks/jobs#stages) reference for details about each stage.
-
-### Job states
-
-A job is `blocked` while it waits for an earlier [stage](#stages), `ready` when it is queued, and `running` during execution. Its final state is `completed`, `failed`, `canceled`, `skipped`, or `cached`. 
-
-Jobs marked as `skipped` did not run. `cached` jobs reused the [result of an earlier identical job](#result-cache).
-
-See the [job states](/reference/tasks/jobs#job-states) reference for details about each state.
-
-### Retries
-
-Failures such as crashes, timeouts, or loss of an analysis machine can be retried, subject to `max_attempts`. The delay before a retry is `retry_backoff_secs` multiplied by the attempt count. 
-Other failures are final: a plugin that reports an error or returns an invalid report is not retried.
-
-An individual job failure does not necessarily fail the task. The [task is marked `failed`](#task-completion) only when every job on the submitted sample failed.
-
-See [Error classes](/reference/tasks/jobs#error-classes) for which failures are retried.
-
-### Result cache
-
-An eligible [host job](#jobs) can reuse the results of an earlier identical job. Malbox copies the earlier report and child artifacts and marks the new job as `cached`.
-
-Changing the plugin version or its pinned data prevents reuse of the earlier result.
-
-Detonations are not cached. Neither are host jobs whose plugins set `cacheable = false`, set `uses_indicators = true`, or declare `monitored_keys`. 
-
-To bypass the cache for a submission, set `ignore_cache`.
-
-## Routing
-
-Routing uses an artifact's file type to select plugins and [detonation profiles](/reference/configuration/orchestration#detonation-profiles). Malbox identifies each file when it is stored and assigns an [**artifact type**](/task-management/artifacts#file-types), such as `executable/windows/pe32` or `archive/zip`. 
-
-Host plugins declare accepted types with a regular expression set in their configuration file through the [`[routing]`](/reference/configuration/plugins#routing) field. Detonation profiles match against the same types.
-
-A host plugin receives a job for an analysed artifact when all of the following conditions are met:
-
-1. The plugin is selected and not excluded. A submission can name plugins in its `plugins` list. If the list names none, every host plugin is selected.
-2. The plugin's `accepts` matches the artifact type and its `rejects` does not.
-3. The plugin's category is not forbidden by [recursion prevention](#recursion-prevention).
-4. None of the plugins that produced the artifact are listed in its `sources_exclude`.
-
-See [File types](/task-management/artifacts#file-types) for how types are identified, and [Artifact types](/reference/tasks/artifact-types) for the stock types.
-
-## Detonation
-
-An analysed artifact can have at most one [detonation job](#jobs). Malbox selects its settings in the following order:
-
-1. If the submission names a `platform`, `snapshot_id`, or `machine_id`, the submitted sample is detonated there. The job is named `submission` and uses the submission's `timeout` and `plugins`.
-2. If the submission names a profile in `params.detonation.profile`, the submitted sample uses that profile.
-3. Otherwise, the first [detonation profile](/reference/configuration/orchestration#detonation-profiles) whose `accepts` matches the artifact type is used. This is also how child artifacts get their detonation.
-
-`params.detonate` overrides this selection. Setting it to `"never"` disables detonation. With `"always"`, the submitted sample receives a detonation job even if no profile or explicit machine matches; in that case, the job fails because no machine can serve it.
-
-A detonation job waits for an available machine with the required platform, architecture, snapshot, tags, and guest plugins. If no configured machine can meet those requirements, the job fails with a `nonrecoverable` error.
-
-### Sample launch
-
-<Info> Sample launch is a work in progress. The logic around launching samples will be changed soon. Docs about this are empty for now.</Info>
-
-### Archive siblings
-
-A sample may depend on nearby files, such as a DLL or configuration file included in the same archive. Before detonating an extracted file, Malbox copies the other files from that archive into the guest, preserving their paths within the archive.
-
-This copy is limited by `detonation_companion_max_files` and `detonation_companion_max_bytes` (see [`[orchestration]`](/reference/configuration/orchestration#archive-siblings)). Set `params.detonate_alone` to run the extracted file without its siblings.
-
-### Picking archive members
-
-Use `params.detonation.pick` to select files within an archive for detonation instead of the archive itself. It accepts glob patterns such as `*.exe` or `bin/loader.dll`. Matching is case-insensitive and checks both the member's full path within the archive and its file name.
-
-With `pick` set:
-
-- The submitted archive itself is not detonated.
-- Each matching member receives a detonation job, with priority over other candidates in the [detonation budget](#detonation-budget). [Recursion prevention](#recursion-prevention) does not block picked members. If a picked member has neither a matching detonation profile nor an explicit machine, its job fails because no machine can serve it.
-- The submission's detonation settings apply to the picked members: its explicit machine, `timeout` and `plugins`, and its `detonation.profile`, `package` and `dll_function`.
-- Other child artifacts are not detonated. Their detonation jobs are `skipped` with the message `not selected by params.detonation.pick`.
-
-You can specify up to 32 patterns. `pick` cannot be combined with `detonate = "never"` or `detonate_children = "none"`. If no members are extracted from the submitted file, nothing is detonated and the daemon logs a warning.
-
-### Detonation budget
-
-The `max_detonations` limit controls how many artifacts in a task may use an analysis machine. The submitted sample has priority if it qualifies for detonation. Eligible child artifacts wait until the task's static analysis finishes or `detonation_decision_window_secs` elapses. They are then ranked by:
-
-1. artifact type: executables and installers first, followed by scripts, shortcuts, Java and Android, then documents, and finally other types;
-2. highest plugin score;
-3. lowest depth in the artifact tree.
-
-Candidates beyond the budget are marked `skipped` with the message `detonation budget reached`, and the [task is marked partial](#task-completion).
-
-### Recursion prevention
-
-Files produced during detonation can themselves become candidates for detonation. Two settings control how analysis continues through these descendants.
-
-At the plugin level, a host plugin can list categories in `recursion_prevention`. Descendants of an artifact processed by that plugin do not receive jobs from the listed categories. The category `dynamic` refers to detonation. To ignore these lists for a submission, set `params.ignore_recursion_prevention`.
-
-At the submission level, `params.detonate_children` controls which child artifacts are eligible for detonation:
-
-- `extracted` is the default. Children of a detonated artifact, including files it dropped, are not detonated again. Files extracted from an artifact that was not detonated remain eligible. A plugin can override this restriction for an artifact with `allow_dynamic_recursion`.
-- `none` disables detonation for all child artifacts.
-- `all` allows any child artifact to be considered for detonation.
-
-## Shared data between plugins
-
-Plugins can share information through a task-level JSON object without calling one another directly. A plugin writes a value with `shared_put(key, value)`, and later jobs read it through `shared()` on the task info. Arrays are merged with the existing value; other values replace it.
-
-For example, passwords supplied in `initial_data.passwords` are placed under the shared `passwords` key. An archive extractor can monitor this key through [`monitored_keys`](/reference/configuration/plugins#routing). If a later plugin discovers and adds a password, the extractor runs again, up to [`max_reruns`](/reference/configuration/orchestration#retries-and-re-runs) times.
-
-Plugins also receive the artifact's ancestry, type, and depth. A plugin that sets `uses_indicators` receives [indicators](/reference/plugin-sdk/results#indicator) from earlier reports on the artifact and its ancestors. See the [SDK reference](/reference/plugin-sdk/sdk) for the accessors.
-
-## Limits
-
-Task limits bound the work produced as plugins discover new files. Configure them in [`[orchestration]`](/reference/configuration/orchestration#per-task-limits): maximum depth, number of analysed artifacts, total stored bytes, artifact size, detonations, and deadlines.
-
-Reaching a limit does not fail the task. A child artifact that exceeds a limit is recorded as [`dropped`](/task-management/artifacts#artifact-states), with a drop reason, and the [task is marked partial](#task-completion) to indicate incomplete analysis. Whether the file content is retained depends on the [limit reached](/task-management/artifacts#when-limits-affect-storage). A submission can lower these limits through its [parameters](#submission-parameters), but cannot raise them.
+The daemon keeps task and job state in the database, so it can recover interrupted work after a restart. Eligible jobs can also reuse cached results instead of repeating an earlier analysis.
 
 ## Task completion
 
-A task finishes when no [jobs remain queued or running](#job-states). Its status is usually `completed`, even if some jobs failed; `error_count` records the number of failed jobs, excluding task connectors. The task is `failed` only when every job on the submitted sample failed, or `canceled` when a user canceled it.
+A task finishes once its work is settled. Its result brings together findings from across the artifact tree, with a verdict based on the most severe classification reported.
 
-Two fields provide additional context: `artifact_count` records the number of analysed artifacts, and `partial` indicates that an artifact was canceled or dropped, or that a detonation was skipped because of the budget.
+Finishing does not always mean every analysis succeeded. Some jobs may fail, and limits or cancellation may leave parts of the tree unanalysed. The task summary records failures and partial results so you can distinguish them from a complete analysis. Limits also bound how far analysis can continue as plugins discover new files.
 
-The task's verdict is the most severe [classification](/reference/plugin-sdk/results#classification) reported on any artifact in the tree. The task also records which artifact contributed that classification.
+## Further reading
 
-See the [Tasks reference](/reference/tasks/tasks) for task statuses and completion fields.
-
-## Submission parameters
-
-You can adjust analysis settings for an individual submission with the optional `params` object. In the CLI, use the [`malbox task submit`](/reference/cli/malbox#task-submit) flags. In an HTTP request, send `params` as a JSON-encoded multipart field or as an object in a JSON body.
-
-This example makes all child artifacts eligible for detonation while limiting the task to two detonations. It also requests a deep scan, passes a password to the archive extractor, and adds a password to the task's shared data:
-
-```json
-{
-  "detonate_children": "all",
-  "max_detonations": 2,
-  "deep_scan": true,
-  "plugin_params": { "host-archive-extractor": { "passwords": ["infected"] } },
-  "initial_data": { "passwords": ["s3cret"] }
-}
-```
-
-All fields are optional. Invalid values are rejected with HTTP 422 and a validation message for each affected field.
-
-See [Submission parameters](/reference/tasks/submission-parameters) for every field.
-
-## Orchestration in depth
-
-This section describes the components involved when you debug or develop the daemon. The orchestrator uses Tokio and the components shown in [How a task runs](#how-a-task-runs). PostgreSQL stores tasks, artifacts, their [relationships](/task-management/artifacts#relations), [jobs](#jobs), and the [result cache](#result-cache). The in-memory components can be rebuilt from that stored state.
-
-### Coordinator
-
-The coordinator receives submissions and control commands, including cancellation, rescans, and priority changes, from the HTTP API. It routes each request to the relevant [task actor](#task-actors).
-
-On startup, the coordinator also restores work interrupted by a restart:
-
-1. purges expired result-cache entries, and does so again every hour;
-2. returns jobs that were running when the daemon stopped to the queue, or fails them if they have no attempts left;
-3. starts a [task actor](#task-actors) for every task that is still `pending` or `running`.
-
-### Task actors
-
-Each active task has an actor responsible for changes to the task's status and its [artifacts' states](/task-management/artifacts#artifact-states). The actor:
-
-- plans [jobs](#jobs) for each new analysed artifact, using plugin [routing](/reference/configuration/plugins#routing) and the [detonation profiles](/reference/configuration/orchestration#detonation-profiles);
-- releases each artifact's jobs one [stage](#stages) at a time, replaying [cached results](#result-cache) when possible;
-- admits or drops the child artifacts that finished jobs produced, applying the task's [limits](#limits);
-- decides which child artifacts use the [detonation budget](#detonation-budget);
-- enforces task and artifact deadlines, and reloads its state from the database if nothing happens for `stall_check_secs`;
-- [finalizes the task](#task-completion), its counts, and its verdict when no job is left.
-
-An actor exits when its task finishes. If the task is rescanned later, a new actor starts.
-
-### Executors
-
-Two executors claim [jobs released to the queue](#job-states).
-
-The **host executor** claims ready host jobs in priority order, with up to `host_concurrency` running at once. Each plugin also has an [`instances_max`](/plugin-system/configuration#instance-pools) limit, which defaults to one concurrent job. A task that reaches `max_running_jobs_per_task` must wait for one of its jobs to finish before another can start.
-
-The **detonation executor** scans ready detonation jobs, acquires matching machines, and runs the sessions. At most `max_concurrent_vm_boots` machines can boot at once. Jobs remain queued while all matching machines are busy.
-
-After a job finishes, its executor stores [reports](/reference/plugin-sdk/results#reports), merges [shared data](#shared-data-between-plugins), registers file outputs as child artifacts, and notifies the [task actor](#task-actors).
-
-### Cancellation
-
-Each running job has a cancellation token. Canceling a task, artifact, or job marks the affected queued jobs as canceled in the database and signals the affected running jobs. A canceled host plugin process is killed and, if persistent, restarted. A canceled detonation stops its guest plugins and releases the machine.
-
-During shutdown, the [coordinator](#coordinator) cancels running jobs and waits up to 20 seconds for the [executors](#executors). Interrupted jobs are handled by the same retry rules on the next startup.
+- [Jobs reference](/reference/tasks/jobs): plugin selection, stages, retries, and cached results.
+- [Detonation reference](/reference/tasks/detonation): machine selection, archives, and analysis of child files.
+- [Tasks reference](/reference/tasks/tasks): statuses, completion fields, and limits.
+- [Orchestrator reference](/reference/tasks/orchestrator): component responsibilities, recovery, and cancellation.

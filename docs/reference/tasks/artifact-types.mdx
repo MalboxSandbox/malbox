@@ -3,7 +3,7 @@ title: "Artifact types"
 description: "Reference for the stock artifact types Malbox assigns to files, and the launch package each type is detonated with"
 ---
 
-Malbox gives every stored file an artifact type, such as `executable/windows/pe32`. Host plugins and detonation profiles [route](/task-management/orchestration#routing) on these types. To add your own types and rules, see [`[identify]`](/reference/configuration/identify).
+Malbox gives every stored file an artifact type, such as `executable/windows/pe32`. Host plugins and detonation profiles [route](/reference/tasks/jobs#routing) on these types. To add your own types and rules, see [`[identify]`](/reference/configuration/identify).
 
 ## Types
 
@@ -41,7 +41,7 @@ The type is stamped when the artifact is stored, so rule changes affect new arti
 
 ## Launch packages
 
-In a detonation, the daemon starts the sample with a launch package chosen from the artifact type and the machine platform. See [Sample launch](/task-management/orchestration#sample-launch).
+In a detonation, the daemon starts the sample with a launch package chosen from the artifact type and the machine platform. See [Sample launch](/reference/tasks/detonation#sample-launch).
 
 | Platform | Package | Command | Default for |
 |----------|---------|---------|-------------|

@@ -3,7 +3,7 @@ title: "Artifacts"
 description: "How Malbox represents files in a task, stores their content, and tracks their relationships, with options for inspecting and analysing them"
 ---
 
-An **artifact** is a file associated with a Malbox [task](/task-management/orchestration#how-a-task-runs). The submitted sample is the root artifact. Files produced during analysis, such as extracted payloads, dropped files, memory dumps, and logs, become child artifacts. You can inspect their relationships, download stored content, and choose which files to analyse further.
+An **artifact** is a file associated with a Malbox [task](/task-management/orchestration#planning-and-execution). The submitted sample is the root artifact. Files produced during analysis, such as extracted payloads, dropped files, memory dumps, and logs, become child artifacts. You can inspect their relationships, download stored content, and choose which files to analyse further.
 
 See the [Artifacts reference](/reference/tasks/artifacts) for relation values, analysis defaults, states, and drop reasons.
 
@@ -14,7 +14,7 @@ Not every file needs its own analysis. An extracted executable may be passed to 
 - An **analysed** artifact is registered as a sample and receives [jobs](/task-management/orchestration#jobs) from matching plugins.
 - A **stored** artifact is kept for download without scheduling plugins to analyse it.
 
-A stored artifact can be analysed later through a [rescan or promotion](#per-artifact-control). See [Routing](/task-management/orchestration#routing) for how jobs are selected and [Stages](/task-management/orchestration#stages) for how they are ordered.
+A stored artifact can be analysed later through a [rescan or promotion](#per-artifact-control). See [Routing](/reference/tasks/jobs#routing) for how jobs are selected and [Stages](/reference/tasks/jobs#stages) for how they are ordered.
 
 ## Relations
 
@@ -51,11 +51,11 @@ An artifact record does not always mean its content is available. The [per-task 
 - A file that would exceed `max_total_bytes` is recorded without its content.
 - Outputs beyond `max_artifacts_per_job` are discarded, and the job's error message records that limit.
 
-Reaching an analysis limit does not fail the whole task. The affected artifact is marked [`dropped`](#artifact-states) with a `drop_reason`, and the [task is marked partial](/task-management/orchestration#task-completion). See [Limits](/task-management/orchestration#limits) for how task limits apply to a submission.
+Reaching an analysis limit does not fail the whole task. The affected artifact is marked [`dropped`](#artifact-states) with a `drop_reason`, and the [task is marked partial](/reference/tasks/tasks#task-fields). See [Limits](/reference/tasks/tasks#limits) for how task limits apply to a submission.
 
 ## File types
 
-Malbox identifies a file when it is stored and assigns an artifact type, such as `archive/zip` or `executable/windows/pe32`. [Host plugins](/plugin-system/host-plugins) and [detonation profiles](/reference/configuration/orchestration#detonation-profiles) use that type for [routing](/task-management/orchestration#routing).
+Malbox identifies a file when it is stored and assigns an artifact type, such as `archive/zip` or `executable/windows/pe32`. [Host plugins](/plugin-system/host-plugins) and [detonation profiles](/reference/configuration/orchestration#detonation-profiles) use that type for [routing](/reference/tasks/jobs#routing).
 
 File identification is modelled on AssemblyLine 4. It uses libmagic and custom magic rules, an ordered mapping table for MIME types, descriptions and extensions, structural checks, YARA rules, and Magika. Structural checks cover PE headers, ZIP members, OLE CLSIDs and encryption, PDF markers, JSON/CSV, and URI files. Fallback types are used for untrusted MIME types.
 
@@ -67,7 +67,7 @@ You can add and test mapping rows, YARA and magic rules, and Magika labels and t
 
 An artifact's state describes its analysis progress. A `stored` artifact is kept without analysis. An artifact selected for analysis moves through `pending` and `running` to `done`, or ends as `canceled` or `dropped`.
 
-The `dropped` state means a limit prevented analysis, and `drop_reason` identifies the reason. This is separate from the [`dropped` relation](#relations), which means the sample created the file during [detonation](/task-management/orchestration#detonation).
+The `dropped` state means a limit prevented analysis, and `drop_reason` identifies the reason. This is separate from the [`dropped` relation](#relations), which means the sample created the file during [detonation](/reference/tasks/detonation).
 
 See [Artifact states](/reference/tasks/artifacts#artifact-states) for each state's meaning and the possible drop reasons.
 

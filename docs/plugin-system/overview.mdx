@@ -13,15 +13,15 @@ You can combine plugins with different purposes and runtimes in the same analysi
 
 ## How plugins fit into analysis
 
-When you submit a sample, Malbox creates a [**task**](/task-management/orchestration#how-a-task-runs). The submitted file is its first [**artifact**](/task-management/artifacts). Files extracted from it become additional artifacts, and each artifact selected for analysis gets its own work.
+When you submit a sample, Malbox creates a [**task**](/task-management/orchestration#planning-and-execution). The submitted file is its first [**artifact**](/task-management/artifacts). Files extracted from it become additional artifacts, and each artifact selected for analysis gets its own work.
 
-A [**job**](/task-management/orchestration#jobs) is a unit of that work. A host analysis job runs one plugin on one artifact. A [detonation job](/task-management/orchestration#detonation) runs the sample in a VM with the selected guest plugins observing it. This distinction lets Malbox track progress and failures without treating the whole task as a single plugin run.
+A [**job**](/task-management/orchestration#jobs) is a unit of that work. A host analysis job runs one plugin on one artifact. A [detonation job](/reference/tasks/detonation) runs the sample in a VM with the selected guest plugins observing it. This distinction lets Malbox track progress and failures without treating the whole task as a single plugin run.
 
-Plugins are selected by the [file types](/task-management/artifacts#file-types) they accept and the task's settings. Work proceeds in [stages](/task-management/orchestration#stages), so extraction can happen before static analysis, and plugins that interpret earlier findings can run afterward. New files can go through the same process, within the task's [limits](/task-management/orchestration#limits).
+Plugins are selected by the [file types](/task-management/artifacts#file-types) they accept and the task's settings. Work proceeds in [stages](/reference/tasks/jobs#stages), so extraction can happen before static analysis, and plugins that interpret earlier findings can run afterward. New files can go through the same process, within the task's [limits](/reference/tasks/tasks#limits).
 
 For example, an archive plugin can extract an executable from a ZIP file. A file analyzer can inspect the executable, and a later detonation lets guest plugins observe its behavior. An indicator connector can then look up domains reported by those earlier analyses. The daemon brings these contributions together; the plugins do not call one another.
 
-See [Orchestration](/task-management/orchestration) for how artifacts, stages and jobs are coordinated, and [How a task runs](/task-management/orchestration#how-a-task-runs) for a diagram of the components that run plugins.
+See [Orchestration](/task-management/orchestration) for how artifacts, stages and jobs are coordinated, and [Planning and execution](/task-management/orchestration#planning-and-execution) for a diagram of the components that run plugins.
 
 ## Plugin roles
 
@@ -51,7 +51,7 @@ There are several ways for plugins to build on earlier work:
 
 - **Extracted files** become inputs to other matching plugins.
 - **Earlier indicators** can be passed to plugins in later stages or looked up by indicator connectors.
-- [**Shared task data**](/task-management/orchestration#shared-data-between-plugins) lets native host plugins exchange information such as recovered passwords through the daemon.
+- [**Shared task data**](/reference/tasks/jobs#shared-data-between-plugins) lets native host plugins exchange information such as recovered passwords through the daemon.
 
 Ordering matters: a plugin that needs another plugin's findings should run in a later stage. [Event hooks](/plugin-system/event-hooks) are notifications about activity, not a way to transfer analysis results.
 

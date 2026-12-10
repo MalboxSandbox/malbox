@@ -1,0 +1,66 @@
+---
+title: "Detonation"
+description: "Reference for selecting detonation machines and profiles, launching samples, choosing archive members, and controlling budgets and recursive analysis."
+keywords: ["detonation", "archive members", "detonation budget", "recursion prevention"]
+---
+
+Malbox runs a detonation as one job on an analysis machine, with selected guest plugins observing the sample. Use submission settings to choose its environment, select archive members, or restrict which descendants can run.
+
+## Selection
+
+An analysed artifact can have at most one [detonation job](/reference/tasks/jobs#job-types). Malbox selects its settings in the following order:
+
+1. If the submission names a `platform`, `snapshot_id`, or `machine_id`, the submitted sample is detonated there. The job is named `submission` and uses the submission's `timeout` and `plugins`.
+2. If the submission names a profile in `params.detonation.profile`, the submitted sample uses that profile.
+3. Otherwise, the first [detonation profile](/reference/configuration/orchestration#detonation-profiles) whose `accepts` matches the artifact type is used. This is also how child artifacts get their detonation, except when you [pick archive members](#picking-archive-members).
+
+`params.detonate` overrides this selection. Setting it to `"never"` disables detonation. With `"always"`, the submitted sample receives a detonation job even if no profile or explicit machine matches; in that case, the job fails because no machine can serve it.
+
+A detonation job waits for an available machine with the required platform, architecture, snapshot, tags, and guest plugins. If no configured machine can meet those requirements, the job fails with a [`nonrecoverable` error](/reference/tasks/jobs#error-classes).
+
+## Sample launch
+
+The daemon launches the sample once; guest plugins observe that execution rather than launching their own copies. See the [guest plugin lifecycle](/plugin-system/guest-plugins#execution-lifecycle) for initialization, observation, and result collection.
+
+The daemon chooses a launch package from the artifact type and machine platform. You can override the submitted sample's package with `params.detonation.package` and select the export called by the `dll` package with `params.detonation.dll_function`, which defaults to `DllMain`. See [Launch packages](/reference/tasks/artifact-types#launch-packages) for the package mappings and commands, and [Submission parameters](/reference/tasks/submission-parameters#fields) for the overrides.
+
+## Archive siblings
+
+A sample may depend on nearby files, such as a DLL or configuration file included in the same archive. Before detonating an extracted file, Malbox copies the other files from that archive into the guest, preserving their paths within the archive.
+
+This copy is limited by `detonation_companion_max_files` and `detonation_companion_max_bytes`. These limits cannot be changed by submissions; see the [archive sibling configuration](/reference/configuration/orchestration#archive-siblings) for their values. Set `params.detonate_alone` to run the extracted file without its siblings.
+
+## Picking archive members
+
+Use `params.detonation.pick` to select files within an archive for detonation instead of the archive itself. It accepts glob patterns such as `*.exe` or `bin/loader.dll`. Matching is case-insensitive and checks both the member's full path within the archive and its file name.
+
+With `pick` set:
+
+- The submitted archive itself is not detonated.
+- Each matching member receives a detonation job, with priority over other candidates in the [detonation budget](#detonation-budget). [Recursion prevention](#recursion-prevention) does not block picked members. If a picked member has neither a matching detonation profile nor an explicit machine, its job fails because no machine can serve it.
+- The submission's detonation settings apply to the picked members: its explicit machine, `timeout` and `plugins`, and its `detonation.profile`, `package` and `dll_function`.
+- Other child artifacts are not detonated. Their detonation jobs are `skipped` with the message `not selected by params.detonation.pick`.
+
+You can specify up to 32 patterns. `pick` cannot be combined with `detonate = "never"` or `detonate_children = "none"`. If no members are extracted from the submitted file, nothing is detonated and the daemon logs a warning.
+
+## Detonation budget
+
+The `max_detonations` limit controls how many artifacts in a task may use an analysis machine. The submitted sample has priority if it qualifies for detonation. Eligible child artifacts wait until the task's static analysis finishes or `detonation_decision_window_secs` elapses. They are then ranked by:
+
+1. Artifact type: executables and installers first, followed by scripts, shortcuts, Java and Android, then documents, and finally other types.
+2. Highest plugin score.
+3. Lowest depth in the artifact tree.
+
+Candidates beyond the budget are marked `skipped` with the message `detonation budget reached`, and the [task is marked partial](/reference/tasks/tasks#task-fields).
+
+Configure the budget under [per-task limits](/reference/configuration/orchestration#per-task-limits) and the decision window under [concurrency](/reference/configuration/orchestration#concurrency). A submission can lower `max_detonations`, but cannot raise it above the configured limit.
+
+## Recursion prevention
+
+Files produced during detonation can themselves become candidates for detonation. Two settings control how analysis continues through these descendants.
+
+At the plugin level, a host plugin can list categories in [`recursion_prevention`](/reference/configuration/plugins#routing). Descendants of an artifact processed by that plugin do not receive jobs from the listed categories. The category `dynamic` refers to detonation. To ignore these lists for a submission, set `params.ignore_recursion_prevention`.
+
+At the submission level, `params.detonate_children` controls which child artifacts are eligible. By default, `extracted` prevents children of a detonated artifact, including files it dropped, from being detonated again. Files extracted from an artifact that was not detonated remain eligible. A plugin can override this restriction for an artifact with `allow_dynamic_recursion`.
+
+Set `detonate_children` to `none` to disable detonation for all child artifacts, or `all` to allow any child artifact to be considered. See [Submission parameters](/reference/tasks/submission-parameters#detonate_children) for the accepted values.

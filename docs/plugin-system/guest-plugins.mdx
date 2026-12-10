@@ -22,7 +22,7 @@ Guest plugins need to be deployed into the analysis environment before they can 
 
 When planning a detonation, Malbox needs a machine that matches the required platform, architecture and guest plugins. Installing a plugin on the daemon host alone does not make it available inside every VM.
 
-See [Provisioning](/machinery/provisioners) for preparing machines and [Detonation](/task-management/orchestration#detonation) for how a suitable environment is selected.
+See [Provisioning](/machinery/provisioners) for preparing machines and [Detonation](/reference/tasks/detonation#selection) for how a suitable environment is selected.
 
 ## Execution lifecycle
 
@@ -42,7 +42,7 @@ For example, one plugin can collect operating-system events while another record
 
 When the detonation timeout is reached, the daemon tells the guest plugins to stop and collects their results. Plugins can finish their analysis and return supporting files, such as logs or other captured outputs.
 
-Their lifetime is tied to the detonation environment. They are not reusable host workers that keep models or analysis state loaded for unrelated tasks. See [Sample launch](/task-management/orchestration#sample-launch) for the daemon's startup and shutdown coordination.
+Their lifetime is tied to the detonation environment. They are not reusable host workers that keep models or analysis state loaded for unrelated tasks. See the [execution lifecycle](#execution-lifecycle) for startup and shutdown coordination, and [Sample launch](/reference/tasks/detonation#sample-launch) for how the daemon launches the sample.
 
 ## Communication with the daemon
 

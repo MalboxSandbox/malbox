@@ -55,8 +55,8 @@ malbox task submit <file> [options]
 | `--deep-scan` | - | No | `false` | Ask plugins for a deeper, slower scan |
 | `--ignore-cache` | - | No | `false` | Do not reuse cached host plugin results |
 | `--password` | `string` | No | - | Password to try on encrypted content (repeatable) |
-| `--pick` | `string` | No | - | Archive member to detonate instead of the archive, as a glob matched against its full path or file name (repeatable). See [Picking archive members](/task-management/orchestration#picking-archive-members). |
-| `--detonate-alone` | - | No | `false` | Detonate files without copying their [archive siblings](/task-management/orchestration#archive-siblings) into the guest |
+| `--pick` | `string` | No | - | Archive member to detonate instead of the archive, as a glob matched against its full path or file name (repeatable). See [Picking archive members](/reference/tasks/detonation#picking-archive-members). |
+| `--detonate-alone` | - | No | `false` | Detonate files without copying their [archive siblings](/reference/tasks/detonation#archive-siblings) into the guest |
 | `--continue-after-extract` | - | No | `false` | Keep running later stages on an archive after `host-archive-extractor` extracted files from it, which it otherwise skips. Sets the plugin's `continue_after_extract` parameter; a `--param` for the same key wins. |
 | `--param` | `plugin.key=value` | No | - | Plugin parameter override (repeatable). The value is parsed as JSON, or used as a plain string if it is not valid JSON. |
 

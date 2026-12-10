@@ -162,7 +162,7 @@ The key/value store lets a WASM plugin reuse data across otherwise independent r
 
 Rate limits serve a different purpose: they bound how often the plugin calls a service. They are shared across its instances and survive restarts, so adding concurrency does not give the plugin a separate quota for each worker.
 
-This service-response cache is also separate from Malbox's [result cache](/task-management/orchestration#result-cache), which can reuse an entire earlier analysis result.
+This service-response cache is also separate from Malbox's [result cache](/reference/tasks/jobs#result-cache), which can reuse an entire earlier analysis result.
 
 ## Connectors
 

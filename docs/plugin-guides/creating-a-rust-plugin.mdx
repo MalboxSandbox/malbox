@@ -375,7 +375,7 @@ impl MyPlugin {
 Return `LaunchResult::Launched` if your plugin handled the launch, or `LaunchResult::UseDefault` to fall back to the SDK's built-in launcher.
 
 <Note>
-`execute_sample` only runs when the plugin owns the launch. In detonations scheduled by the daemon, the daemon launches the sample itself once every guest plugin's `on_start` has returned, so `execute_sample` is not called. Set up your monitoring in `on_start`. See [Sample launch](/task-management/orchestration#sample-launch).
+`execute_sample` only runs when the plugin owns the launch. In detonations scheduled by the daemon, the daemon launches the sample itself once every guest plugin's `on_start` has returned, so `execute_sample` is not called. Set up your monitoring in `on_start`. See [Sample launch](/reference/tasks/detonation#sample-launch).
 </Note>
 
 To make files your plugin writes during a detonation analysable child artifacts (for example, dropped files), push them with `ctx.results().push_artifact(...)`, or add `[[runtime.auto_collect.artifacts.rules]]` to `plugin.toml` (see the [plugin configuration reference](/reference/configuration/plugins)).

@@ -239,7 +239,7 @@ Host plugins only. Decides which artifacts the plugin runs on and in which stage
 | `rejects` | `string` | `""` | Regular expression over the artifact type; matching artifacts are skipped. Empty rejects nothing. |
 | `sources_exclude` | `string[]` | `[]` | Plugin names. Artifacts produced by these plugins are skipped. |
 | `timeout` | `integer` | `analysis_timeout`, else `300` | Job timeout in seconds. |
-| `cacheable` | `bool` | `true` | Whether results may be reused from the [result cache](/task-management/orchestration#result-cache). |
+| `cacheable` | `bool` | `true` | Whether results may be reused from the [result cache](/reference/tasks/jobs#result-cache). |
 | `recursion_prevention` | `string[]` | `[]` | Categories that may not run on descendants of artifacts this plugin ran on. `"dynamic"` prevents detonation. |
 | `uses_indicators` | `bool` | `false` | Receive indicators from earlier reports on the artifact and its ancestors. Disables caching. |
 | `monitored_keys` | `string[]` | `[]` | Shared-data keys. The plugin re-runs on the same artifact when another plugin changes one of them. Disables caching. |
@@ -334,7 +334,7 @@ sha256 = "<64 lowercase hex characters>"
 | `sha256` | `string` | required | Expected SHA-256 of the download, 64 lowercase hex characters. The install fails on a mismatch. |
 | `archive` | `string` | `"tar.gz"` | `"tar.gz"` unpacks a gzip-compressed tarball; `"none"` stores the file as is. |
 
-The daemon passes the plugin directory in `MALBOX_PLUGIN_DIR`. In Rust, `malbox_plugin_sdk::data_dir("<name>")` returns a dataset's directory. The install records the dataset hashes in `malbox-pins.json`. Together with the plugin version (and, for WASM plugins, the SHA-256 of the component), they form the plugin's fingerprint, which is part of the [result cache](/task-management/orchestration#result-cache) key. Editing a WASM plugin's component therefore invalidates its cached results.
+The daemon passes the plugin directory in `MALBOX_PLUGIN_DIR`. In Rust, `malbox_plugin_sdk::data_dir("<name>")` returns a dataset's directory. The install records the dataset hashes in `malbox-pins.json`. Together with the plugin version (and, for WASM plugins, the SHA-256 of the component), they form the plugin's fingerprint, which is part of the [result cache](/reference/tasks/jobs#result-cache) key. Editing a WASM plugin's component therefore invalidates its cached results.
 
 ## Validation
 
