@@ -10,4 +10,15 @@ Malbox is an open-source malware analysis platform designed to provide security 
 
 [Documentation](https://docs.malbox.app/) • [Installation](https://docs.malbox.app/quickstart) • [Reference](https://docs.malbox.app/reference) • [Crate Docs](https://malboxsandbox.github.io/malbox/)
 
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/search.png" alt="Search page"></td>
+    <td width="50%"><img src="assets/screenshots/task-overview.png" alt="Task overview"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/indicator.png" alt="Indicator page"></td>
+    <td width="50%"><img src="assets/screenshots/search-results.png" alt="Search results"></td>
+  </tr>
+</table>
+
 </div>
