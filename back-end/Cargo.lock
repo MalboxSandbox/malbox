@@ -3529,10 +3529,14 @@ dependencies = [
  "color-eyre",
  "console",
  "dialoguer",
+ "getrandom 0.3.4",
  "hex",
+ "malbox-build-preset",
  "malbox-cli-common",
  "malbox-config",
+ "malbox-guest-profile",
  "malbox-installer",
+ "malbox-pki",
  "malbox-plugin-manifest",
  "malbox-plugin-registry",
  "malbox-plugin-wasm",
@@ -3548,6 +3552,24 @@ dependencies = [
  "tracing",
  "uuid",
  "which",
+]
+
+[[package]]
+name = "malbox-build-preset"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "memchr",
+ "nix",
+ "object 0.37.3",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 1.1.6+spec-1.1.0",
+ "tracing",
 ]
 
 [[package]]
@@ -3623,8 +3645,10 @@ name = "malbox-daemon"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "malbox-build-preset",
  "malbox-config",
  "malbox-database",
+ "malbox-guest-profile",
  "malbox-http",
  "malbox-identify",
  "malbox-machinery",
@@ -3663,6 +3687,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "malbox-detonator-conformance"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "malbox-database",
+ "malbox-launch",
+ "malbox-scheduler",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "malbox-extract"
 version = "0.1.0"
 dependencies = [
@@ -3673,6 +3712,19 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "malbox-guest-profile"
+version = "0.1.0"
+dependencies = [
+ "malbox-plugin-transport",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 1.1.6+spec-1.1.0",
+ "toml_edit",
 ]
 
 [[package]]
@@ -3763,12 +3815,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "malbox-launch"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "malbox-machinery"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "inventory",
  "serde",
+ "serde_json",
  "toml 1.1.6+spec-1.1.0",
 ]
 
@@ -3785,6 +3850,7 @@ dependencies = [
 name = "malbox-pki"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.3.4",
  "hex",
  "rcgen",
  "sha2 0.11.3",
@@ -3861,9 +3927,12 @@ dependencies = [
  "chrono",
  "directories",
  "flate2",
+ "getrandom 0.3.4",
  "hex",
+ "malbox-build-preset",
  "malbox-installer",
  "malbox-plugin-manifest",
+ "malbox-plugin-transport",
  "reqwest",
  "semver",
  "serde",
@@ -3883,6 +3952,8 @@ dependencies = [
  "async-stream",
  "futures",
  "globset",
+ "hex",
+ "malbox-launch",
  "malbox-plugin-macros",
  "malbox-plugin-manifest",
  "malbox-plugin-transport",
@@ -3892,6 +3963,7 @@ dependencies = [
  "quote",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "syn 2.0.117",
  "tempfile",
  "thiserror 2.0.21",
@@ -3908,6 +3980,7 @@ name = "malbox-plugin-sdk-cpp"
 version = "0.1.0"
 dependencies = [
  "cbindgen",
+ "malbox-launch",
  "malbox-plugin-sdk",
  "malbox-plugin-transport",
  "serde_json",
@@ -3933,9 +4006,12 @@ name = "malbox-plugin-transport"
 version = "0.1.0"
 dependencies = [
  "iceoryx2",
+ "malbox-launch",
  "postcard",
  "prost",
  "serde",
+ "serde_json",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
@@ -4035,14 +4111,19 @@ dependencies = [
 name = "malbox-resources"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.3.4",
  "hex",
+ "malbox-build-preset",
  "malbox-config",
  "malbox-database",
+ "malbox-guest-profile",
  "malbox-machinery",
  "malbox-pki",
+ "malbox-plugin-transport",
  "serde_json",
  "sha2 0.11.3",
  "sqlx",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "toml 1.1.6+spec-1.1.0",
@@ -4057,12 +4138,17 @@ dependencies = [
  "arc-swap",
  "async-trait",
  "bytes",
+ "directories",
  "futures",
+ "getrandom 0.3.4",
  "globset",
  "hex",
+ "malbox-build-preset",
  "malbox-config",
  "malbox-database",
+ "malbox-guest-profile",
  "malbox-identify",
+ "malbox-launch",
  "malbox-machinery",
  "malbox-pki",
  "malbox-plugin-internal",
@@ -4537,6 +4623,9 @@ version = "0.37.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff76201f031d8863c38aa7f905eca4f53abbfa15f609db4277d44cd8938f33fe"
 dependencies = [
+ "crc32fast",
+ "hashbrown 0.15.5",
+ "indexmap 2.14.2",
  "memchr",
 ]
 

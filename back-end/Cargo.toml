@@ -8,7 +8,10 @@ exclude = [
     "examples/plugins/host-file-info",
     "examples/plugins/guest-yara-scanner",
     "examples/plugins/guest-exec-checker",
+    "examples/plugins/guest-process-creator",
     "examples/plugins/host-event-reactor",
+    "examples/plugins/host-detonation-runner",
+    "examples/plugins/host-ssh-process-creator",
     "examples/plugins/host-report-showcase",
     "examples/plugins/host-report-demo",
     "examples/plugins/host-archive-extractor",
@@ -144,5 +147,6 @@ tempfile = "3.27.0"
 notify = "8.2.0"
 sha2 = "0.11"
 hex = "0.4"
+getrandom = { version = "0.3", features = ["std"] }
 reqwest = { version = "0.13", features = ["json"] }
 iceoryx2 = { version = "=0.9.3", default-features = false, features = ["std"] }
