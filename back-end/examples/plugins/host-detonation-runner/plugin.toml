@@ -1,0 +1,37 @@
+[plugin]
+name = "host-detonation-runner"
+version = "0.1.0"
+description = "Example host plugin that runs a detonation: launch, watch, collect guest evidence, stop"
+authors = ["Malbox Team"]
+type = "host"
+
+[runtime]
+state = "ephemeral"
+execution = "parallel"
+
+[parameters.max_runtime_secs]
+type = "int"
+default = 120
+description = "Longest the sample is watched before evidence is collected (capped by the detonation timeout)"
+
+[parameters.extra_env]
+type = "list"
+default = []
+description = "KEY=VALUE variables added to the package's environment; when set, the package's prepare steps are skipped"
+
+[parameters.evidence]
+type = "string"
+default = "auto"
+description = "Evidence commands to run: auto (guess from the command line), linux, windows or none"
+
+[results.report]
+description = "Report envelope: how the sample ran and the guest listings taken afterwards"
+user_visible = true
+display_name = "Report"
+render = "report"
+
+[results.detonation_summary]
+description = "Launch, sample outcome and process/network listings as JSON"
+user_visible = true
+display_name = "Detonation Summary"
+render = "json"

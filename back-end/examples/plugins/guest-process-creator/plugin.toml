@@ -1,0 +1,41 @@
+[plugin]
+name = "guest-process-creator"
+version = "0.1.0"
+description = "Creates the sample process itself: captures its stdout and stderr and disables core dumps (Linux)"
+authors = ["Malbox Team"]
+type = "guest"
+# Quiet build preset builds carry no info record; the API comes from here.
+api = "3.0"
+
+[runtime]
+state = "ephemeral"
+execution = "exclusive"
+log_filter = "info"
+analysis_timeout = 300
+
+[runtime.stash]
+threshold_bytes = 1048576
+ttl_secs = 120
+
+# The plugin creates the process through its `create_process` handler (the
+# `CreateProcess` job is declared in code). Guest plugins always report the
+# pid; this one also honours suspension requests, on Linux with its own
+# stop-before-exec and elsewhere through the platform default.
+[detonation]
+capabilities = ["suspend"]
+
+[results.launch]
+description = "How the sample was launched: program, arguments, pid, suspension, captured output and exit status"
+user_visible = true
+display_name = "Launch"
+render = "json"
+
+[results.stdout]
+description = "Everything the sample wrote to standard output (Linux)"
+user_visible = true
+display_name = "Sample stdout"
+
+[results.stderr]
+description = "Everything the sample wrote to standard error (Linux)"
+user_visible = true
+display_name = "Sample stderr"

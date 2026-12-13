@@ -1,0 +1,32 @@
+[plugin]
+name = "host-ssh-process-creator"
+version = "0.1.0"
+description = "Example host plugin that creates the sample process on a Linux guest over SSH"
+authors = ["Malbox Team"]
+type = "host"
+
+[runtime]
+state = "ephemeral"
+execution = "parallel"
+
+[parameters.ssh_target]
+type = "string"
+default = ""
+description = "[user@]host of the Linux guest; required"
+
+[parameters.ssh_identity]
+type = "string"
+default = ""
+description = "Private key file for the guest; empty uses the SSH client's defaults"
+
+[parameters.ssh_options]
+type = "list"
+default = ["StrictHostKeyChecking=accept-new"]
+description = "Extra ssh -o options, e.g. Port=2222"
+
+# What this creator guarantees: the process is created stopped when asked
+# (it waits until the process has stopped itself) and its guest pid is
+# reported. It does not watch for the exit or kill the process tree, so
+# `exit` and `kill` are not declared (host plugins cannot declare them).
+[detonation]
+capabilities = ["suspend", "pid"]
