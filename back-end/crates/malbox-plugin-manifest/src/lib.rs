@@ -31,13 +31,13 @@ pub use connector::ConnectorConfig;
 pub use data::{DatasetArchive, DatasetConfig, parse_egress};
 pub use error::ManifestError;
 pub use manifest::{
-    ExecutionContextConfig, ParameterConfig, ParameterKind, PluginInfo, PluginManifest,
-    PluginStateConfig, PluginTypeConfig, ResultConfig, RoutingConfig, ScopeConfig, Stage,
-    parse_manifest, parse_manifest_unchecked, validate_manifest,
+    BuildConfig, DetonationConfig, DetonatorCapability, ExecutionContextConfig, ParameterConfig,
+    ParameterKind, PluginInfo, PluginManifest, PluginStateConfig, PluginTypeConfig, ResultConfig,
+    RoutingConfig, ScopeConfig, Stage, parse_manifest, parse_manifest_unchecked, validate_manifest,
 };
 pub use pins::{PINS_FILE, Pins, read_pins, write_pins};
 pub use runtime::{
     AutoCollectConfig, AutoCollectRuleConfig, AutoCollectSectionConfig, DEFAULT_REQUIRES_PYTHON,
-    PYTHON_VENV_DIR, PathsConfig, PythonConfig, ResolvedAutoCollectRule,
-    ResolvedAutoCollectSection, ResolvedRuntimeConfig, RuntimeConfig, StashConfig,
+    PYTHON_VENV_DIR, PythonConfig, ResolvedAutoCollectRule, ResolvedAutoCollectSection,
+    ResolvedRuntimeConfig, RuntimeConfig, StashConfig,
 };

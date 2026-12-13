@@ -24,7 +24,8 @@ use object::{FileKind, Object, ObjectSection};
 pub enum PluginApiSource {
     /// The info record embedded in the plugin binary by the SDK.
     BinaryRecord,
-    /// The `[plugin] api` field of an interpreted plugin's manifest.
+    /// The `[plugin] api` field of the manifest, for an interpreted plugin or
+    /// a compiled one without a record (a quiet build).
     Manifest,
 }
 
@@ -152,7 +153,8 @@ pub fn read_info_record(path: &Path) -> Result<Option<ApiVersion>, PluginApiErro
 /// manifest's optional `[plugin] api` declaration.
 ///
 /// A compiled binary's info record is authoritative; a declared value must
-/// match it. An interpreted entry point must be accompanied by a declaration.
+/// match it. A binary without a record (a quiet build) and an interpreted
+/// entry point must be accompanied by a declaration.
 ///
 /// # Errors
 ///
@@ -163,7 +165,13 @@ pub fn resolve_plugin_api(
     declared: Option<ApiVersion>,
     entry_point: &Path,
 ) -> Result<ResolvedPluginApi, PluginApiError> {
-    match (read_info_record(entry_point)?, declared) {
+    let embedded = match read_info_record(entry_point) {
+        Ok(embedded) => embedded,
+        // Quiet builds carry no record; the manifest declares their API.
+        Err(PluginApiError::MissingRecord { .. }) if declared.is_some() => None,
+        Err(e) => return Err(e),
+    };
+    match (embedded, declared) {
         (Some(embedded), Some(declared)) if embedded != declared => {
             Err(PluginApiError::Mismatch { declared, embedded })
         }
@@ -255,11 +263,19 @@ mod tests {
     }
 
     #[test]
-    fn binary_without_record_is_rejected_even_when_declared() {
+    fn binary_without_record_uses_the_declared_api() {
         // This test executable links no malbox SDK, so it carries no record.
         let exe = std::env::current_exe().unwrap();
+        let resolved = resolve_plugin_api(Some(PLUGIN_API), &exe).unwrap();
+        assert_eq!(resolved.api, PLUGIN_API);
+        assert_eq!(resolved.source, PluginApiSource::Manifest);
+    }
+
+    #[test]
+    fn binary_without_record_or_declaration_is_rejected() {
+        let exe = std::env::current_exe().unwrap();
         assert!(matches!(
-            resolve_plugin_api(Some(PLUGIN_API), &exe),
+            resolve_plugin_api(None, &exe),
             Err(PluginApiError::MissingRecord { .. })
         ));
     }

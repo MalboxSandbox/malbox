@@ -8,8 +8,9 @@ use crate::runtime::RuntimeConfig;
 use malbox_plugin_transport::api::{ApiVersion, check_compatible};
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 /// Top-level manifest structure parsed from `plugin.toml`.
 #[derive(Debug, Clone, Deserialize)]
@@ -25,9 +26,9 @@ pub struct PluginManifest {
     pub results: HashMap<String, ResultConfig>,
     /// Runtime lifecycle, execution and path settings.
     pub runtime: RuntimeConfig,
-    #[serde(default)]
-    /// Host plugin routing rules; must stay default for guest plugins.
-    pub routing: RoutingConfig,
+    /// The `[routing]` table, `None` when the manifest has none; guest plugins
+    /// may not declare one. Read the effective rules with [`Self::routing`].
+    pub routing: Option<RoutingConfig>,
     /// User-tunable parameters with typed defaults, keyed by parameter name.
     #[serde(default)]
     pub parameters: BTreeMap<String, ParameterConfig>,
@@ -40,6 +41,12 @@ pub struct PluginManifest {
     /// Makes a WASM plugin a connector and names its trigger.
     #[serde(default)]
     pub connector: Option<ConnectorConfig>,
+    /// How the plugin takes part in a detonation.
+    #[serde(default)]
+    pub detonation: DetonationConfig,
+    /// Guest only: how `malbox daemon guest build` builds build preset variants.
+    #[serde(default)]
+    pub build: Option<BuildConfig>,
 }
 
 /// Core plugin metadata.
@@ -76,6 +83,13 @@ pub struct PluginInfo {
 }
 
 impl PluginManifest {
+    /// Effective routing rules: the `[routing]` table, else the defaults.
+    #[must_use]
+    pub fn routing(&self) -> &RoutingConfig {
+        static DEFAULT: LazyLock<RoutingConfig> = LazyLock::new(RoutingConfig::default);
+        self.routing.as_ref().unwrap_or(&DEFAULT)
+    }
+
     /// Whether the plugin is a WebAssembly component (`[plugin] component`).
     #[must_use]
     pub fn is_wasm(&self) -> bool {
@@ -372,7 +386,9 @@ pub enum ParameterKind {
 }
 
 impl ParameterKind {
-    fn matches(self, v: &toml::Value) -> bool {
+    /// Whether `v` is a value of this kind (a list holds only strings).
+    #[must_use]
+    pub fn matches(self, v: &toml::Value) -> bool {
         match (self, v) {
             (ParameterKind::Bool, toml::Value::Boolean(_))
             | (ParameterKind::Int, toml::Value::Integer(_))
@@ -383,6 +399,91 @@ impl ParameterKind {
             _ => false,
         }
     }
+}
+
+/// `[detonation]` table: the plugin's part in a detonation.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct DetonationConfig {
+    /// Guest only: launch helper files inside the plugin directory, keyed by
+    /// guest platform (`windows-x64` or `linux-x64`).
+    pub helper: BTreeMap<String, String>,
+    /// Guest only: arguments placed in front of the sample's argv.
+    pub wrap: Vec<String>,
+    /// Process creators only: capabilities guaranteed on top of the ones the
+    /// creator kind always has (a helper always reports the process id,
+    /// exits and can kill; a guest plugin in the snapshot always reports the
+    /// process id).
+    pub capabilities: BTreeSet<DetonatorCapability>,
+}
+
+/// Something a process creator guarantees besides creating the process.
+/// Detonation packages need capabilities (a rule on `process.exit` needs
+/// `exit`), and a detonation whose process creator lacks one is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum DetonatorCapability {
+    /// Creates the process suspended when asked, so plugins learn its id
+    /// before it runs.
+    Suspend,
+    /// Reports the process id.
+    Pid,
+    /// Reports when the process exits (`process.exit`).
+    Exit,
+    /// Can kill the process and its children.
+    Kill,
+}
+
+impl DetonatorCapability {
+    /// The name used in `plugin.toml` and detonation packages.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Suspend => "suspend",
+            Self::Pid => "pid",
+            Self::Exit => "exit",
+            Self::Kill => "kill",
+        }
+    }
+}
+
+impl std::fmt::Display for DetonatorCapability {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Guest platforms a `[detonation] helper` may be supplied for.
+const HELPER_PLATFORMS: [&str; 2] = ["windows-x64", "linux-x64"];
+
+/// `[build]` table of a guest plugin: what build preset builds compile.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildConfig {
+    /// Cargo package to build (`cargo build -p`).
+    #[serde(default)]
+    pub package: Option<String>,
+    /// Built binary name without `.exe`; default `[plugin] binary`, else the
+    /// plugin name.
+    #[serde(default)]
+    pub artifact: Option<String>,
+    /// Guest platforms to build for (`windows-x64`, `linux-x64`).
+    #[serde(default = "all_platforms")]
+    pub platforms: Vec<String>,
+}
+
+impl Default for BuildConfig {
+    fn default() -> Self {
+        Self {
+            package: None,
+            artifact: None,
+            platforms: all_platforms(),
+        }
+    }
+}
+
+fn all_platforms() -> Vec<String> {
+    HELPER_PLATFORMS.iter().map(|p| (*p).to_string()).collect()
 }
 
 fn check_routing_regex(field: &str, expr: &str) -> Result<(), ManifestError> {
@@ -434,7 +535,7 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), ManifestError>
         ));
     }
 
-    let routing = &manifest.routing;
+    let routing = manifest.routing();
     if routing.stage == Stage::Dynamic {
         return Err(ManifestError::Invalid(
             "routing.stage = dynamic is reserved for detonation".into(),
@@ -445,9 +546,7 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), ManifestError>
             "routing.stage = final is reserved for task connectors".into(),
         ));
     }
-    if manifest.plugin.plugin_type == PluginTypeConfig::Guest
-        && *routing != RoutingConfig::default()
-    {
+    if manifest.plugin.plugin_type == PluginTypeConfig::Guest && manifest.routing.is_some() {
         return Err(ManifestError::Invalid(
             "[routing] is only valid for host plugins".into(),
         ));
@@ -480,12 +579,75 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), ManifestError>
 
     validate_host_sections(manifest)?;
     validate_wasm(manifest)?;
+    validate_detonation(manifest)?;
     validate_connector(manifest)?;
+    validate_build(manifest)?;
     Ok(())
 }
 
 fn invalid(message: impl Into<String>) -> ManifestError {
     ManifestError::Invalid(message.into())
+}
+
+/// `[detonation]` rules.
+fn validate_detonation(manifest: &PluginManifest) -> Result<(), ManifestError> {
+    let detonation = &manifest.detonation;
+    if manifest.plugin.plugin_type != PluginTypeConfig::Guest
+        && (!detonation.helper.is_empty() || !detonation.wrap.is_empty())
+    {
+        return Err(invalid(
+            "[detonation] helper and wrap are only valid for guest plugins",
+        ));
+    }
+    let helper_only = [DetonatorCapability::Exit, DetonatorCapability::Kill];
+    if detonation.helper.is_empty()
+        && let Some(capability) = helper_only
+            .iter()
+            .find(|c| detonation.capabilities.contains(c))
+    {
+        return Err(invalid(format!(
+            "[detonation] capabilities: only detonators with a helper can provide {capability}"
+        )));
+    }
+    if detonation.helper.is_empty() {
+        return Ok(());
+    }
+    for (platform, path) in &detonation.helper {
+        if !HELPER_PLATFORMS.contains(&platform.as_str()) {
+            return Err(invalid(format!(
+                "[detonation] helper: unknown platform '{platform}'"
+            )));
+        }
+        if !crate::runtime::is_relative_inside(Path::new(path)) {
+            return Err(invalid(
+                "[detonation] helper paths must stay inside the plugin directory",
+            ));
+        }
+    }
+    if manifest.plugin.api.is_none() {
+        return Err(invalid("[detonation] helper requires [plugin] api"));
+    }
+    Ok(())
+}
+
+/// `[build]` rules.
+fn validate_build(manifest: &PluginManifest) -> Result<(), ManifestError> {
+    let Some(build) = &manifest.build else {
+        return Ok(());
+    };
+    if manifest.plugin.plugin_type != PluginTypeConfig::Guest {
+        return Err(invalid("[build] is only valid for guest plugins"));
+    }
+    if let Some(platform) = build
+        .platforms
+        .iter()
+        .find(|p| !HELPER_PLATFORMS.contains(&p.as_str()))
+    {
+        return Err(invalid(format!(
+            "[build] platforms: unknown platform '{platform}'"
+        )));
+    }
+    Ok(())
 }
 
 /// `[connector]` rules.
@@ -498,14 +660,7 @@ fn validate_connector(manifest: &PluginManifest) -> Result<(), ManifestError> {
             "[connector] is only valid for WASM plugins ([plugin] component)",
         ));
     }
-    if manifest
-        .plugin
-        .api
-        .is_some_and(|api| api < ApiVersion::new(2, 2))
-    {
-        return Err(invalid("[connector] requires [plugin] api 2.2 or later"));
-    }
-    let routing = &manifest.routing;
+    let routing = manifest.routing();
     match connector {
         ConnectorConfig::Artifact { .. } => {}
         ConnectorConfig::Indicator { kinds } => {
@@ -599,6 +754,9 @@ fn validate_wasm(manifest: &PluginManifest) -> Result<(), ManifestError> {
     };
     if manifest.plugin.plugin_type != PluginTypeConfig::Host {
         return Err(invalid("[plugin] component is only valid for host plugins"));
+    }
+    if manifest.detonation != DetonationConfig::default() {
+        return Err(invalid("[detonation] is not supported for WASM plugins"));
     }
     if manifest.plugin.binary.is_some() {
         return Err(invalid(

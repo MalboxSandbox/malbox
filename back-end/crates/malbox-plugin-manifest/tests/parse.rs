@@ -1,9 +1,9 @@
 //! Tests for `plugin.toml` parsing, validation and runtime resolution.
 
 use malbox_plugin_manifest::{
-    AutoCollectConfig, ConnectorConfig, ManifestError, ParameterKind, PathsConfig, PluginManifest,
-    PluginStateConfig, PluginTypeConfig, ResolvedRuntimeConfig, RoutingConfig, RuntimeConfig,
-    Stage, StashConfig, parse_manifest, validate_manifest,
+    AutoCollectConfig, ConnectorConfig, DetonationConfig, DetonatorCapability, ManifestError,
+    ParameterKind, PluginManifest, PluginStateConfig, PluginTypeConfig, ResolvedRuntimeConfig,
+    RoutingConfig, RuntimeConfig, Stage, StashConfig, parse_manifest, validate_manifest,
 };
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -148,14 +148,14 @@ fn parse_rejects_unknown_keys() {
 #[test]
 fn parse_reports_unsupported_api_before_unknown_keys() {
     let f = write_toml(&manifest_with_plugin_lines(
-        "api = \"3.0\"\nfuture_key = true",
+        "api = \"4.0\"\nfuture_key = true",
     ));
     let err = parse_manifest(f.path()).unwrap_err();
     match err {
         ManifestError::UnsupportedApi(incompatible) => {
             assert_eq!(
                 incompatible.plugin,
-                malbox_plugin_manifest::api::ApiVersion::new(3, 0)
+                malbox_plugin_manifest::api::ApiVersion::new(4, 0)
             );
             assert!(incompatible.to_string().contains("upgrade malbox"));
         }
@@ -176,12 +176,11 @@ fn parse_rejects_malformed_api_with_format_hint() {
 #[test]
 fn shipped_manifests_parse() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(root.join("examples/plugins"))
+    let paths: Vec<PathBuf> = std::fs::read_dir(root.join("examples/plugins"))
         .unwrap()
         .map(|e| e.unwrap().path().join("plugin.toml"))
         .filter(|p| p.is_file())
         .collect();
-    paths.push(root.join("scripts/container-dev/guest-exec-checker.plugin.toml"));
     assert!(paths.len() > 1);
     for path in paths {
         if let Err(e) = parse_manifest(&path) {
@@ -224,11 +223,6 @@ execution = "{execution}"
 fn resolve_fills_defaults_when_all_none() {
     let raw = make_runtime("ephemeral", "exclusive");
     let r = ResolvedRuntimeConfig::from_raw(&raw);
-    assert_eq!(r.port, 50051);
-    #[cfg(unix)]
-    assert_eq!(r.sample_dir, PathBuf::from("/tmp/malbox/samples"));
-    #[cfg(windows)]
-    assert_eq!(r.sample_dir, PathBuf::from(r"C:\malbox\samples"));
     assert_eq!(r.stash_threshold_bytes, 1_048_576);
     assert_eq!(r.stash_ttl_secs, 120);
     assert_eq!(r.log_filter, "info");
@@ -239,14 +233,6 @@ fn resolve_respects_explicit_fields() {
     let raw = RuntimeConfig {
         state: PluginStateConfig::Ephemeral,
         execution: malbox_plugin_manifest::ExecutionContextConfig::Exclusive,
-        port: Some(50100),
-        paths: PathsConfig {
-            sample_dir: Some(PathBuf::from("/opt/malbox/samples")),
-            artifact_dir: Some(PathBuf::from("/opt/malbox/artifacts")),
-            stash_dir: Some(PathBuf::from("/opt/malbox/stash")),
-            log_dir: Some(PathBuf::from("/opt/malbox/logs")),
-            external_log_dir: Some(PathBuf::from("/opt/malbox/ext-logs")),
-        },
         stash: StashConfig {
             threshold_bytes: Some(2_000_000),
             ttl_secs: Some(300),
@@ -257,39 +243,9 @@ fn resolve_respects_explicit_fields() {
         analysis_timeout: None,
     };
     let r = ResolvedRuntimeConfig::from_raw(&raw);
-    assert_eq!(r.port, 50100);
-    assert_eq!(r.sample_dir, PathBuf::from("/opt/malbox/samples"));
-    assert_eq!(r.artifact_dir, PathBuf::from("/opt/malbox/artifacts"));
-    assert_eq!(r.stash_dir, PathBuf::from("/opt/malbox/stash"));
-    assert_eq!(r.log_dir, PathBuf::from("/opt/malbox/logs"));
-    assert_eq!(r.external_log_dir, PathBuf::from("/opt/malbox/ext-logs"));
     assert_eq!(r.stash_threshold_bytes, 2_000_000);
     assert_eq!(r.stash_ttl_secs, 300);
     assert_eq!(r.log_filter, "debug");
-}
-
-#[test]
-fn validate_rejects_privileged_port() {
-    let mut raw = make_runtime("ephemeral", "exclusive");
-    raw.port = Some(80);
-    let r = ResolvedRuntimeConfig::from_raw(&raw);
-    let err = r.validate(PluginTypeConfig::Host).unwrap_err();
-    assert!(
-        matches!(err, ManifestError::Invalid(ref msg) if msg.contains("port")),
-        "got {err:?}"
-    );
-}
-
-#[test]
-fn validate_rejects_relative_sample_dir() {
-    let mut raw = make_runtime("ephemeral", "exclusive");
-    raw.paths.sample_dir = Some(PathBuf::from("relative/path"));
-    let r = ResolvedRuntimeConfig::from_raw(&raw);
-    let err = r.validate(PluginTypeConfig::Host).unwrap_err();
-    assert!(
-        matches!(err, ManifestError::Invalid(ref msg) if msg.contains("absolute")),
-        "got {err:?}"
-    );
 }
 
 #[test]
@@ -297,66 +253,15 @@ fn validate_rejects_bad_log_filter() {
     let mut raw = make_runtime("ephemeral", "exclusive");
     raw.log_filter = Some("!!!not a filter!!!".into());
     let r = ResolvedRuntimeConfig::from_raw(&raw);
-    assert!(r.validate(PluginTypeConfig::Host).is_err());
+    assert!(r.validate().is_err());
 }
 
 #[test]
 fn validate_accepts_good_config() {
     let mut raw = make_runtime("ephemeral", "exclusive");
-    raw.port = Some(50100);
     raw.log_filter = Some("info,hyper=warn".into());
     let r = ResolvedRuntimeConfig::from_raw(&raw);
-    assert!(r.validate(PluginTypeConfig::Host).is_ok());
-}
-
-#[test]
-fn validate_accepts_windows_paths_for_guest_plugin() {
-    let raw = RuntimeConfig {
-        state: PluginStateConfig::Ephemeral,
-        execution: malbox_plugin_manifest::ExecutionContextConfig::Exclusive,
-        port: Some(50051),
-        paths: PathsConfig {
-            sample_dir: Some(PathBuf::from(r"C:\ProgramData")),
-            artifact_dir: Some(PathBuf::from(r"C:\ProgramData\Agent\Artifacts")),
-            stash_dir: Some(PathBuf::from(r"C:\ProgramData\Agent\Stash")),
-            log_dir: Some(PathBuf::from(r"C:\ProgramData\Agent\Logs")),
-            external_log_dir: Some(PathBuf::from(r"C:\ProgramData\Agent\ExtLogs")),
-        },
-        stash: StashConfig {
-            threshold_bytes: None,
-            ttl_secs: None,
-        },
-        log_filter: Some("info".into()),
-        auto_collect: AutoCollectConfig::default(),
-        python: None,
-        analysis_timeout: None,
-    };
-    let r = ResolvedRuntimeConfig::from_raw(&raw);
-    assert!(r.validate(PluginTypeConfig::Guest).is_ok());
-}
-
-#[test]
-fn validate_rejects_windows_paths_for_host_plugin() {
-    let mut raw = make_runtime("ephemeral", "exclusive");
-    raw.paths.sample_dir = Some(PathBuf::from(r"C:\ProgramData"));
-    let r = ResolvedRuntimeConfig::from_raw(&raw);
-    let err = r.validate(PluginTypeConfig::Host).unwrap_err();
-    assert!(
-        matches!(err, ManifestError::Invalid(ref msg) if msg.contains("absolute")),
-        "got {err:?}"
-    );
-}
-
-#[test]
-fn validate_rejects_relative_paths_for_guest_plugin() {
-    let mut raw = make_runtime("ephemeral", "exclusive");
-    raw.paths.sample_dir = Some(PathBuf::from("relative/path"));
-    let r = ResolvedRuntimeConfig::from_raw(&raw);
-    let err = r.validate(PluginTypeConfig::Guest).unwrap_err();
-    assert!(
-        matches!(err, ManifestError::Invalid(ref msg) if msg.contains("absolute")),
-        "got {err:?}"
-    );
+    assert!(r.validate().is_ok());
 }
 
 #[test]
@@ -395,14 +300,6 @@ exclude = ["*.lock"]
     assert!(r.auto_collect_external_logs.enabled);
     assert_eq!(r.auto_collect_external_logs.include, vec!["**/*"]);
     assert_eq!(r.auto_collect_external_logs.exclude, vec!["*.lock"]);
-}
-
-#[test]
-fn resolve_external_log_dir_default() {
-    let raw = make_runtime("ephemeral", "exclusive");
-    let r = ResolvedRuntimeConfig::from_raw(&raw);
-    #[cfg(unix)]
-    assert_eq!(r.external_log_dir, PathBuf::from("/tmp/malbox/ext-logs"));
 }
 
 const HOST_HEAD: &str = r#"
@@ -457,7 +354,7 @@ default = false
         HOST_HEAD,
     )
     .unwrap();
-    let r = &m.routing;
+    let r = m.routing();
     assert_eq!(r.stage, Stage::Extract);
     assert_eq!(r.category(), "unpack");
     assert_eq!(r.accepts, "archive/.*");
@@ -498,6 +395,10 @@ fn rejects_routing_on_guest() {
         parse_str("[routing]\naccepts = \"archive/zip\"\n", &head),
         "only valid for host plugins",
     );
+    assert_invalid(
+        parse_str("[routing]\n", &head),
+        "only valid for host plugins",
+    );
 }
 
 #[test]
@@ -523,7 +424,7 @@ fn rejects_parameter_type_mismatch() {
 fn parses_auto_collect_rules() {
     let rt = runtime_with_rules("artifacts");
     let resolved = ResolvedRuntimeConfig::from_raw(&rt);
-    resolved.validate(PluginTypeConfig::Guest).unwrap();
+    resolved.validate().unwrap();
     let rules = &resolved.auto_collect_artifacts.rules;
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].include, vec!["drops/**"]);
@@ -537,9 +438,7 @@ fn parses_auto_collect_rules() {
 #[test]
 fn rejects_rules_on_external_logs() {
     let rt = runtime_with_rules("external_logs");
-    let err = ResolvedRuntimeConfig::from_raw(&rt)
-        .validate(PluginTypeConfig::Guest)
-        .unwrap_err();
+    let err = ResolvedRuntimeConfig::from_raw(&rt).validate().unwrap_err();
     assert!(
         err.to_string()
             .contains("rules are only supported for auto_collect.artifacts")
@@ -568,7 +467,7 @@ name = "py"
 version = "1.0.0"
 type = "{plugin_type}"
 binary = "main.py"
-api = "2.0"
+api = "3.0"
 
 [runtime]
 state = "ephemeral"
@@ -678,7 +577,7 @@ const WASM_MANIFEST: &str = r#"
 name = "wasm-malwarebazaar"
 version = "0.1.0"
 type = "host"
-api = "2.2"
+api = "3.0"
 component = "wasm_malwarebazaar.wasm"
 
 [runtime]
@@ -720,12 +619,19 @@ fn rejects_bad_wasm_manifests() {
         assert!(WASM_MANIFEST.contains(from), "{from}");
         parse_str("", &WASM_MANIFEST.replace(from, to))
     };
+    let routing = "[routing]\nstage = \"static\"\naccepts = \".*\"\n";
+    assert!(WASM_MANIFEST.contains(routing));
     assert_invalid(
-        with("type = \"host\"", "type = \"guest\""),
+        parse_str(
+            "",
+            &WASM_MANIFEST
+                .replace("type = \"host\"", "type = \"guest\"")
+                .replace(routing, ""),
+        ),
         "[plugin] component is only valid for host plugins",
     );
     assert_invalid(
-        with("api = \"2.2\"", "api = \"2.2\"\nbinary = \"x\""),
+        with("api = \"3.0\"", "api = \"3.0\"\nbinary = \"x\""),
         "[plugin] component and binary are mutually exclusive",
     );
     assert_invalid(
@@ -772,7 +678,7 @@ fn rejects_bad_wasm_manifests() {
         "[capabilities] memory_mb must be at least 16",
     );
     assert_invalid(
-        with("api = \"2.2\"\n", ""),
+        with("api = \"3.0\"\n", ""),
         "[plugin] component requires [plugin] api",
     );
     let data = format!(
@@ -857,7 +763,7 @@ fn parses_one_connector_per_trigger() {
     assert_eq!(
         RoutingConfig {
             timeout: None,
-            ..m.routing
+            ..m.routing().clone()
         },
         RoutingConfig::default()
     );
@@ -878,10 +784,6 @@ fn rejects_bad_connector_manifests() {
     assert_invalid(
         parse_str("\n[connector]\ntrigger = \"task\"\n", HOST_HEAD),
         "[connector] is only valid for WASM plugins ([plugin] component)",
-    );
-    assert_invalid(
-        connector_manifest("api = \"2.2\"", "api = \"2.1\"", "trigger = \"artifact\""),
-        "[connector] requires [plugin] api 2.2 or later",
     );
 
     let indicator = |from: &str, to: &str, kinds: &str| {
@@ -966,4 +868,146 @@ fn removed_tables_get_a_targeted_error() {
             "got {err:?}"
         );
     }
+}
+
+const GUEST_HEAD: &str = r#"
+[plugin]
+name = "g"
+version = "1.0.0"
+type = "guest"
+api = "3.0"
+
+[runtime]
+state = "ephemeral"
+execution = "exclusive"
+"#;
+
+#[test]
+fn parses_detonation_section() {
+    let m = parse_str("", HOST_HEAD).unwrap();
+    assert_eq!(m.detonation, DetonationConfig::default());
+    let m = parse_str("\n[detonation]\n", HOST_HEAD).unwrap();
+    assert_eq!(m.detonation, DetonationConfig::default());
+
+    let m = parse_str(
+        r#"
+[detonation]
+helper = { windows-x64 = "bin/h.exe", linux-x64 = "h" }
+wrap = ["strace", "-f"]
+"#,
+        GUEST_HEAD,
+    )
+    .unwrap();
+    assert_eq!(m.detonation.helper["windows-x64"], "bin/h.exe");
+    assert_eq!(m.detonation.helper["linux-x64"], "h");
+    assert_eq!(m.detonation.wrap, ["strace", "-f"]);
+    parse_str("\n[detonation]\nwrap = [\"strace\"]\n", GUEST_HEAD).unwrap();
+}
+
+#[test]
+fn old_detonation_keys_fail_to_parse() {
+    for body in ["hooks = [\"monitor\"]", "role = \"driver\""] {
+        let err = parse_str(&format!("\n[detonation]\n{body}\n"), HOST_HEAD)
+            .expect_err(body)
+            .to_string();
+        assert!(err.contains("unknown field"), "{body}: {err}");
+    }
+}
+
+#[test]
+fn host_detonation_rejects_helper_and_wrap() {
+    for extra in ["helper = { linux-x64 = \"h\" }", "wrap = [\"strace\"]"] {
+        assert_invalid(
+            parse_str(&format!("\n[detonation]\n{extra}\n"), HOST_HEAD),
+            "[detonation] helper and wrap are only valid for guest plugins",
+        );
+    }
+}
+
+#[test]
+fn detonation_capabilities_are_limited_by_the_detonator_kind() {
+    let m = parse_str(
+        "\n[detonation]\ncapabilities = [\"suspend\", \"pid\"]\n",
+        HOST_HEAD,
+    )
+    .unwrap();
+    assert_eq!(
+        m.detonation.capabilities.into_iter().collect::<Vec<_>>(),
+        [DetonatorCapability::Suspend, DetonatorCapability::Pid]
+    );
+    parse_str(
+        "\n[detonation]\nhelper = { linux-x64 = \"h\" }\ncapabilities = [\"suspend\", \"exit\"]\n",
+        GUEST_HEAD,
+    )
+    .unwrap();
+
+    for head in [HOST_HEAD, GUEST_HEAD] {
+        assert_invalid(
+            parse_str("\n[detonation]\ncapabilities = [\"kill\"]\n", head),
+            "[detonation] capabilities: only detonators with a helper can provide kill",
+        );
+    }
+    assert!(
+        parse_str("\n[detonation]\ncapabilities = [\"teleport\"]\n", HOST_HEAD,).is_err(),
+        "unknown capability"
+    );
+}
+
+#[test]
+fn detonation_helper_rejects_unknown_platform() {
+    assert_invalid(
+        parse_str(
+            "\n[detonation]\nhelper = { macos-arm64 = \"h\" }\n",
+            GUEST_HEAD,
+        ),
+        "[detonation] helper: unknown platform 'macos-arm64'",
+    );
+}
+
+#[test]
+fn detonation_helper_paths_stay_inside_the_plugin_directory() {
+    for path in ["/usr/bin/h", "../h", "bin/../../h"] {
+        assert_invalid(
+            parse_str(
+                &format!("\n[detonation]\nhelper = {{ linux-x64 = \"{path}\" }}\n"),
+                GUEST_HEAD,
+            ),
+            "[detonation] helper paths must stay inside the plugin directory",
+        );
+    }
+}
+
+#[test]
+fn detonation_helper_requires_declared_api() {
+    assert_invalid(
+        parse_str(
+            "\n[detonation]\nhelper = { linux-x64 = \"h\" }\n",
+            &GUEST_HEAD.replace("api = \"3.0\"\n", ""),
+        ),
+        "[detonation] helper requires [plugin] api",
+    );
+}
+
+#[test]
+fn wasm_plugins_reject_detonation() {
+    assert_invalid(
+        parse_str("\n[detonation]\ncapabilities = [\"pid\"]\n", WASM_MANIFEST),
+        "[detonation] is not supported for WASM plugins",
+    );
+}
+
+#[test]
+fn build_table_is_for_guest_plugins_with_known_platforms() {
+    let m = parse_str("\n[build]\npackage = \"agent\"\n", GUEST_HEAD).unwrap();
+    let build = m.build.unwrap();
+    assert_eq!(build.package.as_deref(), Some("agent"));
+    assert_eq!(build.platforms, ["windows-x64", "linux-x64"]);
+    assert_invalid(
+        parse_str("\n[build]\n", HOST_HEAD),
+        "[build] is only valid for guest plugins",
+    );
+    assert_invalid(
+        parse_str("\n[build]\nplatforms = [\"macos-arm64\"]\n", GUEST_HEAD),
+        "[build] platforms: unknown platform 'macos-arm64'",
+    );
 }

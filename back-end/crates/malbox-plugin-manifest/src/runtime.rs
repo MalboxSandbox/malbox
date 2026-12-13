@@ -1,51 +1,11 @@
 //! `[runtime]` manifest section and its resolution into concrete defaults.
 
 use crate::error::ManifestError;
-use crate::manifest::{ExecutionContextConfig, PluginStateConfig, PluginTypeConfig};
+use crate::manifest::{ExecutionContextConfig, PluginStateConfig};
 
 use malbox_plugin_transport::artifact::ArtifactRelation;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-
-fn is_windows_absolute(path: &Path) -> bool {
-    let s = path.to_string_lossy();
-    let bytes = s.as_bytes();
-    bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes[2] == b'\\' || bytes[2] == b'/')
-}
-
-fn is_absolute_for_plugin(path: &Path, plugin_type: PluginTypeConfig) -> bool {
-    if path.is_absolute() {
-        return true;
-    }
-    match plugin_type {
-        PluginTypeConfig::Guest => is_windows_absolute(path),
-        PluginTypeConfig::Host => false,
-    }
-}
-
-/// Optional overrides for plugin working directories; unset entries use platform defaults.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PathsConfig {
-    /// Directory where input samples are placed.
-    #[serde(default)]
-    pub sample_dir: Option<PathBuf>,
-    /// Directory where the plugin writes produced artifacts.
-    #[serde(default)]
-    pub artifact_dir: Option<PathBuf>,
-    /// Directory for large payloads stashed out of band.
-    #[serde(default)]
-    pub stash_dir: Option<PathBuf>,
-    /// Directory for the plugin's own logs.
-    #[serde(default)]
-    pub log_dir: Option<PathBuf>,
-    /// Directory for logs produced by external tools the plugin runs.
-    #[serde(default)]
-    pub external_log_dir: Option<PathBuf>,
-}
 
 /// Settings for stashing oversized results out of band.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -117,12 +77,6 @@ pub struct RuntimeConfig {
     pub state: PluginStateConfig,
     /// Task concurrency policy.
     pub execution: ExecutionContextConfig,
-    /// gRPC listen port; defaults to 50051.
-    #[serde(default)]
-    pub port: Option<u16>,
-    /// Working directory overrides.
-    #[serde(default)]
-    pub paths: PathsConfig,
     /// Out-of-band result stash settings.
     #[serde(default)]
     pub stash: StashConfig,
@@ -265,18 +219,6 @@ pub struct ResolvedRuntimeConfig {
     pub state: PluginStateConfig,
     /// Task concurrency policy.
     pub execution: ExecutionContextConfig,
-    /// gRPC listen port.
-    pub port: u16,
-    /// Directory where input samples are placed.
-    pub sample_dir: PathBuf,
-    /// Directory where produced artifacts are written.
-    pub artifact_dir: PathBuf,
-    /// Directory for stashed oversized payloads.
-    pub stash_dir: PathBuf,
-    /// Directory for the plugin's own logs.
-    pub log_dir: PathBuf,
-    /// Directory for logs of external tools.
-    pub external_log_dir: PathBuf,
     /// Payload size above which results are stashed.
     pub stash_threshold_bytes: usize,
     /// Seconds a stashed payload is retained.
@@ -298,28 +240,6 @@ impl ResolvedRuntimeConfig {
         Self {
             state: raw.state,
             execution: raw.execution,
-            port: raw.port.unwrap_or(50051),
-            sample_dir: raw
-                .paths
-                .sample_dir
-                .clone()
-                .unwrap_or_else(default_sample_dir),
-            artifact_dir: raw
-                .paths
-                .artifact_dir
-                .clone()
-                .unwrap_or_else(default_artifact_dir),
-            stash_dir: raw
-                .paths
-                .stash_dir
-                .clone()
-                .unwrap_or_else(default_stash_dir),
-            log_dir: raw.paths.log_dir.clone().unwrap_or_else(default_log_dir),
-            external_log_dir: raw
-                .paths
-                .external_log_dir
-                .clone()
-                .unwrap_or_else(default_external_log_dir),
             stash_threshold_bytes: raw.stash.threshold_bytes.unwrap_or(1_048_576),
             stash_ttl_secs: raw.stash.ttl_secs.unwrap_or(120),
             log_filter: raw.log_filter.clone().unwrap_or_else(|| "info".into()),
@@ -331,51 +251,14 @@ impl ResolvedRuntimeConfig {
         }
     }
 
-    /// Check resolved values against the constraints for `plugin_type`.
+    /// Check resolved values against their constraints.
     ///
     /// # Errors
     ///
-    /// Returns [`ManifestError::Invalid`] if the port is below 1024, a path is not
-    /// absolute for the plugin's platform, stash or timeout limits are too small,
-    /// auto-collect rules are invalid or used on external logs, or the log filter
-    /// does not parse.
-    pub fn validate(&self, plugin_type: PluginTypeConfig) -> Result<(), ManifestError> {
-        if self.port < 1024 {
-            return Err(ManifestError::Invalid(format!(
-                "runtime.port must be >= 1024, got {}",
-                self.port
-            )));
-        }
-        if !is_absolute_for_plugin(&self.sample_dir, plugin_type) {
-            return Err(ManifestError::Invalid(format!(
-                "runtime.paths.sample_dir must be absolute: {}",
-                self.sample_dir.display()
-            )));
-        }
-        if !is_absolute_for_plugin(&self.artifact_dir, plugin_type) {
-            return Err(ManifestError::Invalid(format!(
-                "runtime.paths.artifact_dir must be absolute: {}",
-                self.artifact_dir.display()
-            )));
-        }
-        if !is_absolute_for_plugin(&self.stash_dir, plugin_type) {
-            return Err(ManifestError::Invalid(format!(
-                "runtime.paths.stash_dir must be absolute: {}",
-                self.stash_dir.display()
-            )));
-        }
-        if !is_absolute_for_plugin(&self.log_dir, plugin_type) {
-            return Err(ManifestError::Invalid(format!(
-                "runtime.paths.log_dir must be absolute: {}",
-                self.log_dir.display()
-            )));
-        }
-        if !is_absolute_for_plugin(&self.external_log_dir, plugin_type) {
-            return Err(ManifestError::Invalid(format!(
-                "runtime.paths.external_log_dir must be absolute: {}",
-                self.external_log_dir.display()
-            )));
-        }
+    /// Returns [`ManifestError::Invalid`] if stash or timeout limits are too
+    /// small, auto-collect rules are invalid or used on external logs, or the
+    /// log filter does not parse.
+    pub fn validate(&self) -> Result<(), ManifestError> {
         if self.stash_threshold_bytes < 4096 {
             return Err(ManifestError::Invalid(
                 "runtime.stash.threshold_bytes must be >= 4096".into(),
@@ -454,54 +337,4 @@ fn relation_from_label(label: &str) -> Option<ArtifactRelation> {
         .parse::<ArtifactRelation>()
         .ok()
         .filter(|r| *r != ArtifactRelation::Root)
-}
-
-#[cfg(unix)]
-fn default_sample_dir() -> PathBuf {
-    PathBuf::from("/tmp/malbox/samples")
-}
-
-#[cfg(unix)]
-fn default_artifact_dir() -> PathBuf {
-    PathBuf::from("/tmp/malbox/artifacts")
-}
-
-#[cfg(unix)]
-fn default_stash_dir() -> PathBuf {
-    PathBuf::from("/tmp/malbox/stash")
-}
-
-#[cfg(unix)]
-fn default_log_dir() -> PathBuf {
-    PathBuf::from("/tmp/malbox/logs")
-}
-
-#[cfg(unix)]
-fn default_external_log_dir() -> PathBuf {
-    PathBuf::from("/tmp/malbox/ext-logs")
-}
-
-#[cfg(windows)]
-fn default_sample_dir() -> PathBuf {
-    PathBuf::from(r"C:\malbox\samples")
-}
-
-#[cfg(windows)]
-fn default_artifact_dir() -> PathBuf {
-    PathBuf::from(r"C:\malbox\artifacts")
-}
-
-#[cfg(windows)]
-fn default_stash_dir() -> PathBuf {
-    PathBuf::from(r"C:\malbox\stash")
-}
-
-#[cfg(windows)]
-fn default_log_dir() -> PathBuf {
-    PathBuf::from(r"C:\malbox\logs")
-}
-
-#[cfg(windows)]
-fn default_external_log_dir() -> PathBuf {
-    PathBuf::from(r"C:\malbox\ext-logs")
 }
