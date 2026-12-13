@@ -16,7 +16,7 @@ const JOB_COLUMNS: &str = "id, task_id, artifact_id, kind::text as kind, analyze
     stage::text as stage, priority, state::text as state, attempts, max_attempts, reruns, \
     ignore_cache, error_class::text as error_class, error_message, cache_key, cached_from_job_id, \
     drop_requested, machine_id, snapshot_id, guest_plugins, detonation, not_before, started_on, \
-    completed_on, created_on, continuation";
+    completed_on, created_on, continuation, guest_profile";
 
 /// Terminal job states.
 pub const TERMINAL_STATES: [&str; 5] = ["completed", "failed", "skipped", "cached", "canceled"];
@@ -77,6 +77,9 @@ pub struct Job {
     /// State the plugin returned when it last deferred this job; passed to
     /// its next run.
     pub continuation: Option<String>,
+    /// Detonation-scope guest profile names (staging and sample) of a
+    /// detonation.
+    pub guest_profile: Option<serde_json::Value>,
 }
 
 impl Job {
@@ -593,6 +596,25 @@ pub async fn set_job_guest_plugins(
     sqlx::query("update jobs set guest_plugins = $2 where id = $1")
         .bind(id)
         .bind(names)
+        .execute(conn)
+        .await
+        .map_err(|e| update_err(format_args!("job {id}"), e))?;
+    Ok(())
+}
+
+/// Record the detonation-scope guest profile names a detonation used.
+///
+/// # Errors
+///
+/// Returns [`JobError::UpdateFailed`] when the update fails.
+pub async fn set_job_guest_profile(
+    conn: impl PgExecutor<'_>,
+    id: i64,
+    guest_profile: &serde_json::Value,
+) -> Result<()> {
+    sqlx::query("update jobs set guest_profile = $2 where id = $1")
+        .bind(id)
+        .bind(guest_profile)
         .execute(conn)
         .await
         .map_err(|e| update_err(format_args!("job {id}"), e))?;

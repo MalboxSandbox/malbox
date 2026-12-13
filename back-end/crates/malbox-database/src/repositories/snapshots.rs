@@ -23,6 +23,8 @@ pub struct MachineSnapshot {
     pub tags: Option<Vec<String>>,
     /// Guest plugins installed in the snapshot, as a JSON array of names.
     pub guest_plugins: Option<serde_json::Value>,
+    /// Guest profile instance the snapshot was provisioned with.
+    pub guest_profile: Option<serde_json::Value>,
     /// Whether this is the machine's default snapshot for detonations.
     pub is_active: bool,
     /// When the row was inserted.
@@ -64,6 +66,7 @@ pub async fn insert_snapshot(
     description: Option<&str>,
     tags: Option<&[String]>,
     guest_plugins: Option<&serde_json::Value>,
+    guest_profile: Option<&serde_json::Value>,
     activation: SnapshotActivation,
 ) -> Result<MachineSnapshot> {
     let activate = activation == SnapshotActivation::Activate;
@@ -78,8 +81,8 @@ pub async fn insert_snapshot(
     sqlx::query_as::<_, MachineSnapshot>(
         r#"
         INSERT INTO "machine_snapshots"
-            (machine_id, name, provider_snapshot_id, description, tags, guest_plugins, is_active)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+            (machine_id, name, provider_snapshot_id, description, tags, guest_plugins, guest_profile, is_active)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         RETURNING *
         "#,
     )
@@ -89,6 +92,7 @@ pub async fn insert_snapshot(
     .bind(description)
     .bind(tags)
     .bind(plugins_val)
+    .bind(guest_profile)
     .bind(activate)
     .fetch_one(pool)
     .await
