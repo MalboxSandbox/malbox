@@ -240,7 +240,11 @@ export interface SubmissionParams {
 	detonation?: {
 		profile?: string;
 		package?: string;
-		dll_function?: string;
+		package_params?: Record<string, unknown>;
+		args?: string[];
+		cwd?: string;
+		env?: Record<string, string>;
+		plugins?: string[];
 		pick?: string[];
 	};
 }
