@@ -1,132 +1,184 @@
 //! The [`GuestPlugin`] trait for plugins that run inside an analysis VM.
 //!
-//! Guest plugins follow a linear lifecycle per task: `on_start` sets up
-//! monitoring, `execute_sample` launches the sample, the SDK waits for
-//! the analysis timeout, then `on_stop` flushes results and tears down.
+//! Per detonation, a guest plugin receives [`Event::DetonationStarted`]
+//! (set up monitoring; the sample is not launched before the handler
+//! returns), [`Event::SampleCreated`] (attach to the sample before it is
+//! resumed) and [`Event::DetonationStopped`] (flush results and tear down).
+//! A plugin that creates the sample process implements [`CreateProcess`]
+//! and lists it in [`jobs`](GuestPlugin::jobs).
+//!
+//! [`Event::DetonationStarted`]: crate::Event::DetonationStarted
+//! [`Event::SampleCreated`]: crate::Event::SampleCreated
+//! [`Event::DetonationStopped`]: crate::Event::DetonationStopped
 
-use super::Plugin;
+use std::collections::{BTreeSet, HashMap};
+
+use malbox_plugin_transport::jobs::PluginJob;
+
 use crate::context::Context;
-use crate::error::Result;
-use std::path::Path;
+use crate::error::{Result, SdkError};
+use crate::event::Event;
+use crate::health::HealthStatus;
 
-/// Launch a sample using the platform-native process creation API.
+pub use malbox_launch::{LaunchOutcome, LaunchSpec, PreparedLaunch};
+
+/// Create the prepared process with the platform-native process creation
+/// API, the way the stock launch helper does.
 ///
-/// This is the default implementation of [`GuestPlugin::execute_sample`].
-pub fn default_launch(sample_path: &Path) -> LaunchResult {
-    use tracing::{error, info};
+/// # Errors
+///
+/// Returns [`SdkError::Plugin`] if the process cannot be created.
+pub fn default_create(launch: &PreparedLaunch) -> Result<LaunchOutcome> {
+    malbox_launch::platform::create(launch).map_err(|e| SdkError::Plugin(Box::new(e)))
+}
 
-    if !sample_path.exists() {
-        error!(path = %sample_path.display(), "default_launch: sample file does not exist");
-        return LaunchResult::UseDefault;
+/// Resume a process [`default_create`] created suspended, through the
+/// platform API.
+///
+/// # Errors
+///
+/// Returns [`SdkError::Plugin`] if the process cannot be resumed.
+pub fn default_resume(pid: u32) -> Result<()> {
+    malbox_launch::platform::resume(pid).map_err(|e| SdkError::Plugin(Box::new(e)))
+}
+
+/// The trait every malbox guest plugin implements.
+///
+/// All methods have defaults. Detonation work happens in
+/// [`on_event`](GuestPlugin::on_event).
+pub trait GuestPlugin: Send + Sync + 'static {
+    /// Called once when the plugin process starts, before it serves the
+    /// daemon. `config` is empty today.
+    ///
+    /// # Errors
+    ///
+    /// Return an error to abort startup; the plugin process exits with
+    /// status 1. The default implementation never fails.
+    fn on_start(&self, config: &HashMap<String, String>) -> Result<()> {
+        let _ = config;
+        Ok(())
     }
 
-    info!(path = %sample_path.display(), "default_launch: launching sample");
+    /// Called once when the plugin process stops serving.
+    ///
+    /// # Errors
+    ///
+    /// An error is logged. The default implementation never fails.
+    fn on_stop(&self) -> Result<()> {
+        Ok(())
+    }
 
-    #[cfg(target_os = "windows")]
-    let result = {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NEW_CONSOLE: u32 = 0x00000010;
-        std::process::Command::new(sample_path)
-            .creation_flags(CREATE_NEW_CONSOLE)
-            .spawn()
-    };
+    /// Handle a system or detonation event. Detonation events come with
+    /// the detonation task's `ctx`, system events with a plugin-level one.
+    ///
+    /// # Errors
+    ///
+    /// An error is logged; delivery and the detonation continue. The
+    /// default implementation never fails.
+    fn on_event(&self, ctx: &Context, event: &Event) -> Result<()> {
+        let _ = (ctx, event);
+        Ok(())
+    }
 
-    #[cfg(not(target_os = "windows"))]
-    let result = std::process::Command::new(sample_path).spawn();
+    /// Return the plugin's current health status. Defaults to ready.
+    fn health_check(&self) -> HealthStatus {
+        HealthStatus::ready()
+    }
 
-    match result {
-        Ok(mut child) => {
-            let pid = child.id();
-            info!(
-                path = %sample_path.display(),
-                pid,
-                "default_launch: sample launched successfully"
-            );
-
-            std::thread::spawn(move || match child.wait() {
-                Ok(status) => {
-                    tracing::info!(
-                        pid,
-                        exit_code = status.code(),
-                        success = status.success(),
-                        "default_launch: sample process exited"
-                    );
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        pid,
-                        error = %e,
-                        "default_launch: failed to wait on sample process"
-                    );
-                }
-            });
-
-            LaunchResult::Launched
-        }
-        Err(e) => {
-            error!(
-                path = %sample_path.display(),
-                error = %e,
-                kind = ?e.kind(),
-                "default_launch: failed to launch sample"
-            );
-            LaunchResult::UseDefault
-        }
+    /// The jobs this plugin does on top of receiving events. Defaults to
+    /// none.
+    fn jobs(&self) -> GuestJobs<Self>
+    where
+        Self: Sized,
+    {
+        GuestJobs::new()
     }
 }
 
-/// Outcome of [`GuestPlugin::execute_sample`].
-///
-/// Tells the SDK whether the plugin handled sample launch itself or
-/// wants the SDK to use the platform default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum LaunchResult {
-    /// The plugin did not launch the sample. The SDK should use [`default_launch`].
-    UseDefault,
-    /// The plugin successfully launched the sample itself.
-    Launched,
+/// Job: create the sample process inside the guest.
+pub trait CreateProcess: GuestPlugin {
+    /// Create the process `launch` describes. The SDK interpreted the
+    /// daemon's [`LaunchSpec`] with [`malbox_launch::platform::prepare`]:
+    /// the program, arguments, environment and working directory are
+    /// decided, and the plugin chooses only how the process is created.
+    /// Honour `launch.suspended()` when possible and report the actual
+    /// state in the outcome. [`default_create`] does what the stock helper
+    /// does.
+    ///
+    /// # Errors
+    ///
+    /// Return an error if the process could not be created; the daemon
+    /// reports it as the launch failure of the detonation.
+    fn create_process(&self, ctx: &Context, launch: &PreparedLaunch) -> Result<LaunchOutcome>;
+
+    /// Resume process `pid`, which [`create_process`](Self::create_process)
+    /// created suspended. [`default_resume`] resumes through the platform
+    /// API.
+    ///
+    /// # Errors
+    ///
+    /// Return an error if the process could not be resumed.
+    fn resume_process(&self, ctx: &Context, pid: u32) -> Result<()>;
 }
 
-/// Trait for malbox guest plugins that run inside an ephemeral VM.
-///
-/// The SDK owns the lifecycle sequence:
-/// 1. `on_start` - plugin sets up monitoring, receives context
-/// 2. `execute_sample` - SDK calls this to launch the sample (default: platform launcher)
-/// 3. SDK waits for analysis timeout
-/// 4. `on_stop` - plugin flushes results and tears down
-pub trait GuestPlugin: Plugin {
-    /// Called when the analysis task begins. Set up monitoring infrastructure
-    /// (ETW sessions, decoders, sinks, etc.) and return when ready to capture.
-    ///
-    /// The SDK guarantees `execute_sample` will not be called until this returns.
-    ///
-    /// # Errors
-    ///
-    /// Return an error if monitoring cannot be set up; the SDK logs it,
-    /// skips launching the sample, calls `on_stop`, and ends the task.
-    fn on_start(&self, ctx: &Context) -> Result<()>;
+type CreateFn<P> = fn(&P, &Context, &PreparedLaunch) -> Result<LaunchOutcome>;
+type ResumeFn<P> = fn(&P, &Context, u32) -> Result<()>;
 
-    /// Called when the analysis timeout expires or the daemon signals shutdown.
-    /// Flush all buffered results via [`Context::results().push()`] and tear down.
-    ///
-    /// # Errors
-    ///
-    /// Return an error if results could not be flushed; the SDK logs it and
-    /// still runs auto-collection and finishes the task.
-    fn on_stop(&self, ctx: &Context) -> Result<()>;
+/// The jobs a guest plugin does, as returned by [`GuestPlugin::jobs`].
+pub struct GuestJobs<P> {
+    create_process: Option<(CreateFn<P>, ResumeFn<P>)>,
+}
 
-    /// Launch the sample at the given path. Called by the SDK after `on_start`.
-    ///
-    /// The default implementation uses the platform's process creation API.
-    /// Override for non-EXE scenarios (DLL loading, COM dispatch, etc.).
-    ///
-    /// # Errors
-    ///
-    /// Return an error if the sample could not be launched; the SDK logs it
-    /// and skips the observation window. The default never fails.
-    fn execute_sample(&self, sample_path: &Path) -> Result<LaunchResult> {
-        Ok(default_launch(sample_path))
+impl<P> std::fmt::Debug for GuestJobs<P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GuestJobs")
+            .field("create_process", &self.create_process.is_some())
+            .finish()
+    }
+}
+
+impl<P: GuestPlugin> Default for GuestJobs<P> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<P: GuestPlugin> GuestJobs<P> {
+    /// No jobs: the plugin only receives events.
+    pub fn new() -> Self {
+        Self {
+            create_process: None,
+        }
+    }
+
+    /// Add the [`CreateProcess`] job.
+    #[must_use]
+    pub fn create_process(mut self) -> Self
+    where
+        P: CreateProcess,
+    {
+        self.create_process = Some((
+            <P as CreateProcess>::create_process,
+            <P as CreateProcess>::resume_process,
+        ));
+        self
+    }
+
+    /// The jobs listed.
+    pub fn list(&self) -> BTreeSet<PluginJob> {
+        self.create_process
+            .map(|_| PluginJob::CreateProcess)
+            .into_iter()
+            .collect()
+    }
+
+    /// The plugin's [`CreateProcess`] implementation, when listed.
+    #[cfg_attr(
+        not(feature = "guest"),
+        expect(dead_code, reason = "guest runtime only")
+    )]
+    pub(crate) fn creator(&self) -> Option<(CreateFn<P>, ResumeFn<P>)> {
+        self.create_process
     }
 }
 
@@ -135,26 +187,30 @@ mod tests {
     use super::*;
 
     struct MinimalGuestPlugin;
-    impl Plugin for MinimalGuestPlugin {}
-    impl GuestPlugin for MinimalGuestPlugin {
-        fn on_start(&self, _ctx: &Context) -> Result<()> {
-            Ok(())
+    impl GuestPlugin for MinimalGuestPlugin {}
+
+    struct Creator;
+    impl GuestPlugin for Creator {
+        fn jobs(&self) -> GuestJobs<Self> {
+            GuestJobs::new().create_process()
         }
-        fn on_stop(&self, _ctx: &Context) -> Result<()> {
+    }
+    impl CreateProcess for Creator {
+        fn create_process(&self, _: &Context, _: &PreparedLaunch) -> Result<LaunchOutcome> {
+            Ok(LaunchOutcome::new(7, false))
+        }
+        fn resume_process(&self, _: &Context, _: u32) -> Result<()> {
             Ok(())
         }
     }
 
     #[test]
-    fn minimal_guest_plugin_defaults_work() {
-        let plugin = MinimalGuestPlugin;
-        let health = plugin.health_check();
-        assert!(health.is_ready());
-    }
-
-    #[test]
-    fn execute_sample_has_default_impl() {
-        let plugin = MinimalGuestPlugin;
-        let _: &dyn GuestPlugin = &plugin;
+    fn jobs_list_what_the_plugin_lists() {
+        assert!(MinimalGuestPlugin.health_check().is_ready());
+        assert!(MinimalGuestPlugin.jobs().list().is_empty());
+        assert_eq!(
+            Creator.jobs().list(),
+            BTreeSet::from([PluginJob::CreateProcess])
+        );
     }
 }

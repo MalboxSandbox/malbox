@@ -17,7 +17,7 @@ pub use crate::plugin::HostPlugin;
 /// Used by generated `HostPlugin` impls when the user's `on_start`
 /// method takes a typed config parameter.
 pub fn deserialize_config<T: serde::de::DeserializeOwned, S: BuildHasher>(
-    raw: HashMap<String, String, S>,
+    raw: &HashMap<String, String, S>,
 ) -> Result<T> {
     let value = serde_json::to_value(raw).map_err(crate::error::SdkError::Serialization)?;
     serde_json::from_value(value).map_err(crate::error::SdkError::Serialization)
@@ -41,12 +41,21 @@ pub fn init_tracing(
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
 
-    let fmt_layer = tracing_subscriber::fmt::layer();
+    // Quiet builds write nothing to stderr.
+    let fmt_layer = (!cfg!(feature = "quiet")).then(tracing_subscriber::fmt::layer);
     // `RUST_LOG` wins when set and valid; otherwise fall back to the compiled-in
     // default. `EnvFilter::new` never reads the environment, so this is what
     // makes runtime overrides work.
+    #[cfg(not(feature = "quiet"))]
     let filter_layer = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(filter));
+    // Quiet builds have every level compiled out: no filter to parse (it would
+    // warn on stderr that its directives cannot apply).
+    #[cfg(feature = "quiet")]
+    let filter_layer = {
+        let _ = filter;
+        tracing_subscriber::filter::LevelFilter::OFF
+    };
 
     if let Some(ref bus) = log_bus {
         let log_layer = bus.layer();
@@ -92,7 +101,7 @@ mod tests {
         raw.insert("name".to_string(), "test".to_string());
         raw.insert("count".to_string(), "42".to_string());
 
-        let config: TestConfig = deserialize_config(raw).unwrap();
+        let config: TestConfig = deserialize_config(&raw).unwrap();
         assert_eq!(config.name, "test");
         assert_eq!(config.count, "42");
     }
@@ -103,7 +112,7 @@ mod tests {
         raw.insert("name".to_string(), "test".to_string());
         // missing "count"
 
-        let result: Result<TestConfig> = deserialize_config(raw);
+        let result: Result<TestConfig> = deserialize_config(&raw);
         assert!(result.is_err());
     }
 }

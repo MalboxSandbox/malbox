@@ -29,6 +29,9 @@ pub enum ResultKind {
     Progress,
     /// The task failed; `data` is the UTF-8 error message and `is_final` is set.
     Error,
+    /// A detonation session event: `result_name` is the event kind and
+    /// `data` its JSON payload.
+    SessionEvent,
 }
 
 /// Transport-agnostic result message sent from [`ResultSink`](super::ResultSink)

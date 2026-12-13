@@ -1,26 +1,28 @@
 //! Result streaming + log entry conversion for the guest runtime.
 //!
-//! The guest linear task runs a [`GuestPlugin`]'s lifecycle sequence
-//! (`on_start` -> launch -> observe -> `on_stop`) and streams
-//! results back over an mpsc channel. Auto-collection of artifacts and
-//! external logs is handled after `on_stop`.
+//! The guest linear task runs a [`GuestPlugin`]'s detonation sequence
+//! (`DetonationStarted` -> launch -> observe -> `DetonationStopped`) and
+//! streams results back over an mpsc channel. Auto-collection of artifacts
+//! and external logs is handled after the plugin has seen the stop.
 
 use crate::context::{Context, ResultSender};
-use crate::plugin::guest::{GuestPlugin, LaunchResult};
+use crate::event::{DetonationStop, Event};
+use crate::plugin::guest::GuestPlugin;
 use crate::runtime::rpc::send_final_marker;
 use crate::stash::ResultStash;
 use malbox_plugin_transport::grpc::proto;
 use malbox_plugin_transport::job_config;
+use malbox_plugin_transport::jobs::PluginJobs;
 use malbox_plugin_transport::plugin::GrpcEmitter;
 use malbox_plugin_transport::traits::TransportEmitter;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::PathBuf;
 use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tonic::Status;
-use tracing::{debug, error, info, instrument};
+use tracing::{debug, error, info, instrument, warn};
 
 use super::collector::{self, AutoCollectSection};
 
@@ -42,53 +44,30 @@ pub(super) struct TaskExecution {
     pub default_timeout: u64,
 }
 
+/// Tell the daemon the plugin is ready, with the jobs it does.
 fn send_ready(
     task_id: i32,
+    jobs: &PluginJobs,
     proto_tx: &mpsc::Sender<std::result::Result<proto::TaskResult, Status>>,
-) -> bool {
+) {
+    let data = match serde_json::to_vec(jobs) {
+        Ok(data) => data,
+        Err(e) => {
+            error!(error = %e, "Failed to encode the plugin's jobs");
+            Vec::new()
+        }
+    };
     let ready_result = proto::TaskResult {
         task_id,
         result_name: String::new(),
-        data: vec![],
-        format: proto::ResultFormat::Unspecified.into(),
+        data,
+        format: proto::ResultFormat::Json.into(),
         is_final: false,
         kind: proto::ResultKind::Ready.into(),
         artifact: None,
     };
-    match proto_tx.blocking_send(Ok(ready_result)) {
-        Ok(()) => true,
-        Err(e) => {
-            error!(error = %e, "Failed to send READY signal");
-            false
-        }
-    }
-}
-
-/// Launch the sample through the plugin (or the SDK default launcher).
-fn launch_sample<P: GuestPlugin>(plugin: &P, sample_path: &Path) -> bool {
-    info!(path = %sample_path.display(), "Calling execute_sample");
-    match plugin.execute_sample(sample_path) {
-        Ok(LaunchResult::Launched) => {
-            info!(path = %sample_path.display(), "Sample launched successfully");
-            true
-        }
-        Ok(LaunchResult::UseDefault) => {
-            info!(path = %sample_path.display(), "Plugin returned UseDefault, using default launcher");
-            match crate::plugin::guest::default_launch(sample_path) {
-                LaunchResult::Launched => {
-                    info!(path = %sample_path.display(), "Default launch succeeded");
-                    true
-                }
-                LaunchResult::UseDefault => {
-                    error!(path = %sample_path.display(), "Default launch also returned UseDefault, sample was never executed");
-                    false
-                }
-            }
-        }
-        Err(e) => {
-            error!(path = %sample_path.display(), error = %e, "execute_sample failed, sample was never executed");
-            false
-        }
+    if let Err(e) = proto_tx.blocking_send(Ok(ready_result)) {
+        error!(error = %e, "Failed to send READY signal");
     }
 }
 
@@ -96,18 +75,21 @@ fn launch_sample<P: GuestPlugin>(plugin: &P, sample_path: &Path) -> bool {
 /// the task's result channel.
 ///
 /// The sequence is:
-/// 1. `on_start` - plugin sets up monitoring
-/// 2. Launch: by the plugin (`malbox.launch_owner = plugin`, the default)
-///    via `execute_sample`, or by the daemon (`daemon`) after READY
-/// 3. Wait for the analysis timeout or a `StopTask` signal
-/// 4. `on_stop` - plugin flushes results
+/// 1. `DetonationStarted` - plugin sets up monitoring
+/// 2. READY with the plugin's jobs, after which the daemon launches the
+///    sample
+/// 3. Wait for a `StopTask` signal or the analysis timeout
+/// 4. `DetonationStopped` - plugin flushes results
 /// 5. Auto-collect artifacts and external logs
 /// 6. Final marker
 ///
-/// READY is sent first in plugin mode, and after `on_start` returns in
-/// daemon mode so the daemon launches only once every observer is set up.
+/// The task's context is in `contexts` while the task runs.
 #[instrument(skip_all, fields(task_id = exec.task_id))]
-pub(super) fn guest_linear_task<P: GuestPlugin>(plugin: &P, exec: TaskExecution) {
+pub(super) fn guest_linear_task<P: GuestPlugin>(
+    plugin: &P,
+    exec: TaskExecution,
+    contexts: &Mutex<HashMap<i32, Context>>,
+) {
     let TaskExecution {
         task_id,
         sample_path,
@@ -123,63 +105,68 @@ pub(super) fn guest_linear_task<P: GuestPlugin>(plugin: &P, exec: TaskExecution)
         default_timeout,
     } = exec;
 
-    let launch_owner = config
-        .get(job_config::LAUNCH_OWNER)
-        .map_or("plugin", String::as_str);
-    let daemon_launch = launch_owner == "daemon";
-
-    if !daemon_launch && !send_ready(task_id, &proto_tx) {
-        return;
-    }
-
     let emitter: Arc<dyn TransportEmitter + Send + Sync> =
         Arc::new(GrpcEmitter::with_task(task_id, proto_tx.clone()));
 
-    let ctx = Context::new(
+    let timeout = crate::job_key::job_key!(job_config::ANALYSIS_TIMEOUT)
+        .get(&config)
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(default_timeout);
+
+    let ctx = Context::guest_task(
         task_id,
-        sample_path.clone(),
-        config.clone(),
+        sample_path,
+        config,
         emitter,
-        Some(result_tx.clone()),
+        result_tx.clone(),
         Some(Arc::clone(&stash)),
     );
 
-    let started = plugin.on_start(&ctx);
-    if daemon_launch {
-        // Sent whether or not on_start succeeded so the daemon never waits
-        // on a plugin that will not observe.
-        send_ready(task_id, &proto_tx);
-    }
+    let lock = || {
+        contexts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    lock().insert(task_id, ctx.clone());
+    let deliver = |event: &Event| {
+        if let Err(e) = plugin.on_event(&ctx, event) {
+            warn!(error = %e, "{} handler failed", event.name());
+        }
+    };
+
+    let started = plugin.on_event(&ctx, &Event::DetonationStarted);
+    // Sent whether or not the handler succeeded so the daemon never waits on
+    // a plugin that will not observe.
+    send_ready(task_id, &PluginJobs::new(plugin.jobs().list()), &proto_tx);
 
     if let Err(e) = started {
-        error!(error = %e, "GuestPlugin on_start failed");
-        if let Err(e) = plugin.on_stop(&ctx) {
-            error!(error = %e, "GuestPlugin on_stop failed");
-        }
+        warn!(error = %e, "DetonationStarted handler failed");
+        deliver(&Event::DetonationStopped(DetonationStop::new("stopped")));
+        lock().remove(&task_id);
         send_final_marker(task_id, &result_tx);
         return;
     }
 
-    let launched = daemon_launch || launch_sample(plugin, &sample_path);
-
-    if launched {
-        let timeout = config
-            .get(job_config::ANALYSIS_TIMEOUT)
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(default_timeout);
-        info!(timeout_secs = timeout, launch_owner, "Observing sample");
-        match stop_rx.recv_timeout(Duration::from_secs(timeout)) {
-            Ok(()) => info!("StopTask received, ending observation early"),
-            Err(RecvTimeoutError::Timeout) => debug!("Analysis timeout reached"),
-            Err(RecvTimeoutError::Disconnected) => debug!("Stop channel closed"),
+    info!(timeout_secs = timeout, "Observing sample");
+    let reason = match stop_rx.recv_timeout(Duration::from_secs(timeout)) {
+        Ok(()) => {
+            info!("StopTask received, ending observation");
+            "stopped"
         }
-    }
+        Err(RecvTimeoutError::Timeout) => {
+            debug!("Analysis timeout reached");
+            "timeout"
+        }
+        Err(RecvTimeoutError::Disconnected) => {
+            debug!("Stop channel closed");
+            "stopped"
+        }
+    };
 
-    if let Err(e) = plugin.on_stop(&ctx) {
-        error!(error = %e, "GuestPlugin on_stop failed");
-    }
+    deliver(&Event::DetonationStopped(DetonationStop::new(reason)));
+    lock().remove(&task_id);
 
-    if launched && auto_collect_artifacts.enabled {
+    if auto_collect_artifacts.enabled {
         debug!("auto-collecting artifacts from {}", artifact_dir.display());
         let claimed = ctx.claimed_paths();
         collector::auto_collect(
@@ -191,7 +178,7 @@ pub(super) fn guest_linear_task<P: GuestPlugin>(plugin: &P, exec: TaskExecution)
         );
     }
 
-    if launched && auto_collect_external_logs.enabled {
+    if auto_collect_external_logs.enabled {
         debug!(
             "auto-collecting external logs from {}",
             external_log_dir.display()

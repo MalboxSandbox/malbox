@@ -133,9 +133,12 @@ impl LogBus {
 
     /// Push a log entry into the bus. Drops the oldest entry if at capacity.
     /// No-op if the bus is closed.
-    #[expect(
-        clippy::print_stderr,
-        reason = "called from the tracing layer with the bus locked; logging via tracing here would recurse and deadlock"
+    #[cfg_attr(
+        not(feature = "quiet"),
+        expect(
+            clippy::print_stderr,
+            reason = "called from the tracing layer with the bus locked; logging via tracing here would recurse and deadlock"
+        )
     )]
     pub fn push(&self, entry: LogEntry) {
         let mut inner = self
@@ -153,9 +156,13 @@ impl LogBus {
                 && let Err(e) = write_overflow(&mut inner, &evicted)
             {
                 // Overflow write failed (disk full, I/O error). Drop the
-                // evicted entry and log an error to stderr. This is the
-                // only drop path in the overflow-enabled code path.
+                // evicted entry and log an error to stderr (not in quiet
+                // builds). This is the only drop path in the overflow-enabled
+                // code path.
+                #[cfg(not(feature = "quiet"))]
                 eprintln!("malbox: failed to spill log entry to overflow: {e}");
+                #[cfg(feature = "quiet")]
+                drop(e);
             }
         }
         inner.buffer.push_back(entry);

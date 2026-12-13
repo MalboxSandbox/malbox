@@ -6,14 +6,18 @@ description = "SDK for building Malbox analysis plugins"
 
 [features]
 rpc = ["malbox-plugin-transport/grpc", "dep:tonic", "dep:prost", "dep:async-stream", "dep:tokio-stream", "dep:uuid"]
-host = ["malbox-plugin-transport/ipc"]
-guest = ["rpc", "malbox-plugin-transport/grpc-tls", "tonic/tls-aws-lc", "dep:globset"]
+host = ["malbox-plugin-transport/ipc", "malbox-plugin-macros/host"]
+guest = ["rpc", "malbox-plugin-transport/grpc-tls", "tonic/tls-aws-lc", "dep:globset", "malbox-plugin-macros/guest"]
 testkit = []
+# Guest artefact builds only (build presets); never enable from a workspace member:
+# Cargo unifies tracing features into the whole build.
+quiet = ["tracing/max_level_off", "tracing/release_max_level_off", "malbox-launch/quiet"]
 
 [dependencies]
 malbox-plugin-transport = { path = "../malbox-plugin-transport" }
 malbox-plugin-macros = { path = "../malbox-plugin-macros" }
 malbox-report = { path = "../malbox-report" }
+malbox-launch = { path = "../malbox-launch" }
 
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -25,11 +29,16 @@ tokio = { workspace = true }
 tonic = { version = "0.14", optional = true, default-features = false, features = ["transport", "codegen", "router"] }
 prost = { version = "0.14", optional = true }
 async-stream = { version = "0.3", optional = true }
-tokio-stream = { workspace = true, optional = true }
+tokio-stream = { workspace = true, optional = true, features = ["net"] }
 uuid = { workspace = true, optional = true }
 globset = { version = "0.4", optional = true }
 
+[build-dependencies]
+sha2 = { workspace = true }
+hex = { workspace = true }
+
 [dev-dependencies]
+sha2 = { workspace = true }
 malbox-tracing = { path = "../malbox-tracing" }
 tempfile = "3.27"
 futures = { workspace = true }

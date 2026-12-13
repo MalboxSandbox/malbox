@@ -2,24 +2,27 @@
 //!
 //! This crate is the foundation for building plugins for Malbox.
 //!
-//! Plugins come in two flavors:
+//! Plugins come in two flavors, chosen with this crate's `host` or `guest`
+//! cargo feature:
 //!
-//! - **Host plugins** run on the daemon host as a native process over IPC.
-//!   Mark your struct with [`#[malbox::host_plugin]`](macro@host_plugin).
-//! - **Guest plugins** run inside a sandboxed environment and communicate over gRPC.
-//!   Mark your struct with [`#[malbox::guest_plugin]`](macro@guest_plugin).
+//! - **Host plugins** run on the daemon host as a native process over IPC
+//!   ([`HostPlugin`]).
+//! - **Guest plugins** run inside an analysis VM and communicate over gRPC
+//!   ([`GuestPlugin`]).
 //!
-//! In both cases, you write handler methods and annotate them with
-//! [`#[malbox::on_task]`](macro@on_task),
-//! [`#[malbox::on_start]`](macro@on_start),
-//! [`#[malbox::on_stop]`](macro@on_stop), or
-//! [`#[malbox::on_event(...)]`](macro@on_event).
-//! The SDK generates the boilerplate: trait impls, `fn main`,
-//! runtime setup, and result transport.
+//! Every plugin receives events through `on_event`. On top of that a plugin
+//! can do jobs, one trait per job: host plugins [`AnalyzeArtifact`],
+//! [`RunDetonation`] and [`plugin::host::CreateProcess`], guest plugins
+//! [`plugin::guest::CreateProcess`].
 //!
-//! Package metadata (`name`, `version`, `description`, `authors`) is read
-//! automatically from your `Cargo.toml`, so you only need to specify
-//! `state` and `execution` in the attribute.
+//! Annotate an impl block with [`#[malbox::handlers]`](macro@handlers) and
+//! its methods with
+//! [`#[malbox::analyze_artifact]`](macro@analyze_artifact),
+//! [`#[malbox::run_detonation]`](macro@run_detonation),
+//! [`#[malbox::create_process]`](macro@create_process),
+//! [`#[malbox::on_event(...)]`](macro@on_event) and friends. The SDK
+//! generates the trait impls, `fn main`, runtime setup, and result
+//! transport. The plugin type must implement `Default`.
 //!
 //! # Example
 //!
@@ -27,23 +30,30 @@
 //! extern crate malbox_plugin_sdk as malbox;
 //! use malbox::prelude::*;
 //!
-//! #[malbox::host_plugin]
-//! #[malbox(state = "persistent", execution = "parallel")]
+//! #[derive(Default)]
 //! struct MyPlugin;
 //!
 //! #[malbox::handlers]
 //! impl MyPlugin {
-//!     #[malbox::on_task]
+//!     #[malbox::analyze_artifact]
 //!     fn analyze(&self, ctx: &Context) -> Result<()> {
 //!         Ok(())
+//!     }
+//!
+//!     #[malbox::on_event(DetonationStarted)]
+//!     fn joined(&self, ctx: &Context) -> Result<()> {
+//!         ctx.note("watching")
 //!     }
 //! }
 //! ```
 
 pub mod artifact;
 pub mod context;
+pub mod detonation;
 pub mod error;
+pub mod event;
 pub mod health;
+pub(crate) mod job_key;
 pub mod meta;
 pub mod paths;
 pub mod plugin;
@@ -66,10 +76,17 @@ pub mod testkit;
 pub mod prelude {
     pub use crate::artifact::{ArtifactOpts, ArtifactRelation, ArtifactSource};
     pub use crate::context::{AncestryEntry, ArtifactInfo, Context, ResultSink, TaskInfo};
-    pub use crate::error::{Result, SdkError};
+    pub use crate::detonation::{Detonation, ExecOutput};
+    pub use crate::error::{Result, SdkError, SessionErrorCode};
+    pub use crate::event::{
+        CustomEvent, DetonationStop, Event, ProcessExit, RebootPhase, SampleProcess,
+    };
     pub use crate::health::HealthStatus;
     pub use crate::meta::{ExecutionContext, PluginMeta, PluginState};
-    pub use crate::plugin::{GuestPlugin, HostPlugin, LaunchResult, Plugin};
+    pub use crate::plugin::{
+        AnalyzeArtifact, GuestJobs, GuestPlugin, HostJobs, HostPlugin, LaunchOutcome, LaunchSpec,
+        PreparedLaunch, RunDetonation,
+    };
     pub use crate::report::{
         ArtifactRef, Block, CalloutLevel, Classification, Column, Confidence, GraphEdge, GraphNode,
         Indicator, IndicatorKind, IndicatorKindError, IntoPluginResult, KvPair, PluginInfo,
@@ -77,22 +94,27 @@ pub mod prelude {
         Section, SectionBuilder, TimelineEvent, TreeNode, TreeStyle, Ttp, Verdict,
     };
     pub use crate::result::PluginResult;
+    pub use malbox_plugin_transport::jobs::PluginJob;
 
     pub use serde::{Deserialize, Serialize};
     pub use tracing::{debug, error, info, warn};
-
-    pub use malbox_plugin_transport::messages::events::Event;
 }
 
 pub use malbox_plugin_macros::*;
 
 pub use artifact::{ArtifactOpts, ArtifactRelation, ArtifactSource};
 pub use context::{AncestryEntry, ArtifactInfo, Context, ResultSink, TaskInfo};
-pub use error::{Result, SdkError};
+pub use detonation::{Detonation, ExecOutput};
+pub use error::{Result, SdkError, SessionErrorCode};
+pub use event::{CustomEvent, DetonationStop, Event, ProcessExit, RebootPhase, SampleProcess};
 pub use health::HealthStatus;
+pub use malbox_plugin_transport::jobs::PluginJob;
 pub use meta::{ExecutionContext, PluginMeta, PluginState};
 pub use paths::{data_dir, plugin_dir};
-pub use plugin::{GuestPlugin, HostPlugin, LaunchResult, Plugin};
+pub use plugin::{
+    AnalyzeArtifact, GuestJobs, GuestPlugin, HostJobs, HostPlugin, LaunchOutcome, LaunchSpec,
+    PreparedLaunch, RunDetonation,
+};
 pub use report::{
     CustomKind, IndicatorKind, IndicatorKindError, IntoPluginResult, REPORT_RESULT_NAME, Report,
     ReportBuilder, SCHEMA_VERSION, SectionBuilder, Verdict,

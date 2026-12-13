@@ -47,6 +47,25 @@ impl Context {
         )
     }
 
+    /// Create a test context for a guest detonation task, wired to an mpsc
+    /// sender: like [`test_new_with_tx`](Self::test_new_with_tx), and
+    /// [`emit`](Context::emit) sends custom events over `tx` as the guest
+    /// runtime does.
+    pub fn test_new_guest_with_tx(
+        emitter: Arc<dyn TransportEmitter + Send + Sync>,
+        tx: crate::context::ResultSender,
+    ) -> Context {
+        Context::guest_task(
+            0,
+            PathBuf::new(),
+            HashMap::new(),
+            emitter,
+            tx,
+            #[cfg(feature = "rpc")]
+            None,
+        )
+    }
+
     /// Create a test context with explicit values for every field.
     pub fn test_new_full(
         task_id: i32,

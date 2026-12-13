@@ -8,8 +8,8 @@
 //!   Gated behind the `host` feature.
 //!
 //! Plugin authors don't usually need to import from this module - the
-//! `#[malbox::host_plugin]` and `#[malbox::guest_plugin]` macros generate
-//! a `fn main()` that constructs the appropriate runtime.
+//! `#[malbox::handlers]` macro generates a `fn main()` that constructs the
+//! appropriate runtime.
 
 #[cfg(feature = "guest")]
 pub mod guest;
@@ -32,6 +32,10 @@ use crate::{error::Result, meta::PluginMeta, plugin::HostPlugin};
 /// Run a host plugin on the daemon's iceoryx2 channel. Blocks until the
 /// daemon shuts the plugin down or drops its connection.
 ///
+/// Run with [`DESCRIBE_FLAG`](malbox_plugin_transport::jobs::DESCRIBE_FLAG)
+/// among its arguments, the plugin prints its jobs as one JSON line and
+/// returns instead.
+///
 /// Tracing is initialised here with `MALBOX_LOG_FILTER` (default `info`);
 /// `RUST_LOG` overrides it.
 ///
@@ -41,6 +45,18 @@ use crate::{error::Result, meta::PluginMeta, plugin::HostPlugin};
 /// cannot start, plus the plugin's own `on_start` error.
 #[cfg(feature = "host")]
 pub fn run_host<P: HostPlugin>(plugin: P, meta: PluginMeta) -> Result<()> {
+    use malbox_plugin_transport::jobs::{DESCRIBE_FLAG, PluginJobs};
+    if std::env::args_os().skip(1).any(|arg| arg == DESCRIBE_FLAG) {
+        let jobs = serde_json::to_string(&PluginJobs::new(plugin.jobs().list()))?;
+        #[expect(
+            clippy::print_stdout,
+            reason = "--describe answers the daemon's registry scan on stdout"
+        )]
+        {
+            println!("{jobs}");
+        }
+        return Ok(());
+    }
     crate::internal::init_tracing(&log_filter(), None);
     host::HostRuntime::new(plugin, meta)?.run()
 }

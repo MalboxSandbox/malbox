@@ -26,8 +26,8 @@ pub(crate) const HOST_FILE_RESULT_MAX_BYTES: u64 = 256 * 1024 * 1024;
 /// Handle for pushing results back to the daemon during task execution.
 ///
 /// Obtained from [`Context::results()`](super::Context::results). Only
-/// usable inside an `on_task` handler; calling [`push`](ResultSink::push)
-/// outside of one returns an error.
+/// usable while a task runs; calling [`push`](ResultSink::push)
+/// outside a task returns an error.
 pub struct ResultSink<'a> {
     pub(super) inner: &'a ContextInner,
 }
@@ -51,7 +51,7 @@ impl ResultSink<'_> {
     ///
     /// # Errors
     ///
-    /// - Returns `SdkError::InvalidContext` if called outside an `on_task` handler
+    /// - Returns `SdkError::InvalidContext` if called outside a task
     ///   (when the context has no result channel).
     /// - Returns `SdkError::Channel` if the result channel is closed (typically
     ///   because the daemon disconnected).
@@ -75,7 +75,7 @@ impl ResultSink<'_> {
     /// - Returns `SdkError::ArtifactLimit` if the artifact would be analysed
     ///   and the job's artifact budget is spent.
     /// - Returns `SdkError::InvalidContext` if `opts.relation` is the reserved
-    ///   `Root` relation, or if called outside an `on_task` handler.
+    ///   `Root` relation, or if called outside a task.
     /// - Returns `SdkError::Io` if `source` is a file that cannot be read.
     /// - Returns `SdkError::Channel` if the result channel is closed.
     pub fn push_artifact(
@@ -198,9 +198,8 @@ impl ResultSink<'_> {
     }
 
     fn max_artifacts(&self) -> Option<u64> {
-        self.inner
-            .config
-            .get(job_config::MAX_ARTIFACTS)
+        crate::job_key::job_key!(job_config::MAX_ARTIFACTS)
+            .get(&self.inner.config)
             .and_then(|v| v.parse::<u64>().ok())
     }
 

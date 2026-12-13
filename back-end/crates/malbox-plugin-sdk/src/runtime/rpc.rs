@@ -9,8 +9,10 @@
 use crate::context::ResultSender;
 use crate::context::message::{ResultFormat, ResultKind, TaskResultMessage};
 use crate::error::{Result, SdkError};
+use crate::event::SampleProcess;
 use crate::health::HealthStatus;
 use crate::log::{LogBus, LogEntry};
+use crate::plugin::guest::{LaunchOutcome, LaunchSpec};
 use crate::plugin_info::embedded_api;
 use crate::stash::{ResultStash, StashConfig};
 
@@ -63,6 +65,19 @@ pub(crate) trait TaskDriver: Send + Sync + 'static {
     fn run_task(&self, run: TaskRun);
     /// Hand a daemon event to the plugin. Blocking.
     fn deliver_event(&self, event: Event);
+    /// Tell the plugin running task `task_id` the sample's root process
+    /// exists. Blocking.
+    fn sample_created(
+        &self,
+        task_id: i32,
+        sample: SampleProcess,
+    ) -> std::result::Result<(), String>;
+    /// Create the sample process through the plugin running task
+    /// `task_id`. Blocking.
+    fn launch(&self, task_id: i32, spec: LaunchSpec) -> std::result::Result<LaunchOutcome, String>;
+    /// Resume a sample the plugin running task `task_id` launched
+    /// suspended. Blocking.
+    fn resume(&self, task_id: i32, pid: u32) -> std::result::Result<(), String>;
 }
 
 /// Create the result stash, clearing orphans from a prior crashed run, and
@@ -149,6 +164,15 @@ pub(crate) fn message_to_proto(msg: TaskResultMessage) -> proto::TaskResult {
             is_final: msg.is_final,
             kind: proto::ResultKind::Result.into(),
             artifact,
+        },
+        ResultKind::SessionEvent => proto::TaskResult {
+            task_id: msg.task_id,
+            result_name: msg.result_name,
+            data: msg.data,
+            format: proto::ResultFormat::Json.into(),
+            is_final: msg.is_final,
+            kind: proto::ResultKind::SessionEvent.into(),
+            artifact: None,
         },
         ResultKind::Error => proto::TaskResult {
             task_id: msg.task_id,
@@ -464,6 +488,54 @@ impl<D: TaskDriver> PluginService for PluginServiceImpl<D> {
         }
         Ok(Response::new(proto::DeliverEventResponse {}))
     }
+
+    // -- Sample launch ----------------------------------------------------
+
+    async fn sample_created(
+        &self,
+        request: Request<proto::SampleCreatedRequest>,
+    ) -> std::result::Result<Response<proto::SampleCreatedResponse>, Status> {
+        let req = request.into_inner();
+        let sample = SampleProcess::new(req.pid, req.image, req.suspended);
+        let task_id = req.task_id;
+        let driver = Arc::clone(&self.driver);
+        tokio::task::spawn_blocking(move || driver.sample_created(task_id, sample))
+            .await
+            .map_err(|e| Status::internal(format!("SampleCreated handler panicked: {e}")))?
+            .map_err(Status::internal)?;
+        Ok(Response::new(proto::SampleCreatedResponse {}))
+    }
+
+    async fn launch(
+        &self,
+        request: Request<proto::LaunchRequest>,
+    ) -> std::result::Result<Response<proto::LaunchResponse>, Status> {
+        let spec: LaunchSpec = serde_json::from_str(&request.get_ref().spec_json)
+            .map_err(|e| Status::invalid_argument(format!("invalid launch spec: {e}")))?;
+        let task_id = request.get_ref().task_id;
+        let driver = Arc::clone(&self.driver);
+        let outcome = tokio::task::spawn_blocking(move || driver.launch(task_id, spec))
+            .await
+            .map_err(|e| Status::internal(format!("launch panicked: {e}")))?
+            .map_err(Status::internal)?;
+        Ok(Response::new(proto::LaunchResponse {
+            pid: outcome.pid,
+            suspended: outcome.suspended,
+        }))
+    }
+
+    async fn resume_sample(
+        &self,
+        request: Request<proto::ResumeSampleRequest>,
+    ) -> std::result::Result<Response<proto::ResumeSampleResponse>, Status> {
+        let proto::ResumeSampleRequest { task_id, pid } = request.into_inner();
+        let driver = Arc::clone(&self.driver);
+        tokio::task::spawn_blocking(move || driver.resume(task_id, pid))
+            .await
+            .map_err(|e| Status::internal(format!("resume panicked: {e}")))?
+            .map_err(Status::internal)?;
+        Ok(Response::new(proto::ResumeSampleResponse {}))
+    }
 }
 
 #[cfg(feature = "guest")]
@@ -472,9 +544,11 @@ pub(crate) use agent::GuestAgentImpl;
 /// Guest-only file transfer and command execution.
 #[cfg(feature = "guest")]
 mod agent {
-    use super::super::guest::files;
+    use super::super::guest::{files, resolve_launch_cwd};
+    use malbox_launch::{LaunchError, LaunchSpec};
     use malbox_plugin_transport::grpc::proto;
     use malbox_plugin_transport::plugin::{FileChunkStream, GuestAgentService};
+    use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::time::Duration;
     use tonic::{Request, Response, Status};
@@ -561,6 +635,7 @@ mod agent {
             let mut streaming = request.into_inner();
             let mut dest = String::new();
             let mut data = Vec::new();
+            let mut executable = false;
             while let Some(chunk) = streaming
                 .message()
                 .await
@@ -569,9 +644,10 @@ mod agent {
                 if dest.is_empty() {
                     dest.clone_from(&chunk.path);
                 }
+                executable |= chunk.executable;
                 data.extend_from_slice(&chunk.data);
             }
-            match files::push_file(&self.sample_dir, &dest, data).await {
+            match files::push_file(&self.sample_dir, &dest, data, executable).await {
                 Ok(()) => Ok(Response::new(proto::FileTransferResponse {
                     success: true,
                     error_message: String::new(),
@@ -601,6 +677,7 @@ mod agent {
                                 path: path.clone(),
                                 data: chunk.to_vec(),
                                 is_last: remaining == 0,
+                                executable: false,
                             })
                         })
                         .collect();
@@ -654,6 +731,246 @@ mod agent {
                 .map_err(|e| Status::internal(format!("failed to run {command}: {e}")))?;
             Ok(Response::new(resp))
         }
+
+        // -- Process control ----------------------------------------------
+
+        async fn create_process(
+            &self,
+            request: Request<proto::CreateProcessRequest>,
+        ) -> std::result::Result<Response<proto::LaunchResponse>, Status> {
+            let mut spec: LaunchSpec = serde_json::from_str(&request.into_inner().spec_json)
+                .map_err(|e| Status::invalid_argument(format!("bad launch spec: {e}")))?;
+            resolve_launch_cwd(&self.sample_dir, &mut spec).map_err(Status::failed_precondition)?;
+            let outcome = blocking(move || {
+                let launch = malbox_launch::platform::prepare(&spec)?;
+                malbox_launch::platform::create(&launch)
+            })
+            .await?;
+            info!(
+                pid = outcome.pid,
+                suspended = outcome.suspended,
+                "Created process"
+            );
+            Ok(Response::new(proto::LaunchResponse {
+                pid: outcome.pid,
+                suspended: outcome.suspended,
+            }))
+        }
+
+        async fn resume_process(
+            &self,
+            request: Request<proto::ProcessRequest>,
+        ) -> std::result::Result<Response<proto::ProcessResponse>, Status> {
+            let pid = request.into_inner().pid;
+            blocking(move || malbox_launch::platform::resume(pid)).await?;
+            Ok(Response::new(proto::ProcessResponse {}))
+        }
+
+        async fn wait_process(
+            &self,
+            request: Request<proto::WaitProcessRequest>,
+        ) -> std::result::Result<Response<proto::WaitProcessResponse>, Status> {
+            let req = request.into_inner();
+            let timeout = Duration::from_millis(req.timeout_ms);
+            let outcome = blocking(move || malbox_launch::platform::wait(req.pid, timeout)).await?;
+            Ok(Response::new(proto::WaitProcessResponse {
+                exited: outcome.exited,
+                exit_code: outcome.exit_code,
+            }))
+        }
+
+        async fn kill_process(
+            &self,
+            request: Request<proto::ProcessRequest>,
+        ) -> std::result::Result<Response<proto::ProcessResponse>, Status> {
+            let pid = request.into_inner().pid;
+            blocking(move || malbox_launch::platform::kill(pid)).await?;
+            Ok(Response::new(proto::ProcessResponse {}))
+        }
+
+        // -- Files and folders --------------------------------------------
+
+        async fn remove_file(
+            &self,
+            request: Request<proto::RemoveFileRequest>,
+        ) -> std::result::Result<Response<proto::FileTransferResponse>, Status> {
+            let req = request.into_inner();
+            // Pruning never removes one of the agent's own reported folders.
+            let keep: Vec<PathBuf> = if req.prune_parent {
+                guest_folder_paths(&self.sample_dir)
+                    .into_iter()
+                    .map(|(_, path)| path)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let response = match files::remove_file(
+                &self.sample_dir,
+                &req.path,
+                req.prune_parent,
+                &keep,
+            )
+            .await
+            {
+                Ok(()) => proto::FileTransferResponse {
+                    success: true,
+                    error_message: String::new(),
+                },
+                Err(error_message) => proto::FileTransferResponse {
+                    success: false,
+                    error_message,
+                },
+            };
+            Ok(Response::new(response))
+        }
+
+        async fn get_folders(
+            &self,
+            _request: Request<proto::GetFoldersRequest>,
+        ) -> std::result::Result<Response<proto::GetFoldersResponse>, Status> {
+            Ok(Response::new(proto::GetFoldersResponse {
+                folders: guest_folders(&self.sample_dir),
+            }))
+        }
+    }
+
+    /// Run a blocking process-control call off the async runtime.
+    async fn blocking<T: Send + 'static>(
+        call: impl FnOnce() -> std::result::Result<T, LaunchError> + Send + 'static,
+    ) -> std::result::Result<T, Status> {
+        tokio::task::spawn_blocking(call)
+            .await
+            .map_err(|e| Status::internal(format!("process task failed: {e}")))?
+            .map_err(|e| Status::failed_precondition(e.to_string()))
+    }
+
+    /// Well-known folders of the agent's account, as reported by
+    /// `GetFolders`.
+    fn guest_folders(sample_dir: &Path) -> HashMap<String, String> {
+        guest_folder_paths(sample_dir)
+            .into_iter()
+            .map(|(key, path)| (key.to_string(), path.to_string_lossy().into_owned()))
+            .collect()
+    }
+
+    /// Well-known folders of the agent's account by key; a folder whose
+    /// source is unset is left out.
+    fn guest_folder_paths(sample_dir: &Path) -> Vec<(&'static str, PathBuf)> {
+        let env = |name: &str| {
+            std::env::var_os(name)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
+        #[cfg(windows)]
+        let (home, appdata, localappdata, programdata) = (
+            env("USERPROFILE"),
+            env("APPDATA"),
+            env("LOCALAPPDATA"),
+            env("PROGRAMDATA"),
+        );
+        #[cfg(not(windows))]
+        let (home, appdata, localappdata, programdata) = {
+            let home = env("HOME");
+            (
+                home.clone(),
+                home.as_ref().map(|h| h.join(".config")),
+                home.as_ref().map(|h| h.join(".local").join("share")),
+                Some(PathBuf::from("/var/lib")),
+            )
+        };
+        let folders = [
+            ("temp", Some(std::env::temp_dir())),
+            ("downloads", home.as_ref().map(|h| h.join("Downloads"))),
+            ("desktop", home.as_ref().map(|h| h.join("Desktop"))),
+            ("home", home),
+            ("appdata", appdata),
+            ("localappdata", localappdata),
+            ("programdata", programdata),
+            ("sample_dir", Some(sample_dir.to_path_buf())),
+        ];
+        folders
+            .into_iter()
+            .filter_map(|(key, path)| Some((key, path?)))
+            .collect()
+    }
+
+    #[cfg(all(test, unix))]
+    mod tests {
+        use super::*;
+
+        fn agent(dir: &Path) -> GuestAgentImpl {
+            GuestAgentImpl {
+                sample_dir: dir.to_path_buf(),
+                artifact_dir: dir.to_path_buf(),
+            }
+        }
+
+        async fn wait(agent: &GuestAgentImpl, pid: u32, timeout_ms: u64) -> bool {
+            agent
+                .wait_process(Request::new(proto::WaitProcessRequest { pid, timeout_ms }))
+                .await
+                .expect("wait succeeds")
+                .into_inner()
+                .exited
+        }
+
+        #[tokio::test]
+        async fn create_wait_kill_round_trip() {
+            let dir = tempfile::tempdir().unwrap();
+            let agent = agent(dir.path());
+            let spec = LaunchSpec::new(vec!["sh".into(), "-c".into(), "sleep 30".into()]);
+            let created = agent
+                .create_process(Request::new(proto::CreateProcessRequest {
+                    spec_json: serde_json::to_string(&spec).unwrap(),
+                }))
+                .await
+                .unwrap()
+                .into_inner();
+            assert!(!created.suspended);
+            assert!(
+                !wait(&agent, created.pid, 100).await,
+                "sleep is still running"
+            );
+            agent
+                .kill_process(Request::new(proto::ProcessRequest { pid: created.pid }))
+                .await
+                .unwrap();
+            assert!(
+                wait(&agent, created.pid, 5_000).await,
+                "killed process is gone"
+            );
+        }
+
+        #[tokio::test]
+        async fn folders_include_temp_and_sample_dir() {
+            let dir = tempfile::tempdir().unwrap();
+            let folders = agent(dir.path())
+                .get_folders(Request::new(proto::GetFoldersRequest {}))
+                .await
+                .unwrap()
+                .into_inner()
+                .folders;
+            assert_eq!(folders["sample_dir"], dir.path().to_string_lossy());
+            assert!(folders.contains_key("temp") && folders.contains_key("programdata"));
+        }
+
+        #[tokio::test]
+        async fn pruning_keeps_reported_folders() {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("sample.bin");
+            std::fs::write(&file, b"x").unwrap();
+            let response = agent(dir.path())
+                .remove_file(Request::new(proto::RemoveFileRequest {
+                    path: file.to_string_lossy().into_owned(),
+                    prune_parent: true,
+                }))
+                .await
+                .unwrap()
+                .into_inner();
+            assert!(response.success, "{}", response.error_message);
+            assert!(!file.exists());
+            assert!(dir.path().is_dir(), "the sample_dir folder is kept");
+        }
     }
 }
 
@@ -676,7 +993,7 @@ mod tests {
         assert!(check_host_api(ApiVersion::new(1, 3), plugin).is_ok());
         let err = check_host_api(ApiVersion::new(1, 1), plugin).unwrap_err();
         assert!(err.contains("1.2") && err.contains("1.1"), "{err}");
-        assert!(check_host_api(ApiVersion::new(2, 2), plugin).is_err());
+        assert!(check_host_api(ApiVersion::new(2, 9), plugin).is_err());
         assert!(check_host_api(ApiVersion::new(0, 0), plugin).is_err());
     }
 }

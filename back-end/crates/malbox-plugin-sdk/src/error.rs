@@ -34,10 +34,15 @@ pub enum SdkError {
     },
 
     /// A `Context` method was called from a place where the required
-    /// state isn't set up (e.g. `push_result` outside `on_task`,
-    /// `wait_for_execution` in a lifecycle handler).
+    /// state isn't set up (e.g. pushing a result outside a task, `note`
+    /// outside a host detonation).
     #[error("invalid context: {0}")]
     InvalidContext(&'static str),
+
+    /// The `malbox.detonation_jobs` task config value names a job this SDK
+    /// does not know: the daemon is newer than the SDK.
+    #[error("unknown detonation jobs in malbox.detonation_jobs: {0:?}")]
+    UnknownDetonationJobs(String),
 
     /// A JSON serialization or deserialization error (e.g. config parsing).
     #[error("serialization error: {0}")]
@@ -54,6 +59,25 @@ pub enum SdkError {
         limit: u64,
     },
 
+    /// The daemon's detonation session refused or failed a request.
+    #[error("session {code}: {message}")]
+    Session {
+        /// Why the session refused or failed the request.
+        code: SessionErrorCode,
+        /// Human-readable detail.
+        message: String,
+    },
+
+    /// A session event's JSON payload plus kind exceeds
+    /// [`MAX_SESSION_EVENT_BYTES`](malbox_plugin_transport::MAX_SESSION_EVENT_BYTES).
+    #[error("session event of {bytes} bytes exceeds the {limit}-byte limit")]
+    SessionEventTooLarge {
+        /// Encoded payload bytes plus kind bytes.
+        bytes: usize,
+        /// The limit.
+        limit: usize,
+    },
+
     /// An opaque error returned by plugin handler code.
     #[error("plugin error: {0}")]
     Plugin(Box<dyn std::error::Error + Send + Sync>),
@@ -61,6 +85,72 @@ pub enum SdkError {
 
 /// A [`Result`](std::result::Result) alias using [`SdkError`] as the error type.
 pub type Result<T> = std::result::Result<T, SdkError>;
+
+/// Why the daemon's detonation session refused or failed a request, as sent
+/// on the wire in `SessionResponse::Err { code }`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SessionErrorCode {
+    /// The daemon does not implement the request (e.g. GUI input), or the
+    /// machine cannot do it.
+    Unsupported,
+    /// The plugin's detonation jobs do not allow the request.
+    Forbidden,
+    /// The detonation session has ended.
+    Stopped,
+    /// The operation timed out on the daemon side.
+    Timeout,
+    /// The operation was attempted and failed.
+    Failed,
+    /// The request was malformed or named something unusable.
+    Invalid,
+    /// A code this SDK version does not know.
+    Other(String),
+}
+
+impl SessionErrorCode {
+    /// The code as sent on the wire.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Unsupported => "unsupported",
+            Self::Forbidden => "forbidden",
+            Self::Stopped => "stopped",
+            Self::Timeout => "timeout",
+            Self::Failed => "failed",
+            Self::Invalid => "invalid",
+            Self::Other(code) => code,
+        }
+    }
+}
+
+impl From<&str> for SessionErrorCode {
+    fn from(code: &str) -> Self {
+        match code {
+            "unsupported" => Self::Unsupported,
+            "forbidden" => Self::Forbidden,
+            "stopped" => Self::Stopped,
+            "timeout" => Self::Timeout,
+            "failed" => Self::Failed,
+            "invalid" => Self::Invalid,
+            other => Self::Other(other.to_owned()),
+        }
+    }
+}
+
+impl From<String> for SessionErrorCode {
+    fn from(code: String) -> Self {
+        match Self::from(code.as_str()) {
+            Self::Other(_) => Self::Other(code),
+            known => known,
+        }
+    }
+}
+
+impl std::fmt::Display for SessionErrorCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -117,7 +207,7 @@ mod tests {
 
     #[test]
     fn invalid_context_variant_formats_correctly() {
-        let err = SdkError::InvalidContext("push_result called outside on_task");
+        let err = SdkError::InvalidContext("push_result called outside a task");
         assert!(err.to_string().contains("invalid context"));
         assert!(err.to_string().contains("push_result"));
     }

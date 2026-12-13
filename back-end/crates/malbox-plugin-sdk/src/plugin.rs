@@ -1,29 +1,15 @@
 //! Core plugin traits.
 //!
-//! Every plugin implements [`Plugin`] (health checks). From there, the
-//! two deployment models each have their own trait:
+//! The two deployment models each have their own base trait and job traits:
 //!
-//! - [`HostPlugin`] - runs on the daemon host, receives tasks and events
-//!   over IPC.
-//! - [`GuestPlugin`] - runs inside an analysis VM, follows a linear
-//!   start/execute/stop lifecycle over gRPC.
+//! - [`host`] - [`HostPlugin`] runs on the daemon host and receives tasks
+//!   and events over IPC; jobs: [`AnalyzeArtifact`], [`RunDetonation`],
+//!   [`host::CreateProcess`].
+//! - [`guest`] - [`GuestPlugin`] runs inside an analysis VM and takes part
+//!   in detonations over gRPC; job: [`guest::CreateProcess`].
 
 pub mod guest;
 pub mod host;
 
-pub use guest::{GuestPlugin, LaunchResult, default_launch};
-pub use host::HostPlugin;
-
-use crate::health::HealthStatus;
-
-/// Base trait shared by all Malbox plugins (host and guest).
-///
-/// The only method is [`health_check`](Plugin::health_check), which
-/// defaults to reporting ready. Override it if your plugin needs warm-up
-/// time or depends on an external resource.
-pub trait Plugin: Send + Sync + 'static {
-    /// Return the plugin's current health status. Defaults to ready.
-    fn health_check(&self) -> HealthStatus {
-        HealthStatus::ready()
-    }
-}
+pub use guest::{GuestJobs, GuestPlugin, PreparedLaunch, default_create, default_resume};
+pub use host::{AnalyzeArtifact, HostJobs, HostPlugin, LaunchOutcome, LaunchSpec, RunDetonation};

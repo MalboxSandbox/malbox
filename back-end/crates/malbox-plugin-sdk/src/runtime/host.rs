@@ -8,25 +8,30 @@
 //!
 //! Gated behind the `host` feature flag.
 
+pub(crate) mod detonation;
+
 use crate::context::Context;
 use crate::error::{Result, SdkError};
+use crate::event::Event;
 use crate::meta::PluginMeta;
 use crate::plugin::HostPlugin;
 use crate::plugin_info::embedded_api;
-
+use detonation::Granted;
 use malbox_plugin_transport::ipc::headers::{
     EventKind, FLAG_IS_FINAL, ResponseKind, TaskResponseHeader,
 };
 use malbox_plugin_transport::ipc::{
-    ActiveTaskRequest, DaemonEventSubscriber, EventHeader, PluginEventPublisher,
-    PluginWakeupListener, TaskServer, decode_task_request, encode_artifact_meta,
+    ActiveTaskRequest, DaemonEventSubscriber, DaemonNotifyKind, EventHeader, PluginEventPublisher,
+    PluginWakeupListener, SessionClient, TaskServer, decode_task_request, encode_artifact_meta,
 };
 use malbox_plugin_transport::ipc::{
     CallbackProgression, IpcService, Node, NodeBuilder, WaitSetBuilder,
 };
+use malbox_plugin_transport::job_config;
+use malbox_plugin_transport::jobs::PluginJob;
 use malbox_plugin_transport::traits::TransportEmitter;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,12 +51,18 @@ pub struct HostRuntime<P> {
     // Task dispatch (request/response)
     task_server: TaskServer,
 
+    // Detonation session (request/response, plugin -> daemon)
+    session_client: SessionClient,
+
     // Events
     daemon_event_sub: DaemonEventSubscriber,
     plugin_event_pub: PluginEventPublisher,
 
     // WaitSet wakeup
     wakeup_listener: PluginWakeupListener,
+
+    // Context passed to `on_event` for system events
+    plugin_ctx: Context,
 
     // Lifecycle
     shutdown: AtomicBool,
@@ -98,6 +109,9 @@ impl<P: HostPlugin> HostRuntime<P> {
             SdkError::Init(format!("Failed to create daemon event subscriber: {e}"))
         })?;
 
+        let session_client = SessionClient::new(&node, &plugin_id)
+            .map_err(|e| SdkError::Init(format!("Failed to create session client: {e}")))?;
+
         let plugin_event_pub = PluginEventPublisher::new(&node, &plugin_id)
             .map_err(|e| SdkError::Init(format!("Failed to create plugin event publisher: {e}")))?;
 
@@ -111,9 +125,11 @@ impl<P: HostPlugin> HostRuntime<P> {
             meta,
             _node: node,
             task_server,
+            session_client,
             daemon_event_sub,
             plugin_event_pub,
             wakeup_listener,
+            plugin_ctx: Context::plugin_level(Arc::new(())),
             shutdown: AtomicBool::new(false),
         })
     }
@@ -127,7 +143,7 @@ impl<P: HostPlugin> HostRuntime<P> {
     /// logged, not returned.
     #[instrument(skip_all, fields(plugin = %self.meta.name()), err)]
     pub fn run(&self) -> Result<()> {
-        self.plugin.on_start(HashMap::new())?;
+        self.plugin.on_start(&HashMap::new())?;
 
         // Emit PluginStarted: the handshake announcing the plugin API this
         // binary embeds; the daemon rejects the plugin if it is unsupported.
@@ -210,11 +226,54 @@ impl<P: HostPlugin> HostRuntime<P> {
                 return;
             }
 
-            if let Ok(event) = event.to_event()
-                && let Err(e) = self.plugin.on_event(event)
+            if let Some(event) = event.to_event().ok().as_ref().and_then(Event::from_system)
+                && let Err(e) = self.plugin.on_event(&self.plugin_ctx, &event)
             {
                 error!(plugin = %self.meta.name(), error = %e, "on_event error");
             }
+        }
+    }
+
+    /// Run the job the task asks for: analyzing its artifact, or with
+    /// `detonation_jobs` (the `malbox.detonation_jobs` value) taking part in
+    /// a detonation.
+    fn run_job(&self, detonation_jobs: Option<&str>, task_ctx: &Context) -> Result<()> {
+        let jobs = self.plugin.jobs();
+        match detonation_jobs {
+            None => match jobs.analyzer() {
+                Some(analyze) => analyze(&self.plugin, task_ctx),
+                None => Err(SdkError::InvalidContext(
+                    "this plugin does not analyze artifacts",
+                )),
+            },
+            Some(value) => parse_granted(value).and_then(|granted| {
+                let granted = Granted {
+                    run: granted.contains(&PluginJob::RunDetonation),
+                    create: granted.contains(&PluginJob::CreateProcess),
+                };
+                if granted.run && jobs.runner().is_none() {
+                    return Err(SdkError::InvalidContext(
+                        "this plugin does not run detonations",
+                    ));
+                }
+                if granted.create && jobs.creator().is_none() {
+                    return Err(SdkError::InvalidContext(
+                        "this plugin does not create processes",
+                    ));
+                }
+                let notify = || {
+                    self.task_server
+                        .notify_daemon(DaemonNotifyKind::SessionRequest);
+                };
+                detonation::run(
+                    &self.plugin,
+                    &jobs,
+                    task_ctx,
+                    granted,
+                    &self.session_client,
+                    &notify,
+                )
+            }),
         }
     }
 
@@ -240,6 +299,8 @@ impl<P: HostPlugin> HostRuntime<P> {
             }
         };
 
+        // Present on detonation tasks only; decides which job runs.
+        let detonation_jobs = request.config.get(job_config::DETONATION_JOBS).cloned();
         let (result_tx, mut result_rx) = tokio::sync::mpsc::unbounded_channel();
 
         let emitter: Arc<dyn TransportEmitter + Send + Sync> = Arc::new(());
@@ -253,7 +314,7 @@ impl<P: HostPlugin> HostRuntime<P> {
             None,
         );
 
-        let result = self.plugin.on_task(&task_ctx);
+        let result = self.run_job(detonation_jobs.as_deref(), &task_ctx);
         task_ctx.close_result_channel();
 
         while let Ok(msg) = result_rx.try_recv() {
@@ -307,6 +368,16 @@ impl<P: HostPlugin> HostRuntime<P> {
     }
 }
 
+/// The jobs listed in a `malbox.detonation_jobs` value.
+fn parse_granted(value: &str) -> Result<BTreeSet<PluginJob>> {
+    value
+        .split(',')
+        .filter(|name| !name.is_empty())
+        .map(str::parse::<PluginJob>)
+        .collect::<std::result::Result<_, _>>()
+        .map_err(|_| SdkError::UnknownDetonationJobs(value.to_owned()))
+}
+
 use crate::context::message::{ResultKind as MsgResultKind, TaskResultMessage};
 use malbox_plugin_transport::ipc::headers::ResultFormat as IpcResultFormat;
 
@@ -320,6 +391,13 @@ fn forward_result_to_ipc(active_request: &ActiveTaskRequest, msg: &TaskResultMes
                 _ => IpcResultFormat::Bytes,
             },
         ),
+        MsgResultKind::SessionEvent => {
+            debug!(
+                task_id = msg.task_id,
+                "session events are only sent by guest plugins, skipping"
+            );
+            return;
+        }
         MsgResultKind::Error => {
             debug!(
                 task_id = msg.task_id,
@@ -375,5 +453,23 @@ fn forward_result_to_ipc(active_request: &ActiveTaskRequest, msg: &TaskResultMes
 
     if let Err(e) = active_request.send_response(&header, &payload) {
         debug!(task_id = msg.task_id, error = %e, "failed to forward result via IPC");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn granted_jobs_parse_and_unknown_names_are_refused() {
+        assert_eq!(parse_granted("").expect("empty"), BTreeSet::new());
+        assert_eq!(
+            parse_granted("run_detonation,create_process").expect("both"),
+            BTreeSet::from([PluginJob::RunDetonation, PluginJob::CreateProcess])
+        );
+        assert!(matches!(
+            parse_granted("run_detonation,monitor"),
+            Err(SdkError::UnknownDetonationJobs(value)) if value == "run_detonation,monitor"
+        ));
     }
 }
