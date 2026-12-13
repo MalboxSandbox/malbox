@@ -12,6 +12,8 @@ pub mod cli;
 pub mod core;
 /// Errors produced while locating, parsing, or validating configuration.
 pub mod error;
+/// Guest profiles, build presets and variant store locations (`[guest]`).
+pub mod guest;
 /// Guest communication transport settings.
 pub mod guest_access;
 /// File identification sources (`[identify]`).
@@ -41,6 +43,7 @@ pub use blob_storage::{S3StorageConfig, StorageBackendKind, StorageConfig, valid
 pub use cli::CliConfig;
 pub use core::Config;
 pub use error::ConfigError;
+pub use guest::GuestConfig;
 pub use guest_access::{GuestAccessConfig, TransportKind};
 pub use identify::IdentifyConfig;
 pub use images::ImagesConfig;

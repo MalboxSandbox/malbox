@@ -1,5 +1,5 @@
 use crate::{
-    Environment, LogLevel, PathConfig, blob_storage::StorageConfig,
+    Environment, LogLevel, PathConfig, blob_storage::StorageConfig, guest::GuestConfig,
     guest_access::GuestAccessConfig, identify::IdentifyConfig, images::ImagesConfig,
     machinery::MachineryConfig, machines::MachineConfig, orchestration::OrchestrationConfig,
     plugins::PluginsConfig, providers::ProvidersConfig, search::SearchConfig,
@@ -38,6 +38,9 @@ pub struct Config {
     #[serde(default)]
     /// Task orchestration limits and detonation profiles.
     pub orchestration: OrchestrationConfig,
+    #[serde(default)]
+    /// Guest profiles, build presets and the variant store.
+    pub guest: GuestConfig,
     #[serde(default)]
     /// File identification sources.
     pub identify: IdentifyConfig,
@@ -85,6 +88,7 @@ impl Config {
             guest_access: None,
             plugins: PluginsConfig::default(),
             orchestration: OrchestrationConfig::default(),
+            guest: GuestConfig::default(),
             identify: IdentifyConfig::default(),
             machines: Vec::new(),
         }

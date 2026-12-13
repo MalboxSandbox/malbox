@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -60,6 +61,11 @@ pub struct OrchestrationConfig {
     pub empty_result_cache_ttl_secs: u64,
     /// Rules mapping artifact types to detonation environments.
     pub detonation_profiles: Vec<DetonationProfileConfig>,
+    /// Who creates the sample process when no plugin listed for the
+    /// detonation does: `malbox.agent` (the guest agent) or `malbox.exec`.
+    pub create_process: String,
+    /// Directory of operator detonation packages, `<dir>/<platform>/<name>.toml`.
+    pub packages_dir: PathBuf,
 }
 
 impl Default for OrchestrationConfig {
@@ -86,6 +92,8 @@ impl Default for OrchestrationConfig {
             cache_ttl_secs: 604_800,
             empty_result_cache_ttl_secs: 86_400,
             detonation_profiles: Vec::new(),
+            create_process: "malbox.agent".to_string(),
+            packages_dir: default_packages_dir(),
         }
     }
 }
@@ -115,6 +123,18 @@ pub struct DetonationProfileConfig {
     #[serde(default = "default_profile_timeout")]
     /// Detonation time limit in seconds; defaults to 300.
     pub timeout_secs: u64,
+    /// Plugins taking part in this profile's detonations: host plugins,
+    /// helper guest plugins, or `malbox.agent` / `malbox.exec` to choose who
+    /// creates the sample process.
+    #[serde(default)]
+    pub plugins: Vec<String>,
+}
+
+fn default_packages_dir() -> PathBuf {
+    directories::ProjectDirs::from("org", "malbox", "malbox").map_or_else(
+        || PathBuf::from("/etc/malbox/packages"),
+        |dirs| dirs.config_dir().join("packages"),
+    )
 }
 
 fn default_profile_timeout() -> u64 {
@@ -132,7 +152,7 @@ fn invalid(field: impl Into<String>, message: impl Into<String>) -> ConfigError 
 ///
 /// # Errors
 ///
-/// Returns [`ConfigError::InvalidValue`] when a concurrency/attempt limit is zero, a
+/// Returns [`ConfigError::InvalidValue`] when `create_process` names no built-in process creator, a concurrency/attempt limit is zero, a
 /// profile uses a reserved or duplicate name, has a zero timeout, or an invalid regex.
 pub fn validate_orchestration(cfg: &OrchestrationConfig) -> Result<(), ConfigError> {
     for (field, value) in [
@@ -150,6 +170,12 @@ pub fn validate_orchestration(cfg: &OrchestrationConfig) -> Result<(), ConfigErr
         if value < 1 {
             return Err(invalid(field, "must be at least 1"));
         }
+    }
+    if !matches!(cfg.create_process.as_str(), "malbox.agent" | "malbox.exec") {
+        return Err(invalid(
+            "orchestration.create_process",
+            "must be malbox.agent or malbox.exec",
+        ));
     }
     let mut seen = HashSet::new();
     for p in &cfg.detonation_profiles {
@@ -195,6 +221,7 @@ mod tests {
             tags: vec![],
             guest_plugins: vec![],
             timeout_secs: 300,
+            plugins: vec![],
         }
     }
 
@@ -274,6 +301,58 @@ platform = "windows"
         assert_eq!(cfg.max_artifacts, 500);
         assert_eq!(cfg.detonation_profiles[0].timeout_secs, 300);
         validate_orchestration(&cfg).unwrap();
+    }
+
+    #[test]
+    fn rejects_unknown_create_process() {
+        assert_eq!(
+            OrchestrationConfig::default().create_process,
+            "malbox.agent"
+        );
+        for creator in ["auto", "", "clicker"] {
+            let cfg = OrchestrationConfig {
+                create_process: creator.into(),
+                ..Default::default()
+            };
+            assert!(validate_orchestration(&cfg).is_err(), "{creator:?}");
+        }
+        let cfg = OrchestrationConfig {
+            create_process: "malbox.exec".into(),
+            ..Default::default()
+        };
+        validate_orchestration(&cfg).unwrap();
+    }
+
+    #[test]
+    fn profile_plugins_parse() {
+        let cfg: OrchestrationConfig = toml::from_str(
+            r#"
+create_process = "malbox.exec"
+packages_dir = "/srv/packages"
+[[detonation_profiles]]
+name = "win"
+accepts = ".*"
+platform = "windows"
+plugins = ["clicker", "net"]
+"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.packages_dir, PathBuf::from("/srv/packages"));
+        assert_eq!(cfg.create_process, "malbox.exec");
+        assert_eq!(cfg.detonation_profiles[0].plugins, ["clicker", "net"]);
+
+        let old = toml::from_str::<OrchestrationConfig>(
+            r#"
+[[detonation_profiles]]
+name = "win"
+accepts = ".*"
+platform = "windows"
+monitors = []
+"#,
+        )
+        .expect_err("monitors is gone")
+        .to_string();
+        assert!(old.contains("unknown field"), "{old}");
     }
 
     #[test]

@@ -214,6 +214,8 @@ uri = "qemu:///system"
 # detonation_decision_window_secs = 60
 # cache_ttl_secs = 604800
 # empty_result_cache_ttl_secs = 86400
+# create_process = "malbox.agent"   # malbox.agent | malbox.exec; used when no listed plugin creates the process
+# packages_dir = "/etc/malbox/packages"    # your detonation packages: <dir>/<platform>/<name>.toml
 
 # [[orchestration.detonation_profiles]]
 # name = "win10-default"
@@ -223,3 +225,19 @@ uri = "qemu:///system"
 # tags = []
 # guest_plugins = []                   # empty = every guest plugin in the snapshot
 # timeout_secs = 300
+# plugins = []   # host plugins taking part; helper plugins or malbox.agent/malbox.exec to choose who creates the process
+
+# -----------------------------------------------------------------------------
+# Guest profiles and build presets
+# -----------------------------------------------------------------------------
+# Guest profiles name everything malbox installs in a guest (paths, ports,
+# account, scheduled tasks, certificate name); build presets control how guest
+# plugin builds are hardened. Every key is optional; the values below are the
+# defaults.
+
+# [guest]
+# profiles_dir = "/etc/malbox/guest-profiles"        # <dir>/<name>.toml; default.toml replaces the built-in
+# build_presets_dir = "/etc/malbox/build-presets"    # <dir>/<name>.toml; default.toml replaces the built-in
+# variants_dir = "/var/lib/malbox/guest-variants"    # built variants: <plugin>/<platform>/<build_preset>/<id>/
+# default_profile = "default"                        # used when `machine provision` names none
+# default_build_preset = "default"                   # used when `daemon guest build` names none
