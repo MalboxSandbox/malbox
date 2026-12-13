@@ -64,22 +64,7 @@ pub async fn execute(
                     .build_output("Release has no malbox CLI asset for this platform; skipping"),
             }
 
-            match release_arch().and_then(|arch| release.find_python_sdk_asset(arch)) {
-                Some(wheel) => {
-                    let bytes = crate::steps::download_with_progress(
-                        github,
-                        release,
-                        &wheel.browser_download_url,
-                        "Python plugin SDK",
-                        observer,
-                    )
-                    .await?;
-                    install_python_sdk_wheel(&python_sdk_dir(install_dir), &wheel.name, &bytes)?;
-                }
-                None => observer.build_output(
-                    "Release has no Python plugin SDK wheel for this platform; Python plugins with [runtime.python] cannot be installed until one is provided",
-                ),
-            }
+            download_python_sdk_wheel(github, release, install_dir, observer).await?;
         }
         DaemonSource::Compile => {
             crate::steps::ensure_tool("cargo", "install Rust via https://rustup.rs", Step::Daemon)
@@ -154,6 +139,31 @@ pub fn python_sdk_dir(install_dir: &Path) -> PathBuf {
         .join("share")
         .join("malbox")
         .join("python")
+}
+
+/// Download the release's Python plugin SDK wheel for this platform, if it
+/// has one, into the SDK directory next to `install_dir`.
+async fn download_python_sdk_wheel(
+    github: &GitHubClient,
+    release: &Release,
+    install_dir: &Path,
+    observer: &dyn ProgressObserver,
+) -> crate::Result<()> {
+    let Some(wheel) = release_arch().and_then(|arch| release.find_python_sdk_asset(arch)) else {
+        observer.build_output(
+            "Release has no Python plugin SDK wheel for this platform; Python plugins with [runtime.python] cannot be installed until one is provided",
+        );
+        return Ok(());
+    };
+    let bytes = crate::steps::download_with_progress(
+        github,
+        release,
+        &wheel.browser_download_url,
+        "Python plugin SDK",
+        observer,
+    )
+    .await?;
+    install_python_sdk_wheel(&python_sdk_dir(install_dir), &wheel.name, &bytes)
 }
 
 /// Replace any SDK wheel in `dir` with `bytes` named `name`.
