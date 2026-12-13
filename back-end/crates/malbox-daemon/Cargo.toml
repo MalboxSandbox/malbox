@@ -28,6 +28,8 @@ malbox-plugin-internal = { path = "../malbox-plugin-internal" }
 malbox-plugin-registry = { path = "../malbox-plugin-registry" }
 malbox-plugin-wasm = { path = "../malbox-plugin-wasm" }
 malbox-pki = { path = "../malbox-pki" }
+malbox-guest-profile = { path = "../malbox-guest-profile" }
+malbox-build-preset = { path = "../malbox-build-preset" }
 
 # Provider implementations (optional, feature-gated)
 malbox-provider-libvirt = { path = "../malbox-provider-libvirt", optional = true }

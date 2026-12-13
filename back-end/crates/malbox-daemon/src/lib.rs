@@ -43,6 +43,26 @@ mod wasm_store;
 
 pub use error::DaemonError;
 
+/// Start the search indexer.
+async fn start_search(
+    config: &Config,
+    db: &PgPool,
+    shutdown_token: &CancellationToken,
+) -> error::Result<(
+    Arc<malbox_search::SearchService>,
+    tokio::task::JoinHandle<()>,
+)> {
+    let _span = info_span!("init.search").entered();
+    malbox_search::start(&config.search, db.clone(), shutdown_token.child_token())
+        .await
+        .map_err(|e| match e {
+            malbox_search::SearchError::Config(msg) => {
+                DaemonError::Configuration(format!("Invalid search config: {msg}"))
+            }
+            e => DaemonError::Internal(format!("Failed to start search: {e}")),
+        })
+}
+
 /// Boots every daemon subsystem, serves HTTP until `shutdown_token` fires, then tears down.
 ///
 /// # Errors
@@ -66,7 +86,14 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
     start_plugin_store_sweep(&db, &shutdown_token);
 
     let (provider_arc, transport) = init_provider(config)?;
-    let registry = init_registry(config)?;
+    // The scan runs each host plugin's `--describe`, so it blocks.
+    let registry = {
+        let plugins = config.plugins.clone();
+        let span = tracing::Span::current();
+        tokio::task::spawn_blocking(move || span.in_scope(|| init_registry(&plugins)))
+            .await
+            .map_err(|e| DaemonError::Internal(format!("Plugin registry task failed: {e}")))??
+    };
 
     let (pki, machine_pool) = init_machine_pool(config, &provider_arc, &db)?;
     reconcile_machines(&machine_pool, config).await?;
@@ -90,17 +117,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
 
     let blobs = init_blob_store(config).await?;
 
-    let (search, search_join) = {
-        let _span = info_span!("init.search").entered();
-        malbox_search::start(&config.search, db.clone(), shutdown_token.child_token())
-            .await
-            .map_err(|e| match e {
-                malbox_search::SearchError::Config(msg) => {
-                    DaemonError::Configuration(format!("Invalid search config: {msg}"))
-                }
-                e => DaemonError::Internal(format!("Failed to start search: {e}")),
-            })?
-    };
+    let (search, search_join) = start_search(config, &db, &shutdown_token).await?;
 
     let (orchestrator, orchestrator_join) = {
         let _span = info_span!("init.orchestrator").entered();
@@ -110,6 +127,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
             settings: Arc::new(config.orchestration.clone()),
             identifier: Arc::<Identifier>::clone(&identifier),
             events: Arc::new(plugin_manager.emitter().clone()),
+            guest: Arc::new(config.guest.clone()),
         };
         malbox_scheduler::start(
             core,
@@ -391,10 +409,10 @@ fn init_provider(
 
 /// Ensures the plugin directory exists and loads the plugin registry from it,
 /// watching the directory when `plugins.watch` is set.
-fn init_registry(config: &Config) -> error::Result<Arc<PluginRegistry>> {
+fn init_registry(plugins: &malbox_config::PluginsConfig) -> error::Result<Arc<PluginRegistry>> {
     let _span = info_span!("init.plugins").entered();
 
-    let plugin_dir = &config.plugins.directory;
+    let plugin_dir = &plugins.directory;
 
     // Ensure plugin directory exists
     if !plugin_dir.exists() {
@@ -407,9 +425,9 @@ fn init_registry(config: &Config) -> error::Result<Arc<PluginRegistry>> {
     }
 
     let settings = Arc::new(RegistrySettings {
-        plugins: config.plugins.clone(),
+        plugins: plugins.clone(),
     });
-    let registry = if config.plugins.watch {
+    let registry = if plugins.watch {
         PluginRegistry::watching(plugin_dir.clone(), settings)
     } else {
         PluginRegistry::new(plugin_dir.clone(), settings)
@@ -420,7 +438,7 @@ fn init_registry(config: &Config) -> error::Result<Arc<PluginRegistry>> {
 
     info!(
         dir = %plugin_dir.display(),
-        watch = config.plugins.watch,
+        watch = plugins.watch,
         "Plugin registry initialized"
     );
 
@@ -439,7 +457,18 @@ fn init_machine_pool(
     let pki = GuestPki::load_or_create(&config.paths.data_dir.join("pki"))
         .map_err(|e| DaemonError::Internal(format!("Failed to load guest plugin CA: {e}")))?;
     let pki = Arc::new(pki);
-    let pool = MachinePool::new(Arc::clone(provider), db.clone(), Arc::clone(&pki));
+    let guest = &config.guest;
+    let pool = MachinePool::new(
+        Arc::clone(provider),
+        db.clone(),
+        Arc::clone(&pki),
+        malbox_resources::GuestArtifacts {
+            profiles: malbox_guest_profile::ProfileStore::new(&guest.profiles_dir),
+            default_profile: guest.default_profile.clone(),
+            build_presets: malbox_build_preset::PresetStore::new(&guest.build_presets_dir),
+            variants: malbox_build_preset::VariantStore::new(&guest.variants_dir),
+        },
+    );
     Ok((pki, Arc::new(pool)))
 }
 
@@ -518,7 +547,15 @@ fn start_plugin_reload(
             }
 
             let before = registry.snapshot();
-            let diff = registry.apply_pending();
+            // Rescanning runs host plugins' `--describe`, so it blocks.
+            let rescan = Arc::clone(&registry);
+            let diff = match tokio::task::spawn_blocking(move || rescan.apply_pending()).await {
+                Ok(diff) => diff,
+                Err(e) => {
+                    warn!(error = %e, "Plugin rescan task failed");
+                    continue;
+                }
+            };
             for (dir, error) in &diff.errors {
                 warn!(dir = %dir.display(), %error, "Plugin directory not reloaded");
             }
