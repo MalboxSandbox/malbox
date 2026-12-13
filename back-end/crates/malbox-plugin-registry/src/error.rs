@@ -205,6 +205,10 @@ pub enum RegistryError {
     /// An install step failed.
     #[error("{0}")]
     StepFailed(String),
+
+    /// A build preset, hook or the variant store failed.
+    #[error(transparent)]
+    BuildPreset(#[from] malbox_build_preset::PresetError),
 }
 
 /// Result alias using [`RegistryError`].

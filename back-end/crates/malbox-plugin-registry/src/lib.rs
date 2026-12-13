@@ -25,6 +25,8 @@ pub mod resolve;
 pub mod source;
 /// Checks for newer versions of installed plugins.
 pub mod update;
+/// Build preset builds of guest plugin variants.
+pub mod variants;
 /// Offline verification of plugin directories and release assets for
 /// registry CI.
 pub mod verify;

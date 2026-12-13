@@ -282,9 +282,24 @@ async fn run_command_streaming(
     context: &str,
     observer: &dyn ProgressObserver,
 ) -> Result<ExitStatus> {
-    let mut child = tokio::process::Command::new(program)
-        .args(args)
-        .current_dir(cwd)
+    let mut command = tokio::process::Command::new(program);
+    command.args(args).current_dir(cwd);
+    run_streaming(command, plugin_name, context, observer, &mut |line| {
+        observer.build_output(line);
+    })
+    .await
+}
+
+/// Run `command`, passing each stdout line to `on_stdout` and each stderr
+/// line to `observer`; a failure carries `context` and the stderr.
+pub(crate) async fn run_streaming(
+    mut command: tokio::process::Command,
+    plugin_name: &str,
+    context: &str,
+    observer: &dyn ProgressObserver,
+    on_stdout: &mut (dyn FnMut(&str) + Send),
+) -> Result<ExitStatus> {
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -296,35 +311,23 @@ async fn run_command_streaming(
     let mut stderr_reader = BufReader::new(stderr).lines();
 
     let mut stderr_buf = String::new();
-
-    loop {
+    let mut stdout_open = true;
+    let mut stderr_open = true;
+    while stdout_open || stderr_open {
         tokio::select! {
-            line = stdout_reader.next_line() => {
-                match line? {
-                    Some(line) => observer.build_output(&line),
-                    None => break,
+            line = stdout_reader.next_line(), if stdout_open => match line? {
+                Some(line) => on_stdout(&line),
+                None => stdout_open = false,
+            },
+            line = stderr_reader.next_line(), if stderr_open => match line? {
+                Some(line) => {
+                    stderr_buf.push_str(&line);
+                    stderr_buf.push('\n');
+                    observer.build_output(&line);
                 }
-            }
-            line = stderr_reader.next_line() => {
-                match line? {
-                    Some(line) => {
-                        stderr_buf.push_str(&line);
-                        stderr_buf.push('\n');
-                        observer.build_output(&line);
-                    }
-                    None => break,
-                }
-            }
+                None => stderr_open = false,
+            },
         }
-    }
-
-    while let Some(line) = stdout_reader.next_line().await? {
-        observer.build_output(&line);
-    }
-    while let Some(line) = stderr_reader.next_line().await? {
-        stderr_buf.push_str(&line);
-        stderr_buf.push('\n');
-        observer.build_output(&line);
     }
 
     let status = child.wait().await?;

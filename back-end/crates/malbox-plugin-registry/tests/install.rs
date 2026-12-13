@@ -66,7 +66,7 @@ fn write_script_plugin(dir: &Path, version: &str, api: Option<&str>) {
 async fn installed_plugins_dir(tmp: &TempDir) -> std::path::PathBuf {
     let plugins_dir = tmp.path().join("plugins");
     let good = tmp.path().join("good");
-    write_script_plugin(&good, "1.0.0", Some("2.0"));
+    write_script_plugin(&good, "1.0.0", Some("3.0"));
     let installed = install_from_local(
         &good,
         "py-plugin",
@@ -78,7 +78,7 @@ async fn installed_plugins_dir(tmp: &TempDir) -> std::path::PathBuf {
     .expect("compatible plugin installs");
     assert_eq!(
         installed.api.map(|a| a.to_string()).as_deref(),
-        Some("2.0"),
+        Some("3.0"),
         "recorded API"
     );
     plugins_dir
@@ -152,7 +152,7 @@ async fn release_version_must_match_manifest() {
     let plugins_dir = installed_plugins_dir(&tmp).await;
 
     let mislabeled = tmp.path().join("mislabeled");
-    write_script_plugin(&mislabeled, "1.1.0", Some("2.0"));
+    write_script_plugin(&mislabeled, "1.1.0", Some("3.0"));
     let checks = StageChecks {
         expected_version: Some("1.2.0".into()),
         api_check: ApiCheck::Ignore,
@@ -197,7 +197,7 @@ async fn git_source_installs_prebuilt_wasm_component() {
     std::fs::create_dir_all(&repo).unwrap();
     std::fs::write(
         repo.join("plugin.toml"),
-        "[plugin]\nname = \"wasm-plugin\"\nversion = \"0.1.0\"\ntype = \"host\"\napi = \"2.2\"\ncomponent = \"plugin.wasm\"\n[runtime]\nstate = \"persistent\"\nexecution = \"sequential\"\n",
+        "[plugin]\nname = \"wasm-plugin\"\nversion = \"0.1.0\"\ntype = \"host\"\napi = \"3.0\"\ncomponent = \"plugin.wasm\"\n[runtime]\nstate = \"persistent\"\nexecution = \"sequential\"\n",
     )
     .unwrap();
     std::fs::write(repo.join("plugin.wasm"), b"\0asm\x0d\0\x01\0").unwrap();

@@ -6,6 +6,9 @@ edition = "2024"
 [dependencies]
 malbox-installer = { path = "../malbox-installer" }
 malbox-plugin-manifest = { path = "../malbox-plugin-manifest", features = ["binary"] }
+malbox-plugin-transport = { path = "../malbox-plugin-transport" }
+malbox-build-preset = { path = "../malbox-build-preset" }
+getrandom = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 serde = { workspace = true }
