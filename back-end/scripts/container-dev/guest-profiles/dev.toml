@@ -1,0 +1,36 @@
+# Linux guest profile for the container dev setup: every guest-visible name
+# comes from a random code drawn per snapshot. Use it with
+# MALBOX_DEV_GUEST_PROFILE=dev.
+[profile]
+name = "dev"
+# Deploy variants built with build-presets/dev.toml (malbox daemon guest build).
+build_preset = "dev"
+
+[vars]
+code = { from = "random", class = "lower", len = 8 }
+
+[agent]
+port_base   = { from = "range", min = 20000, max = 40000 }
+bind        = "any"
+server_name = "{code}.internal"
+
+[agent.linux]
+user             = "{code}"
+sample_dir       = "/var/lib/{code}/work"
+artifact_dir     = "/var/lib/{code}/out"
+stash_dir        = "/var/lib/{code}/cache"
+log_dir          = "/var/lib/{code}/log"
+external_log_dir = "/var/lib/{code}/trace"
+# Per plugin: a random token keeps several plugins apart.
+file             = "/usr/local/lib/{code}/{random:6}"
+# The container provider's command only runs /opt/malbox/autostart/*.
+autostart        = "/opt/malbox/autostart/{random:8}.sh"
+
+[stage]
+dir    = "{temp}/{random:8}"
+helper = "{random:8}"
+spec   = "{random:8}.tmp"
+
+[sample]
+dir  = "{sample_dir}"
+name = "{original_name}"

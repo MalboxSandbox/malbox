@@ -19,6 +19,10 @@
 #   MALBOX_DEV_PG_PORT  dedicated Postgres port (default 5433)
 #   MALBOX_DEV_TIMEOUT  task timeout for `submit` in seconds (default 60)
 #   MALBOX_DEV_STATE    state directory (default back-end/.data/container-dev)
+#   MALBOX_DEV_GUEST_PROFILE  guest profile template for provisioning (e.g. dev,
+#                       from guest-profiles/); default: the daemon's built-in
+#                       default guest profile. A guest profile with a build
+#                       preset (dev) gets its variants built by `up`
 #
 # Host prerequisites: rootful Podman or Docker; the community.docker Ansible
 # collection (`ansible-galaxy collection install community.docker`).
@@ -162,10 +166,9 @@ build_plugin() {
     local src=$STATE/build/$PLUGIN
     log "Building $PLUGIN as a static musl binary"
     mkdir -p "$src"
-    # Copy the example (minus its target/) and swap in the Linux manifest; the
-    # plugin's runtime settings are compiled in from plugin.toml.
+    # Copy the example (minus its target/); the plugin's runtime settings are
+    # compiled in from plugin.toml.
     find "$example" -mindepth 1 -maxdepth 1 ! -name target -exec cp -r {} "$src/" \;
-    cp "$HERE/$PLUGIN.plugin.toml" "$src/plugin.toml"
     sed -i "s|path = \"../../../crates/malbox-plugin-sdk\"|path = \"$BACKEND/crates/malbox-plugin-sdk\"|" "$src/Cargo.toml"
     grep -q "path = \"$BACKEND/crates/malbox-plugin-sdk\"" "$src/Cargo.toml" ||
         die "could not repoint the plugin SDK dependency in $src/Cargo.toml"
@@ -226,6 +229,33 @@ register_image() {
     # The daemon moves the archive into [images].store_path.
     malbox image register --name "$IMAGE" --platform linux --arch x64 \
         --path "$STATE/$BUILD_IMAGE.tar" --image-format tar
+}
+
+# Operator guest profile and build preset templates shipped with this setup.
+install_guest_templates() {
+    local dir file
+    for dir in guest-profiles build-presets; do
+        for file in "$HERE/$dir"/*.toml; do
+            [[ -e $file ]] && install -m 0644 "$file" "$STATE/$dir/"
+        done
+    done
+    return 0
+}
+
+# Build the guest plugin's variants when the guest profile deploys a build
+# preset's variants (guest-profiles/dev.toml does). Kept across `up`; `clean`
+# removes them.
+build_variants() {
+    local profile=$HERE/guest-profiles/${MALBOX_DEV_GUEST_PROFILE:-}.toml preset
+    [[ -n ${MALBOX_DEV_GUEST_PROFILE:-} && -f $profile ]] || return 0
+    preset=$(sed -n 's/^build_preset *= *"\(.*\)".*/\1/p' "$profile")
+    [[ -n $preset ]] || return 0
+    ls "$STATE/variants/$PLUGIN/linux-x64/$preset"/*/variant.json >/dev/null 2>&1 && return 0
+    [[ -f $STATE/malbox.toml ]] || write_config no
+    log "Building $PLUGIN variants with build preset $preset"
+    MALBOX_CONFIG=$STATE/malbox.toml "$MALBOX_BIN" daemon guest build \
+        --source "$BACKEND/examples/plugins/$PLUGIN" --build-preset "$preset" \
+        --platform linux-x64 --count 2 >/dev/null
 }
 
 # --- daemon -----------------------------------------------------------------
@@ -323,8 +353,10 @@ provision() {
         return 0
     fi
     log "Provisioning $PLUGIN via Ansible (community.docker.docker_api)"
+    local profile=()
+    [[ -n ${MALBOX_DEV_GUEST_PROFILE:-} ]] && profile=(--guest-profile "$MALBOX_DEV_GUEST_PROFILE")
     malbox machine provision "$MACHINE" --provisioner ansible --snapshot "$SNAPSHOT" \
-        --config "{\"playbook\": \"$PLAYBOOK\"}" --plugins "$PLUGIN"
+        --config "{\"playbook\": \"$PLAYBOOK\"}" --plugins "$PLUGIN" "${profile[@]}"
     [[ -n $(snapshot_id "$id") ]] || die "provisioning did not create snapshot '$SNAPSHOT'; see $LOG"
     wait_machine_ready
 }
@@ -335,12 +367,15 @@ cmd_up() {
     require cargo initdb pg_ctl psql createdb ansible-playbook ansible-galaxy python3 curl uv maturin
     ansible-galaxy collection list community.docker 2>/dev/null | grep -q community.docker ||
         die "Ansible collection missing: ansible-galaxy collection install community.docker"
-    mkdir -p "$STATE/images" "$STATE/plugins" "$STATE/bin"
+    mkdir -p "$STATE/images" "$STATE/plugins" "$STATE/bin" \
+        "$STATE/guest-profiles" "$STATE/build-presets" "$STATE/variants"
+    install_guest_templates
 
     engine_up
     pg_up
     build_daemon
     build_plugin
+    build_variants
     daemon_stop
 
     if ! image_registered; then
@@ -472,7 +507,7 @@ logs) cmd_logs ;;
 down) cmd_down ;;
 clean) cmd_clean ;;
 *)
-    sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
     ;;
 esac

@@ -1,0 +1,18 @@
+# Build preset for the container dev setup: the default build preset plus the
+# SDK's quiet feature and a size-optimised, stripped release profile. The dev
+# guest profile (MALBOX_DEV_GUEST_PROFILE=dev) deploys variants built with it:
+#   malbox daemon guest build --source examples/plugins/guest-exec-checker --build-preset dev --platform linux-x64
+[preset]
+name = "dev"
+
+[cargo]
+profile     = { strip = "symbols", debug = false, lto = "fat", codegen_units = 1 }
+remap_paths = true
+features    = ["malbox-plugin-sdk/quiet"]
+
+[cmake]
+build_type = "Release"
+defines    = {}
+
+[validate]
+deny = ["malbox", "mbxp"]

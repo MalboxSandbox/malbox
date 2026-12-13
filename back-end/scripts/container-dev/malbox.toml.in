@@ -31,14 +31,17 @@ subnet = "172.30.1.0/24"
 store_path = "@STATE@/images"
 
 [guest_access]
+# Samples go to the snapshot guest profile's sample dir.
 transport = "docker-exec"
-[guest_access.config]
-# Must equal the guest plugin's compiled sample_dir (unix default).
-sample_dir = "/tmp/malbox/samples"
 
 [plugins]
 directory = "@STATE@/plugins"
 watch = false
+
+[guest]
+profiles_dir = "@STATE@/guest-profiles"
+build_presets_dir = "@STATE@/build-presets"
+variants_dir = "@STATE@/variants"
 
 [[orchestration.detonation_profiles]]
 name = "linux-dev"
