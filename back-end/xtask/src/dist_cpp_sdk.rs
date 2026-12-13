@@ -1,8 +1,12 @@
 //! Build and package the C++ plugin SDK distribution.
 //!
-//! Produces a self-contained directory at `crates/malbox-plugin-sdk-cpp/dist/`
+//! Produces a self-contained directory at `crates/malbox-plugin-sdk-cpp/dist-linux/`
 //! (or `dist-windows/` for Windows targets) containing the static library,
-//! C/C++ headers, and CMake config files.
+//! C/C++ headers, and CMake config files. `--quiet` builds the library with
+//! the SDK's `quiet` feature into `dist-<os>-quiet/`, whose CMake target
+//! defines `MALBOX_QUIET` for its consumers. The quiet library is built with
+//! host paths remapped to neutral ones, so plugins linked against it pass
+//! guest build preset binary validation.
 
 use std::{
     env, fs,
@@ -11,13 +15,13 @@ use std::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Target {
+pub(crate) enum Target {
     Linux,
     Windows,
 }
 
 impl Target {
-    fn rust_target(self) -> &'static str {
+    pub(crate) fn rust_target(self) -> &'static str {
         match self {
             Target::Linux => "x86_64-unknown-linux-gnu",
             Target::Windows => "x86_64-pc-windows-gnu",
@@ -45,20 +49,30 @@ impl Target {
         }
     }
 
-    fn dist_dir_name(self) -> &'static str {
-        match self {
-            Target::Linux => "dist-linux",
-            Target::Windows => "dist-windows",
+    fn dist_dir_name(self, quiet: bool) -> &'static str {
+        match (self, quiet) {
+            (Target::Linux, false) => "dist-linux",
+            (Target::Windows, false) => "dist-windows",
+            (Target::Linux, true) => "dist-linux-quiet",
+            (Target::Windows, true) => "dist-windows-quiet",
         }
     }
 }
 
 pub fn run() {
     let target = parse_target();
+    let quiet = env::args().any(|a| a == "--quiet");
 
     let root = workspace_root();
     let sdk_crate = root.join("crates/malbox-plugin-sdk-cpp");
-    let dist = sdk_crate.join(target.dist_dir_name());
+    let dist = sdk_crate.join(target.dist_dir_name(quiet));
+    // Quiet builds turn tracing off; a separate target dir keeps them from
+    // invalidating the regular build's cache.
+    let target_dir = if quiet {
+        root.join("target/quiet")
+    } else {
+        root.join("target")
+    };
 
     // Clean previous dist
     let _ = fs::remove_dir_all(&dist);
@@ -68,17 +82,31 @@ pub fn run() {
     println!("Building malbox-plugin-sdk-cpp (release, {rust_target})...");
 
     let mut cargo_args = vec!["build", "--release", "-p", "malbox-plugin-sdk-cpp"];
-    if target == Target::Windows {
-        cargo_args.extend([
+    match (target, quiet) {
+        (Target::Windows, quiet) => cargo_args.extend([
             "--target",
             rust_target,
             "--no-default-features",
             "--features",
-            "guest",
-        ]);
+            if quiet { "guest,quiet" } else { "guest" },
+        ]),
+        (Target::Linux, true) => cargo_args.extend(["--features", "quiet"]),
+        (Target::Linux, false) => {}
     }
 
-    run_cmd(Command::new("cargo").args(&cargo_args).current_dir(&root));
+    let mut sdk_build = Command::new("cargo");
+    sdk_build
+        .args(&cargo_args)
+        .arg("--target-dir")
+        .arg(&target_dir)
+        .current_dir(&root);
+    if quiet {
+        sdk_build.env(
+            "CARGO_ENCODED_RUSTFLAGS",
+            quiet_rustflags(&root, &target_dir, rust_target).join("\x1f"),
+        );
+    }
+    run_cmd(&mut sdk_build);
 
     let codegen_target = target.codegen_rust_target();
     println!("Building malbox-codegen (release, {codegen_target})...");
@@ -118,15 +146,14 @@ pub fn run() {
     // Rust puts output under target/<triple>/release/ for cross builds,
     // and target/<triple>/release/ for native builds too (because .cargo/config.toml
     // sets [build] target = "x86_64-unknown-linux-gnu").
-    let lib_src = root
-        .join("target")
+    let lib_src = target_dir
         .join(rust_target)
         .join("release")
         .join(target.lib_name());
 
     // For windows-gnu, cargo produces a .a file, not .lib
     let lib_src = if target == Target::Windows && !lib_src.exists() {
-        root.join("target")
+        target_dir
             .join(rust_target)
             .join("release")
             .join("libmalbox_plugin_sdk_cpp.a")
@@ -140,6 +167,9 @@ pub fn run() {
     let cmake_dst = dist.join("cmake");
     copy_dir_glob(&sdk_crate.join("cmake"), "cmake", &cmake_dst);
     stamp_package_version(&root, &cmake_dst.join("MalboxPluginSDKConfigVersion.cmake"));
+    if quiet {
+        mark_quiet(&cmake_dst.join("MalboxPluginSDKTargets.cmake"));
+    }
 
     // For Windows, also copy the MinGW toolchain file
     if target == Target::Windows {
@@ -165,7 +195,21 @@ pub fn run() {
     println!("Done! Distribution assembled at: {}", dist.display());
 }
 
-fn parse_target() -> Target {
+/// Make the imported target define `MALBOX_QUIET`, which compiles the
+/// `MALBOX_LOG_*` macros out of the plugin.
+fn mark_quiet(targets: &Path) {
+    let mut text = fs::read_to_string(targets)
+        .unwrap_or_else(|e| panic!("failed to read `{}`: {e}", targets.display()));
+    text.push_str(
+        "\n# Quiet distribution: no log calls in the plugin binary.\n\
+         set_property(TARGET MalboxPluginSDK::MalboxPluginSDK APPEND PROPERTY\n    \
+         INTERFACE_COMPILE_DEFINITIONS MALBOX_QUIET\n)\n",
+    );
+    fs::write(targets, text)
+        .unwrap_or_else(|e| panic!("failed to write `{}`: {e}", targets.display()));
+}
+
+pub(crate) fn parse_target() -> Target {
     let args: Vec<String> = env::args().collect();
     for (i, arg) in args.iter().enumerate() {
         if arg == "--target"
@@ -184,7 +228,7 @@ fn parse_target() -> Target {
     Target::Linux
 }
 
-fn workspace_root() -> PathBuf {
+pub(crate) fn workspace_root() -> PathBuf {
     // CARGO_MANIFEST_DIR is xtask/, so workspace root is one level up.
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     Path::new(manifest_dir)
@@ -193,7 +237,114 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn run_cmd(cmd: &mut Command) {
+/// Rustflags of the quiet build: the flags cargo would otherwise take from
+/// the environment (`CARGO_ENCODED_RUSTFLAGS` replaces them all) followed by
+/// `--remap-path-prefix` flags that map the cargo registry and git
+/// checkouts, the Rust sysroot, the workspace, the target dir, the local
+/// packages' build-script output dirs and the relative workspace-member
+/// paths cargo passes to rustc onto neutral paths. Rustflags from cargo
+/// config files are not carried over; the repository's config sets none.
+fn quiet_rustflags(root: &Path, target_dir: &Path, triple: &str) -> Vec<String> {
+    let output = Command::new("cargo")
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|e| panic!("failed to run `cargo metadata`: {e}"));
+    if !output.status.success() {
+        eprintln!(
+            "`cargo metadata` failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        std::process::exit(output.status.code().unwrap_or(1));
+    }
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("cargo metadata prints JSON");
+    let workspace = metadata["workspace_root"]
+        .as_str()
+        .map_or_else(|| root.to_path_buf(), PathBuf::from);
+    let packages: Vec<(&str, &Path)> = metadata["packages"]
+        .as_array()
+        .expect("cargo metadata lists packages")
+        .iter()
+        .filter_map(|p| {
+            let name = p["name"].as_str()?;
+            let dir = Path::new(p["manifest_path"].as_str()?).parent()?;
+            Some((name, dir))
+        })
+        .collect();
+
+    let mut pairs: Vec<(PathBuf, String)> = vec![
+        (workspace.clone(), "/w".to_string()),
+        (target_dir.to_path_buf(), "/o".to_string()),
+    ];
+    if let Some(home) = cargo_home() {
+        pairs.push((home.join("registry/src"), "/r".to_string()));
+        pairs.push((home.join("git/checkouts"), "/g".to_string()));
+    }
+    let sysroot = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|e| panic!("failed to run `rustc --print sysroot`: {e}"));
+    let sysroot = String::from_utf8_lossy(&sysroot.stdout).trim().to_string();
+    if !sysroot.is_empty() {
+        pairs.push((PathBuf::from(sysroot), "/t".to_string()));
+    }
+    let build = target_dir.join(triple).join("release").join("build");
+    for (i, (name, dir)) in packages.iter().enumerate() {
+        // `build/<name>-<hash>/out`; a longer name sharing the prefix sorts
+        // after this one and wins.
+        pairs.push((build.join(name), format!("/o/b{i}")));
+        // Cargo passes workspace members to rustc relative to the root.
+        if let Ok(relative) = dir.strip_prefix(&workspace)
+            && !relative.as_os_str().is_empty()
+        {
+            pairs.push((relative.to_path_buf(), format!("/s{i}")));
+        }
+    }
+    // rustc applies the last matching flag: longest prefixes last.
+    pairs.sort_by_key(|(dir, _)| dir.as_os_str().len());
+
+    let mut flags = inherited_rustflags(triple);
+    flags.extend(
+        pairs
+            .into_iter()
+            .map(|(dir, to)| format!("--remap-path-prefix={}={to}", dir.display())),
+    );
+    flags
+}
+
+/// The rustflags cargo would take from the environment for `triple`, in
+/// cargo's order of precedence (the first source set wins).
+fn inherited_rustflags(triple: &str) -> Vec<String> {
+    let set = |var: &str| env::var(var).ok().filter(|v| !v.trim().is_empty());
+    if let Some(encoded) = set("CARGO_ENCODED_RUSTFLAGS") {
+        return encoded.split('\x1f').map(String::from).collect();
+    }
+    let target_var = format!(
+        "CARGO_TARGET_{}_RUSTFLAGS",
+        triple.to_uppercase().replace(['-', '.'], "_")
+    );
+    ["RUSTFLAGS", target_var.as_str(), "CARGO_BUILD_RUSTFLAGS"]
+        .into_iter()
+        .find_map(set)
+        .map(|flags| flags.split_whitespace().map(String::from).collect())
+        .unwrap_or_default()
+}
+
+/// `$CARGO_HOME`, else `$HOME/.cargo`.
+fn cargo_home() -> Option<PathBuf> {
+    env::var_os("CARGO_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".cargo"))
+        })
+}
+
+pub(crate) fn run_cmd(cmd: &mut Command) {
     let status = cmd
         .status()
         .unwrap_or_else(|e| panic!("failed to run `{cmd:?}`: {e}"));
@@ -243,7 +394,7 @@ fn stamp_package_version(root: &Path, version_file: &Path) {
         .unwrap_or_else(|e| panic!("failed to write `{}`: {e}", version_file.display()));
 }
 
-fn copy_file(src: &Path, dst: &Path) {
+pub(crate) fn copy_file(src: &Path, dst: &Path) {
     fs::copy(src, dst).unwrap_or_else(|e| {
         panic!(
             "failed to copy `{}` -> `{}`: {e}",

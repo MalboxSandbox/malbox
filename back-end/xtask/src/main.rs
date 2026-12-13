@@ -24,7 +24,8 @@ fn print_usage() {
     eprintln!("usage: cargo xtask <subcommand> [options]");
     eprintln!();
     eprintln!("subcommands:");
-    eprintln!("  dist-cpp-sdk [--target linux|windows]");
+    eprintln!("  dist-cpp-sdk [--target linux|windows] [--quiet]");
     eprintln!("      Build and package the C++ plugin SDK distribution.");
     eprintln!("      Default target: linux");
+    eprintln!("      --quiet: build with the SDK's quiet feature into dist-<os>-quiet/.");
 }
