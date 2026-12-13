@@ -1,0 +1,44 @@
+[profile]
+name = "default"
+# build_preset = "hardened"          # optional: build preset whose variants are deployed
+
+[vars]                          # optional; resolved once per snapshot instance, in file order
+
+[agent]
+port_base   = 50051             # plugin n of the snapshot listens on port_base + n
+bind        = "any"             # "any" (0.0.0.0) | "machine-ip" (the machine's DB IP)
+server_name = "{machine_label}.guest.malbox"
+
+[agent.windows]
+user             = "John"
+password         = "malbox!sandbox42"
+sample_dir       = "C:/malbox/samples"
+artifact_dir     = "C:/malbox/artifacts"
+stash_dir        = "C:/malbox/stash"
+log_dir          = "C:/malbox/logs"
+external_log_dir = "C:/malbox/ext-logs"
+# per-plugin slots (may use {plugin} {index} {port}):
+file             = "C:/ProgramData/malbox/plugins/{plugin}/{plugin}.exe"
+task_folder      = "/"
+task_name        = "malbox-{plugin}"
+task_description = "Malbox guest plugin: {plugin}"
+firewall_rule    = "Malbox Guest Plugin {plugin} (TCP {port})"
+
+[agent.linux]
+user             = "sandbox"
+sample_dir       = "/tmp/malbox/samples"
+artifact_dir     = "/tmp/malbox/artifacts"
+stash_dir        = "/tmp/malbox/stash"
+log_dir          = "/tmp/malbox/logs"
+external_log_dir = "/tmp/malbox/ext-logs"
+file             = "/opt/malbox/plugins/{plugin}/{plugin}"
+autostart        = "/opt/malbox/autostart/{plugin}.sh"
+
+[stage]                         # task scope: helper-plugin staging
+dir    = "{temp}/{random:8}"
+helper = "{random:8}"           # file stem; ".exe" appended on Windows
+spec   = "{random:8}.tmp"
+
+[sample]                        # task scope: sample placement
+dir  = "{sample_dir}"           # "{sample_dir}" = the agent's sample dir (today's relative staging)
+name = "{original_name}"

@@ -1,0 +1,19 @@
+[package]
+name = "malbox-guest-profile"
+version.workspace = true
+edition = "2024"
+description = "Guest profiles: operator templates for every guest-visible name, path, port and account"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+toml_edit = { workspace = true }
+thiserror = { workspace = true }
+malbox-plugin-transport = { path = "../malbox-plugin-transport", default-features = false }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
