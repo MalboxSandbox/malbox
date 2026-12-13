@@ -1,0 +1,38 @@
+[package]
+name = "malbox-detonator-conformance"
+version.workspace = true
+edition = "2024"
+description = "Checks that a guest detonator starts every detonation package exactly like the stock launch helper"
+publish = false
+default-run = "malbox-detonator-conformance"
+
+[[bin]]
+name = "malbox-detonator-conformance"
+path = "src/main.rs"
+
+[[bin]]
+name = "malbox-detonator-probe"
+path = "src/bin/probe.rs"
+
+[dependencies]
+malbox-database = { path = "../malbox-database" }
+malbox-launch = { path = "../malbox-launch" }
+malbox-scheduler = { path = "../malbox-scheduler" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Environment",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true
