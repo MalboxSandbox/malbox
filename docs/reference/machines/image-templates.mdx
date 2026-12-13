@@ -1,0 +1,116 @@
+---
+title: "Packer templates"
+sidebarTitle: "Image templates"
+description: "Reference for the bundled Windows and Linux Packer templates: file locations, variables, build behavior, credentials, and image registration."
+icon: "layers"
+---
+
+The bundled Packer templates build qcow2 base disks using QEMU/KVM and Ansible. This reference describes their configuration and current build behavior. For the build-and-register procedure and the distinction between images and machine snapshots, see [Build base images](/machines/base-images).
+
+## Files and plugins
+
+All paths in this table are relative to `back-end/configuration/infrastructure/packer/` in the Malbox repository.
+
+| Path | Contents |
+|------|----------|
+| `common/packer_plugins.pkr.hcl` | Required Packer plugins: `github.com/hashicorp/qemu` (>= 1.0.9) and `github.com/hashicorp/ansible` (>= 1.1.0) |
+| `templates/windows/base.pkr.hcl` | Windows variables, QEMU source, PowerShell provisioning, and Ansible invocation |
+| `templates/windows/autounattend/Autounattend.xml` | Windows unattended installation and embedded setup scripts |
+| `templates/windows/scripts/` | WinRM setup, update disabling, and additional scripts; not every script is enabled in the build |
+| `templates/linux/base.pkr.hcl` | Linux variables, QEMU source, shell provisioning, and Ansible invocation |
+| `templates/linux/http/user-data` | Ubuntu autoinstall account, packages, storage, and SSH configuration |
+| `templates/linux/http/meta-data` | Companion cloud-init metadata file |
+
+Run `packer init common/packer_plugins.pkr.hcl` from the Packer directory, then run each build from its template directory. Script paths, installer files, and Ansible playbook paths are relative to that working directory.
+
+## Windows template
+
+### Variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `name` | Required | VM name and disk filename, written to `<output_directory>/<name>` |
+| `iso_url` | Required | Windows ISO input; use an absolute local path with the bundled QEMU drive configuration |
+| `iso_checksum` | Required | ISO checksum, for example `sha256:...` |
+| `virtio_iso_path` | Required | Local path to `virtio-win.iso` |
+| `disk_size` | `61440M` | Disk size |
+| `cpus` | `2` | vCPUs during the build |
+| `memory` | `4096` | Memory in MB during the build |
+| `output_directory` | `output` | Output directory, relative to the template directory unless absolute |
+| `headless` | `true` | Build without a display window |
+| `autounattend_path` | `autounattend/Autounattend.xml` | Windows answer file |
+| `tools_path` | `C:\Tools` | Value passed as `TOOLS_PATH` to PowerShell and `tools_path` to Ansible; the current Windows playbook creates `C:\Tools` directly |
+| `winrm_username` | `Administrator` | WinRM user; must match the installed account in the answer file |
+| `winrm_password` | `packer` | WinRM password; must match the answer file; marked sensitive in Packer |
+| `guest_plugin_path` | Empty string | Declared but unused by the current build |
+| `guest_plugin_toml` | Empty string | Declared but unused by the current build |
+
+Although `iso_url` is described as accepting a URL in its variable declaration, the Windows template also passes its value directly to a QEMU `-drive file=...` argument. Use a downloaded local ISO for the documented build procedure rather than assuming Packer will substitute its cached download in that argument.
+
+### Build behavior
+
+The QEMU source uses qcow2, KVM, a VirtIO disk, an `e1000` network device, and the host CPU model. Explicit drive arguments attach the output disk, Windows ISO, and VirtIO ISO. The answer file and `scripts/enable-winrm.ps1` are supplied on a floppy.
+
+Windows Setup runs unattended using `Autounattend.xml`. Its embedded setup scripts install VirtIO guest tools, change update and Defender settings, and configure WinRM. The first-logon command runs the separate `scripts/enable-winrm.ps1` script, which configures HTTPS on port 5986 with a self-signed certificate and removes the HTTP listener.
+
+Packer sets `boot_wait` to `6m` before attempting WinRM communication. The WinRM communicator uses SSL on port 5986, skips certificate verification, and has a `6h` timeout. The QEMU user network forwards a host port to the guest's port 5986.
+
+The PowerShell provisioner runs `scripts/disable-updates.ps1`, disabling Windows Update and attempting to disable the update orchestrator and medic services. The `disable-defender.ps1` and `install-tools.ps1` entries in that provisioner are commented out; this does not mean the answer file leaves Defender settings unchanged.
+
+The Ansible provisioner runs `back-end/configuration/infrastructure/ansible/playbooks/windows/windows.yml`. It uses WinRM without the Ansible proxy, passes the configured password and tools path, and ignores server certificate validation. The current playbook only ensures that `C:\Tools` exists; it does not install guest plugins or populate that directory with tools.
+
+The shutdown command requests a forced Windows shutdown after 10 seconds, with a `15m` shutdown timeout.
+
+## Linux template
+
+### Variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `name` | Required | VM name and disk filename, written to `<output_directory>/<name>` |
+| `iso_url` | Required | URL or local path of the Ubuntu Server ISO |
+| `iso_checksum` | Required | ISO checksum, for example `sha256:...` |
+| `disk_size` | `40960M` | Disk size |
+| `cpus` | `2` | vCPUs during the build |
+| `memory` | `2048` | Memory in MB during the build |
+| `output_directory` | `output` | Output directory, relative to the template directory unless absolute |
+| `headless` | `true` | Build without a display window |
+| `ssh_username` | `malbox` | SSH user; must match `http/user-data` and its sudo configuration |
+| `ssh_password` | `packer` | SSH password; must match the password hash in `http/user-data`; marked sensitive in Packer |
+
+### Build behavior
+
+The QEMU source uses qcow2, KVM, the `q35` machine type, a VirtIO disk, `virtio-net`, and the host CPU model. After a `5s` boot wait, its boot commands edit the installer entry to add `autoinstall` and a NoCloud HTTP data source. Packer serves the `http/` directory to the guest.
+
+The bundled `http/user-data` sets the hostname to `malbox-linux`, locale to `en_US.UTF-8`, keyboard to `us`, and storage layout to LVM. It creates the `malbox` user with a fixed password hash, installs the SSH server with password login enabled, and grants that user passwordless sudo. Its packages include Python, pip, curl, wget, and `qemu-guest-agent`.
+
+Packer connects over SSH with a `30m` timeout. Its shell provisioner updates and upgrades packages, installs `python3`, `python3-pip`, and `qemu-guest-agent`, and enables the guest agent.
+
+The Ansible provisioner runs `back-end/configuration/infrastructure/ansible/playbooks/linux/base.yml` with the SSH password passed as `ansible_become_pass`. That playbook installs:
+
+- System tools: `tcpdump`, `strace`, `ltrace`, `gdb`, `radare2`, `binutils`, `net-tools`, and `nmap`.
+- Python packages: `yara-python`, `pefile`, and `volatility3`.
+
+It also creates `/opt/malbox/tools` and enables and starts the guest agent. Its outbound-drop rule is conditional on `network_isolation`, which defaults to false in the playbook; the Packer template does not enable it. Do not treat the built image as network-isolated by default.
+
+The shutdown command uses sudo to power off the guest, with a `10m` shutdown timeout.
+
+## Credentials and network access
+
+These are sandbox setup templates, not a hardening baseline. Keep the build network and resulting guests isolated from untrusted access.
+
+For Windows, `Autounattend.xml` includes the password `packer` in both the Administrator account and automatic-logon settings. Changing `winrm_password` only changes how Packer connects; it does not rewrite either password in the answer file. Keep all three values aligned and give the same account credentials to later [Ansible provisioning](/machines/provisioning).
+
+The Windows answer file initially enables basic WinRM authentication and unencrypted access and opens a firewall rule for port 5985. The first-logon HTTPS script disables unencrypted service access and removes the HTTP listener, but the build should still run on a trusted network. Packer and its Ansible invocation skip verification of the self-signed WinRM certificate. Windows Update is disabled and the answer file changes Defender settings for the analysis environment.
+
+For Linux, changing `ssh_username` or `ssh_password` does not rewrite `http/user-data`. Update its identity, password hash, and username-specific sudo configuration together. The installed account permits SSH password login and has passwordless sudo. The Packer `sensitive` attribute on password variables does not remove passwords or password hashes from guest installation files.
+
+Do not distribute per-machine guest plugin credentials in a reusable disk. The declared Windows `guest_plugin_path` and `guest_plugin_toml` variables have no provisioner consuming them. Deploy guest plugins through Malbox's machine provisioning so the daemon can issue the machine's mutual TLS credentials; see [Guest plugin authentication](/machines/provisioning#guest-plugin-authentication).
+
+## Image registration
+
+Use [`malbox image register`](/reference/cli/malbox#image-register) after the build completes. The CLI passes the supplied path to the daemon; it does not upload the disk. The daemon resolves that path on its own host and moves the file into the managed image store, falling back to copying and removing the source if a rename fails.
+
+The store defaults to `/var/lib/malbox/images`, or the configured `images.store_path`. The stored filename is `<name>.<format>`. If you omit `--image-format`, registration defaults to `qcow2`; specifying the format records it and determines the stored extension, rather than converting the disk.
+
+Use an absolute path accessible to the daemon and preserve a separate copy before registration if you need to keep the build output. Register the platform and architecture of the installed OS. Registration makes the disk available as a base image; configuring machines, deploying guest plugins, and creating their analysis snapshots are separate steps.

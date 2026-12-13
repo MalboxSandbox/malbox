@@ -1,0 +1,110 @@
+---
+title: "Build base images"
+sidebarTitle: "Base images"
+description: "Build a reusable Windows or Linux base image, register it with Malbox, and understand what belongs in later machine provisioning."
+icon: "layers"
+---
+
+[Packer](https://developer.hashicorp.com/packer) builds the operating-system image that your analysis machines start from. Malbox includes unattended Windows and Ubuntu templates for the [libvirt provider](/machines/providers), so you can prepare a reusable qcow2 disk rather than install each VM by hand. You run Packer yourself; Malbox does not build the image for you.
+
+## Base images and analysis snapshots
+
+A **base image** contains the operating system, management access, and shared configuration or tools. You register that disk with Malbox, then use it when configuring machines. Several machines can start from the same image.
+
+A **provisioned snapshot** belongs to a particular machine. After the provider creates the machine, [provisioning](/machines/provisioning) prepares it for analysis, deploys its guest plugins, and can save the resulting state as a snapshot. That snapshot is the prepared environment you return to for analysis, not a replacement for the reusable image.
+
+The Packer templates also run Ansible, but this is build-time setup, before Malbox has allocated a machine. It does not replace machine provisioning.
+
+<Warning>
+Do not bake guest plugins into a shared image. Guest plugins require mutual TLS credentials that the daemon issues per machine when you provision it. A base image has no such credentials. Deploy plugins with the `--plugins` option of `malbox machine provision`; see [Guest plugin authentication](/machines/provisioning#guest-plugin-authentication). The Windows template declares `guest_plugin_path` and `guest_plugin_toml`, but neither variable is used by its build.
+</Warning>
+
+## Requirements
+
+Before building, you need:
+
+- Packer, Ansible, and QEMU with KVM, with `/dev/kvm` accessible to your user.
+- For Windows, a local Windows 10/11 ISO and the [VirtIO drivers ISO](https://github.com/virtio-win/virtio-win-pkg-scripts) (`virtio-win.iso`).
+- For Linux, an Ubuntu Server ISO with the live installer used by the template's autoinstall setup.
+- The checksum for your operating-system ISO.
+
+The Nix dev shell (`nix develop .#backend`) provides Packer and Ansible. You still need access to KVM on the build host.
+
+The commands below assume your shell starts at the **Malbox repository root**, not the `docs/` directory. Each directory change runs in a subshell, so completing a block leaves you at the repository root. Replace the example ISO paths and `<checksum>` before running a build; use absolute local paths, especially for Windows.
+
+<Warning>
+These templates prepare analysis guests, not hardened general-purpose machines. Keep builds and guests on trusted, isolated networks. Windows uses the default account `Administrator` / `packer`; change both password entries in `Autounattend.xml` and the matching `winrm_password` before exposing an image to an untrusted network. Give the same credentials to the [Ansible provisioner](/machines/provisioning). For Linux, make the `http/user-data` account and password hash match your SSH settings. See the [template security notes](/reference/machines/image-templates#credentials-and-network-access) before customizing either image.
+</Warning>
+
+## Install the Packer plugins
+
+Initialize the QEMU and Ansible plugins once before building:
+
+```bash
+(
+  cd back-end/configuration/infrastructure/packer &&
+  packer init common/packer_plugins.pkr.hcl
+)
+```
+
+## Build a Windows image
+
+The Windows template installs the OS unattended, sets up WinRM for management, disables Windows Update, and runs its base Ansible playbook. It leaves guest plugin deployment to Malbox provisioning.
+
+Run the build from the template directory so Packer can find the answer file and scripts:
+
+```bash
+(
+  cd back-end/configuration/infrastructure/packer/templates/windows &&
+  packer build \
+    -var 'name=win10-sandbox' \
+    -var 'iso_url=/path/to/windows10.iso' \
+    -var 'iso_checksum=sha256:<checksum>' \
+    -var 'virtio_iso_path=/path/to/virtio-win.iso' \
+    base.pkr.hcl
+)
+```
+
+With these settings, the disk is written to `back-end/configuration/infrastructure/packer/templates/windows/output/win10-sandbox`. The file is qcow2 even though its name has no extension. For sizing, credentials, and build behavior, see the [Windows template reference](/reference/machines/image-templates#windows-template).
+
+## Build a Linux image
+
+The Linux template serves an Ubuntu autoinstall configuration, connects over SSH, installs the guest agent and analysis tools, and runs its base Ansible playbook:
+
+```bash
+(
+  cd back-end/configuration/infrastructure/packer/templates/linux &&
+  packer build \
+    -var 'name=ubuntu-sandbox' \
+    -var 'iso_url=/path/to/ubuntu-server.iso' \
+    -var 'iso_checksum=sha256:<checksum>' \
+    base.pkr.hcl
+)
+```
+
+With these settings, the disk is written to `back-end/configuration/infrastructure/packer/templates/linux/output/ubuntu-sandbox`. See the [Linux template reference](/reference/machines/image-templates#linux-template) for variables and autoinstall details.
+
+## Register the image
+
+Once the build succeeds, register the disk so Malbox can use it. This example registers the Windows image built above:
+
+```bash
+malbox image register \
+  --name win10-sandbox \
+  --platform windows \
+  --arch x64 \
+  --image-format qcow2 \
+  --path "$PWD/back-end/configuration/infrastructure/packer/templates/windows/output/win10-sandbox"
+```
+
+For the Linux build, use `ubuntu-sandbox` as the name, `linux` as the platform, and the Linux output path. Use the architecture that matches the OS you installed.
+
+The daemon must be able to access the path you supply. The example assumes it runs on the build host and can read and move that file. If it runs elsewhere, first transfer the disk to that host and supply its absolute path there. Registration **moves** the disk into Malbox's managed image store; it does not upload the file from the CLI or leave the original in place. Keep a separate copy beforehand if you need one. See the [registration reference](/reference/machines/image-templates#image-registration) for storage details.
+
+Then reference the registered image from a machine in `malbox.toml` and follow [Provisioning](/machines/provisioning) to deploy guest plugins and save the machine's analysis snapshot.
+
+## Next steps
+
+- [Providers](/machines/providers): configure libvirt machines that use the image.
+- [Provisioning](/machines/provisioning): prepare each machine and create snapshots.
+- [Packer reference](/reference/machines/image-templates): template files, variables, defaults, and build internals.

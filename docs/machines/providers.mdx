@@ -1,0 +1,80 @@
+---
+title: "Machine providers"
+sidebarTitle: "Providers"
+description: "How providers supply analysis machines, how images and snapshots relate, and when to choose libvirt, containers or hardened containers."
+icon: "server-cog"
+---
+
+import { ProviderDiagram } from "/snippets/provider-diagram.jsx"
+
+## What are providers?
+
+Providers give Malbox the machines where analysis runs. They create and remove those machines, and, where supported, save and restore their state. You choose a provider to match the environment your samples or tools need: a virtual machine managed by libvirt, or a Linux container managed by Docker or Podman.
+
+A provider supplies the machine; a [provisioner](/machines/provisioning) prepares what runs inside it. Keeping these separate lets you configure the operating system, tools and guest plugins without making that setup part of the provider itself.
+
+Providers are modular. Each one is compiled into the daemon and registered under a name, and your configuration decides which one is used: the `default` named under `[providers]`, or the first enabled provider when none is set. The daemon works with that one provider.
+
+<ProviderDiagram />
+
+<Visibility for="agents">
+
+```text
+Daemon -> Provider registry -> Provider -> Machine
+Provisioner -> Machine
+
+Provider capabilities:
+  Allocate            required
+  Snapshot            optional
+  More capabilities   optional
+```
+
+</Visibility>
+
+The rest of Malbox does not depend on a particular provider. It works with [capabilities](#capabilities): every provider can create and destroy machines, and a provider can add snapshots, cloning, migration, or direct guest access. This lets you change the infrastructure behind your machines without changing how analysis runs.
+
+The provider also tells the provisioner how to reach the machine it created, whether over the network or through a container engine. The provisioner then prepares what runs inside.
+
+<a id="architecture" />
+
+## Images, machines and snapshots
+
+An **image** is the starting point for a machine. For libvirt, this can be a base disk built with [Build base images](/machines/base-images). For containers, it is a container image. A **machine** is the instance Malbox creates from that starting point, with its own configured resources.
+
+After preparing a machine, you can save a **snapshot** of its ready state. Restoring that snapshot returns the machine to the saved state rather than leaving changes from an earlier run in place. The provider determines how this works: libvirt manages VM snapshots, while the container provider commits an image and recreates the container when restoring it.
+
+The image is therefore your starting environment, while a snapshot captures a machine prepared for a particular use. See [Provisioners](/machines/provisioning) for preparing machines and deploying guest plugins, and the [provider reference](/reference/machines/providers) for configuration and provider-specific behavior.
+
+### Capabilities
+
+Every provider can create and destroy machines, but the other operations available depend on your choice. Both built-in providers support snapshots. Libvirt also supports cloning an existing machine; the container provider instead offers direct file transfer and command execution through the container engine.
+
+These capabilities describe what the provider can do, not everything Malbox can do with the machine. For example, a provider without direct guest access can use a separate guest-access transport. The [capability reference](/reference/machines/providers#capabilities) lists the supported operations and the contracts for provider authors.
+
+## Supported providers
+
+### libvirt
+
+Choose libvirt when you need an analysis VM, including a Windows environment or a Linux environment with its own guest operating system. Malbox manages the VM through libvirt and can create it from a base image, snapshot its prepared state, and clone it.
+
+The bundled [Packer templates](/machines/base-images) build Windows and Linux base disks for this provider. You then provision the machine and deploy the guest plugins it needs. See [libvirt configuration](/reference/machines/providers#libvirt) for connection settings.
+
+### container
+
+Choose the container provider when your work fits a Linux container rather than a full VM. It runs Linux machines through Docker or Podman, with snapshots for restoring a prepared container and direct guest access through the engine. Container provisioning does not need an SSH server inside the container.
+
+In normal mode, containers join a bridge network and receive machine IP addresses. This requires a rootful engine because the host cannot reach machine IPs on a rootless engine. You can restrict egress, choose an OCI runtime, and adjust how individual containers start. See the [container reference](/reference/machines/providers#container) for the settings, image formats and provisioning requirements.
+
+#### Hardened mode
+
+Hardened mode is intended for untrusted tools that do not need a network connection or a writable root filesystem. It applies to every machine managed by that container provider and requires a **rootless** engine. A rootful engine is rejected.
+
+The tradeoff is reduced access: hardened containers have no network or machine IP, a read-only root filesystem, no Linux capabilities, a seccomp profile, and hard memory, CPU and process limits. Their writable `/tmp` is size-limited. Choose this mode only when your tool can work within those restrictions; it is not the normal networked container environment with extra filtering.
+
+Images used in hardened mode must not declare a `VOLUME`. See [hardened-mode configuration](/reference/machines/providers#hardened-mode) for the required seccomp directory, limits and per-machine overrides.
+
+## Next steps
+
+- [Provider reference](/reference/machines/providers): configuration, container overrides and capability contracts.
+- [Provisioners](/machines/provisioning): prepare machines and deploy guest plugins.
+- [Build base images](/machines/base-images): build base images for libvirt machines.

@@ -17,6 +17,8 @@ cargo run -p malbox-cli machine provision <machine_id> \
   --plugins my-guest-plugin
 ```
 
-`winrm.password_file` points to a file holding the VM's WinRM password; see [WinRM credentials](/machinery/provisioners#winrm-credentials).
+`winrm.password_file` points to a file holding the VM's WinRM password; see [WinRM credentials](/machines/provisioning#winrm-credentials).
 
-Provisioning also installs the plugin's TLS credentials, issued by the daemon for that machine, in a `tls/` directory next to the plugin executable. The plugin serves only mutual TLS and refuses to start without them. Always deploy guest plugins through provisioning with `--plugins`, because a plugin binary copied into the VM by hand or baked into the image has no credentials. See [Guest plugin authentication](/machinery/provisioners#guest-plugin-authentication).
+Always deploy guest plugins through provisioning with `--plugins`. The daemon writes the machine's port, directories and TLS credentials into the deployed copy of the binary. A binary copied directly into the VM without this configuration exits with code 2.
+
+The snapshot's [guest profile](/reference/guest-plugins/guest-profiles) determines the install path, port, account and startup task. Pass `--guest-profile` when creating a new guest profile-backed snapshot to choose your template; otherwise Malbox keeps the starting snapshot's guest profile or uses the configured default. No adjacent configuration or credential files are required. See [Guest plugin authentication](/machines/provisioning#guest-plugin-authentication).

@@ -1,0 +1,212 @@
+---
+title: "Provisioning configuration"
+sidebarTitle: "Provisioning"
+description: "Commands, Ansible configuration, guest plugin deployment data, and certificate management for machine provisioning"
+icon: "wrench"
+---
+
+Use this reference when you run provisioning steps or write a deployment playbook. For how images, provisioning, and snapshots fit together, start with [Provisioning](/machines/provisioning).
+
+## Running a step
+
+Provisioning runs through the daemon's HTTP API (`POST /v1/machines/{id}/provision`). The daemon host needs Ansible and the playbook, inventory, and plugin files used by the step. Paths in the provisioner configuration are resolved on that host, not on the CLI client.
+
+For the following Windows examples, you need:
+
+- A machine named `win10-dev` in `ready` state, with a `base` snapshot.
+- WinRM reachable from the daemon host, with the image's password in `/etc/malbox/winrm-password`.
+- The guest plugin `guest-windows-agent` registered with the daemon.
+- The repository's bundled playbooks. The relative paths below assume the daemon's working directory is the repository root; otherwise, use absolute paths.
+
+This step deploys a plugin onto a machine whose `configured` snapshot already has its desktop and auto-login set up:
+
+```bash
+malbox machine provision win10-dev \
+  --provisioner ansible \
+  --revert-to configured \
+  --config '{"playbook": "back-end/configuration/infrastructure/ansible/playbooks/windows/deploy-guest-plugin.yml", "winrm": {"password_file": "/etc/malbox/winrm-password"}}' \
+  --plugins guest-windows-agent \
+  --snapshot ready
+```
+
+See the [CLI reference](/reference/cli/malbox#machine-provision) for all arguments. Machines can be selected by name or numeric ID; omitting the machine opens an interactive selector. The important controls are:
+
+- `--config`: provisioner-specific configuration as JSON.
+- `--revert-to`: starting snapshot, defaulting to `base` rather than the previous provisioning result.
+- `--plugins`: registered guest plugins to deploy. The daemon resolves their files, issues the machine's TLS credentials and embeds its configuration into each binary to the machine's guest profile. Launch-helper plugins run from the host and cannot be provisioned this way.
+- `--guest-profile`: [guest profile](/reference/guest-plugins/guest-profiles) template for the snapshot. Without it, the starting snapshot's guest profile is kept, or `[guest] default_profile` is used when the starting snapshot has none.
+- `--snapshot`: snapshot to create after success. The name must not already exist for the machine.
+
+Inspect the outcome with `malbox machine provision-history win10-dev` and the saved snapshots with `malbox machine snapshot list win10-dev`.
+
+### Step lifecycle
+
+For providers with snapshot support, a step follows this sequence:
+
+1. Change the machine from `ready` to `provisioning`, preventing concurrent provisioning.
+2. Validate the provisioner configuration.
+3. Restore `--revert-to`, or `base` when it is omitted, then choose the [guest profile](#guest-profiles) and, if the step deploys guest plugins, issue credentials and embed the configuration into each plugin binary.
+4. Start the machine and wait for its management service. VMs use WinRM on port 5986 for Windows or SSH on port 22 for Linux. Container engine access does not require this network wait.
+5. Run the provisioner.
+6. After success, stop the machine and, if requested, create and activate a snapshot, which records the guest profile. VM provisioning snapshots are disk-only, so restoring one starts with a fresh boot.
+7. Record the outcome and return the machine to `ready`.
+
+A failed provisioning attempt is recorded as failed; it does not create the requested snapshot. Returning to `ready` is not a success signal. The failure path does not guarantee that the guest was stopped or its changes rolled back; the next step restores its selected starting snapshot. Providers without snapshot support skip restoration and snapshot creation.
+
+### Multi-step provisioning
+
+The bundled Windows playbooks are separate files. First configure the desktop and save a starting point for plugin deployment:
+
+```bash
+malbox machine provision win10-dev \
+  --provisioner ansible \
+  --config '{"playbook": "back-end/configuration/infrastructure/ansible/playbooks/windows/configure-autologin.yml", "winrm": {"password_file": "/etc/malbox/winrm-password"}}' \
+  --snapshot configured
+```
+
+Then run the [deployment step above](#running-a-step) with `--revert-to configured` and `--snapshot ready`. The `configured` snapshot records the guest profile of the first step, so the deployment step reuses the same sandbox account. Name a guest profile with `--guest-profile` on the first step only.
+
+To rebuild an existing `ready` snapshot, delete it with `malbox machine snapshot delete win10-dev ready` before repeating the deployment step. Deletion also removes its associated provisioning records.
+
+## Ansible configuration
+
+The built-in `ansible` provisioner accepts these fields in `--config`. Unknown fields are rejected.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `playbook` | `string` | Required | Path to an existing Ansible playbook on the daemon host. |
+| `inventory` | `string` | `"dynamic"` | Generate an inventory for the target machine, or use the supplied inventory path. |
+| `extra_vars` | table of strings | `{}` | Variables for the playbook. Passed through an owner-only temporary file, not command-line values. |
+| `timeout` | integer | `600` | Timeout in seconds for the `ansible-playbook` process. |
+| `ansible_bin` | `string` | `"ansible-playbook"` | Path to the Ansible executable. |
+| `winrm` | table | See below | Windows connection settings for the dynamic inventory. |
+
+### WinRM credentials
+
+The dynamic inventory has no built-in Windows password. Set `winrm.password_file` to a file containing the password used to build the image (`winrm_password` in the [Packer template](/reference/machines/image-templates)). Keep the file readable only by the daemon's user. A trailing line break is ignored.
+
+| Field in `winrm` | Type | Default | Description |
+|------------------|------|---------|-------------|
+| `user` | `string` | `"Administrator"` | Windows account Ansible uses. |
+| `password_file` | `string` | Required for Windows | Password file on the daemon host. |
+| `transport` | `string` | `"ntlm"` | `"ntlm"`, `"basic"`, `"kerberos"`, or `"credssp"`. |
+| `cert_validation` | `string` | `"ignore"` | `"ignore"` accepts self-signed WinRM certificates. `"validate"` requires a certificate trusted by the daemon host. |
+
+The password file is read when a step creates its provisioner. A static inventory supplies its own connection credentials instead.
+
+### Dynamic inventory
+
+With `inventory = "dynamic"`, Ansible receives a temporary owner-only inventory containing the target machine:
+
+- **Windows VM:** its IP, WinRM port, and connection variables from `winrm`.
+- **Linux VM:** its IP, using Ansible's default SSH connection. Supply SSH settings through your Ansible configuration or use a static inventory.
+- **Container:** its container name and engine endpoint, using `community.docker.docker_api`. The container needs `/bin/sh` and `python3`, but not an SSH server.
+
+### Guest profiles
+
+Every provisioning step uses a [guest profile](/reference/guest-plugins/guest-profiles) instance for the account and deployment names. The daemon selects the instance after restoring the starting snapshot:
+
+| Starting snapshot | `--guest-profile` | Result |
+|-------------------|-------------|--------|
+| Has an instance | Omitted, or names the same template | Reuse the saved instance. Existing plugins retain their paths, startup entries, indexes, and ports; new plugins receive the next indexes and ports. |
+| Has an instance | Names a different template | Fail with `snapshot '<base>' already uses guest profile '<template>'; provision from a snapshot without a guest profile to use '<name>'`. |
+| Has no instance | Supplied | Draw a new instance from that template. |
+| Has no instance | Omitted | Draw a new instance from `[guest] default_profile`. |
+
+The resulting snapshot records the instance, even when the step configures the desktop without deploying plugins. This is how separate desktop and deployment steps share the same account. Detonations use the saved ports, directories, and TLS server name rather than resolve those values again.
+
+Passing the same template name does not redraw an existing instance. To apply template edits or switch guest profiles, start from a snapshot without a guest profile. Preview a template before provisioning with [`malbox daemon guest profile`](/reference/guest-plugins/guest-profiles#previewing-a-guest-profile).
+
+### Guest plugin deployment data
+
+The daemon resolves `--plugins` through its guest plugin registry. For each plugin, it copies a binary and **embeds** the listen address, port, five directories, and TLS credentials into that copy's embedded configuration block. The installed binary remains unchanged.
+
+When `[profile] build_preset` names a [build preset](/reference/guest-plugins/build-presets), the daemon selects a matching stored variant instead of the installed binary. It embeds the configuration into that variant, then runs the build preset's `post-configure` hooks before handing the result to the provisioner. The required variants and hook tools must be available on the daemon host.
+
+Plugin API 2.x binaries have no embedded configuration block. Attempting to deploy one fails with `guest plugin '<name>' has no embedded configuration block; rebuild it against plugin API 3.0`.
+
+The provisioner supplies two playbook variables. `guest_profile` contains the instance's account and directories, with paths in the guest platform's native form:
+
+| Field | Contents |
+|-------|----------|
+| `template` | Guest profile template name. |
+| `user.name` | Account used for guest plugins and for samples started by the default process creator. |
+| `user.password` | Its password. Windows only; `null` on Linux. |
+| `dirs.sample`, `dirs.artifact`, `dirs.stash`, `dirs.log`, `dirs.external_log` | The guest plugins' directories. |
+
+`guest_plugins` is an array, in deployment order, with one entry per plugin:
+
+| Field | Contents |
+|-------|----------|
+| `name` | Registered plugin name. |
+| `binary` | Configured plugin executable on the daemon host. Copy it as is; it already carries its configuration and credentials. |
+| `dest` | Path to install it at in the guest. |
+| `port` | Port the plugin listens on. Open it in the guest firewall. |
+| `task_name`, `task_folder`, `task_description` | Windows: the scheduled task that starts the plugin at logon. |
+| `firewall_rule` | Windows: the firewall rule's name. |
+| `autostart` | Linux: path of the startup script. |
+
+Fields that do not apply to the platform are `null`. Copy `binary` unchanged to `dest` and arrange for it to start as `guest_profile.user.name`. Its runtime configuration and credentials are already embedded; do not generate adjacent manifests or TLS files. Linux container deployments still need the startup script at `autostart`. The bundled deployment playbooks reject missing `guest_profile` data.
+
+### Bundled playbooks
+
+Paths below are relative to `back-end/configuration/infrastructure/ansible/playbooks/`:
+
+| Playbook | Purpose |
+|----------|---------|
+| `windows/windows.yml` | Prepare `C:\Tools` during a Packer image build. |
+| `windows/configure-autologin.yml` | Create the profile's sandbox account and configure an interactive desktop session. |
+| `windows/deploy-guest-plugin.yml` | Create the profile's directories, copy the configured plugins to their `dest`, register a scheduled task per plugin for the profile's user at logon, start it, and open its port in the firewall. |
+| `linux/base.yml` | Base Linux configuration used by Packer. |
+| `linux/deploy-guest-plugin-container.yml` | Create the profile's user and directories, copy the configured plugins to their `dest`, and write a startup script per plugin at its `autostart` path for container startup. |
+
+Both Windows playbooks take the account from `guest_profile`, so steps that share a guest profile use the same sandbox credentials. The container command only runs scripts in `/opt/malbox/autostart/`; a guest profile whose `autostart` points elsewhere needs a matching container `command`. See the [container provider reference](/reference/machines/providers#container).
+
+## Guest plugin authentication
+
+Guest plugins use gRPC over mutual TLS. Guests verify the daemon's client certificate against the guest CA. The daemon verifies the guest certificate against that CA and checks the server name recorded in the snapshot's guest profile. There is no plaintext mode.
+
+### The guest CA
+
+On first start, the daemon creates its private CA and client certificate under `<data_dir>/pki/`. The `data_dir` comes from `[paths]` and defaults to `~/.local/share/malbox`.
+
+| File | Contents |
+|------|----------|
+| `ca.pem` | CA certificate embedded into guest plugins. |
+| `ca.key` | CA private key. Keep it on the daemon host. |
+| `daemon.pem` | Daemon client certificate. |
+| `daemon.key` | Daemon client private key. |
+
+The directory has mode `0700`; files have mode `0600`. Back up this directory with the daemon's data. Provisioned snapshots depend on the CA that issued their certificates.
+
+At startup:
+
+- An invalid CA or a CA key that does not match its certificate prevents startup.
+- A missing or invalid daemon identity is reissued from the existing CA. Files that cannot be read can still prevent startup.
+- A partial CA pair without `daemon.pem` is treated as an interrupted first start and recreated.
+- A partial CA pair alongside `daemon.pem` prevents startup. Restore the original CA from backup, or replace it and re-provision guest plugin snapshots.
+
+### Per-machine credentials
+
+Every step that deploys guest plugins issues a fresh server certificate for that machine. Its name is the profile's `server_name`; the built-in `default` guest profile uses `<machine-label>.guest.malbox`, where the machine label is the machine name when it is already a lowercase DNS label, and otherwise the name lowercased, sanitized, and given a short hash suffix.
+
+The credentials are written into each plugin binary together with its port and directories; no certificate or key file is installed in the guest. A guest plugin binary that carries no credentials exits at startup with code 2. The snapshot saved after provisioning contains the configured binaries.
+
+### Older snapshots and CA rotation
+
+Snapshots created by earlier releases have no guest profile and carry plugins built against plugin API 2.x, so they need to be rebuilt: rebuild the plugins, delete the plugin snapshot, then repeat its deployment step with the same `--plugins` and `--snapshot`, restoring a suitable earlier snapshot with `--revert-to`. Restore a snapshot without guest plugins, or `base`, if you want to choose a guest profile with `--guest-profile`.
+
+To rotate the CA, stop the daemon, remove `<data_dir>/pki/`, and start the daemon again. It creates a new CA and client identity. Every guest plugin snapshot containing credentials from the old CA must then be deleted and re-provisioned. Certificates are valid for 3,650 days (about ten years); rotate before expiry.
+
+## Provisioner extension contract
+
+Provisioners manage their own connectivity while honoring the access method supplied by the provider. The machinery interfaces are:
+
+| Interface | Role |
+|-----------|------|
+| `Provisioner` | Implements async `provision(context)` and `name()`. |
+| `ProvisionContext` | Supplies the endpoint, step configuration, management access, the profile's playbook variables, and the configured guest plugins to deploy. |
+| `ProvisionResult` | Returns `Success` or `Failed` with optional output. |
+| `ProvisionerMetadata` | Registers the name and factory in the compile-time `inventory` registry. |
+
+`create_provisioner(name, config)` finds the registered factory and creates the provisioner from its TOML configuration. A custom provisioner that deploys guest plugins must copy each configured binary to its `dest` and start it as the profile's user.

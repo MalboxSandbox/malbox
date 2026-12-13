@@ -1,0 +1,124 @@
+---
+title: "Provider configuration"
+sidebarTitle: "Providers"
+description: "Provider configuration, supported capabilities, container machine overrides, guest access and hardened-mode requirements for Malbox machinery."
+icon: "server-cog"
+---
+
+Malbox providers are compiled into the daemon and configured in `malbox.toml`. This reference covers the built-in providers and the capability contracts for provider authors. For how to choose a provider and how images, machines and snapshots relate, see [Providers](/machines/providers).
+
+## Provider configuration
+
+The `[providers]` section names enabled providers in `enabled` and can select a `default`. Each enabled provider needs a corresponding `[providers.<name>]` configuration section and must be compiled into the daemon.
+
+## libvirt
+
+The libvirt provider manages VMs through the libvirt API. It requires the daemon's `provider-libvirt` feature and supports **Allocate**, **Snapshot** and **Clone**.
+
+```toml
+[providers.libvirt]
+uri = "qemu:///system"
+```
+
+| Field | Required | Default | Description |
+| --- | --- | --- | --- |
+| `uri` | Yes | None | Libvirt connection URI. |
+| `storage_pool` | No | `"default"` | Storage pool holding machine disks. |
+
+## container
+
+The container provider runs **Linux only** through the Docker Engine API or Podman's compatible API over a Unix socket. It requires the daemon's `provider-container` feature, which is not enabled by default, and supports **Allocate**, **Snapshot** and **GuestAccess**.
+
+Normal mode requires rootful Docker or rootful Podman: container IPs on a rootless engine are not reachable from the host. [Hardened mode](#hardened-mode) instead requires a rootless engine.
+
+```toml
+[providers.container]
+socket = "unix:///var/run/docker.sock"   # Podman: unix:///run/podman/podman.sock
+network = "malbox"                       # bridge network, created if missing
+subnet = "172.30.0.0/24"                 # static machine IPs come from here
+internal = false                         # true = no egress
+# runtime = "runsc"                      # default OCI runtime
+```
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `socket` | `"unix:///var/run/docker.sock"` | Engine socket. Must be a `unix://` URL. |
+| `network` | `"malbox"` | Bridge network for machines, created if missing. |
+| `subnet` | `"172.30.0.0/24"` | IPv4 subnet used to assign static machine IPs. |
+| `internal` | `false` | Create the network without egress when `true`. |
+| `runtime` | Unset | Default OCI runtime; individual machines can override it. |
+| `hardened` | Unset | Optional table enabling [hardened mode](#hardened-mode) for all machines of this provider. |
+
+Unknown container provider configuration fields are rejected.
+
+### Images and snapshots
+
+Container images can be `docker save` or OCI archives registered like other Malbox images. At the provider interface, the archive path is supplied as `base_image`. Alternatively, the per-machine `image` override selects a registry image reference, which the provider pulls if missing. Supply one source, not both; the provider rejects both a missing source and simultaneous archive and registry sources.
+
+A container snapshot is a committed image. Restoring a snapshot recreates the container from that image rather than restoring a running VM.
+
+### Per-machine overrides
+
+The container provider accepts these fields in `[machines.provider_config]`:
+
+| Field | Type | Behavior |
+| --- | --- | --- |
+| `runtime` | String | Overrides the provider's default OCI runtime. |
+| `cap_add` | Array of strings | Adds Linux capabilities in normal mode. Hardened containers still drop all capabilities. |
+| `command` | Array of strings | Full argument vector replacing the default autostart command. The image's `ENTRYPOINT` does not supply an additional command prefix. |
+| `image` | String | Registry image reference used instead of an archive in `base_image`; pulled if missing. |
+| `binds` | Array of strings | Bind mounts in `host:container[:opts]` form. |
+| `pids` | Integer | Hardened mode only: overrides the provider's process limit. |
+| `tmp_mb` | Integer | Hardened mode only: overrides the `/tmp` tmpfs size in MiB. |
+
+The machine's `disk_size` is ignored. Its CPU and memory settings supply the container's CPU and memory limits. Unknown override fields are rejected. `pids` and `tmp_mb` are rejected unless hardened mode is enabled.
+
+### Guest access and provisioning
+
+The provider's **GuestAccess** capability uses the `docker-exec` transport for file transfer and command execution. Relative guest paths resolve under its `sample_dir`, which defaults to `/opt/malbox/samples`. During a detonation, the sample directory of the snapshot's [guest profile](/reference/guest-plugins/guest-profiles) is used instead.
+
+Ansible provisioning uses `community.docker.docker_api` and does not require `sshd` inside the container. The container needs `/bin/sh` and `python3`.
+
+The default container command starts executable scripts in `/opt/malbox/autostart/`, then keeps the container running. The `linux/deploy-guest-plugin-container.yml` playbook installs guest plugins and starts each plugin as the profile's unprivileged user from the profile's sample directory. Samples launched by those plugins run as that user from that directory. With the built-in `default` guest profile, this is the `sandbox` user and `/tmp/malbox/samples`; choose other names with a [guest profile](/reference/guest-plugins/guest-profiles). Keep the profile's `autostart` scripts in `/opt/malbox/autostart/`, or set a `command` that runs them. A `command` override replaces this autostart behavior.
+
+## Hardened mode
+
+Adding `[providers.container.hardened]` enables hardened mode for every machine of the container provider. The engine must be rootless. With a rootful socket, the provider fails with an error beginning `hardened containers need a rootless engine`.
+
+```toml
+[providers.container]
+socket = "unix:///run/user/1000/podman/podman.sock"   # rootless Podman
+
+[providers.container.hardened]
+seccomp_dir = "/home/malbox/.local/state/malbox/seccomp"   # created if missing
+pids = 128                                                # default process limit
+tmp_mb = 512                                              # default /tmp size in MiB
+```
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `seccomp_dir` | Path | Yes | None | Directory where the Malbox seccomp profile is written. Created if missing. |
+| `pids` | Integer | No | `128` | Process limit per container. |
+| `tmp_mb` | Integer | No | `512` | Size of the `/tmp` tmpfs in MiB. |
+
+Hardened containers have no network, no machine IP address, a read-only root filesystem, no Linux capabilities, the Malbox seccomp profile, and hard memory, CPU and process limits. The provider's `network`, `subnet` and `internal` settings do not configure networking in this mode. Per-machine `pids` and `tmp_mb` override the provider defaults.
+
+Images used in hardened mode **must not declare a `VOLUME`**; the provider rejects them. Bind mounts remain explicit per-machine configuration, so consider the host paths and permissions you expose when configuring `binds`.
+
+## Capabilities
+
+Providers implement capability traits. **Allocate** is mandatory; the other capabilities are optional.
+
+| Capability | Required | Contract | libvirt | container |
+| --- | --- | --- | --- | --- |
+| `Allocate` | Yes | Create and destroy machines. | Yes | Yes |
+| `Snapshot` | No | Create, restore and manage machine snapshots. | Yes | Yes |
+| `Clone` | No | Clone an existing machine into a new instance. | Yes | No |
+| `Migrate` | No | Move machines between hosts. | No | No |
+| `GuestAccess` | No | Transfer files and execute commands inside a guest. | No | Yes |
+
+`ProviderHandle` wraps the trait objects for a provider's supported capabilities. The `#[derive(RegisterProvider)]` macro creates the handle and registers `ProviderMetadata` through the `inventory` crate at compile time. Metadata contains the provider name and a factory that creates a handle from provider-specific TOML configuration. Provider implementations can live in their own crates, but must be compiled into the daemon to be available.
+
+At runtime, `create_provider(name, config)` finds the registered metadata and calls its factory. It fails if the name is not registered or the factory rejects the configuration.
+
+Use `has_capability("snapshot")` to query an individual capability or `list_capabilities()` to list supported names. The recognized names are `allocate`, `snapshot`, `clone`, `migrate` and `guest_access`; unknown names return `false`. Allocation is always available, while optional capability accessors return `Option`.

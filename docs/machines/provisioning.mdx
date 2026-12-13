@@ -1,0 +1,91 @@
+---
+title: "Machine provisioning"
+sidebarTitle: "Provisioning"
+description: "How you prepare analysis machines, deploy guest plugins, and save snapshots you can reuse for detonation"
+icon: "wrench"
+---
+
+import { ProvisioningFlow } from "/snippets/provisioning-flow.jsx"
+
+Provisioning prepares a machine for analysis. A base image gives you an operating system, but the machine may still need tools, a desktop session, and guest plugins before it can run samples. A provisioner applies those changes, and Malbox can save the result as a snapshot.
+
+The [provider](/machines/providers) manages the machine itself: creating it, starting it, stopping it, and restoring snapshots. The provisioner configures what is inside it. Malbox's built-in Ansible provisioner uses playbooks to perform that setup.
+
+## Preparing a machine
+
+Before provisioning, you need a machine registered with the daemon, a playbook available on the daemon host, and a way for Ansible to reach the guest. For Windows VMs, this is WinRM; for Linux VMs, it is SSH. Containers use the container engine instead, so they do not need an SSH server.
+
+You run one provisioning step at a time through `malbox machine provision`. You choose the machine, the provisioner, and its configuration. If the step deploys guest plugins, you also name the plugins registered with the daemon. Adding `--snapshot` saves the prepared environment after the step succeeds.
+
+Malbox restores the starting snapshot, starts the machine, and runs the playbook. After a successful run, it stops the machine and takes the requested snapshot. You do not need to start the machine yourself. Provisioning history records the outcome; a machine returning to `ready` does not by itself mean the playbook succeeded.
+
+<ProvisioningFlow />
+
+<Visibility for="agents">
+
+```text
+Provisioning step            (malbox machine provision)
+  -> Restore snapshot        (base by default, or the snapshot named by --revert-to)
+  -> Start machine           (wait until it is reachable)
+  -> Run playbook            (with the guest plugins named by --plugins)
+  -> Succeeded?
+       no  -> Recorded as failed   (no snapshot)
+       yes -> Stop machine
+  -> Snapshot                (with --snapshot; a later step can start from it)
+```
+
+</Visibility>
+
+The dashed line is how you build an environment in layers: a saved snapshot can be the starting point of a later step.
+
+See the [provisioning reference](/reference/machines/provisioning#running-a-step) for commands, prerequisites, and failure handling.
+
+## Building an environment in layers
+
+A snapshot lets you keep a useful starting point without repeating all the setup. For example, you can configure a Windows desktop once, save it as `configured`, then deploy guest plugins and save a second snapshot as `ready`.
+
+By default, each provisioning step starts from the machine's `base` snapshot. Steps do not automatically build on the previous run. Use `--revert-to` to choose another starting snapshot, such as `configured` when deploying plugins.
+
+This also helps when you update a plugin. You can rebuild the analysis snapshot from the configured desktop rather than reinstalling the operating system. See [multi-step provisioning](/reference/machines/provisioning#multi-step-provisioning) for the two-step example.
+
+## Ansible
+
+The Ansible provisioner runs a playbook on the daemon host against the selected machine. By default, it creates an inventory for that machine; you can supply your own inventory when you need different connection settings. Extra variables let you adjust a playbook without changing it.
+
+The bundled Windows playbooks separate desktop configuration from guest plugin deployment. The deployment playbook copies the plugins, prepares their directories, and arranges for them to start at login. For Linux containers, the deployment playbook installs startup scripts and runs the plugins as the profile's unprivileged user.
+
+Use the [Ansible reference](/reference/machines/provisioning#ansible-configuration) for configuration fields and the [bundled playbooks](/reference/machines/provisioning#bundled-playbooks) for their paths and purposes.
+
+### WinRM credentials
+
+Windows provisioning needs the credentials used to build the image. With the default inventory, you provide the password through a file on the daemon host, not in the command line. The daemon must be able to read it, and other users should not.
+
+See [WinRM credentials](/reference/machines/provisioning#winrm-credentials) for the connection settings. These credentials let Ansible configure Windows; they are separate from the certificates guest plugins use during analysis.
+
+## Guest profiles
+
+A [guest profile](/reference/guest-plugins/guest-profiles) defines the account, directories, ports, executable paths, startup entries, firewall rule names, and TLS server name used for guest plugin deployment. Provisioning resolves the template into an **instance**, which the resulting snapshot records. This keeps the daemon's connection settings consistent with the guest it later restores.
+
+Choose a template with `--guest-profile` when provisioning from a snapshot that has no guest profile. Later steps from the resulting snapshot retain that instance, so desktop setup and plugin deployment use the same account. Existing plugins keep their paths and ports; adding plugins extends the instance. Editing the template does not update an existing snapshot.
+
+The built-in `default` retains recognizable names such as port 50051 and `C:\malbox\samples`. A custom guest profile lets you vary those identifiers. It can also name a [build preset](/reference/guest-plugins/build-presets) to select prebuilt binary variants during deployment. Variant selection does not guarantee a unique binary for every snapshot. See [Sandbox fingerprints](/machines/sandbox-fingerprints) for the scope and limits of these controls.
+
+## Guest plugin authentication
+
+The daemon and guest plugins authenticate each other with mutual TLS. This lets the daemon check that it is talking to the intended machine, and lets a guest plugin reject connections from clients it does not trust.
+
+When you provision with `--plugins`, the daemon issues credentials for that machine and writes them, with the plugin's port and directories, into the plugin binary it deploys. The resulting snapshot contains the plugins with their credentials. Copying a plugin binary into a base image is not enough: without this data, it exits at once.
+
+<Warning>
+Back up the daemon's `pki/` directory with its data. Guest plugin snapshots depend on the certificate authority stored there. Replacing it means you must re-provision those snapshots.
+</Warning>
+
+The [authentication reference](/reference/machines/provisioning#guest-plugin-authentication) covers certificate files, custom playbooks, older snapshots, and certificate rotation.
+
+## Further reading
+
+- [Provisioning reference](/reference/machines/provisioning): commands, Ansible settings, deployment data, and certificate management.
+- [Providers](/machines/providers): how machines and snapshots are managed.
+- [Build base images](/machines/base-images): building the base image before machine-specific setup.
+- [Guest plugins](/guest-plugins/overview): what plugins do during analysis.
+- [Detonation reference](/reference/orchestration/detonation#selection): how Malbox selects a prepared machine for a job.
