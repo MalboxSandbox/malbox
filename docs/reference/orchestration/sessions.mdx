@@ -1,0 +1,387 @@
+---
+title: "Detonation session API"
+sidebarTitle: "Session API"
+description: "Reference for host plugins in a detonation: detonation events, the RunDetonation and CreateProcess jobs, Detonation methods, timing, errors, and SDK examples."
+keywords: ["detonation", "session", "run_detonation", "create_process", "on_event", "events"]
+icon: "radio"
+tag: "NEW"
+---
+
+A detonation session lets a native host plugin work with a running detonation. Every host plugin listed in the detonation's `plugins` receives its events through `on_event`. A plugin that does the `RunDetonation` job also runs the whole detonation, and one that does the `CreateProcess` job creates the sample process.
+
+Use this API reference when implementing a host plugin that takes part in detonations. For how you select these plugins and configure a sample launch, start with [Detonation configuration](/orchestration/detonation-configuration).
+
+## Supported plugins
+
+Rust and Python host plugins can do every job. C++ host plugins receive detonation events through `on_event`, but cannot run the detonation or create the process. WASM plugins cannot take part in detonations. Guest plugins customize process creation through their own [`create_process` handler](/plugin-guides/creating-a-rust-plugin#creating-the-sample-process), not this API.
+
+A plugin's jobs are declared in its code. The daemon learns them by running `<plugin> --describe` when it scans plugins; a plugin that fails this within 30 seconds is invalid. A host plugin is planned as an artifact analyser only if it does the `AnalyzeArtifact` job.
+
+## Setting up a plugin
+
+Install the plugin on the daemon host and list it in a detonation's `plugins`. No manifest section is needed:
+
+```toml plugin.toml
+[plugin]
+name = "process-lister"
+version = "0.1.0"
+description = "Launches the sample, then lists the guest's processes"
+authors = ["Your Name"]
+type = "host"
+
+[runtime]
+state = "ephemeral"
+execution = "parallel"
+
+[results.processes]
+description = "Process list taken while the sample ran"
+user_visible = true
+display_name = "Processes"
+render = "json"
+```
+
+A Python plugin also needs `binary` and `api` in `[plugin]`; see [Create a Python plugin](/plugin-guides/creating-a-python-plugin).
+
+A detonation's plugins come from `params.detonation.plugins`, or otherwise the detonation profile's `plugins`, plus the detonation package's `plugins`. See [Detonation profiles](/reference/orchestration/settings#detonation-profiles) and [Detonation packages](/reference/orchestration/detonation-packages). A plugin listed more than once takes part once.
+
+The list is checked at submission (HTTP 422), at startup for packages and profiles, and when the detonation starts. It fails with:
+
+- `unknown plugin '<name>'`;
+- `'<name>' is a guest plugin; list it in guest_plugins` for a guest plugin without a helper;
+- `several plugins run the detonation: <a>, <b>`;
+- `several plugins create the sample process: <a>, <b>`.
+
+## Handlers
+
+<Tabs>
+  <Tab title="Rust">
+    Inside `#[malbox::handlers]`, mark methods with:
+
+    ```rust
+    #[malbox::on_event(DetonationStarted)]
+    fn setup(&self, ctx: &Context) -> Result<()>
+    #[malbox::on_event(SampleCreated)]
+    fn attach(&self, ctx: &Context, sample: &SampleProcess) -> Result<()>
+    #[malbox::run_detonation]
+    fn run(&self, ctx: &Context, detonation: &Detonation<'_>) -> Result<()>
+    #[malbox::create_process]
+    fn create(&self, ctx: &Context, spec: &LaunchSpec) -> Result<LaunchOutcome>
+    #[malbox::resume_process]
+    fn resume(&self, ctx: &Context, pid: u32) -> Result<()>
+    ```
+
+    `Detonation`, `Event`, `SampleProcess`, `ProcessExit`, `RebootPhase`, `DetonationStop`, `CustomEvent`, `ExecOutput`, `LaunchSpec`, `LaunchOutcome` and `SessionErrorCode` are in `malbox::prelude`.
+  </Tab>
+  <Tab title="Python">
+    Override the methods on your `malbox.HostPlugin` subclass:
+
+    ```python
+    def on_event(self, ctx: malbox.Context, event: malbox.Event) -> None
+    def run_detonation(self, ctx: malbox.Context, detonation: malbox.Detonation) -> None
+    def create_process(self, ctx: malbox.Context, spec: dict) -> malbox.LaunchOutcome
+    def resume_process(self, ctx: malbox.Context, pid: int) -> None
+    ```
+
+    `on_event` receives every event; check `event.kind`. A job counts as implemented when its method is overridden. `create_process` receives `spec` as a dict with `argv`, `cwd`, `env`, `suspended` and `sample`. The `Detonation` is only valid during `run_detonation`, on the thread running it; using it elsewhere raises `RuntimeError`.
+  </Tab>
+</Tabs>
+
+Push results through `ctx.results()` as you would in a host analysis plugin; they belong to the detonation job. `ctx.emit(kind, data)` publishes a custom event to every plugin in the detonation, and `ctx.note(text)` adds `<plugin>: <text>` to the launch timeline.
+
+## Lifecycle
+
+### Setup
+
+Host plugins start while the guest plugins initialize. Each receives `DetonationStarted` and is ready when its handler returns; an error in the handler is noted in the timeline and the plugin still counts as ready. All plugins share a one-minute readiness window. When it expires, the daemon continues without plugins that are not ready.
+
+### Execution
+
+After setup, the plugin that runs the detonation has `run_detonation` called, and its observation timeout begins. Without one, the daemon runs the package's prepare steps, launches the sample and applies its event rules. Package rules do not run while a plugin runs the detonation, unless it calls `run_package`.
+
+When the sample is created, every plugin receives `SampleCreated`. Returning from that handler acknowledges it; a suspended sample resumes once every plugin has acknowledged, or after 10 seconds.
+
+### Shutdown
+
+The detonation ends when its timeout expires, a package rule stops it, the running plugin calls `stop()` or returns from `run_detonation`, or the task is canceled. Plugins receive `DetonationStopped`, and other requests then fail with `stopped`.
+
+If `run_detonation` returns an error, `run_detonation failed: <error>` is added to the timeline and the detonation stops. If `run_detonation`, `on_event` or `create_process` panics, the SDK stops the detonation and the plugin then crashes with the panic.
+
+After the guest plugins have stopped, host plugins have 30 seconds to finish before the daemon ends their task.
+
+## Permissions
+
+| Request | Every plugin | Runs the detonation | Creates the process |
+|---------|:-------:|:----------:|:---------:|
+| `emit`, `note`, `remaining`, event delivery | Yes | Yes | Yes |
+| `plan`, `run_package`, `launch`, `exec`, `push_file`, `kill`, `reboot`, `stop` | No | Yes | No |
+| Answering launch requests | No | No | Yes |
+
+Other requests fail with `forbidden` and the message `only the plugin that runs the detonation may send this request` or `only the plugin that creates the sample process may answer launch requests`. The daemon executes control requests in arrival order, one at a time. Event and status requests remain available while a control request runs.
+
+## Detonation API
+
+### Launch planning
+
+| Rust | Python | Description |
+|------|--------|-------------|
+| `plan() -> (String, LaunchSpec)` | `plan() -> dict` | Read the resolved package name and spec (`argv`, `cwd`, `env`, `sample`, `suspended`). Python returns `{"package": ..., "spec": {...}}`. Fails with `failed` if the package could not be resolved. |
+| `remaining() -> Duration` | `remaining() -> float` | Read the observation time remaining. Before the window starts, returns the full timeout. |
+
+### Guest operations
+
+| Rust | Python | Description |
+|------|--------|-------------|
+| `run_package()` | `run_package()` | Run the package as Malbox does without a runner: its prepare steps, command and rules. Returns once the detonation has stopped. Fails with `invalid` if the sample was already launched. |
+| `launch(Option<&LaunchSpec>) -> SampleProcess` | `launch(argv=None, cwd=None, env=None) -> SampleProcess` | Start the sample. Without a spec (Python: without `argv`), runs the package's prepare steps once, then its command line; package rules do not apply. An explicit command line skips those steps. Returns after process notification and any required resume. `pid` is `0` if the process creator reports no process ID. Python requires `argv` when setting `cwd` or `env`. |
+| `exec(&[String], Duration) -> ExecOutput` | `exec(argv, timeout=60.0) -> ExecOutput` | Run a command in the guest plugins' sample directory and wait up to the timeout. The command does not inherit the package's `env` overrides. |
+| `push_file(&Path, &str)` | `push_file(host_path, guest_name)` | Copy a host file into the guest plugins' sample directory. In `guest_name`, characters other than letters, digits, `.`, `_` and `-` become `_`; the name is limited to 100 characters. |
+| `kill(u32)` | `kill(pid)` | Kill a guest process and its descendants through the guest agent, regardless of the process creator. |
+| `reboot()` | `reboot()` | Reboot and wait for the guest plugins to become ready again. The sample is not relaunched. Returns `unsupported` on containers or after two reboots. If the guest does not return, the request fails with `failed` and the detonation stops. |
+| `stop()` | `stop()` | End the detonation. |
+| `input(...)`, `screenshot()` | `input(action)`, `screenshot()` | Currently unavailable; return `unsupported`. |
+
+`exec` and `push_file` use the guest profile's `sample_dir`, which may differ from the directory containing the sample. If the guest profile places the sample elsewhere, use the absolute sample path from `plan()` in commands.
+
+### Waiting for events
+
+| Rust | Python | Description |
+|------|--------|-------------|
+| `wait(Duration, impl Fn(&Event) -> bool) -> Option<Event>` | `wait(timeout=0.0, kinds=None) -> Event \| None` | Receive the next event the filter accepts (Python: whose kind is in `kinds`; any kind when omitted; an unknown kind raises `ValueError`), or none after the timeout. `DetonationStopped` is returned whatever the filter says, and on every call once the detonation has ended. |
+
+`wait` sees the events delivered after `run_detonation` started; events it does not accept are discarded. Every event also reaches `on_event`.
+
+### Return values
+
+| Value | Fields |
+|-------|--------|
+| `SampleProcess` | `pid`, `image` (the program, `argv[0]`), `suspended` |
+| `ExecOutput` | `exit_code` (none after a timeout), `stdout`, `stderr`, `truncated` |
+| `LaunchOutcome` | `pid`, `suspended`; returned by `create_process` |
+
+`exec` retains at most 262144 bytes each for stdout and stderr. It decodes both as UTF-8, replacing invalid bytes, and sets `truncated` if either output was cut.
+
+## Events
+
+| Event | Payload | Delivered to |
+|------|--------|--------------|
+| `DetonationStarted` | none | Every plugin. Returning from the handler makes it ready. |
+| `SampleCreated` | `pid`, `image`, `suspended` | Every plugin. Returning from the handler acknowledges it. |
+| `ProcessExited` | `pid`, `exit_code` | Every host plugin. Only with a process creator that has the `exit` capability, such as `malbox.agent`. |
+| `Reboot` | phase: `begin` or `done` | Every host plugin. |
+| `DetonationStopped` | `reason` | Every plugin. |
+| `Custom` | `kind`, `source`, `data` | Every host plugin. Published by plugins with `ctx.emit`; the source is the plugin's name. |
+
+In package rules, these events are named `sample.created`, `process.exit`, `reboot` and `stop`; custom events keep their kind. Guest plugins receive `DetonationStarted`, `SampleCreated` and `DetonationStopped` only.
+
+`DetonationStopped` carries one of these reasons:
+
+- `timeout` or `rule`;
+- `run_detonation` when the running plugin calls `stop()`, or `run_detonation ended` when it returns;
+- `canceled`;
+- `reboot failed`, `launch failed` or `failed`;
+- `stopped` when the detonation had already ended by the time the plugin asked for its next event;
+- `error` when the plugin loses its connection to the detonation.
+
+## Creating the process
+
+A host plugin with the `CreateProcess` job creates the sample process from outside the guest, such as through a hypervisor API: its session cannot execute guest commands. When it is the detonation's process creator:
+
+- `create_process` receives the launch spec and returns a `LaunchOutcome` with the process ID and whether the process is actually suspended. An error fails the launch.
+- `resume_process` resumes a process created suspended. Return only once it has actually resumed.
+
+Each is due within one minute; without an answer, the launch fails. The daemon requests suspension (`spec.suspended = true`) from every creator except `malbox.exec`, and calls `resume_process` only for a suspended process. Creators must preserve the spec's program, arguments, working directory and environment. Declare guaranteed `suspend` and `pid` support in the manifest's [`capabilities`](/reference/plugins/manifest#detonation); packages requiring a capability the creator does not provide cannot use it.
+
+## Errors
+
+| Code | Meaning |
+|------|---------|
+| `unsupported` | The daemon or the machine cannot do this. |
+| `forbidden` | The plugin's role in the detonation does not allow the request. |
+| `stopped` | The detonation has ended. |
+| `timeout` | The daemon timed out. |
+| `failed` | The request was attempted and failed. The message says why. |
+| `invalid` | The request is malformed, or a name is unusable. |
+
+### SDK error handling
+
+Rust returns `SdkError::Session { code, message }` for a refused request. The code is a `SessionErrorCode`; an unrecognized code becomes `Other(String)`. Python raises `NotImplementedError` for `unsupported`, and `RuntimeError("<code>: <message>")` for other codes.
+
+### Response deadlines
+
+The SDK waits up to one hour for `launch`, `run_package`, `reboot` and `push_file`. For `exec`, it allows the requested timeout plus 30 seconds. Other requests have a 30-second response deadline.
+
+A missed response deadline is a transport failure, not a session error: Rust returns `SdkError::Transport`, and Python raises `RuntimeError`.
+
+## Examples
+
+### Running the detonation
+
+This Windows plugin uses the manifest in [Setting up a plugin](#setting-up-a-plugin). It launches the resolved package, waits for the root process to exit or for one minute, records `tasklist` output, and stops the detonation. Use a process creator with the `exit` capability, such as the default `malbox.agent`, to receive `ProcessExited`.
+
+<CodeGroup>
+
+```rust src/main.rs
+extern crate malbox_plugin_sdk as malbox;
+
+use std::time::Duration;
+
+use malbox::prelude::*;
+
+#[derive(Default)]
+struct ProcessLister;
+
+#[malbox::handlers]
+impl ProcessLister {
+    #[malbox::run_detonation]
+    fn run(&self, ctx: &Context, detonation: &Detonation<'_>) -> Result<()> {
+        let (package, _spec) = detonation.plan()?;
+        ctx.note(&format!("launching with package {package}"))?;
+
+        // Runs the package's prepare steps, then starts its command line.
+        let sample = detonation.launch(None)?;
+
+        // Give the sample up to a minute, or until it exits.
+        let window = detonation.remaining()?.min(Duration::from_secs(60));
+        let exited = |e: &Event| matches!(e, Event::ProcessExited(_));
+        if let Some(Event::ProcessExited(exit)) = detonation.wait(window, exited)? {
+            ctx.note(&format!("sample exited with {:?}", exit.exit_code))?;
+        }
+
+        let argv = ["tasklist".to_string(), "/v".to_string()];
+        let out = detonation.exec(&argv, Duration::from_secs(30))?;
+        ctx.results().push(PluginResult::json(
+            "processes",
+            &serde_json::json!({ "sample_pid": sample.pid, "tasklist": out.stdout }),
+        )?)?;
+
+        // Returning also ends the detonation.
+        Ok(())
+    }
+}
+```
+
+```python main.py
+#!/usr/bin/env python3
+
+import malbox_plugin_sdk as malbox
+
+
+class ProcessLister(malbox.HostPlugin):
+    def run_detonation(self, ctx: malbox.Context, detonation: malbox.Detonation) -> None:
+        plan = detonation.plan()
+        ctx.note(f"launching with package {plan['package']}")
+
+        # Runs the package's prepare steps, then starts its command line.
+        sample = detonation.launch()
+
+        # Give the sample up to a minute, or until it exits.
+        event = detonation.wait(min(detonation.remaining(), 60.0), ["ProcessExited"])
+        if event is not None and event.kind == "ProcessExited":
+            ctx.note(f"sample exited with {event.exit_code}")
+
+        out = detonation.exec(["tasklist", "/v"], timeout=30.0)
+        ctx.results().push(malbox.PluginResult.json("processes", {
+            "sample_pid": sample.pid,
+            "tasklist": out.stdout,
+        }))
+        # Returning also ends the detonation.
+
+
+malbox.run(ProcessLister())
+```
+
+</CodeGroup>
+
+`wait` also returns `DetonationStopped`, for example when the task is canceled, and returns it again on every later call; later requests then fail with `stopped`.
+
+### Following events
+
+This plugin attaches to the sample when it is created and records its exit. It does no job besides receiving events; list it in a detonation's `plugins`.
+
+<CodeGroup>
+
+```rust src/main.rs
+extern crate malbox_plugin_sdk as malbox;
+
+use malbox::prelude::*;
+
+#[derive(Default)]
+struct ExitWatch;
+
+#[malbox::handlers]
+impl ExitWatch {
+    // The sample stays suspended until this returns.
+    #[malbox::on_event(SampleCreated)]
+    fn created(&self, ctx: &Context, sample: &SampleProcess) -> Result<()> {
+        ctx.note(&format!("watching pid {}", sample.pid))
+    }
+
+    #[malbox::on_event(ProcessExited)]
+    fn exited(&self, ctx: &Context, exit: &ProcessExit) -> Result<()> {
+        ctx.note(&format!("sample exited: {:?}", exit.exit_code))
+    }
+}
+```
+
+```python main.py
+#!/usr/bin/env python3
+
+import malbox_plugin_sdk as malbox
+
+
+class ExitWatch(malbox.HostPlugin):
+    def on_event(self, ctx: malbox.Context, event: malbox.Event) -> None:
+        if event.kind == "SampleCreated":
+            # The sample stays suspended until this returns.
+            ctx.note(f"watching pid {event.sample.pid}")
+        elif event.kind == "ProcessExited":
+            ctx.note(f"sample exited with code {event.exit_code}")
+
+
+malbox.run(ExitWatch())
+```
+
+</CodeGroup>
+
+### Unit testing in Rust
+
+Use `Detonation::from_fn(&call)` to test `run_detonation` without starting the daemon. The callback receives a JSON-encoded `SessionRequest` and its SDK response deadline, then returns a JSON-encoded `SessionResponse`. A detonation built this way receives no events: `wait` returns `None` after its timeout.
+
+The example below also uses `Context::test_new`, which requires the SDK's `testkit` feature in your development dependencies:
+
+```toml Cargo.toml
+[dev-dependencies]
+malbox-plugin-sdk = { path = "path/to/malbox-plugin-sdk", features = ["host", "testkit"] }
+```
+
+This test drives a plugin whose `run_detonation` only calls `detonation.launch(None)`. Requests carry their operation in `op`, and responses their outcome in `status`:
+
+```rust src/main.rs
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use malbox::plugin::host::RunDetonation;
+    use malbox::prelude::*;
+    use serde_json::{json, Value};
+
+    use super::Launcher;
+
+    #[test]
+    fn launches_the_package() {
+        let call = |request: &[u8], _timeout: Duration| {
+            let request: Value = serde_json::from_slice(request)?;
+            let response = match request["op"].as_str() {
+                Some("launch") => json!({ "status": "process", "pid": 4242, "image": "a.exe", "suspended": false }),
+                _ => json!({ "status": "ok" }),
+            };
+            Ok(serde_json::to_vec(&response)?)
+        };
+        let detonation = Detonation::from_fn(&call);
+        let ctx = Context::test_new(Arc::new(()));
+
+        Launcher::default().run_detonation(&ctx, &detonation).unwrap();
+    }
+}
+```

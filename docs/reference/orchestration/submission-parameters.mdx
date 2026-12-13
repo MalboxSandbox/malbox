@@ -1,0 +1,78 @@
+---
+title: "Submission parameters"
+description: "Reference for the params object of a submission: detonation, limits, caching, plugin parameters, and archive passwords"
+icon: "upload"
+---
+
+A submission accepts an optional `params` object that changes how its task is analysed. See [Orchestration](/orchestration/overview) for the conceptual overview.
+
+From the CLI, set the parameters with the [`malbox task submit`](/reference/cli/malbox#task-submit) flags. Over HTTP, send `params` as a JSON-encoded multipart field or as `params` in a JSON body.
+
+## Fields
+
+Every field is optional.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `detonate` | `auto` \| `always` \| `never` | `auto` | Whether the submitted sample is detonated. See [Detonation](/reference/orchestration/detonation). |
+| `detonate_children` | `extracted` \| `none` \| `all` | `extracted` | Which child artifacts may be detonated. See [`detonate_children`](#detonate_children). |
+| `max_depth`, `max_artifacts`, `max_detonations`, `max_total_bytes`, `max_artifact_time_secs` | `integer` | config value | Lower a [per-task limit](/reference/orchestration/settings#per-task-limits). Values above the configured limit are rejected. |
+| `deadline_secs` | `integer` | `task_deadline_secs` | Task deadline. Cannot exceed `task_deadline_secs`. |
+| `deep_scan` | `bool` | `false` | Passed to plugins, which may run slower, more thorough analysis. |
+| `ignore_cache` | `bool` | `false` | Do not reuse cached results. |
+| `ignore_recursion_prevention` | `bool` | `false` | Ignore plugin `recursion_prevention` lists. |
+| `ignore_filtering` | `bool` | `false` | Skip `filter`-stage plugins and ignore `drop_artifact()` requests. |
+| `ignore_size` | `bool` | `false` | Analyse artifacts above `max_file_size`. |
+| `detonate_alone` | `bool` | `false` | Detonate each file without copying its [archive siblings](/reference/orchestration/detonation#archive-siblings) into the guest. |
+| `plugin_params` | `object` | `{}` | Plugin parameter overrides, keyed by plugin then parameter name. Each parameter must be declared in the plugin's [`[parameters]`](/reference/plugins/manifest#parameters) with a matching type. |
+| `initial_data.passwords` | `string[]` | `[]` | Passwords for encrypted content, placed in [shared data](/reference/orchestration/jobs#shared-data-between-plugins) under `passwords`. |
+
+### Detonation settings
+
+The `detonation` object selects the launch environment and overrides the [sample launch](/orchestration/detonation). These settings apply to the submitted sample, or to archive members explicitly selected with `pick`. Other child artifacts use their own type-based detonation settings.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `detonation.profile` | `string` | type-based selection | Select a [detonation profile](/reference/orchestration/settings#detonation-profiles). See [machine selection](/reference/orchestration/detonation#selection) for its interaction with explicit machine settings. |
+| `detonation.package` | `string` | type default | Select a [detonation package](/reference/orchestration/detonation-packages) on the machine's platform. |
+| `detonation.package_params` | `object` | `{}` | Set parameters declared by the package. For example, `{"function": "Run"}` chooses the export called by the `dll` package. |
+| `detonation.args` | `string[]` | `[]` | Append up to 64 arguments to the package's command line, unless its `append_args` is `false`. |
+| `detonation.cwd` | `string` | package value | Replace the package's working directory. Relative to the directory containing the sample; must not be absolute or contain `..`. Without a package value, the sample's directory is used. |
+| `detonation.env` | `object` | `{}` | Add up to 64 environment variables. Submission values override matching package values. |
+| `detonation.plugins` | `string[]` | profile value | Host plugins taking part in the detonation, replacing the profile's `plugins`. May name a helper guest plugin, `malbox.agent`, or `malbox.exec` to choose the [process creator](/reference/orchestration/detonators). The package's `plugins` are still added. |
+| `detonation.pick` | `string[]` | `[]` | Select archive members instead of the submitted file, using up to 32 glob patterns. See [Picking archive members](/reference/orchestration/detonation#picking-archive-members). |
+
+If no listed plugin creates the process, `[orchestration] create_process` applies. See [setting scope](/orchestration/detonation-configuration#apply-settings-at-the-right-scope).
+
+### `detonate_children`
+
+| Value | Behaviour |
+|-------|-----------|
+| `extracted` (default) | Children of a detonated artifact (for example, files it dropped) are not detonated again. Files extracted from an artifact that was not detonated can be detonated. A plugin can override this for one artifact with `allow_dynamic_recursion`. |
+| `none` | No child artifact is detonated. |
+| `all` | Any child artifact can be detonated. |
+
+## Validation
+
+Invalid values return HTTP 422 with a message for each affected field, for example `{"params.max_depth": ["must be at most 6"]}`.
+
+For launch settings:
+
+- Every name in `params.detonation.plugins`, together with the named package's `plugins`, must be an installed host plugin, a helper guest plugin, `malbox.agent`, or `malbox.exec`. Otherwise `params.detonation.plugins` reports, for example, `unknown plugin 'x'`, `'x' is a guest plugin; list it in guest_plugins`, `several plugins run the detonation: a, b`, or `several plugins create the sample process: a, b`.
+- When you name a package, parameter names and types are checked against that package. Without an explicit package, undeclared parameters are ignored and declared parameters are checked when the launch is resolved.
+- The process creator must provide the package's required [capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities).
+- `detonation.pick` cannot be combined with `detonate = "never"` or `detonate_children = "none"`.
+
+See [Detonation package validation](/reference/orchestration/detonation-packages#validation) for file validation and [package selection](/reference/orchestration/detonation-packages#how-a-package-is-chosen) for failures that can occur after submission.
+
+## Example
+
+```json
+{
+  "detonate_children": "all",
+  "max_detonations": 2,
+  "deep_scan": true,
+  "plugin_params": { "host-archive-extractor": { "passwords": ["infected"] } },
+  "initial_data": { "passwords": ["s3cret"] }
+}
+```

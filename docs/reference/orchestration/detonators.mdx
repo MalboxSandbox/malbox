@@ -1,0 +1,40 @@
+---
+title: "Process creators"
+description: "Reference for built-in and plugin process creators, their process-control capabilities, and deployment of guest helpers."
+icon: "rocket"
+tag: "NEW"
+---
+
+A process creator creates the process described by a resolved detonation package. Use this reference to select one and check its guaranteed capabilities. For the distinction between packages, process creators, and plugins that run the detonation, see [Detonation configuration](/orchestration/detonation-configuration).
+
+Program lookup, arguments, environment, and working directory are prepared consistently for every process creator. See [command resolution](/reference/orchestration/detonation-packages#command-resolution) for those rules.
+
+## Process creator names
+
+| Process creator | Behavior |
+|----------|----------|
+| `malbox.agent` | The default. Uses the guest agent already running in the snapshot. It creates the process suspended, lets plugins receive its process ID before resume, reports its exit, and supports killing it. No executable is copied into the guest. |
+| `malbox.exec` | Starts the command in the background through the machine's guest channel: the guest agent or provider guest access, such as `docker exec`, where available. It cannot suspend the process and guarantees neither a process ID nor exit reporting. |
+| `<plugin>` | A host plugin with the `CreateProcess` job, which receives launch requests through its [session](/reference/orchestration/sessions#creating-the-process); a guest plugin with a [helper](#guest-helpers); or a guest plugin with the `CreateProcess` job. |
+
+List a built-in name, a host plugin, or a helper guest plugin in a detonation's `plugins` to choose it. A guest plugin in `guest_plugins` that reports `CreateProcess` when ready is used when none is listed. Otherwise `[orchestration] create_process` applies. Two creators in one detonation are an error: `several plugins create the sample process: a, b`. See [setting scope](/orchestration/detonation-configuration#apply-settings-at-the-right-scope).
+
+## Process creator capabilities
+
+Packages can require [capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities). The process creator must provide every required capability or the launch is refused.
+
+| Process creator | `suspend` | `pid` | `exit` | `kill` |
+|---------------|:---------:|:-----:|:------:|:------:|
+| Guest agent (`malbox.agent`) | Yes | Yes | Yes | Yes |
+| Plain exec (`malbox.exec`) | No | No | No | No |
+| Guest plugin with a helper executable | If declared | Yes | Yes | Yes |
+| Guest plugin running in the snapshot | If declared | Yes | No | No |
+| Host plugin | If declared | If declared | No | No |
+
+Plugins declare additional guarantees in [`capabilities`](/reference/plugins/manifest#detonation). The package reference describes how requirements are inferred from rules and checked at startup, submission, and launch.
+
+## Guest helpers
+
+A guest plugin can create the process with its `create_process` handler in the runtime already installed in the snapshot, or ship a helper executable. For a helper, the daemon stages the executable in a directory separate from the sample and deletes it immediately after launch. Its staging directory and file name come from the snapshot's [guest profile](/reference/guest-plugins/guest-profiles#detonation-names) and are resolved for each detonation.
+
+When the guest profile selects a [build preset](/reference/guest-plugins/build-presets), each detonation stages one of the helper's built variants rather than the installed executable. See [Creating the sample process](/plugin-guides/creating-a-rust-plugin#creating-the-sample-process) for the plugin contract.

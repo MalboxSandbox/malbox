@@ -1,6 +1,8 @@
 ---
-title: "Orchestration"
+title: "Analysis orchestration"
+sidebarTitle: "Overview"
 description: "How Malbox coordinates files, plugins, and analysis machines, from a submitted sample to the results of a task"
+icon: "book-open"
 ---
 
 import { TaskTree, TaskArtifact, TaskJob, TaskPlugin } from "/snippets/task-tree.jsx"
@@ -11,7 +13,7 @@ import { OrchestratorDiagram } from "/snippets/orchestrator-diagram.jsx"
 
 Orchestration is the daemon's work of coordinating an analysis: selecting plugins, scheduling work, collecting results, and deciding when the task is finished. Analysis can include both the submitted file and files produced by plugins, such as extracted executables or memory dumps.
 
-When you submit a sample, Malbox creates a **task**. The submitted file is its first [**artifact**](/task-management/artifacts), and files produced during analysis become child artifacts. Each artifact selected for analysis gets [**jobs**](#jobs) for the plugins that can work on it.
+When you submit a sample, Malbox creates a **task**. The submitted file is its first [**artifact**](/results/artifacts), and files produced during analysis become child artifacts. Each artifact selected for analysis gets [**jobs**](#jobs) for the plugins that can work on it.
 
 <TaskTree label="New Task" layout="horizontal">
   <TaskArtifact name="invoice.zip" type="archive/zip" icon="file-archive">
@@ -120,7 +122,8 @@ Finishing does not always mean every analysis succeeded. Some jobs may fail, and
 
 ## Further reading
 
-- [Jobs reference](/reference/tasks/jobs): plugin selection, stages, retries, and cached results.
-- [Detonation reference](/reference/tasks/detonation): machine selection, archives, and analysis of child files.
-- [Tasks reference](/reference/tasks/tasks): statuses, completion fields, and limits.
-- [Orchestrator reference](/reference/tasks/orchestrator): component responsibilities, recovery, and cancellation.
+- [Jobs reference](/reference/orchestration/jobs): plugin selection, stages, retries, and cached results.
+- [Detonation reference](/reference/orchestration/detonation): machine selection, archives, and analysis of child files.
+- [Detonation lifecycle](/orchestration/detonation): how a detonation starts the sample, and what plugins can do while it runs.
+- [Tasks reference](/reference/orchestration/tasks): statuses, completion fields, and limits.
+- [Orchestrator reference](/reference/orchestration/orchestrator): component responsibilities, recovery, and cancellation.

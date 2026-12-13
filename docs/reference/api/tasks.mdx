@@ -1,9 +1,11 @@
 ---
-title: "Task API"
+title: "Task HTTP API"
+sidebarTitle: "Task API"
 description: "Reference for the HTTP endpoints that inspect and control a task, fetch its reports, and stream its events"
+icon: "braces"
 ---
 
-This page lists the HTTP endpoints for working with a task after it is submitted. For when to use them, see [Per-artifact control](/task-management/artifacts#per-artifact-control) and [Events](#events). The same actions are available from the [CLI](/reference/cli/malbox#task).
+This page lists the HTTP endpoints for working with a task after it is submitted. For when to use them, see [Per-artifact control](/results/artifacts#per-artifact-control) and [Events](#events). The same actions are available from the [CLI](/reference/cli/malbox#task).
 
 ## Tasks, artifacts, and jobs
 
@@ -71,8 +73,8 @@ Each event's name is its kind, and its data is a JSON object that repeats the ki
 | Event | Sent when | Data fields |
 |-------|-----------|-------------|
 | `task` | A task's status changes (started, finished, reopened by a rescan) | `task_id`, `status` |
-| `artifact` | An artifact's [state](/reference/tasks/artifacts#artifact-states) changes | `task_id`, `artifact_id`, `state`, `drop_reason`, `canceled_by` |
-| `job` | A job's [state](/reference/tasks/jobs#job-states) changes, including a retry moving it back to `ready` | `task_id`, `job_id`, `artifact_id`, `plugin`, `state`, `attempt`, `error_class` (set when the job failed or is retrying after a failure) |
+| `artifact` | An artifact's [state](/reference/results/artifacts#artifact-states) changes | `task_id`, `artifact_id`, `state`, `drop_reason`, `canceled_by` |
+| `job` | A job's [state](/reference/orchestration/jobs#job-states) changes, including a retry moving it back to `ready` | `task_id`, `job_id`, `artifact_id`, `plugin`, `state`, `attempt`, `error_class` (set when the job failed or is retrying after a failure) |
 | `progress` | A running job's plugin reports progress | `task_id`, `job_id`, `plugin`, `progress` (`0.0` to `1.0`), `message` |
 | `resync` | The stream fell behind and dropped events | `{}` |
 

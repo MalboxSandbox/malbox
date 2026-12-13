@@ -1,0 +1,77 @@
+---
+title: "Detonation lifecycle"
+description: "Follow a sample from placement in the guest through plugin initialization, process creation, observation, and result collection."
+keywords: ["detonation", "sample execution", "launch", "events", "reboot", "detonation lifecycle report"]
+icon: "bomb"
+---
+
+import { DetonationDiagram } from "/snippets/detonation-diagram.jsx"
+
+A **detonation** runs a sample in an analysis machine, with the selected guest plugins observing the same execution. The daemon places the file in the guest, waits for monitoring to be ready, starts the sample, and collects the results when observation ends.
+
+This page follows that lifecycle. To change the command, process creation, or control of a detonation, see [Detonation configuration](/orchestration/detonation-configuration). For machine selection, exact deadlines, archive handling, and failure behavior, see the [detonation reference](/reference/orchestration/detonation).
+
+## The default sequence
+
+A **detonation package** defines what runs: the command line, preparation steps, and rules for responding to events. A **process creator** creates the process. By default, Malbox selects a package for the sample's type and uses the guest agent to create the process suspended, notify the plugins, and resume it.
+
+You do not need a custom process creator or host plugin for this sequence. A host plugin that **runs the detonation** can replace the workflow when analysis needs interaction, while other listed host plugins follow events without controlling execution.
+
+<DetonationDiagram />
+
+The diagram shows the default process creator's suspended-process sequence. Other process creators may not support suspension or report a process ID.
+
+<Visibility for="agents">
+
+```text
+Detonation job
+  -> Place sample using the snapshot's guest profile
+  -> Choose package and wait for plugins to be ready
+  -> Without a runner: prepare steps -> process creator
+     With a runner (run_detonation): runner requests launch or run_package -> process creator
+  -> Default creator: create suspended -> notify plugins of PID -> resume
+  -> Observe events; rules or the runner can request a reboot (up to twice)
+  -> Stop and collect launch and plugin reports
+```
+
+</Visibility>
+
+## Place the sample
+
+The snapshot's [guest profile](/guest-plugins/guest-profiles) supplies the guest account, plugin directories, ports, and sample placement rules. Before launch, the daemon asks the [guest agent](/guest-plugins/agent) for the user's folders, resolves the detonation's file names, and records them with the job. It then copies the sample and any [archive siblings](/reference/orchestration/detonation#archive-siblings) into place.
+
+With the built-in `default` guest profile, the sample keeps its file name in the guest plugins' sample directory. A custom guest profile can change both its directory and its name. Packages refer to the placed file through [`{sample}`](/reference/orchestration/detonation-packages#templates), so they do not need to hard-code that location.
+
+The snapshot must contain a guest profile instance. Re-provision snapshots created before guest profiles were introduced before using them for detonation.
+
+## Prepare monitoring and start the process
+
+Every plugin in the detonation handles the `DetonationStarted` event to set up, and is ready when that handler returns. The daemon waits for readiness, subject to a deadline, so monitoring can be in place before execution begins.
+
+Without a plugin that runs the detonation, the daemon runs the package's prepare steps and asks the selected process creator to create the process. With the default creator, the process is created suspended. Every plugin receives a `SampleCreated` event with its process ID; returning from that handler acknowledges it. The daemon then resumes the sample, after notifications complete or their deadline expires.
+
+This separates detonation-wide setup from process-specific attachment. A plugin can initialize a collector before the process exists, then attach to that process before its first instruction. See [launch timing](/reference/orchestration/detonation#sample-launch) for readiness and notification deadlines.
+
+## Observe behavior
+
+Once the sample runs, guest plugins collect their observations and can publish events. The daemon also reports lifecycle events, including process creation, process exit, and reboots. Package rules can respond by running a command, waiting, requesting a reboot, or ending the detonation. When a host plugin runs the detonation, it handles events instead of the package rules, unless it asks Malbox to run the package.
+
+The root process exiting does not end observation by itself. Child processes or changes made by the sample can still be relevant. To stop after exit, use a [package rule](/reference/orchestration/detonation-packages#stop-when-the-sample-exits) and a process creator that reports exits.
+
+### Across a reboot
+
+A rule or the running plugin can [reboot the guest](/reference/orchestration/detonation#reboots) up to twice. Guest plugins stop before reboot and initialize again afterward; results from the earlier boots are kept. Malbox does not relaunch the sample. This allows monitoring of anything the sample arranged to start through the guest's normal startup mechanisms.
+
+## Stop and collect results
+
+Observation ends when the timeout expires, a package rule or the running plugin stops it, `run_detonation` returns, or the task is canceled. The daemon stops the guest plugins and collects their results, then allows host plugins to finish.
+
+Every detonation also produces a `Detonation lifecycle` report from `malbox.detonation`. It records the resolved command, process creator, and running plugin, readiness and process events, and why execution stopped. Use it to distinguish a sample that ran without visible behavior from one that could not be started.
+
+A launch failure still retains the detonation lifecycle report and anything the guest plugins collected. The job then fails rather than reporting a successful detonation. See [launch results and failures](/reference/orchestration/detonation#launch-results-and-failures) for the error behavior.
+
+## Related topics
+
+- [Detonation configuration](/orchestration/detonation-configuration): choose packages, process creators, and host plugins.
+- [Guest plugins](/guest-plugins/overview): what runs inside the guest and how it contributes findings.
+- [Detonation reference](/reference/orchestration/detonation): environment selection, timing, archives, budgets, and reboots.

@@ -1,9 +1,11 @@
 ---
-title: "Orchestration"
+title: "Orchestration settings"
+sidebarTitle: "Limits and profiles"
 description: "Reference for the [orchestration] section of malbox.toml: analysis limits, retries, caching, concurrency, and detonation profiles"
+icon: "sliders-vertical"
 ---
 
-This page documents the `[orchestration]` section of `malbox.toml`. For how tasks, artifacts, and jobs fit together, see [Orchestration](/task-management/orchestration).
+This page documents the `[orchestration]` section of `malbox.toml`. For how tasks, artifacts, and jobs fit together, see [Orchestration](/orchestration/overview).
 
 The whole section is optional. Every key has a default, so you only list the values you want to change.
 
@@ -35,11 +37,13 @@ max_concurrent_vm_boots = 2
 detonation_decision_window_secs = 60
 cache_ttl_secs = 604800
 empty_result_cache_ttl_secs = 86400
+create_process = "malbox.agent"
+packages_dir = "/etc/malbox/packages"
 ```
 
 ### Per-task limits
 
-These are the defaults for every task. A submission can lower them through its [`params`](/reference/tasks/submission-parameters), but never raise them above the configured value.
+These are the defaults for every task. A submission can lower them through its [`params`](/reference/orchestration/submission-parameters), but never raise them above the configured value.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -54,7 +58,7 @@ These are the defaults for every task. A submission can lower them through its [
 
 ### Archive siblings
 
-Before detonating a file extracted from an archive, Malbox copies the other files extracted from the same archive into the guest. These keys cap what it copies for one detonation. Submissions cannot change them. See [Archive siblings](/reference/tasks/detonation#archive-siblings).
+Before detonating a file extracted from an archive, Malbox copies the other files extracted from the same archive into the guest. These keys cap what it copies for one detonation. Submissions cannot change them. See [Archive siblings](/reference/orchestration/detonation#archive-siblings).
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -67,7 +71,7 @@ Before detonating a file extracted from an archive, Malbox copies the other file
 |-------|------|---------|-------------|
 | `max_attempts` | `integer` | `3` | Attempts per job, including the first. Must be at least 1. Jobs that fail with a non-recoverable error are never retried. |
 | `retry_backoff_secs` | `integer` | `10` | Delay before a retry, multiplied by the number of attempts so far. |
-| `max_reruns` | `integer` | `2` | How many times a job may re-run because a shared-data key it monitors changed. See [`monitored_keys`](/reference/configuration/plugins#routing). |
+| `max_reruns` | `integer` | `2` | How many times a job may re-run because a shared-data key it monitors changed. See [`monitored_keys`](/reference/plugins/manifest#routing). |
 | `stall_check_secs` | `integer` | `600` | If a task with unfinished jobs sees no event for this long, the orchestrator reloads its state from the database and logs a warning. |
 
 ### Concurrency
@@ -77,7 +81,7 @@ Before detonating a file extracted from an archive, Malbox copies the other file
 | `host_concurrency` | `integer` | `4` | Maximum number of host jobs running at once across the daemon. Must be at least 1. Each host plugin still runs at most one job at a time. |
 | `max_running_jobs_per_task` | `integer` | `8` | A host job is not started while its task already has this many running jobs. Must be at least 1. |
 | `max_concurrent_vm_boots` | `integer` | `2` | Maximum number of machines booting at once. Must be at least 1. |
-| `detonation_decision_window_secs` | `integer` | `60` | How long child artifacts wait for the detonation budget decision. The orchestrator decides earlier once static analysis of the task is finished. See [Detonation budget](/reference/tasks/detonation#detonation-budget). |
+| `detonation_decision_window_secs` | `integer` | `60` | How long child artifacts wait for the detonation budget decision. The orchestrator decides earlier once static analysis of the task is finished. See [Detonation budget](/reference/orchestration/detonation#detonation-budget). |
 
 ### Result cache
 
@@ -86,9 +90,18 @@ Before detonating a file extracted from an archive, Malbox copies the other file
 | `cache_ttl_secs` | `integer` | `604800` (7 days) | How long a cached host-job result stays valid. |
 | `empty_result_cache_ttl_secs` | `integer` | `86400` (1 day) | How long a cached result with no report and no artifacts stays valid. |
 
+### Sample launch
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `create_process` | `string` | `malbox.agent` | Default [process creator](/reference/orchestration/detonators): `malbox.agent` or `malbox.exec`. Used when no plugin in the detonation creates the process. |
+| `packages_dir` | `string` | `packages` in the Malbox configuration directory | Directory containing your [detonation packages](#detonation-packages). The directory may be absent. |
+
+A detonation package defines what runs; the process creator creates that process. See [Detonation lifecycle](/orchestration/detonation) for the default sequence and when to customize it.
+
 ## Detonation profiles
 
-A detonation profile decides which artifacts are detonated automatically and on which machine. The first profile, in file order, whose `accepts` matches an artifact's [type](/reference/tasks/artifact-types) is used. With no profiles configured, only submissions that name a platform, snapshot, or machine are detonated.
+Use detonation profiles to select an environment and launch settings for an artifact [type](/reference/results/artifact-types). Malbox uses the first matching profile in file order. Without profiles, automatic detonation is disabled; submissions can still request a platform, snapshot, or machine explicitly. See [detonation selection](/reference/orchestration/detonation#selection) for submission overrides.
 
 ```toml
 [[orchestration.detonation_profiles]]
@@ -99,6 +112,7 @@ snapshot = "with-plugins"
 tags = []
 guest_plugins = []
 timeout_secs = 300
+plugins = ["clicker", "net-capture"]
 ```
 
 | Field | Type | Required | Default | Description |
@@ -110,7 +124,10 @@ timeout_secs = 300
 | `arch` | `x64` \| `x86` | No | any | Machine architecture. `x86` also matches `x64` machines. |
 | `tags` | `string[]` | No | `[]` | Machine tags that must all be present. Tags are set with `tags` on a `[[machines]]` entry. |
 | `guest_plugins` | `string[]` | No | `[]` | Guest plugins to run. Only snapshots that contain all of them are used. Empty means every guest plugin in the snapshot. |
-| `timeout_secs` | `integer` | No | `300` | How long the sample runs before the guest plugins are stopped. |
+| `timeout_secs` | `integer` | No | `300` | Observation timeout. It starts at sample launch, or when a plugin that runs the detonation may begin acting. See [launch timing](/reference/orchestration/detonation#running-the-detonation-and-timeouts). |
+| `plugins` | `string[]` | No | `[]` | Host plugins taking part in the detonation. May also name a helper guest plugin, `malbox.agent`, or `malbox.exec` to choose the [process creator](/reference/orchestration/detonators). |
+
+Every listed host plugin receives the detonation's events. At most one may run the detonation and at most one may create the process; the package's `plugins` are added to the list. A submission's `params.detonation.plugins` replaces the profile's list. Guest plugins other than helpers belong in `guest_plugins`. A plugin's jobs come from its code; a host plugin also analyses artifacts only if it does the `AnalyzeArtifact` job. See [Detonation configuration](/orchestration/detonation-configuration#apply-settings-at-the-right-scope).
 
 ### Machine tags
 
@@ -130,5 +147,13 @@ Changing tags updates the machine in place; it does not recreate it.
 The daemon validates the section at startup and refuses to start if:
 
 - `max_attempts`, `host_concurrency`, `max_concurrent_vm_boots`, or `max_running_jobs_per_task` is 0;
+- `create_process` is not `malbox.agent` or `malbox.exec`;
+- a file in `packages_dir` is not a valid detonation package;
 - two profiles share a `name`;
 - a profile's `accepts` is not a valid regular expression.
+
+## Detonation packages
+
+Malbox loads stock packages alongside TOML files from `packages_dir`. Your files can add a launch method or replace a stock package for the same platform. Packages are read at daemon startup and plugin reload. See [Detonation packages](/reference/orchestration/detonation-packages) for directory layout, selection, validation, and examples.
+
+The [detonator reference](/reference/orchestration/detonators) lists built-in process creators, plugin capabilities, and helper deployment. For choosing between packages, process creators, and plugins that run the detonation, see [Detonation configuration](/orchestration/detonation-configuration).

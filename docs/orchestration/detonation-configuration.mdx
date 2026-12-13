@@ -1,0 +1,76 @@
+---
+title: "Detonation configuration"
+description: "Choose the command, process creator, and optional host plugins used to run a sample, with settings from profiles, packages, and submissions."
+keywords: ["detonation package", "process creator", "run_detonation", "detonation profile", "plugins", "sample launch"]
+icon: "sliders-horizontal"
+tag: "NEW"
+---
+
+Detonation configuration determines what Malbox starts and who controls its execution. A package defines the command, a process creator creates the process, and optional host plugins can run or follow the detonation. These choices extend the [detonation lifecycle](/orchestration/detonation); most analyses can use the stock packages and default process creator.
+
+## Choose the right control
+
+| What you need to change | Use |
+|-------------------------|-----|
+| The program, arguments, working directory, environment, or preparation commands | A detonation package |
+| How the process is created, such as its parent or security token | A process creator |
+| The workflow, including when to launch or interact with the guest | A host plugin that runs the detonation |
+| Host-side collection that follows detonation events without controlling execution | Any other listed host plugin |
+| Where the sample is placed or what it is named | A [guest profile](/guest-plugins/guest-profiles), not a launch setting |
+
+## Detonation packages: what runs
+
+A **detonation package** is a TOML file containing the command, optional preparation steps, parameters, and event rules. Malbox ships packages for executables, DLLs, installers, and several script types. It chooses one for the artifact's type and the machine's platform, falling back to `open` when none matches.
+
+For example, the Windows `dll` package builds a `rundll32.exe` command and exposes a `function` parameter for the export to call. Changing that parameter changes the command without needing a new process creator.
+
+You can select a stock package for a submission, add your own package, or replace a stock one. Custom packages live in `[orchestration] packages_dir`. Use them for setup commands, application-specific launch options, or reactions such as stopping observation after the root process exits.
+
+See the [stock package mapping](/reference/orchestration/detonation-packages#stock-packages) and [detonation package reference](/reference/orchestration/detonation-packages) for the file format, templates, parameters, selection rules, and complete examples.
+
+## Process creators: how the process is created
+
+A **process creator** creates the process described by the resolved command. It does not choose a different program or reinterpret the package. The executable, arguments, environment, and working directory are prepared consistently, so a custom creator can work with stock and custom packages alike.
+
+The default, `malbox.agent`, uses the [guest agent](/guest-plugins/agent) already running in the snapshot. It creates the process suspended, then resumes it after the plugins have been notified. It also reports process exit and supports killing the process. No additional executable is copied into the guest.
+
+Other choices include plain execution through the guest channel (`malbox.exec`) and plugins that do the `CreateProcess` job. Their guarantees differ. A package that reacts to `process.exit`, for example, needs a creator with the `exit` capability. Malbox rejects incompatible combinations rather than accepting a rule that cannot fire.
+
+See the [process creator reference](/reference/orchestration/detonators) for names, capabilities, helper deployment, and compatibility. Plugin authors can use [Creating the sample process](/plugin-guides/creating-a-rust-plugin#creating-the-sample-process) for the contract.
+
+## Host plugins in a detonation
+
+Host plugins take part in a detonation when they are listed in its `plugins`. Every listed plugin receives the detonation's events (`DetonationStarted`, `SampleCreated`, `ProcessExited`, `Reboot`, `DetonationStopped`, and custom events) and can publish its own. Execution waits until each one is ready and has acknowledged sample creation, so collection can be in place before a suspended process resumes. A plugin's jobs are declared in its code, not its manifest.
+
+### Run the detonation
+
+Use a plugin with the `RunDetonation` job when the built-in sequence is insufficient, such as when an analysis needs to work through installer dialogs. It can decide when to launch, run guest commands, copy files, kill processes, reboot, and stop the detonation. At most one listed plugin may run the detonation.
+
+While it runs, package rules do not apply unless it asks Malbox to run the package, which launches the package's command with its prepare steps and rules. It can instead supply its own command and handle events itself. Returning from `run_detonation` ends observation.
+
+### Create the process
+
+A host plugin with the `CreateProcess` job, a guest helper plugin, `malbox.agent`, or `malbox.exec` can be listed to choose the process creator. At most one listed entry may create the process.
+
+The [detonation session API](/reference/orchestration/sessions) documents the events, requests, permissions, and response deadlines.
+
+## Apply settings at the right scope
+
+A [detonation profile](/reference/orchestration/settings#detonation-profiles) selects an environment and reusable launch settings. A submission can override those choices for the submitted sample or explicitly picked archive members. Other descendants use their own type-based settings.
+
+A detonation's plugins are the submission's `params.detonation.plugins` if set, otherwise the profile's `plugins`, plus the selected package's `plugins`. The process creator is, in order:
+
+1. The listed plugin that creates the process.
+2. A guest plugin that reports the `CreateProcess` job when it is ready.
+3. `[orchestration] create_process`.
+
+Listing two plugins that run the detonation, or two that create the process, is an error.
+
+A submission can also select the package, set its parameters, append arguments, and override the working directory or environment. See [detonation submission settings](/reference/orchestration/submission-parameters#detonation-settings) for fields and limits, and [package selection](/reference/orchestration/detonation-packages#how-a-package-is-chosen) for platform matching and priority.
+
+## Related references
+
+- [Detonation packages](/reference/orchestration/detonation-packages): commands, preparation, templates, and event rules.
+- [Process creators](/reference/orchestration/detonators): process creation mechanisms and guaranteed capabilities.
+- [Detonation session API](/reference/orchestration/sessions): how host plugins take part in a detonation.
+- [Orchestration settings](/reference/orchestration/settings#sample-launch): daemon defaults and package directory.
