@@ -1,11 +1,13 @@
 ---
-title: "Creating a WASM plugin"
+title: "Create a WASM plugin"
 description: "Build a sandboxed host plugin as a WebAssembly component with the Malbox WASM SDK"
+icon: "box"
+tag: "NEW"
 ---
 
 ## Getting started
 
-A WASM plugin is a host plugin built as a WebAssembly component. The daemon runs it in-process with wasmtime, in a sandbox: it can only do what its manifest declares in [`[capabilities]`](/reference/configuration/plugins#capabilities). Use it for plugins that call remote services or that you do not want to run with the daemon's privileges. See [WASM plugins](/plugin-system/configuration#wasm-plugins) for the sandbox, secrets, and scheduling behaviour.
+A WASM plugin is a host plugin built as a WebAssembly component. The daemon runs it in-process with wasmtime, in a sandbox: it can only do what its manifest declares in [`[capabilities]`](/reference/plugins/manifest#capabilities). Use it for plugins that call remote services or that you do not want to run with the daemon's privileges. See [WASM plugins](/host-plugins/wasm#capabilities) for the sandbox, secrets, and scheduling behaviour.
 
 ## Prerequisites
 
@@ -49,7 +51,7 @@ serde_json = "1"   # for the HTTP example below
 name = "wasm-echo"
 version = "0.1.0"
 type = "host"
-api = "2.2"
+api = "3.0"
 component = "wasm_echo.wasm"
 
 [runtime]
@@ -91,7 +93,7 @@ cp target/wasm32-wasip2/release/wasm_echo.wasm .
 malbox daemon plugin install ./
 ```
 
-Installing a local WASM plugin never runs a build: Malbox copies the directory as is, so build the component first. The install grants the plugin's capabilities and shows them in a `Granting capabilities` step. With [`watch = true`](/reference/cli/malbox-daemon#plugin-registry-configuration), copying the directory into the plugins directory works too.
+Installing a local WASM plugin never runs a build: Malbox copies the directory as is, so build the component first. The install grants the plugin's capabilities and shows them in a `Granting capabilities` step. With [`watch = true`](/reference/plugins/loading), copying the directory into the plugins directory works too.
 
 ## Results
 
@@ -105,7 +107,7 @@ Installing a local WASM plugin never runs a build: Malbox copies the directory a
 | `Err(Failure::retry(secs, reason))` | Retry later (`Failure::Transient`); `0` uses the scheduler's default delay, and waits are capped at one day. The reason is shown as the job's message. |
 | `Err(Failure::Failed(message))` | The job fails. |
 
-Deferrals and transient retries consume no attempt. See [Deferral and transient failures](/plugin-system/configuration#deferral-and-transient-failures).
+Deferrals and transient retries consume no attempt. See [Deferral and transient failures](/host-plugins/wasm#deferral-and-transient-failures).
 
 ## SDK helpers
 
@@ -115,7 +117,7 @@ Deferrals and transient retries consume no attempt. See [Deferral and transient 
 | `sample::read(offset, len)`, `sample::read_all()` | Read the sample. Needs `sample = true`. `read_all` fails with `Failure::Failed` when the sample does not fit in the plugin's memory; read large samples in pieces. |
 | `log::{debug, info, warn, error}`, `log::progress(fraction, message)` | Logs and job progress. |
 | `artifact::emit(name, data, Relation, Disposition::Analyze \| Store)`, `artifact::drop_current()` | Emit a child artifact; drop the current artifact from further analysis. |
-| `kv::get(key)?`, `kv::put(key, value, ttl_secs)` | The plugin's [key/value store](/plugin-system/configuration#key-value-store-and-rate-limits). `get` returns `Failure::Transient` when the store is unavailable, so a plugin never mistakes an outage for a missing key. There is no delete; put with `ttl_secs` `Some(0)` to expire a key. |
+| `kv::get(key)?`, `kv::put(key, value, ttl_secs)` | The plugin's [key/value store](/host-plugins/wasm#key-value-store-and-rate-limits). `get` returns `Failure::Transient` when the store is unavailable, so a plugin never mistakes an outage for a missing key. There is no delete; put with `ttl_secs` `Some(0)` to expire a key. |
 | `http::Request::{get, post, new}` | HTTPS request to a granted `egress` destination, with `.header`, `.body`, `.form(&[(k, v)])`, `.multipart(&[Part::text(name, value), Part::file(name, file_name, data)])`, `.json(&v)?` and `.send()`. The host sets `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` and the other hop-by-hop headers; a request that sets them is denied. |
 | `Response::{status, header, bytes, text, json::<T>(), raise_for_status()}` | Read a response. `raise_for_status` turns 429 and 5xx into `Failure::Transient` (after `Retry-After`, at most one day, else 60 s) and other 4xx into `Failure::Failed`. |
 
@@ -136,7 +138,7 @@ let answer: serde_json::Value = Request::post("https://mb-api.abuse.ch/api/v1/")
     .json()?;
 ```
 
-The operator writes the value to `<secrets_dir>/<plugin>/<name>`. See [Secrets](/plugin-system/configuration#secrets).
+The operator writes the value to `<secrets_dir>/<plugin>/<name>`. See [Secrets](/host-plugins/wasm#secrets).
 
 ## Interface
 

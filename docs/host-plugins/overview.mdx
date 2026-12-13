@@ -1,0 +1,49 @@
+---
+title: "Host plugins"
+sidebarTitle: "Overview"
+description: "Choose native or WASM host plugins for artifact analysis, extraction and external integrations, and understand their role alongside guest analysis."
+icon: "book-open"
+---
+
+Host plugins perform analysis on the same server as the Malbox daemon. They can inspect files, extract their contents, apply detection rules or interpret findings from earlier plugins, without needing a VM for that work.
+
+A host plugin runs either as a native program or as a sandboxed WebAssembly component. Both participate in the same analysis workflow; their access to the host and the way they communicate with the daemon differ.
+
+## Role in analysis
+
+A host analysis job runs one plugin on one artifact. The plugin's routing rules decide which file types it accepts and which stage it belongs to. An archive extractor can run before static analysis, while a plugin that interprets existing findings can run afterward.
+
+The daemon provides the work and collects its results. A plugin can return a report, emit files for further analysis, or keep files as supporting outputs. If an extractor finds an executable inside an archive, the executable becomes an artifact that other matching plugins can analyze.
+
+This means a host plugin does not need to discover or launch other plugins itself. It contributes its part, and the daemon coordinates the rest. See [Routing](/plugins/configuration#routing) for how selection and ordering are configured.
+
+## Choose a runtime
+
+| Runtime | Access and environment | Use when |
+|---------|------------------------|----------|
+| [Native](/host-plugins/native) | Separate process with the daemon user's host access; shared-memory IPC | You need local tools, libraries, datasets or expensive resources kept loaded between jobs |
+| [WASM](/host-plugins/wasm) | WebAssembly component inside the daemon, restricted by declared capabilities | Your file analysis fits the sandbox or you need controlled external-service access |
+
+[Connectors](/host-plugins/connectors) specialize the WASM runtime with artifact, indicator, task and fetch triggers. They are host plugins, not a third execution environment. [Guest plugins](/guest-plugins/overview) run inside the analysis VM instead.
+
+## Execution and state
+
+Each host instance handles one job at a time. [Execution and state](/host-plugins/execution) explains persistent and ephemeral processes, concurrent instance pools and recycling. WASM jobs always start with fresh component memory, even with persistent pooling.
+
+## Working with other plugins
+
+Host plugins cooperate through the daemon rather than calling one another directly. Extracted files become inputs to other plugins, and later stages can receive indicators from earlier reports. Native plugins can also exchange task-wide data, such as recovered passwords, through the shared-data interface.
+
+For example, one plugin can recover a password and another can use it to retry extraction. An indicator connector can look up domains reported by an earlier analyzer. These dependencies belong in the analysis workflow, not in event notifications.
+
+## Taking part in detonations
+
+A native host plugin can also take part in a detonation from outside the VM when a detonation profile, package or submission lists it in `plugins`. It then receives the detonation's events, and can implement two more jobs: running the whole detonation (for example driving the guest's UI), or creating the sample process. A plugin without the artifact analysis job is not planned as an analyzer. See [Detonation configuration](/orchestration/detonation-configuration) and the [Detonation session API](/reference/orchestration/sessions).
+
+Native host plugins can also observe task activity through [event hooks](/host-plugins/event-hooks). WASM plugins do not receive those hooks; use a [task connector](/host-plugins/connectors#task-connectors) when an external system needs the consolidated results.
+
+## Next steps
+
+Use [Plugin configuration](/plugins/configuration) for routing and per-task parameters, [Loading and registry](/reference/plugins/loading) to manage discovery and reloads, and [Host runtime settings](/reference/host-plugins/settings) for daemon pool and sandbox limits.
+
+Development guides are available for [Rust](/plugin-guides/creating-a-rust-plugin), [Python](/plugin-guides/creating-a-python-plugin), [C++](/plugin-guides/creating-a-cpp-plugin) and [WASM](/plugin-guides/creating-a-wasm-plugin) plugins.

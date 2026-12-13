@@ -1,0 +1,46 @@
+---
+title: "Plugin loading and registry"
+sidebarTitle: "Loading and registry"
+description: "Configure plugin discovery, file watching, safe reloads and the registry index and download cache used by host-local plugin installation."
+icon: "refresh-cw"
+---
+
+Malbox loads plugins from the daemon's configured directory. The `[plugins]` table controls discovery and watching; `[plugins.registry]` chooses the index and cache used by [`malbox daemon plugin`](/reference/cli/malbox-daemon#plugin).
+
+## Directory and watching
+
+`malbox daemon plugin` reads its registry settings from the `[plugins.registry]` section of the daemon configuration. When the section is omitted, the official registry is used.
+
+```toml
+[plugins]
+# Directory plugins are installed into.
+directory = "~/.config/malbox/plugins"
+# Reload plugins when files change in `directory`.
+watch = true
+
+[plugins.registry]
+# GitHub repository hosting the registry index (owner/repo).
+repository = "MalboxSandbox/malbox-plugin-registry"
+# Local cache directory for downloaded index data and assets.
+cache_dir = "~/.cache/malbox/registry"
+```
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `directory` | `path` | Platform config dir under `malbox/plugins` | Directory the daemon loads plugins from. |
+| `watch` | `bool` | `true` | Pick up plugins added to, changed in, or removed from `directory` while the daemon runs, without a restart. |
+
+With `watch = true`, the daemon reloads a plugin's directory shortly after its files stop changing, so you can install a plugin by copying its directory into `directory`:
+
+- **Added plugins** become available to new analyses.
+- **Removed plugins** are no longer selected for new analyses.
+- **Changed plugins**: ephemeral plugins use the new version on their next run, and persistent plugins restart with it.
+
+Reloads never interrupt a running analysis: a persistent plugin that is busy finishes its current job before it stops or restarts. If a changed `plugin.toml` fails to parse, the daemon keeps the previous version and logs a warning. Hidden files and `__pycache__` directories are ignored. With `watch = false`, the daemon loads plugins only at startup.
+
+## Registry fields
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `repository` | `string` | `MalboxSandbox/malbox-plugin-registry` | `owner/repo` of the registry index on GitHub. Point this at a fork or private mirror to use a different registry. |
+| `cache_dir` | `path` | Platform cache dir under `malbox/registry` | Where registry index data and downloaded assets are cached. |

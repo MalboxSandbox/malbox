@@ -1,0 +1,70 @@
+---
+title: "Execution and state"
+description: "Control native process reuse, host plugin concurrency, persistent instance pools and recycling without confusing WASM memory with saved job state."
+icon: "gauge"
+tag: "WIP"
+---
+
+Malbox runs each host job on one plugin instance. You choose whether native processes stay alive between jobs and how many instances can work concurrently; WASM jobs still receive fresh component memory on every run.
+
+## Execution contexts
+
+Execution settings describe how work can be served, while the daemon's pool limits determine how many host instances are available. Each host instance handles one job at a time; concurrent jobs use separate instances.
+
+| Context | Current behavior |
+|---------|------------------|
+| `sequential` | One instance handles jobs one at a time. Job priority still determines their order. |
+| `parallel` | Separate instances can work concurrently, up to the configured pool maximum. |
+| `unrestricted` | Uses the same pool and daemon-wide concurrency limits. |
+| `exclusive` | Uses the pool limits; daemon-wide exclusive execution is not currently enforced. |
+
+For example, a plugin can allow concurrent work:
+
+```toml
+[runtime]
+execution = "parallel"
+```
+
+This does not create additional instances by itself. The default pool maximum is one, so you also need a larger `instances_max` to run multiple jobs at once. The daemon's overall [`host_concurrency`](/reference/orchestration/settings#concurrency) limit still applies.
+
+## State management
+
+State settings determine whether the runtime is reused after a job. This is most visible with native host plugins: loading a large model once can be much cheaper than loading it for every file.
+
+| Mode | Behavior |
+|------|----------|
+| `persistent` | Keeps native host processes running between jobs, preserving their loaded data. |
+| `ephemeral` | Starts a native host process for a single job, then stops it. Guest plugins use this mode within their detonation environment. |
+| `scoped` | Intended to share state within an analysis scope, but not yet implemented. |
+
+```toml
+[runtime]
+state = "persistent"
+```
+
+For WASM plugins, a persistent pool does not preserve plugin memory. Every job gets a fresh component instance. Use the [key/value store](/host-plugins/wasm#key-value-store-and-rate-limits) for data shared across jobs, or [deferral state](/host-plugins/wasm#deferral-and-transient-failures) to continue the same job later.
+
+<Warning>
+Plugins configured with `state = "scoped"` cannot currently start.
+</Warning>
+
+## Instance pools
+
+An instance pool is the daemon's set of workers for a host plugin. It lets you balance throughput against the cost of starting workers and keeping their resources loaded.
+
+The minimum controls how many persistent instances stay available. The maximum bounds concurrent jobs for that plugin. Recycling replaces a persistent instance after a chosen number of jobs; zero disables it.
+
+```toml
+[plugins.defaults]
+instances_min = 1
+instances_max = 1
+recycle_after_tasks = 0
+
+[plugins.overrides.wasm-malwarebazaar]
+instances_max = 2
+recycle_after_tasks = 100
+```
+
+Defaults apply to every host plugin, while an override changes the named plugin's pool. Ephemeral plugins do not keep idle instances running, and `sequential` plugins are limited to one instance.
+
+Pooling does not change the WASM sandbox's state rules: each WASM job still starts with fresh memory. See [Daemon pool settings](/reference/host-plugins/settings) for the individual controls.

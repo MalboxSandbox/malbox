@@ -1,0 +1,54 @@
+---
+title: "Host runtime settings"
+sidebarTitle: "Runtime settings"
+description: "Reference daemon defaults, per-plugin pool overrides, WASM memory and cache settings, secrets locations and destination restrictions."
+icon: "settings-2"
+tag: "NEW"
+---
+
+Use `malbox.toml` to configure host plugin instance pools and WASM limits. For runtime behavior, see [Execution and state](/host-plugins/execution) and [WASM runtime](/host-plugins/wasm).
+
+## Configuration example
+
+The `[plugins]` tables decide how host plugins are [pooled](/host-plugins/execution#instance-pools) and how [WASM plugins](/host-plugins/wasm) run. The values below are the defaults.
+
+```toml
+[plugins.defaults]
+instances_min = 1                    # instances kept running (persistent plugins)
+instances_max = 1                    # concurrent instances per plugin
+recycle_after_tasks = 0              # restart an instance after N tasks; 0 = never
+
+[plugins.wasm]
+memory_mb = 512                      # cap for [capabilities] memory_mb
+# cache_dir = "..."                  # default: <paths.cache_dir>/wasm
+# secrets_dir = "..."                # default: <paths.config_dir>/secrets
+
+[plugins.overrides.wasm-malwarebazaar]
+instances_max = 2
+recycle_after_tasks = 100
+egress = ["mb-api.abuse.ch:443"]
+```
+
+## Pool defaults
+
+`[plugins.defaults]` applies to every host plugin:
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `instances_min` | `integer` | `1` | Instances kept running for persistent plugins. Must not exceed `instances_max`. |
+| `instances_max` | `integer` | `1` | Most instances of one plugin running at once, each serving one task. Must be at least 1. |
+| `recycle_after_tasks` | `integer` | `0` | Restart a persistent instance after this many tasks. `0` never recycles. |
+
+## WASM settings
+
+`[plugins.wasm]` applies to WASM plugins:
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `memory_mb` | `integer` | `512` | Most linear memory in MiB a plugin's [`[capabilities] memory_mb`](/reference/plugins/manifest#capabilities) can get. A larger request is lowered to this cap, and the daemon logs a warning. At least 16. |
+| `cache_dir` | `path` | `<paths.cache_dir>/wasm` | Cache of compiled components. |
+| `secrets_dir` | `path` | `<paths.config_dir>/secrets` | Directory holding plugin secrets, one file per secret at `<secrets_dir>/<plugin>/<name>`. See [Secrets](/host-plugins/wasm#secrets). |
+
+## Per-plugin overrides
+
+Each `[plugins.overrides.<name>]` table replaces `instances_min`, `instances_max` or `recycle_after_tasks` for the plugin with that name. Its optional `egress` list narrows the destinations a WASM plugin may reach: the plugin gets only the `host:port` entries listed both here and in its manifest's `[capabilities] egress`. Without `egress`, the plugin gets its manifest's list; `egress = []` denies all.

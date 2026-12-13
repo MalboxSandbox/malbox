@@ -1,6 +1,7 @@
 ---
-title: "Creating a Rust plugin"
+title: "Create a Rust plugin"
 description: "Step-by-step guide to building analysis plugins in Rust using the Malbox Plugin SDK"
+icon: "file-code"
 ---
 
 import PluginToml from "/snippets/plugin-toml.mdx"
@@ -45,14 +46,14 @@ serde = { version = "1", features = ["derive"] }
 
 ### `src/main.rs`
 
-The SDK uses attribute macros to wire your plugin into the runtime. You annotate your struct and impl block instead of manually implementing traits.
+The SDK uses attribute macros to wire your plugin into the runtime. You annotate your impl block instead of manually implementing traits. `type = "host"` in `plugin.toml` makes it a host plugin and needs the SDK's `host` feature; the plugin type must implement `Default`.
 
 ```rust
 extern crate malbox_plugin_sdk as malbox;
 
 use malbox::prelude::*;
 
-#[malbox::host_plugin]
+#[derive(Default)]
 struct MyPlugin;
 
 #[malbox::handlers]
@@ -63,7 +64,7 @@ impl MyPlugin {
         Ok(())
     }
 
-    #[malbox::on_task]
+    #[malbox::analyze_artifact]
     fn process(&self, ctx: &Context) -> Result<()> {
         let sample = ctx.task().sample_bytes()?;
         ctx.progress(0.5, "analyzing")?;
@@ -90,13 +91,16 @@ The `#[malbox::handlers]` macro scans your impl block for annotated methods and 
 
 | Attribute | Signature | Required |
 |-----------|-----------|----------|
-| `#[malbox::on_task]` | `fn(&self, ctx: &Context) -> Result<()>` | No (default no-op) |
+| `#[malbox::analyze_artifact]` | `fn(&self, ctx: &Context) -> Result<()>` | Only to analyse artifacts; without it the plugin is not planned as an analyser |
+| `#[malbox::run_detonation]` | `fn(&self, ctx: &Context, detonation: &Detonation<'_>) -> Result<()>` | Only to run detonations; see [Detonation session API](/reference/orchestration/sessions) |
+| `#[malbox::create_process]` | `fn(&self, ctx: &Context, spec: &LaunchSpec) -> Result<LaunchOutcome>` | Only to create the sample process; needs `resume_process` |
+| `#[malbox::resume_process]` | `fn(&self, ctx: &Context, pid: u32) -> Result<()>` | With `create_process` |
 | `#[malbox::on_start]` | `fn(&self) -> Result<()>` or `fn(&self, config: T) -> Result<()>` | No |
 | `#[malbox::on_stop]` | `fn(&self) -> Result<()>` | No |
 | `#[malbox::health_check]` | `fn(&self) -> HealthStatus` | No |
-| `#[malbox::on_event(EventVariant)]` | `fn(&self) -> Result<()>` or `fn(&self)` | No |
+| `#[malbox::on_event(Variant)]` | `fn(&self)`, `fn(&self, ctx: &Context)` or `fn(&self, ctx: &Context, payload)`, returning `()` or `Result<()>` | No |
 
-When `on_start` takes a typed parameter, the macro deserializes the raw `HashMap<String, String>` config into that type automatically.
+`analyze_artifact`, `run_detonation` and `create_process` mark the jobs the plugin does; the daemon learns them by running the plugin with `--describe`. Methods shown returning `Result<()>` may also return nothing. When `on_start` takes a typed parameter, the macro deserializes the raw `HashMap<String, String>` config into that type automatically.
 
 ## Pushing results
 
@@ -116,7 +120,7 @@ On host plugins, `PluginResult::file` reads the file and sends its content inlin
 
 ## Pushing artifacts
 
-When your plugin extracts, unpacks, or decodes a file, push it as an artifact. The daemon stores it as a child of the current artifact and, if analysis is requested, routes it to every plugin that accepts its type. See [Orchestration](/task-management/orchestration) for how child artifacts are analysed.
+When your plugin extracts, unpacks, or decodes a file, push it as an artifact. The daemon stores it as a child of the current artifact and, if analysis is requested, routes it to every plugin that accepts its type. See [Orchestration](/orchestration/overview) for how child artifacts are analysed.
 
 ```rust
 // ArtifactOpts, ArtifactRelation, ArtifactSource and SdkError are in malbox::prelude
@@ -136,7 +140,7 @@ ctx.results().push_artifact(
 )?;
 ```
 
-The [relation](/reference/tasks/artifacts#relations) decides whether the artifact is analysed by default; override it with `.analyze(bool)`. Each job may request analysis of a limited number of artifacts; once the budget is spent, `push_artifact` returns `SdkError::ArtifactLimit` and sends nothing.
+The [relation](/reference/results/artifacts#relations) decides whether the artifact is analysed by default; override it with `.analyze(bool)`. Each job may request analysis of a limited number of artifacts; once the budget is spent, `push_artifact` returns `SdkError::ArtifactLimit` and sends nothing.
 
 ## Job context
 
@@ -159,7 +163,7 @@ ctx.shared_put("passwords", serde_json::json!(["infected"]))?;   // add serde_js
 ctx.drop_artifact()?;                // e.g. a known-good file
 ```
 
-See the [SDK reference](/reference/plugin-sdk/sdk) for every accessor.
+See the [Plugin SDK](/reference/plugins/sdk) for every accessor.
 
 ## Reports
 
@@ -185,7 +189,7 @@ ctx.results().push(report.into_plugin_result()?)?;
 The SDK uses its own `Result<T>` type aliased to `std::result::Result<T, SdkError>`. Handler methods return `Result<()>` and can use `?` to propagate errors naturally.
 
 ```rust
-#[malbox::on_task]
+#[malbox::analyze_artifact]
 fn process(&self, ctx: &Context) -> Result<()> {
     let sample = ctx.task().sample_bytes()?;
 
@@ -206,23 +210,35 @@ Use `#[malbox::on_event(...)]` in your handler impl to react to specific event v
 #[malbox::handlers]
 impl MyPlugin {
     #[malbox::on_event(TaskCompleted)]
-    fn on_task_done(&self) -> Result<()> {
+    fn task_done(&self) -> Result<()> {
         info!("A task completed");
         Ok(())
     }
 }
 ```
 
-Event handlers are called with no arguments (the event metadata is matched internally by the macro). Handlers can optionally return `Result<()>`.
+A handler may also take `ctx: &Context` and the variant's payload, such as `task_id: i32` for task events or `&SampleProcess` for `SampleCreated`. `Custom` handlers can filter with `kind = "..."` and `source = "..."`:
 
-See the [Events Reference](/reference/plugin-sdk/events) for the full list of available events.
+```rust
+#[malbox::on_event(Custom, kind = "window.opened")]
+fn window(&self, ctx: &Context, event: &CustomEvent) -> Result<()> {
+    ctx.note(&format!("window opened: {}", event.data))
+}
+```
+
+Listed in a detonation's `plugins`, a host plugin also receives the detonation events, such as `DetonationStarted` and `SampleCreated`. See [Detonation session API](/reference/orchestration/sessions#events).
+
+See the [Events Reference](/reference/host-plugins/events) for the full list of available events.
 
 ## Holding state
 
 Your plugin struct can hold fields. For concurrent access with `ExecutionContext::Parallel`, wrap mutable state in `Mutex` or similar:
 
 ```rust
-#[malbox::host_plugin]
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+#[derive(Default)]
 struct MyPlugin {
     cache: Mutex<HashMap<String, String>>,
 }
@@ -230,7 +246,7 @@ struct MyPlugin {
 
 ## Thread safety
 
-When using `ExecutionContext::Parallel`, multiple `on_task` calls may execute concurrently. Protect shared mutable state with `Mutex`, `RwLock`, or atomic types. Health checks may also arrive on a different thread regardless of execution context.
+When using `ExecutionContext::Parallel`, multiple `analyze_artifact` calls may execute concurrently. Protect shared mutable state with `Mutex`, `RwLock`, or atomic types. Health checks may also arrive on a different thread regardless of execution context.
 
 ## Testing
 
@@ -241,7 +257,7 @@ The SDK provides a `testkit` feature for writing unit tests without a running da
 malbox-plugin-sdk = { path = "path/to/malbox-plugin-sdk", features = ["host", "testkit"] }
 ```
 
-This gives you `Context::test_new()` to create a mock context for testing handler logic.
+This gives you `Context::test_new(emitter)` to create a context for testing handler logic without a daemon.
 
 ## Build
 
@@ -299,21 +315,21 @@ serde = { version = "1", features = ["derive"] }
 
 ### `src/main.rs`
 
-The SDK uses attribute macros to wire your plugin into the runtime. You annotate your struct and impl block instead of manually implementing traits.
+The SDK uses attribute macros to wire your plugin into the runtime. You annotate your impl block instead of manually implementing traits. The plugin type must implement `Default`.
 
 ```rust
 extern crate malbox_plugin_sdk as malbox;
 
 use malbox::prelude::*;
 
-#[malbox::guest_plugin]
+#[derive(Default)]
 struct MyPlugin;
 
 #[malbox::handlers]
 impl MyPlugin {
-    #[malbox::on_start]
+    #[malbox::on_event(DetonationStarted)]
     fn init(&self, ctx: &Context) -> Result<()> {
-        info!("Plugin ready - starting task");
+        info!("Detonation starting");
         let sample = ctx.task().sample_bytes()?;
         ctx.progress(0.5, "analyzing")?;
 
@@ -325,9 +341,9 @@ impl MyPlugin {
         Ok(())
     }
 
-    #[malbox::on_stop]
+    #[malbox::on_event(DetonationStopped)]
     fn shutdown(&self, ctx: &Context) -> Result<()> {
-        info!("Task ending");
+        info!("Detonation ending");
         Ok(())
     }
 }
@@ -339,46 +355,120 @@ The `#[malbox::handlers]` macro scans your impl block for annotated methods and 
 
 | Attribute | Signature | Required |
 |-----------|-----------|----------|
-| `#[malbox::on_start]` | `fn(&self, ctx: &Context) -> Result<()>` or `fn(&self) -> Result<()>` | No |
-| `#[malbox::on_stop]` | `fn(&self, ctx: &Context) -> Result<()>` or `fn(&self) -> Result<()>` | No |
+| `#[malbox::on_event(Variant)]` | `fn(&self)`, `fn(&self, ctx: &Context)` or `fn(&self, ctx: &Context, payload)` | No |
+| `#[malbox::create_process]` | `fn(&self, ctx: &Context, launch: &PreparedLaunch) -> Result<LaunchOutcome>` | No |
+| `#[malbox::resume_process]` | `fn(&self, ctx: &Context, pid: u32) -> Result<()>` | No; defaults to the platform resume |
+| `#[malbox::on_start]` | `fn(&self) -> Result<()>` or `fn(&self, config: T) -> Result<()>` | No |
+| `#[malbox::on_stop]` | `fn(&self) -> Result<()>` | No |
 | `#[malbox::health_check]` | `fn(&self) -> HealthStatus` | No |
 
-Guest plugin `on_start` and `on_stop` optionally receive `&Context` for the current task.
+`type = "guest"` in `plugin.toml` makes it a guest plugin and needs the SDK's `guest` feature. Guest `on_start` and `on_stop` run when the plugin process starts and stops; per-detonation work goes in `DetonationStarted` and `DetonationStopped` handlers, which receive the `&Context` for the current task.
 
-## Custom sample launching
+## Sample launch
 
-By default, the SDK launches the sample using the platform's native process creation API. Override `execute_sample` to customize this for non-EXE scenarios (DLL loading, COM dispatch, etc.):
+Set up detonation-wide monitoring in a `DetonationStarted` handler. The daemon creates the sample only after it returns, subject to the readiness deadline described in [Detonation lifecycle](/orchestration/detonation).
+
+Handle `SampleCreated` when you need the sample's process ID, and mark `create_process` (with an optional `resume_process`) when your plugin creates the process.
+
+### Attach to the sample
+
+A `SampleCreated` handler receives the root process's ID in `sample.pid` and its program in `sample.image`. When `sample.suspended` is `true`, attach your monitoring here, before the sample executes. The daemon resumes it once every plugin's handler has returned, or after 10 seconds; late plugins are recorded in the detonation lifecycle report.
+
+Only the plugin that creates the process receives `create_process` and `resume_process` calls. A guest plugin that marks `create_process` creates the process when no other plugin in the detonation does; see [Creating the sample process](#creating-the-sample-process).
 
 ```rust
+extern crate malbox_plugin_sdk as malbox;
+
+use malbox::plugin::guest::default_create;
+use malbox::prelude::*;
+
+#[derive(Default)]
+struct MyPlugin;
+
 #[malbox::handlers]
 impl MyPlugin {
-    #[malbox::on_start]
-    fn init(&self, ctx: &Context) -> Result<()> {
-        // Set up monitoring before sample launch
+    #[malbox::on_event(DetonationStarted)]
+    fn setup(&self, ctx: &Context) -> Result<()> {
+        // Set up monitoring before the sample is launched
         Ok(())
     }
 
-    fn execute_sample(&self, sample_path: &std::path::Path) -> Result<LaunchResult> {
-        // Custom launch logic (e.g. rundll32 for DLLs)
-        info!("Launching sample: {}", sample_path.display());
-        Ok(LaunchResult::Launched)
+    #[malbox::on_event(SampleCreated)]
+    fn attach(&self, ctx: &Context, sample: &SampleProcess) -> Result<()> {
+        info!(pid = sample.pid, suspended = sample.suspended, "attaching to the sample");
+        Ok(())
     }
 
-    #[malbox::on_stop]
-    fn shutdown(&self, ctx: &Context) -> Result<()> {
-        // Flush results after analysis timeout
+    #[malbox::create_process]
+    fn create(&self, ctx: &Context, launch: &PreparedLaunch) -> Result<LaunchOutcome> {
+        info!(program = %launch.program().display(), "creating the sample process");
+        default_create(launch)
+    }
+
+    #[malbox::on_event(DetonationStopped)]
+    fn flush(&self, ctx: &Context) -> Result<()> {
+        // Flush results when the observation ends
         Ok(())
     }
 }
 ```
 
-Return `LaunchResult::Launched` if your plugin handled the launch, or `LaunchResult::UseDefault` to fall back to the SDK's built-in launcher.
+### Publish detonation events
 
-<Note>
-`execute_sample` only runs when the plugin owns the launch. In detonations scheduled by the daemon, the daemon launches the sample itself once every guest plugin's `on_start` has returned, so `execute_sample` is not called. Set up your monitoring in `on_start`. See [Sample launch](/reference/tasks/detonation#sample-launch).
-</Note>
+Call `ctx.emit("window.opened", serde_json::json!({ "title": "Setup" }))` to publish an event. Package rules and host plugins in the detonation can use it to react to what your plugin observes. The first argument is the event kind; the second is its JSON payload.
 
-To make files your plugin writes during a detonation analysable child artifacts (for example, dropped files), push them with `ctx.results().push_artifact(...)`, or add `[[runtime.auto_collect.artifacts.rules]]` to `plugin.toml` (see the [plugin configuration reference](/reference/configuration/plugins)).
+The encoded payload and event name together must not exceed 65536 bytes (`malbox_plugin_transport::MAX_SESSION_EVENT_BYTES`). Larger events return `SdkError::SessionEventTooLarge` and are not sent.
+
+To make files your plugin writes during a detonation analysable child artifacts (for example, dropped files), push them with `ctx.results().push_artifact(...)`, or add `[[runtime.auto_collect.artifacts.rules]]` to `plugin.toml` (see the [plugin configuration reference](/reference/plugins/manifest)).
+
+### Creating the sample process
+
+A process creator customizes process creation, not the package's command. Before calling it, the SDK resolves the daemon's spec with `malbox_launch::platform::prepare`. The resulting `PreparedLaunch` contains the executable, arguments, environment and working directory to use.
+
+Only `prepare` can construct a `PreparedLaunch`. Use its values rather than resolving the package yourself, so your plugin preserves the behavior of stock and custom [detonation packages](/reference/orchestration/detonation-packages).
+
+| `PreparedLaunch` | Value |
+|------------------|-------|
+| `program()` | Absolute path of the executable. A relative `argv[0]` naming a file in the working directory runs that file; a name with a separator is relative to the working directory; a bare name is searched on the process's `PATH` (on Windows also with `.exe` appended, then in the system and Windows directories). Windows batch files are refused: run them through `cmd.exe /c`, as the stock `batch` package does. |
+| `argv()` | The arguments the process receives; `argv[0]` is the program as the package named it. |
+| `env()` | The complete environment: the creator's own with the spec's variables added (names compared case-insensitively on Windows). |
+| `cwd()` | Absolute working directory; it exists. |
+| `suspended()` | Whether to create the process suspended. |
+| `command_line()`, `wide_program()`, `wide_command_line()`, `wide_environment()`, `wide_cwd()` | Windows only: the arguments quoted into one command line, and NUL-terminated UTF-16 buffers ready for `CreateProcessW` or `CreateProcessAsUserW` (with `CREATE_UNICODE_ENVIRONMENT`). |
+
+You can choose creation flags, the parent process, the security token, standard streams and the suspension mechanism. The stock implementation is `malbox_launch::platform::create`. Return the created program's process ID and its actual suspension state in `LaunchOutcome`.
+
+#### Choose a deployment model
+
+- **Snapshot plugin:** mark `create_process` (and optionally `resume_process`) in a guest plugin provisioned into the snapshot. The SDK prepares the spec before calling it. The plugin reports the `CreateProcess` job when ready.
+- **Helper executable:** declare `helper` in [`[detonation]`](/reference/plugins/manifest#detonation). List the plugin in a detonation's `plugins` to use it. The daemon stages it under the guest profile's detonation names, runs it once, and deletes it after launch. The guest agent handles subsequent resume, wait and kill operations.
+
+For a helper written in Rust, pass the process creator to `malbox_launch::cli::run`. It prepares the spec and implements the helper's command protocol:
+
+```rust src/bin/helper.rs
+use malbox_launch::{LaunchError, LaunchOutcome, PreparedLaunch, cli, platform};
+
+fn create(launch: &PreparedLaunch) -> Result<LaunchOutcome, LaunchError> {
+    // Your own process creation; the stock one as a placeholder.
+    platform::create(launch)
+}
+
+fn main() {
+    std::process::exit(cli::run(std::env::args().skip(1), create));
+}
+```
+
+#### Declare supported capabilities
+
+List additional guarantees in [`capabilities`](/reference/plugins/manifest#detonation), such as `suspend` if your plugin honors suspension requests. Malbox rejects a launch when its package requires a capability the process creator does not provide.
+
+#### Check a helper
+
+Build the conformance tool with `cargo build -p malbox-detonator-conformance`. In the guest, place `malbox-detonator-probe` beside it and run `malbox-detonator-conformance --helper <path>`.
+
+The tool compares your helper with the stock launch helper using a probe in place of the sample and launch tools. It covers stock packages and unusual command lines, comparing arguments, working directory, environment, reported process ID, suspension, wait and kill behavior. On Windows, it also compares the raw command line. It does not compare the parent process.
+
+Use `--packages-dir <dir>` to include your packages, or `--helper self` to check the stock launch helper against itself.
 
 ## Pushing results
 
@@ -418,7 +508,7 @@ ctx.results().push(report.into_plugin_result()?)?;
 The SDK uses its own `Result<T>` type aliased to `std::result::Result<T, SdkError>`. Handler methods return `Result<()>` and can use `?` to propagate errors naturally.
 
 ```rust
-#[malbox::on_start]
+#[malbox::on_event(DetonationStarted)]
 fn init(&self, ctx: &Context) -> Result<()> {
     let sample = ctx.task().sample_bytes()?;
 
@@ -436,7 +526,10 @@ fn init(&self, ctx: &Context) -> Result<()> {
 Your plugin struct can hold fields. For concurrent access, wrap mutable state in `Mutex` or similar:
 
 ```rust
-#[malbox::guest_plugin]
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+#[derive(Default)]
 struct MyPlugin {
     cache: Mutex<HashMap<String, String>>,
 }

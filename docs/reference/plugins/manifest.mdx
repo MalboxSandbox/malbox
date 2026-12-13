@@ -1,9 +1,11 @@
 ---
-title: "Plugins"
-description: "Plugin configuration reference"
+title: "Plugin manifest"
+sidebarTitle: "Manifest"
+description: "Reference for plugin.toml: identity, runtime, routing, parameters, detonation settings, build settings, results, datasets, and capabilities."
+icon: "file-cog"
 ---
 
-This page documents the complete `plugin.toml` manifest schema. For conceptual information, see [Plugin Configuration](/plugin-system/configuration).
+This page documents the complete `plugin.toml` manifest schema. For conceptual information, see [Plugin Configuration](/plugins/configuration).
 
 ## Full example
 
@@ -15,21 +17,13 @@ description = "My analysis plugin"
 authors = ["Your Name"]
 type = "guest"                        # or "host"
 binary = "my-plugin.exe"              # optional, defaults to directory name
-api = "2.1"                           # plugin API; required for Python and WASM plugins
+api = "3.0"                           # plugin API; required for Python and WASM plugins
 
 [runtime]
 state = "ephemeral"                   # or "persistent", "scoped"
 execution = "exclusive"               # or "sequential", "parallel", "unrestricted"
-port = 50051                          # gRPC listen port (default: 50051)
 log_filter = "info"                   # tracing filter (default: "info")
 analysis_timeout = 300                # max analysis time in seconds (default: 300)
-
-[runtime.paths]
-sample_dir       = "C:\\malbox\\samples"
-artifact_dir     = "C:\\malbox\\artifacts"
-stash_dir        = "C:\\malbox\\stash"
-log_dir          = "C:\\malbox\\logs"
-external_log_dir = "C:\\malbox\\ext-logs"
 
 [runtime.stash]
 threshold_bytes = 1048576
@@ -86,14 +80,15 @@ Core plugin identity. This section is required.
 | `authors` | `string[]` | No | List of author names. |
 | `type` | `string` | Yes | Plugin type: `"host"` or `"guest"`. |
 | `binary` | `string` | No | Executable filename. Defaults to the plugin directory name. Relevant for Python plugins (`"main.py"`). |
-| `component` | `string` | No | WebAssembly component file, relative to the plugin directory. Makes the plugin a [WASM plugin](/plugin-system/configuration#wasm-plugins). Host plugins only; cannot be combined with `binary`, `[runtime.python]` or `[data]`, and requires `api`. The file must be a component, not a core module. |
-| `api` | `string` | Python and WASM plugins | Plugin API the plugin targets, as `"MAJOR.MINOR"` (e.g. `"1.0"`). See [Plugin API](#plugin-api). |
+| `component` | `string` | No | WebAssembly component file, relative to the plugin directory. Makes the plugin a [WASM plugin](/host-plugins/wasm#capabilities). Host plugins only; cannot be combined with `binary`, `[runtime.python]` or `[data]`, and requires `api`. The file must be a component, not a core module. |
+| `api` | `string` | Python and WASM plugins, and binaries built with the SDK's `quiet` feature | Plugin API the plugin targets, as `"MAJOR.MINOR"` (e.g. `"3.0"`). See [Plugin API](#plugin-api). |
 
 ### Plugin API
 
 The plugin API is the compatibility contract between Malbox and its plugins. The daemon only runs plugins whose API it supports: the same major version, and no newer than its own API.
 
 - **Compiled plugins** (Rust, C++) get the API from the SDK they were built with, which embeds it in the binary. `api` is optional. If you set it, it must match the API in the binary.
+- **Compiled plugins without an embedded API**, such as guest binaries built with the SDK's [`quiet` feature](/reference/guest-plugins/build-presets#the-quiet-sdk-feature), take it from `api`, which they must then declare.
 - **Python and other interpreted plugins** and **WASM plugins** must set `api`, because a script or component carries no embedded API.
 
 A plugin that declares, or whose binary was built against, an unsupported API is never registered. The daemon logs a warning that says whether to upgrade Malbox or rebuild the plugin, and the plugin doesn't appear in plugin lists or plugin selection.
@@ -106,11 +101,12 @@ The daemon rejects manifests that contain keys it does not recognize, in any sec
 
 Controls how the plugin runtime behaves. For guest plugins, the build process bakes these values into the plugin binary. For host plugins, the daemon reads them at registry scan time.
 
+A guest plugin's listen address and port, its directories, and its TLS credentials are not part of `plugin.toml`. Provisioning writes them into the binary from the machine's [guest profile](/reference/guest-plugins/guest-profiles). The `port` key and the `[runtime.paths]` table of plugin API 2.x are rejected as unknown keys.
+
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
 | `state` | `string` | Yes | - | Plugin state management mode (`"ephemeral"`, `"persistent"`, or `"scoped"`). |
 | `execution` | `string` | Yes | - | Execution context (`"exclusive"`, `"sequential"`, `"parallel"`, or `"unrestricted"`). |
-| `port` | `u16` | No | `50051` | gRPC listen port (mutual TLS; see [Guest plugin authentication](/machinery/provisioners#guest-plugin-authentication)). Must be >= 1024. Guest plugins only. |
 | `log_filter` | `string` | No | `"info"` | Tracing directive string (same syntax as `tracing_subscriber::EnvFilter`). Examples: `"info"`, `"debug"`, `"info,hyper=warn"`. A valid `RUST_LOG` environment variable overrides this value at runtime. |
 | `analysis_timeout` | `integer` | No | `300` | Maximum analysis time in seconds. Must be >= 1. For host plugins, `[routing] timeout` takes precedence. In detonations, the daemon sends the detonation timeout with each job, which takes precedence. |
 
@@ -119,7 +115,7 @@ Controls how the plugin runtime behaves. For guest plugins, the build process ba
 | Type | Description |
 |------|-------------|
 | `"guest"` | Executes inside a sandboxed VM. Communicates via gRPC. Terminated with the sandbox after task completion. |
-| `"host"` | Executes on the host system: a native process over iceoryx2 IPC, or a [WASM plugin](/plugin-system/configuration#wasm-plugins) inside the daemon. Can persist across multiple tasks. |
+| `"host"` | Executes on the host system: a native process over iceoryx2 IPC, or a [WASM plugin](/host-plugins/wasm#capabilities) inside the daemon. Can persist across multiple tasks. |
 
 ### Execution contexts
 
@@ -145,18 +141,6 @@ The daemon currently runs at most one job at a time on each host plugin, whateve
 <Warning>
 `"scoped"` state is not yet implemented. Plugins configured with `state = "scoped"` will fail to start.
 </Warning>
-
-### `[runtime.paths]`
-
-All paths must be absolute. Guest plugins may use Windows-style absolute paths (e.g. `C:\malbox\samples`).
-
-| Field | Type | Default (unix) | Default (windows) | Description |
-|-------|------|-----------------|--------------------|----|
-| `sample_dir` | `string` | `/tmp/malbox/samples` | `C:\malbox\samples` | Where the daemon pushes the sample for analysis. |
-| `artifact_dir` | `string` | `/tmp/malbox/artifacts` | `C:\malbox\artifacts` | Where the plugin writes output artifacts. Auto-collected after task execution. |
-| `stash_dir` | `string` | `/tmp/malbox/stash` | `C:\malbox\stash` | Internal result stash spillover directory. |
-| `log_dir` | `string` | `/tmp/malbox/logs` | `C:\malbox\logs` | SDK-internal log overflow files directory. |
-| `external_log_dir` | `string` | `/tmp/malbox/ext-logs` | `C:\malbox\ext-logs` | External log files from kernel drivers or other tools. Auto-collected after task execution. |
 
 ### `[runtime.stash]`
 
@@ -190,7 +174,7 @@ Rules push matching collected files as artifacts with a relation, so they can be
 |-------|------|----------|---------|-------------|
 | `include` | `string[]` | Yes | - | Glob patterns, relative to `artifact_dir`. |
 | `exclude` | `string[]` | No | `[]` | Glob patterns to skip. |
-| `relation` | `string` | Yes | - | One of `extracted`, `dropped`, `unpacked`, `memdump`, `downloaded`, `pcap`, `output`. See [Relations](/reference/tasks/artifacts#relations). |
+| `relation` | `string` | Yes | - | One of `extracted`, `dropped`, `unpacked`, `memdump`, `downloaded`, `pcap`, `output`. See [Relations](/reference/results/artifacts#relations). |
 | `analyze` | `bool` | No | relation default | Request analysis of the file. Defaults to `true` for every relation except `memdump` and `output`. |
 
 Rules are only supported for `artifacts`, not `external_logs`.
@@ -229,17 +213,17 @@ requirements = "requirements.txt"
 
 ## `[routing]`
 
-Host plugins only. Decides which artifacts the plugin runs on and in which stage. Every field is optional; without the section, the plugin runs in the `static` stage on every analysed artifact. See [Orchestration](/task-management/orchestration) for how routing, stages, and caching fit together.
+Host plugins only. Decides which artifacts the plugin runs on and in which stage. Every field is optional; without the section, the plugin runs in the `static` stage on every analysed artifact. Routing applies only to plugins that implement the `analyze_artifact` job; other host plugins are never planned as analysers. See [Orchestration](/orchestration/overview) for how routing, stages, and caching fit together.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `stage` | `string` | `"static"` | `"filter"`, `"extract"`, `"static"`, `"post"`, or `"review"`. `"dynamic"` is reserved for detonations and `"final"` for [task connectors](#connector). |
 | `category` | `string` | stage name | Category used by other plugins' `recursion_prevention`. |
-| `accepts` | `string` | `".*"` | Regular expression over the [artifact type](/reference/tasks/artifact-types). Anchored: it must match the whole type. |
+| `accepts` | `string` | `".*"` | Regular expression over the [artifact type](/reference/results/artifact-types). Anchored: it must match the whole type. |
 | `rejects` | `string` | `""` | Regular expression over the artifact type; matching artifacts are skipped. Empty rejects nothing. |
 | `sources_exclude` | `string[]` | `[]` | Plugin names. Artifacts produced by these plugins are skipped. |
 | `timeout` | `integer` | `analysis_timeout`, else `300` | Job timeout in seconds. |
-| `cacheable` | `bool` | `true` | Whether results may be reused from the [result cache](/reference/tasks/jobs#result-cache). |
+| `cacheable` | `bool` | `true` | Whether results may be reused from the [result cache](/reference/orchestration/jobs#result-cache). |
 | `recursion_prevention` | `string[]` | `[]` | Categories that may not run on descendants of artifacts this plugin ran on. `"dynamic"` prevents detonation. |
 | `uses_indicators` | `bool` | `false` | Receive indicators from earlier reports on the artifact and its ancestors. Disables caching. |
 | `monitored_keys` | `string[]` | `[]` | Shared-data keys. The plugin re-runs on the same artifact when another plugin changes one of them. Disables caching. |
@@ -257,6 +241,52 @@ Host plugins only. Each `[parameters.<name>]` table declares a parameter that su
 <Note>
 The `[events]` section from earlier releases has been removed. Manifests that still contain it are rejected.
 </Note>
+
+## `[detonation]`
+
+Use this table to declare what a plugin guarantees when it creates the sample process in [sample launch](/orchestration/detonation), to give a guest plugin a helper executable, or to wrap the launch command with a guest tool. A plugin's jobs, such as running the detonation or creating the process, are declared in its code, not here.
+
+```toml
+[detonation]
+capabilities = ["suspend"]
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `helper` | table | No | Map each supported guest platform (`linux-x64`, `windows-x64`) to a helper executable within the plugin directory. Requires a guest plugin and `[plugin] api`. A plugin with a helper creates the process. |
+| `wrap` | `string[]` | No | Guest plugins only. Prepend these arguments to the launch command whenever the plugin participates, so the sample runs under the plugin's tool. |
+| `capabilities` | `string[]` | No | Additional [process creator capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities) the plugin guarantees when it creates the sample process. All may declare `suspend`; host plugins may also declare `pid`. Guest plugins already provide `pid`. Only plugins with a helper may list `exit` and `kill`, which they provide automatically. |
+
+The `hooks` key from earlier releases has been removed; manifests that still contain it are rejected with ``unknown field `hooks` ``. WASM plugins cannot declare `[detonation]`.
+
+A guest plugin either creates the process through its `create_process` handler while running in the snapshot, or supplies a short-lived `helper` executable that the daemon stages in the guest. A plugin with a helper is installed on the host, not provisioned into the snapshot, and is chosen by listing it in a detonation's `plugins`.
+
+See [Detonation session API](/reference/orchestration/sessions) for host plugins in detonations and [Creating the sample process](/plugin-guides/creating-a-rust-plugin#creating-the-sample-process) for guest plugins.
+
+### Helper deployment
+
+For each detonation, the daemon copies the helper and its launch specification into a staging directory outside the sample directory. Their names come from the snapshot guest profile's [detonation names](/reference/guest-plugins/guest-profiles#detonation-names). After running the helper's `launch` command, the daemon deletes both files.
+
+If the guest profile names a build preset, the daemon stages a [helper variant](/reference/guest-plugins/build-presets#variant-selection) instead of the executable in the installed plugin directory.
+
+## `[build]`
+
+Guest plugins only. Optional. Tells [`malbox daemon guest build`](/reference/guest-plugins/build-presets#building-variants) how to build the plugin's variants with a build preset. Without it, every default below applies.
+
+```toml
+[build]
+package = "my-agent"                   # cargo -p
+artifact = "my-agent"                  # built binary name, without .exe
+platforms = ["windows-x64"]
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `package` | `string` | none | Cargo package to build (`cargo build -p`). Without it, no `-p` is passed. |
+| `artifact` | `string` | `[plugin] binary`, else the plugin name | Name of the built binary, without `.exe`. |
+| `platforms` | `string[]` | `["windows-x64", "linux-x64"]` | Guest platforms to build for when `--platform` is not given. Each must be `windows-x64` or `linux-x64`. |
+
+A host plugin with `[build]` is rejected with `[build] is only valid for guest plugins`.
 
 ## `[scope]`
 
@@ -280,7 +310,7 @@ Declares result entries that this plugin may produce. Each key under `[results]`
 
 ## `[capabilities]`
 
-[WASM plugins](/plugin-system/configuration#wasm-plugins) only (`[plugin] component` set). Lists everything the plugin may do beyond computing on its job. The daemon denies anything not listed. Installing the plugin grants these capabilities. The operator can narrow `egress` in [`[plugins.overrides.<name>]`](/reference/cli/malbox-daemon#plugin-pool-and-wasm-configuration).
+[WASM plugins](/host-plugins/wasm#capabilities) only (`[plugin] component` set). Lists everything the plugin may do beyond computing on its job. The daemon denies anything not listed. Installing the plugin grants these capabilities. The operator can narrow `egress` in [`[plugins.overrides.<name>]`](/reference/host-plugins/settings).
 
 ```toml
 [capabilities]
@@ -295,13 +325,13 @@ memory_mb = 256
 |-------|------|---------|-------------|
 | `sample` | `bool` | `false` | May read the sample bytes. |
 | `egress` | `string[]` | `[]` | `host:port` destinations the plugin may reach, over HTTPS only. The host is a DNS name or an IPv4 address. Host-local destinations are refused: `localhost`, `*.localhost`, and loopback (`127.0.0.0/8`), unspecified (`0.0.0.0`) and link-local (`169.254.0.0/16`) addresses. Private ranges such as `10.0.0.0/8` are allowed. A name that resolves to a host-local address is refused when the request is made. |
-| `secrets` | `string[]` | `[]` | Names of the [secrets](/plugin-system/configuration#secrets) the plugin may use. Each matches `[A-Za-z0-9_]+`; names must be unique. |
+| `secrets` | `string[]` | `[]` | Names of the [secrets](/host-plugins/wasm#secrets) the plugin may use. Each matches `[A-Za-z0-9_]+`; names must be unique. |
 | `rate` | `string[]` | `[]` | HTTP request limits as `"N/unit"`, where `N` is from 1 to 2147483647 and `unit` is `s`, `min`, `h`, `day` or `week`. At most one entry per unit. A request over a limit is denied with the seconds until its window ends. |
 | `memory_mb` | `integer` | `256` | Linear memory in MiB. At least 16. Capped by the operator's `[plugins.wasm] memory_mb`. |
 
 ## `[connector]`
 
-[WASM plugins](/plugin-system/configuration#wasm-plugins) only, on plugin API 2.2 or later. Makes the plugin a [connector](/plugin-guides/creating-a-connector) with one trigger; its component implements the `connector` world instead of `plugin`.
+[WASM plugins](/host-plugins/wasm#capabilities) only. Makes the plugin a [connector](/plugin-guides/creating-a-connector) with one trigger; its component implements the `connector` world instead of `plugin`.
 
 ```toml
 [connector]
@@ -312,7 +342,7 @@ kinds = ["network.domain", "network.url"]
 | `trigger` | Other keys | Runs |
 |-----------|------------|------|
 | `"artifact"` | `max_depth` (integer, optional): skip artifacts deeper than this; `0` is the submitted sample | Per artifact, as `[routing]` selects. |
-| `"indicator"` | `kinds` (string[], required): [indicator kinds](/reference/plugin-sdk/results#indicator-kinds) to look up | Per artifact that has indicators of these kinds in reports of earlier stages; reports of its own stage are not read, since they may not be done yet. `[routing] stage` must be `"post"` or `"review"`, and `uses_indicators` cannot be set. A job without matching indicators is skipped. |
+| `"indicator"` | `kinds` (string[], required): [indicator kinds](/reference/plugins/results#indicator-kinds) to look up | Per artifact that has indicators of these kinds in reports of earlier stages; reports of its own stage are not read, since they may not be done yet. `[routing] stage` must be `"post"` or `"review"`, and `uses_indicators` cannot be set. A job without matching indicators is skipped. |
 | `"task"` | none | Once per task that completed, after every other job, on the root artifact. `[routing]` may only set `timeout`. The report's verdict is dropped, and a failure neither fails the task nor counts in its error count. |
 | `"fetch"` | `priority` (integer, default `0`): higher is asked first | When a task is submitted by hash and the sample is unknown. `[routing]` may only set `timeout`; `[capabilities] sample` cannot be set. |
 
@@ -334,7 +364,7 @@ sha256 = "<64 lowercase hex characters>"
 | `sha256` | `string` | required | Expected SHA-256 of the download, 64 lowercase hex characters. The install fails on a mismatch. |
 | `archive` | `string` | `"tar.gz"` | `"tar.gz"` unpacks a gzip-compressed tarball; `"none"` stores the file as is. |
 
-The daemon passes the plugin directory in `MALBOX_PLUGIN_DIR`. In Rust, `malbox_plugin_sdk::data_dir("<name>")` returns a dataset's directory. The install records the dataset hashes in `malbox-pins.json`. Together with the plugin version (and, for WASM plugins, the SHA-256 of the component), they form the plugin's fingerprint, which is part of the [result cache](/reference/tasks/jobs#result-cache) key. Editing a WASM plugin's component therefore invalidates its cached results.
+The daemon passes the plugin directory in `MALBOX_PLUGIN_DIR`. In Rust, `malbox_plugin_sdk::data_dir("<name>")` returns a dataset's directory. The install records the dataset hashes in `malbox-pins.json`. Together with the plugin version (and, for WASM plugins, the SHA-256 of the component), they form the plugin's fingerprint, which is part of the [result cache](/reference/orchestration/jobs#result-cache) key. Editing a WASM plugin's component therefore invalidates its cached results.
 
 ## Validation
 
@@ -349,8 +379,11 @@ The daemon validates each plugin directory when scanning and registers only plug
 - it sets `component` together with `binary` or `[runtime.python]`, or as a guest plugin, or has `[capabilities]` without `component`, or breaks a `[capabilities]` rule;
 - it has `[connector]` without `component` or breaks a `[connector]` rule;
 - its `[connector]` and its component disagree: a component implementing the `plugin` world with `[connector]`, or the `connector` world without it;
-- a compiled binary has no embedded plugin API (not built with the malbox SDK), its `api` differs from the binary's, or a Python or WASM plugin has no `api`;
-- its plugin API is one this Malbox does not support.
+- a compiled binary has no embedded plugin API (not built with the malbox SDK, or built with the `quiet` feature) and no `api` is declared, its `api` differs from the binary's, or a Python or WASM plugin has no `api`;
+- its plugin API is one this Malbox does not support;
+- it is a native or Python host plugin and running it with `--describe` fails: it exits with an error, runs longer than 30 seconds, prints more than 64 KiB, or its last non-empty output line is not `{"jobs":[...]}`;
+- it has a `[detonation]` table that breaks a rule of that section, such as `hooks` (removed), `helper` or `wrap` on a host plugin, a helper path outside the plugin directory, `helper` without `[plugin] api`, or `exit` or `kill` in `capabilities` without `helper`;
+- it has a `[build]` table as a host plugin, or with a platform other than `windows-x64` and `linux-x64`.
 
 The daemon enforces the following constraints:
 
@@ -358,8 +391,6 @@ The daemon enforces the following constraints:
 |------------|------|
 | Plugin name | Must be non-empty. Only alphanumeric characters, `-`, and `_` allowed. |
 | Version | Must be valid [semver](https://semver.org/). |
-| Port | Must be >= 1024. |
-| All paths | Must be absolute (unix-style or Windows-style for guest plugins). |
 | `threshold_bytes` | Must be >= 4096. |
 | `ttl_secs` | Must be >= 1. |
 | `analysis_timeout` | Must be >= 1. |

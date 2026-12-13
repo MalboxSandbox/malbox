@@ -1,0 +1,75 @@
+---
+title: "WASM runtime"
+description: "Understand sandbox access, capability grants, secrets, deferred jobs, persistent key-value data and shared request quotas for WASM host plugins."
+icon: "box"
+tag: "NEW"
+---
+
+A WASM plugin is a WebAssembly component that the daemon runs with [wasmtime](https://wasmtime.dev/). It executes inside the daemon process, but within a restricted environment rather than with the daemon's full access to the host.
+
+The plugin receives work through interfaces provided by Malbox. It has no direct filesystem access or unrestricted network access. Reading the sample, contacting an HTTPS service and using credentials depend on its declared capabilities. The daemon handles these operations on the plugin's behalf.
+
+This is useful for file analysis that fits within the sandbox, and for integrations that mainly exchange data with remote services. A WASM plugin cannot simply launch an installed command-line tool as a native plugin can.
+
+Logging, progress updates, artifact emission and a plugin-local key/value store are available through the runtime. [Connectors](/host-plugins/connectors) build on this environment with triggers for external-service integrations.
+
+
+
+## Capabilities
+
+WASM plugins access samples and external services through the daemon rather than directly through the operating system. Their `[capabilities]` section describes the access they need:
+
+```toml
+[capabilities]
+sample = true
+egress = ["mb-api.abuse.ch:443"]
+secrets = ["auth_key"]
+rate = ["30/min", "1000/day"]
+memory_mb = 256
+```
+
+This example allows sample reads, requests to one HTTPS destination, use of a named credential, and a bounded amount of memory. Request limits apply across the plugin's instances, not separately to each run.
+
+Installing the plugin grants its declared capabilities. The operator can narrow its destinations and cap its memory through the daemon's settings. These controls do not apply to native plugins, which already run with host access.
+
+<Note>
+A plugin allowed to read the sample and contact a service can send sample data to that service. Review both capabilities together when deciding which integrations to enable.
+</Note>
+
+## Sandbox
+
+The sandbox provides no direct filesystem access, arbitrary sockets, environment variables or inherited standard input and output. A plugin cannot launch a local tool or browse the host's files. It receives sample access and HTTPS requests through Malbox's controlled interfaces instead.
+
+HTTPS requests are restricted to granted destinations. Loopback and link-local destinations, including common metadata-service addresses, are blocked; private-network services remain possible when explicitly granted. Redirects are returned to the plugin rather than followed automatically.
+
+Each job has fresh memory and is bounded by time, memory and output limits. Logging, progress updates, artifact emission and the plugin-local key/value store are available through the runtime. See the [capability reference](/reference/plugins/manifest#capabilities) for the individual grants.
+
+## Secrets
+
+Secrets keep credentials out of the plugin's configuration and request-building code. The plugin names the credentials it needs, then uses a placeholder such as `{secret.auth_key}` in a request URL or header. The daemon reads the credential and substitutes it when making the request. Request bodies do not support this substitution.
+
+The operator stores each value at `<secrets_dir>/<plugin>/<name>`. Secrets are read for each run, so rotating a credential does not require restarting the daemon. A request using an unset secret fails.
+
+The runtime also redacts exact secret values of at least four bytes from returned text and logs. See [Host runtime settings](/reference/host-plugins/settings) for the secrets directory and destination restrictions.
+
+## Deferral and transient failures
+
+Remote work may outlive one plugin run. A service might accept a file immediately but need several minutes to return an analysis. The plugin can **defer** its job, saving a small amount of continuation state, such as the remote job ID, and asking Malbox to run it again later.
+
+A **transient failure** means that the work should be tried again after a delay, for example because a service is temporarily unavailable or a request quota is exhausted. It preserves any state from the last deferral. A permanent failure ends the job instead.
+
+Deferrals and transient waits do not consume the job's attempt allowance, but they remain subject to artifact and task deadlines. They do not keep a plugin instance busy while waiting.
+
+Deferring discards analysis outputs buffered during that run, but does not undo HTTP calls or key/value writes. Remote submissions therefore need to tolerate retries without creating unwanted duplicate work. Fetch connectors are different: they run during submission, so a failed fetch moves to the next connector rather than scheduling a later analysis job.
+
+## Key-value store and rate limits
+
+The key/value store lets a WASM plugin reuse data across otherwise independent runs. It can cache a service response, remember that a lookup found nothing, or retain information that should survive a daemon restart. Entries can expire after a chosen lifetime.
+
+Rate limits serve a different purpose: they bound how often the plugin calls a service. They are shared across its instances and survive restarts, so adding concurrency does not give the plugin a separate quota for each worker.
+
+This service-response cache is also separate from Malbox's [result cache](/reference/orchestration/jobs#result-cache), which can reuse an entire earlier analysis result.
+
+## Execution limits and settings
+
+Persistent pooling does not preserve WASM globals: each job starts with fresh component memory. See [Execution and state](/host-plugins/execution) for pool behavior, [Host runtime settings](/reference/host-plugins/settings) for operator limits, and [Capabilities](/reference/plugins/manifest#capabilities) for manifest fields.

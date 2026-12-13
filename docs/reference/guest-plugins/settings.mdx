@@ -1,0 +1,51 @@
+---
+title: "Guest configuration"
+sidebarTitle: "Settings"
+description: "Reference for the optional [guest] section in malbox.toml: guest profile and build preset directories, binary variant storage, defaults, and selection precedence."
+icon: "folder-cog"
+tag: "NEW"
+---
+
+Use this reference to configure the `[guest]` section of `malbox.toml`: where Malbox reads guest profile templates and build presets, where it stores built variants, and which names commands use when you omit an explicit selection. Both the daemon and `malbox daemon guest` use these settings. For the guest agent's role in analysis, start with [Guest agent](/guest-plugins/agent).
+
+The section is optional. Every field has a default; include only the values you need to change. Unknown keys are rejected.
+
+## `[guest]`
+
+This example places templates under `/etc/malbox` and variants under `/var/lib/malbox`. Create the template files and build the required variants before selecting them for deployment.
+
+```toml
+[guest]
+profiles_dir = "/etc/malbox/guest-profiles"
+build_presets_dir = "/etc/malbox/build-presets"
+variants_dir = "/var/lib/malbox/guest-variants"
+default_profile = "default"
+default_build_preset = "default"
+```
+
+### Directories
+
+| Field | Type | Default | Contents |
+|-------|------|---------|----------|
+| `profiles_dir` | `string` | `guest-profiles` in the Malbox configuration directory | [Guest profile templates](/reference/guest-plugins/guest-profiles), one `<name>.toml` per guest profile. Word-list paths are relative to this directory. |
+| `build_presets_dir` | `string` | `build-presets` in the Malbox configuration directory | [Build presets](/reference/guest-plugins/build-presets), one `<name>.toml` per build preset. Build preset hooks use this directory as their working directory. |
+| `variants_dir` | `string` | `guest-variants` in the Malbox data directory | Built variants under `<plugin>/<platform>/<build_preset>/<id>/`. Build trees remain under `.build/`. |
+
+On Linux, the Malbox configuration directory is `~/.config/malbox` and the data directory is `~/.local/share/malbox`. If those directories cannot be determined, the fallback paths are `/etc/malbox/guest-profiles`, `/etc/malbox/build-presets`, and `/var/lib/malbox/guest-variants`.
+
+Missing template directories are not errors. Without files in `profiles_dir` or `build_presets_dir`, only the built-in `default` guest profile or build preset is available. A `default.toml` in either directory replaces that built-in definition.
+
+### Default selections
+
+| Field | Type | Default | Used when |
+|-------|------|---------|-----------|
+| `default_profile` | `string` | `"default"` | `malbox machine provision` has no `--guest-profile` and the starting snapshot has no saved guest profile instance. |
+| `default_build_preset` | `string` | `"default"` | `malbox daemon guest build` or `malbox daemon guest validate` has no `--build-preset`. |
+
+These defaults serve different purposes. `default_profile` selects a template only when provisioning needs a new instance; it does not replace one already saved in the starting snapshot. `default_build_preset` selects build and validation settings, but does not enable variant deployment. To deploy variants, set `[profile] build_preset` in the selected guest profile.
+
+### Applying changes
+
+Guest profile and build preset files are read when used by provisioning steps and `malbox daemon guest` commands. Editing a file does not require a daemon restart, but it does not rewrite existing snapshots or stored binaries.
+
+To apply guest profile changes, provision a new instance from a snapshot without a guest profile. To apply build changes, build new variants and retire any obsolete candidates in the [variant store](/reference/guest-plugins/build-presets#variant-store). Re-provision the snapshots that should contain the new binaries.

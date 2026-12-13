@@ -1,11 +1,13 @@
 ---
-title: "Creating a connector"
+title: "Create a connector"
 description: "Connect an external service to Malbox: enrich artifacts and indicators, push finished tasks, or fetch samples by hash"
+icon: "plug"
+tag: "NEW"
 ---
 
 ## Getting started
 
-A connector is a [WASM plugin](/plugin-guides/creating-a-wasm-plugin) with a [`[connector]`](/reference/configuration/plugins#connector) table in its `plugin.toml`. The table names its one trigger:
+A connector is a [WASM plugin](/plugin-guides/creating-a-wasm-plugin) with a [`[connector]`](/reference/plugins/manifest#connector) table in its `plugin.toml`. The table names its one trigger:
 
 | Trigger | Called with | Use it to |
 |---------|-------------|-----------|
@@ -48,7 +50,7 @@ An indicator connector reads what other plugins reported, so it runs in the `pos
 name = "intel-lookup"
 version = "0.1.0"
 type = "host"
-api = "2.2"
+api = "3.0"
 component = "intel_lookup.wasm"
 
 [runtime]
@@ -111,7 +113,7 @@ impl Connector for IntelLookup {
 malbox_connector_sdk::export_connector!(IntelLookup);
 ```
 
-The SDK calls `indicator` once per indicator and merges the answers into one report: the worst classification and highest score with low confidence, the summary `N of M indicators known`, and one section per known indicator under the [Threat intelligence](/reference/plugin-sdk/results#topics) topic. Without a known indicator, nothing is reported. With no matching indicator on an artifact, the job is skipped.
+The SDK calls `indicator` once per indicator and merges the answers into one report: the worst classification and highest score with low confidence, the summary `N of M indicators known`, and one section per known indicator under the [Threat intelligence](/reference/plugins/results#topics) topic. Without a known indicator, nothing is reported. With no matching indicator on an artifact, the job is skipped.
 
 ## Triggers
 

@@ -2,11 +2,13 @@
 title: "Connectors"
 description: "Understand how connectors enrich artifacts and indicators, deliver task summaries, and retrieve samples through controlled access to external services."
 keywords: ["connectors", "threat intelligence", "external services", "sample retrieval"]
+icon: "plug"
+tag: "NEW"
 ---
 
 Connectors integrate external services with the Malbox workflow. They can bring threat intelligence into an analysis, submit files to remote analyzers, send task summaries to other systems, or retrieve samples from repositories.
 
-A connector is a [WASM host plugin](/plugin-system/host-plugins#wasm-host-plugins) with a declared **trigger**. The trigger determines when it is called and what information it receives. It uses the same sandbox, capabilities, secrets and rate limits as other WASM plugins.
+A connector is a [WASM host plugin](/host-plugins/wasm) with a declared **trigger**. The trigger determines when it is called and what information it receives. It uses the same sandbox, capabilities, secrets and rate limits as other WASM plugins.
 
 ## Place in the system
 
@@ -62,7 +64,7 @@ A connector declares the HTTPS destinations it needs and the credentials it may 
 
 Capabilities are still important when a connector is only doing a lookup. Granting both sample access and a destination allows it to send sample data to that service. Review those permissions together with the service's data-handling requirements.
 
-See [WASM configuration](/plugin-system/configuration#wasm-plugins) for access controls, [Secrets](/plugin-system/configuration#secrets) for credentials, and [Connector configuration](/plugin-system/configuration#connectors) for trigger-specific settings.
+See [WASM configuration](/host-plugins/wasm) for access controls, [Secrets](/host-plugins/wasm#secrets) for credentials, and [Connector configuration](/host-plugins/connectors#trigger-configuration) for trigger-specific settings.
 
 ## Long-running work and failures
 
@@ -72,7 +74,7 @@ Temporary service failures and exhausted quotas can also delay scheduled work. D
 
 HTTP calls and key/value writes are not undone when a run defers or is retried. Remote submissions and task delivery should therefore tolerate repeated calls. Fetch connectors are different: they run during submission, so a failed fetch moves to the next connector rather than scheduling a retry.
 
-See [Deferral and transient failures](/plugin-system/configuration#deferral-and-transient-failures) for how waiting work is handled.
+See [Deferral and transient failures](/host-plugins/wasm#deferral-and-transient-failures) for how waiting work is handled.
 
 ## Caching and request quotas
 
@@ -80,8 +82,36 @@ A connector can use its plugin-local key/value store to cache service responses,
 
 Request quotas limit calls to the external service. They are shared across the connector's instances and survive daemon restarts, so increasing concurrency does not give each worker a separate quota. This is separate from caching an entire analysis result in Malbox.
 
-See [Key-value store and rate limits](/plugin-system/configuration#key-value-store-and-rate-limits) for these controls.
+See [Key-value store and rate limits](/host-plugins/wasm#key-value-store-and-rate-limits) for these controls.
+
+## Trigger configuration
+
+A [connector's trigger](/host-plugins/connectors) determines which part of the workflow calls it. It remains a WASM plugin and uses the same sandbox and capability settings:
+
+| Trigger | Input | Place in the workflow |
+|---------|-------|-----------------------|
+| `artifact` | A file and its metadata | A job selected by the file's routing rules |
+| `indicator` | Selected indicators reported on a file | Enrichment after earlier analysis stages |
+| `task` | A consolidated task summary | Delivery before successful task completion |
+| `fetch` | A requested sample hash | Retrieval before the analysis task is created |
+
+An artifact connector can limit itself to the submitted sample with `max_depth = 0`, or accept extracted children too. An indicator connector selects the kinds it understands:
+
+```toml
+[routing]
+stage = "review"
+
+[connector]
+trigger = "indicator"
+kinds = ["network.domain", "network.url"]
+```
+
+Indicator connectors run in `post` or `review` and read matching indicators from earlier reports on the current artifact, not its ancestors or its own stage. They do not use `uses_indicators`. When there are no matching indicators, there is no lookup to perform.
+
+Task and fetch connectors do not use ordinary artifact routing; only their timeout is configurable in `[routing]`. Fetch connectors cannot request sample access because the sample is what they are being asked to retrieve. Use separate connector configurations when one service needs multiple triggers.
+
+See [Task connectors](/host-plugins/connectors#task-connectors) for summary delivery and its failure behavior, and [Fetch connectors](/host-plugins/connectors#fetch-connectors) for sample retrieval by hash.
 
 ## Next steps
 
-Use [Connector configuration](/plugin-system/configuration#connectors) to choose routing, indicator kinds and other trigger settings. [Creating a connector](/plugin-guides/creating-a-connector) provides development and local-testing instructions, along with one working example for each trigger. See [Event hooks](/plugin-system/event-hooks#hooks-or-connectors) for when a lightweight notification is more appropriate than a connector job.
+Use [Trigger configuration](#trigger-configuration) to choose routing, indicator kinds and other trigger settings. [Create a connector](/plugin-guides/creating-a-connector) provides development and local-testing instructions, along with one working example for each trigger. See [Event hooks](/host-plugins/event-hooks#hooks-or-connectors) for when a lightweight notification is more appropriate than a connector job.

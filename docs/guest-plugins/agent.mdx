@@ -1,0 +1,51 @@
+---
+title: "Guest agent"
+description: "Learn how a selected guest plugin provides file transfer and process operations, receives its provisioned settings, and authenticates daemon connections."
+keywords: ["guest agent", "gRPC", "authentication", "guest configuration", "sample launch"]
+icon: "bot"
+---
+
+Malbox does not install a separate agent program. Guest plugins built with the SDK expose both their analysis interface and common guest operations over gRPC. For each detonation, the daemon uses the first of its selected guest plugins in the snapshot as the **guest agent**.
+
+import { GuestDetonationDiagram } from "/snippets/stealth-diagrams.jsx"
+
+## Operations during detonation
+
+The agent transfers files, reports the guest user's folders, runs commands, and manages processes. The daemon uses these operations to prepare and launch the sample while the selected guest plugins observe it.
+
+With the default `malbox.agent` process creator, the agent creates the sample process suspended. The daemon can then notify guest plugins of its process ID before resuming execution. No separate launch executable is needed for this process creator.
+
+<GuestDetonationDiagram />
+
+<Visibility for="agents">
+
+```text
+Daemon <-> Guest agent         (gRPC, mutual TLS, guest profile port)
+Daemon <-> Other guest plugins (gRPC, mutual TLS, guest profile ports)
+
+Analysis VM, under the profile's account:
+  Guest agent -> Sample        (create suspended, resume, wait, kill)
+  Sample     -x Guest plugins  (connections from inside the guest are refused)
+```
+
+</Visibility>
+
+The default process creator runs the sample under the same account as the agent. For process creator selection, process coordination and shutdown, see the [sample execution lifecycle](/orchestration/detonation). To choose packages or process creators, see [Detonation configuration](/orchestration/detonation-configuration).
+
+## Provisioned configuration
+
+Provisioning writes each plugin's listen address, port, directories, and TLS credentials into a copy of its binary. The plugin does not need adjacent configuration or certificate files; an unprovisioned binary exits with code 2.
+
+The names and ports come from the snapshot's [guest profile](/guest-plugins/guest-profiles). The [embedded configuration block](/guest-plugins/build-presets#the-embedded-configuration-block) holds the provisioned settings, whether you deploy an installed plugin binary or a build preset variant.
+
+The bundled Windows playbook starts each plugin through a scheduled task at logon. The Linux container playbook installs a startup script that runs it as the profile's unprivileged user. These startup mechanisms are part of preparing the environment, not separate sample process creators.
+
+See [Provisioning](/machines/provisioning) to prepare a machine and [Plugin configuration](/plugins/configuration#runtime-configuration) for guest runtime settings.
+
+## Communication and authentication
+
+Guest plugins communicate over gRPC rather than the shared-memory IPC used by native host plugins. Work and results cross the boundary between the daemon and the VM instead of staying between processes on the same host. The SDK handles this communication so the plugin can focus on its analysis.
+
+Guest connections use credentials prepared for the machine. Guest plugins require a client certificate trusted by the daemon's guest CA. They also reject connections from loopback and the guest's own address before the TLS handshake. Setting the profile's `bind` to `"machine-ip"` limits the listening address to the machine IP known to the daemon.
+
+These measures restrict access to the guest interface; they do not hide the listening port, running process, or startup mechanism. See [Guest plugin authentication](/machines/provisioning#guest-plugin-authentication) for environment setup and [Sandbox fingerprints](/machines/sandbox-fingerprints) for the limits of footprint changes.

@@ -1,0 +1,74 @@
+---
+title: "Build presets"
+description: "Build guest plugin and launch helper variants with build presets, then embed snapshot settings and deploy the configured binaries during provisioning."
+keywords: ["build presets", "binary variants", "embedded configuration", "post-link", "post-configure", "guest builds"]
+icon: "copy"
+tag: "NEW"
+---
+
+A [guest profile](/guest-plugins/guest-profiles) changes deployment names; a **build preset** changes how guest binaries are produced. The `malbox daemon guest build` command builds **variants**: binaries made with the same build preset but separate random build seeds. A guest profile can name a build preset to select variants during provisioning instead of using the installed plugin binaries.
+
+import { AgentBuildDiagram } from "/snippets/stealth-diagrams.jsx"
+
+## Build, embed and deploy
+
+Builds with a build preset produce variants before provisioning. Provisioning selects one using the snapshot instance's seed, embeds the machine's configuration into a copy, and deploys that configured file.
+
+<AgentBuildDiagram />
+
+<Visibility for="agents">
+
+```text
+Plugin source
+  -> malbox daemon guest build, for each variant:
+       build with build preset settings and a random embedded configuration marker
+       -> post-link hooks -> binary validation
+  -> Variant store
+  -> Provisioning, when the guest profile names the build preset:
+       select variant using the snapshot instance's seed
+       -> embed port, directories and TLS -> post-configure hooks -> deploy
+  -> Snapshot
+```
+
+</Visibility>
+
+Embedding changes a copy, not the installed plugin binary or stored variant. Selecting a different variant can introduce additional differences, but different snapshots can select the same variant.
+
+Launch helpers have a different selection time: when the guest profile names a build preset, helper variant selection happens for each detonation rather than during snapshot provisioning. See [Detonation names](/guest-plugins/guest-profiles#detonation-names-are-resolved-for-each-detonation) for helper staging and cleanup.
+
+## Build preset settings and binary validation
+
+Build presets can enable the SDK's `quiet` feature, remap build-host paths, strip symbols, and run host commands to stamp or sign a binary. The binary validation rejects specified strings, section names containing those strings, and symbol tables when the build preset requires stripping.
+
+These checks reduce known identifiers; they do not prove that a binary contains no identifying text. See the [build preset reference](/reference/guest-plugins/build-presets) for build settings, validation rules and variant selection.
+
+### Hook stages
+
+The two hook stages serve different purposes:
+
+- A `post-link` hook processes each built variant before binary validation and storage.
+- A `post-configure` hook processes the configured binary during provisioning, allowing you to sign the exact file that will be deployed.
+
+Choose the stage according to whether your command needs a reusable built variant or the final file containing the machine's settings.
+
+## The embedded configuration block
+
+Each guest plugin binary contains a 16 KiB embedded configuration block. Provisioning finds its marker and writes the plugin's snapshot-specific settings into that area: listen address, port, directories, guest CA, and machine certificate and key.
+
+The data is sealed with a random key for each embedding, so these values do not appear as plaintext in the block. The key is stored there too: this is obfuscation against string searches, not protection from someone inspecting the binary.
+
+The [guest agent page](/guest-plugins/agent#provisioned-configuration) explains how plugins use these settings at runtime.
+
+## Setting up variants
+
+Before you start, prepare a base image and registered guest plugins. Builds with a build preset also need the plugins' source and the toolchain for each target platform.
+
+1. [Write and preview a guest profile](/guest-plugins/guest-profiles#preview-and-provision-a-guest-profile) in `profiles_dir`, together with any word lists.
+2. Write a build preset in `build_presets_dir`. Follow the [build prerequisites and commands](/reference/guest-plugins/build-presets#building-variants) to build variants of every required guest plugin and launch helper.
+3. Set `[profile] build_preset` to select those variants during provisioning.
+4. Provision from a snapshot without a guest profile, such as `base`, and pass `--guest-profile <name>` to that first step. Later provisioning steps from the resulting snapshot retain its instance. See [Guest profiles in provisioning](/reference/machines/provisioning#guest-profiles).
+5. Review the deployed binaries. Use `malbox daemon guest validate <file> --build-preset <name>` to check a binary against the build preset's validation rules.
+
+Build new variants when build settings change, retire obsolete variants from the store, and re-provision snapshots to deploy the intended result. Editing a guest profile template does not update snapshots that already contain its instance.
+
+See [`[guest]` settings](/reference/guest-plugins/settings) for template directories, variant storage and defaults, and [Sandbox fingerprints](/machines/sandbox-fingerprints) for what these build changes cannot conceal.

@@ -1,0 +1,37 @@
+---
+title: "Native runtime"
+description: "Use trusted host tools and libraries through native plugins, with shared-memory IPC, isolated Python dependencies and verified datasets."
+icon: "binary"
+---
+
+A native host plugin runs as a separate process alongside the daemon. It can use local libraries, launch tools, read installed datasets and keep expensive resources, such as models or signature databases, loaded between jobs.
+
+The daemon communicates with these processes through [iceoryx2](https://github.com/eclipse-iceoryx/iceoryx2), a shared-memory IPC library. IPC lets plugins remain independent programs while exchanging work and results efficiently on the same host. They do not need to be loaded into the daemon as libraries.
+
+Use this runtime when your analysis depends on existing command-line tools, native libraries or resources that need direct host access. Python plugins can also have their own dependency environment, separate from the daemon's environment.
+
+<Warning>
+Process separation is not a security sandbox. Native plugins run with the daemon user's privileges, so use them for code and tools you trust with host access.
+</Warning>
+
+## Jobs
+
+A plugin declares the jobs it does in code: analysing artifacts, running a detonation, or creating the sample process. When it scans plugins, the daemon runs each native host plugin with `--describe` to learn them; a plugin that fails to describe itself within 30 seconds is marked invalid. See the guides for [Rust](/plugin-guides/creating-a-rust-plugin), [Python](/plugin-guides/creating-a-python-plugin) and [C++](/plugin-guides/creating-a-cpp-plugin).
+
+## Python environments
+
+Python host plugins can declare a dedicated environment and requirements through `[runtime.python]`. This keeps their dependencies separate from the daemon's Python environment. See the [Python runtime reference](/reference/plugins/manifest#runtime-python).
+
+## Plugin datasets
+
+Some native plugins depend on data that is separate from their code, such as signatures, rules or a model. Declaring a dataset lets the installer download it and verify its checksum before making it available to the plugin.
+
+Datasets are stored inside the plugin's installation directory. Their recorded checksums also contribute to result caching, so results produced with different pinned data are not treated as identical. Guest and WASM plugins cannot declare these host datasets. See the [dataset reference](/reference/plugins/manifest#data-%3Cname%3E).
+
+## State and reloads
+
+Native plugins can keep expensive resources loaded between jobs or start a fresh process for each job. See [Execution and state](/host-plugins/execution) for state modes, concurrency and recycling.
+
+Host settings are read from the manifest. With plugin watching enabled, changes reload automatically, and a busy persistent instance finishes its current job before restarting. With watching disabled, restart the daemon. See [Loading and registry](/reference/plugins/loading) for reload behavior and ignored files.
+
+Native plugins can exchange task-wide [shared data](/reference/orchestration/jobs#shared-data-between-plugins) and receive best-effort [event hooks](/host-plugins/event-hooks). Neither requires plugins to communicate directly with one another.

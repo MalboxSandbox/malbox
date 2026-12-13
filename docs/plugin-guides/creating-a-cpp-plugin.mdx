@@ -1,6 +1,7 @@
 ---
-title: "Creating a C++ plugin"
+title: "Create a C++ plugin"
 description: "Step-by-step guide to building analysis plugins in C++ using the Malbox Plugin SDK"
+icon: "file-code"
 ---
 
 import PluginToml from "/snippets/plugin-toml.mdx"
@@ -57,13 +58,13 @@ target_link_libraries(my-plugin PRIVATE MalboxPluginSDK::MalboxPluginSDK)
 #include <malbox/plugin.hpp>
 #include "malbox_runtime_config.hpp"   // generated from plugin.toml
 
-class MyPlugin final : public malbox::HostPlugin {
+class MyPlugin final : public malbox::HostPlugin, public malbox::AnalyzeArtifact {
 public:
     void on_start(const std::unordered_map<std::string, std::string>& config) override {
         // Called once before tasks arrive. Use config for initialization.
     }
 
-    void on_task(const malbox::Context& ctx) override {
+    void analyze_artifact(const malbox::Context& ctx) override {
         auto sample = ctx.task().sample_bytes();
         ctx.progress(0.5, "analyzing");
 
@@ -90,15 +91,17 @@ int main() {
 
 ## Handler methods
 
-Override virtual methods on the `malbox::HostPlugin` base class:
+Override virtual methods on the `malbox::HostPlugin` base class. To analyse artifacts, also derive from `malbox::AnalyzeArtifact`; a plugin without it is not planned as an analyser.
 
 | Method | Signature | Required |
 |--------|-----------|----------|
-| `on_task` | `(const Context&) -> void` | No (default no-op) |
+| `analyze_artifact` | `(const Context&) -> void` | With `malbox::AnalyzeArtifact` |
 | `on_start` | `(const std::unordered_map<std::string, std::string>&) -> void` | No |
 | `on_stop` | `() -> void` | No |
 | `health_check` | `() -> HealthStatus` | No |
-| `on_event` | `(const Event&) -> void` | No |
+| `on_event` | `(const Context&, const Event&) -> void` | No |
+
+Listed in a detonation's `plugins`, a C++ host plugin receives the detonation's events through `on_event` (switch on `event.tag()`), and can call `ctx.emit(kind, json)` and `ctx.note(text)`. It cannot run the detonation or create the process.
 
 ## Pushing results
 
@@ -120,7 +123,7 @@ Each result name should match an entry in your `plugin.toml` under `[results.*]`
 
 ## Pushing artifacts
 
-When your plugin extracts, unpacks, or decodes a file, push it as an artifact. The daemon stores it as a child of the current artifact and, if analysis is requested, routes it to every plugin that accepts its type. See [Orchestration](/task-management/orchestration).
+When your plugin extracts, unpacks, or decodes a file, push it as an artifact. The daemon stores it as a child of the current artifact and, if analysis is requested, routes it to every plugin that accepts its type. See [Orchestration](/orchestration/overview).
 
 ```cpp
 // In-memory bytes, analysed by default (relation "extracted")
@@ -131,7 +134,7 @@ malbox::ArtifactOpts opts{.relation = malbox::ArtifactRelation::Output, .analyze
 ctx.results().push_artifact_file("strings.txt", "/tmp/strings.txt", opts);
 ```
 
-`ArtifactOpts::analyze` is `-1` (use the [relation](/reference/tasks/artifacts#relations) default), `0`, or `1`. When the job's artifact budget is spent, the call throws `malbox::Error` with the message `artifact limit reached (N)`.
+`ArtifactOpts::analyze` is `-1` (use the [relation](/reference/results/artifacts#relations) default), `0`, or `1`. When the job's artifact budget is spent, the call throws `malbox::Error` with the message `artifact limit reached (N)`.
 
 ## Job context
 
@@ -181,7 +184,7 @@ Indicator kinds are typed (`IndicatorKind::NetworkDomain`, `IndicatorKind::HostM
 
 ## Handling errors
 
-Plugin methods can throw `malbox::Error` to signal failures. The SDK catches exceptions at the FFI boundary and reports them to the runtime.
+Plugin methods can throw `malbox::Error` (or any `std::exception`) to signal failures. The SDK catches exceptions at the FFI boundary and reports them to the runtime with their `what()` message.
 
 ```cpp
 #include <malbox/error.hpp>
@@ -195,21 +198,23 @@ SDK methods like `ctx.task().sample_bytes()` also throw `malbox::Error` on failu
 
 ## Handling events
 
-Override `on_event` to react to system-wide or plugin lifecycle events:
+Override `on_event` to react to system-wide, plugin lifecycle or detonation events:
 
 ```cpp
-void on_event(const malbox::Event& event) override {
+void on_event(const malbox::Context& ctx, const malbox::Event& event) override {
     if (event.tag() == malbox::EventTag::TaskCompleted) {
         auto task_id = event.task_id();
+    } else if (event.tag() == malbox::EventTag::Custom && event.custom_kind() == "window.opened") {
+        ctx.note("window opened");
     }
 }
 ```
 
-See the [Events Reference](/reference/plugin-sdk/events) for the full list of available events.
+See the [Events Reference](/reference/host-plugins/events) for the full list of available events.
 
 ## Thread safety
 
-When using `ExecutionContext::Parallel`, multiple `on_task` calls may execute concurrently. Protect shared mutable state with `std::mutex` or similar. Health checks may also arrive on a different thread regardless of execution context.
+When using `ExecutionContext::Parallel`, multiple `analyze_artifact` calls may execute concurrently. Protect shared mutable state with `std::mutex` or similar. Health checks may also arrive on a different thread regardless of execution context.
 
 ## Build
 
@@ -286,7 +291,14 @@ The `malbox_generate_runtime_config` function invokes the `malbox-codegen` CLI (
 
 class MyPlugin final : public malbox::GuestPlugin {
 public:
-    void on_start(const malbox::Context& ctx) override {
+    void on_event(const malbox::Context& ctx, const malbox::Event& event) override {
+        if (event.tag() == malbox::EventTag::DetonationStopped) {
+            // The detonation ended: flush anything collected.
+            return;
+        }
+        if (event.tag() != malbox::EventTag::DetonationStarted) {
+            return;
+        }
         auto sample = ctx.task().sample_bytes();
         ctx.progress(0.5, "analyzing");
 
@@ -298,10 +310,6 @@ public:
             json.size()
         };
         ctx.results().push(malbox::PluginResult::json("my_result", data));
-    }
-
-    void on_stop(const malbox::Context& ctx) override {
-        // Called when the current task ends.
     }
 };
 
@@ -319,14 +327,20 @@ Override virtual methods on the `malbox::GuestPlugin` base class:
 
 | Method | Signature | Required |
 |--------|-----------|----------|
-| `on_start` | `(const Context&) -> void` | Yes |
-| `on_stop` | `(const Context&) -> void` | Yes |
-| `execute_sample` | `(const std::filesystem::path&) -> LaunchResult` | No |
+| `on_event` | `(const Context&, const Event&) -> void` | No |
+| `on_start` | `(const std::unordered_map<std::string, std::string>&) -> void` | No; when the plugin process starts |
+| `on_stop` | `() -> void` | No; when the plugin process stops |
 | `health_check` | `() -> HealthStatus` | No |
+| `create_process` | `(const Context&, const PreparedLaunch&) -> std::optional<LaunchOutcome>` | With `malbox::CreateProcess` |
+| `resume_process` | `(const Context&, uint32_t) -> bool` | No |
 
-<Note>
-In detonations scheduled by the daemon, the daemon launches the sample itself once every guest plugin's `on_start` has returned, so `execute_sample` is not called. See [Sample launch](/reference/tasks/detonation#sample-launch).
-</Note>
+### Sample launch
+
+Prepare your monitoring when `on_event` receives `DetonationStarted`; the daemon creates the sample after it returns. It then delivers `SampleCreated`: `event.sample()` holds the process ID, and if its `suspended` is `true`, you can attach before the sample executes. The daemon resumes the process once every plugin has returned, or after 10 seconds. `DetonationStopped` marks the end. See [Detonation lifecycle](/orchestration/detonation) for readiness and acknowledgement timing.
+
+To create the process, also derive from `malbox::CreateProcess`. On Windows, include `<windows.h>` before the Malbox headers, because of the Win32 `CreateProcess` macro. The plugin creates the process when no other plugin in the detonation does. Its `PreparedLaunch` supplies the resolved `program`, `argv`, complete `env`, absolute `cwd` and requested suspension state. On Windows, it also supplies the quoted `command_line` for `CreateProcessW`. Use these values to create the process; do not reinterpret the package.
+
+Return `std::nullopt` to use the SDK's built-in creator. `resume_process` returns `true` once it resumed the process, or `false` for the built-in resume. See [Creating the sample process](/plugin-guides/creating-a-rust-plugin#creating-the-sample-process) for the contract.
 
 ## Pushing results
 
@@ -373,7 +387,7 @@ Indicator kinds are typed (`IndicatorKind::NetworkDomain`, `IndicatorKind::HostM
 
 ## Handling errors
 
-Plugin methods can throw `malbox::Error` to signal failures. The SDK catches exceptions at the FFI boundary and reports them to the runtime.
+Plugin methods can throw `malbox::Error` (or any `std::exception`) to signal failures. The SDK catches exceptions at the FFI boundary and reports them to the runtime with their `what()` message.
 
 ```cpp
 #include <malbox/error.hpp>
@@ -412,6 +426,16 @@ cmake --build build-win
 ```
 
 This produces a statically linked `.exe` binary with no runtime DLL dependencies.
+
+### Quiet builds
+
+Use the quiet SDK distribution when preparing guest binaries with logging disabled:
+
+1. Build the SDK with `cargo xtask dist-cpp-sdk --quiet`, adding `--target windows` for Windows.
+2. Point `CMAKE_PREFIX_PATH` at `dist-linux-quiet/` or `dist-windows-quiet/`.
+3. Declare `api = "3.0"` under `[plugin]` in `plugin.toml`, because quiet builds omit the embedded API record.
+
+The distribution's CMake target defines `MALBOX_QUIET`, which removes `MALBOX_LOG_*` calls. For repeatable profiles, multiple binary variants and binary validation, use a [build preset](/reference/guest-plugins/build-presets).
 
 ## Deploy
 

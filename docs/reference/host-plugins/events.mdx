@@ -1,0 +1,51 @@
+---
+title: "Event types"
+description: "Reference for the event types exposed by the native host plugin hook interface, including task, plugin, detonation, and system notifications."
+icon: "bell"
+---
+
+These event types belong to the native host plugin hook interface. For delivery behavior and when to use a hook, see [Event hooks](/host-plugins/event-hooks).
+
+## Task events
+
+Events fired during the task lifecycle. The `id` field carries the `task_id`.
+
+| Event | Description |
+|-------|-------------|
+| TaskCreated | A new analysis task has been created and queued |
+| TaskStarting | A task is about to begin execution |
+| TaskCompleted | A task finished successfully |
+| TaskFailed | A task failed during execution |
+| TaskCanceled | A task was canceled (timeout or manual) |
+
+## Plugin events
+
+Events related to plugin process lifecycle. The `id` field carries the `plugin_id`. Each host plugin publishes these events on its own per-plugin event channel.
+
+| Event | Description |
+|-------|-------------|
+| PluginStarted | A plugin process has started and is ready |
+| PluginStopped | A plugin process has stopped |
+
+## Detonation events
+
+Delivered to plugins listed in a detonation's `plugins`, with the detonation's context. See [Detonation session API](/reference/orchestration/sessions#events) for payloads and timing.
+
+| Event | Description |
+|-------|-------------|
+| DetonationStarted | The detonation is starting; the plugin is ready when its handler returns |
+| SampleCreated | The sample's root process was created; returning acknowledges it |
+| ProcessExited | A process of the detonation exited |
+| Reboot | The guest is rebooting (`begin`) or back (`done`) |
+| DetonationStopped | The detonation ended |
+| Custom | A plugin published an event with `ctx.emit` |
+
+## System events
+
+Events for system-wide occurrences. Broadcast on the shared daemon event channel to all plugins.
+
+| Event | Description |
+|-------|-------------|
+| ConfigReloaded | System configuration has been reloaded |
+
+Daemon shutdown is handled by the SDK runtime, which stops the plugin; it is not delivered to `on_event`.

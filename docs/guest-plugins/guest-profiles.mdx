@@ -1,0 +1,75 @@
+---
+title: "Guest profiles"
+description: "Choose coherent guest names, distinguish snapshot settings from per-detonation paths, and provision a guest profile without losing sample launch compatibility."
+keywords: ["guest profiles", "sample placement", "provisioning", "snapshot", "guest names"]
+icon: "venetian-mask"
+tag: "NEW"
+---
+
+A **guest profile** is a TOML template for the account, directories, ports, executable paths, startup entries, firewall rule names, and TLS server name used by guest plugins. You can use fixed values, patterns, word lists, and random generators to make those names fit your image.
+
+import { ProfileScopesDiagram } from "/snippets/stealth-diagrams.jsx"
+
+## Names and lifetimes
+
+A guest profile has two lifetimes: names drawn for a snapshot during provisioning, and detonation names resolved for each detonation from that saved instance.
+
+<ProfileScopesDiagram />
+
+<Visibility for="agents">
+
+```text
+Guest profile template
+  -> Snapshot instance   (drawn during provisioning)
+       account, directories, ports, plugin files and tasks, TLS name
+  -> Detonation names    (drawn for each detonation from the saved instance)
+       sample folder and name, helper staging
+```
+
+</Visibility>
+
+### Snapshot names remain stable
+
+Provisioning draws an instance of the template and saves it with the snapshot. Detonations on that snapshot reuse its account, plugin paths, ports, and credentials. A later provisioning step starting from the snapshot keeps the same instance, including existing plugins' names and ports.
+
+Editing a template does not update snapshots that already contain its instance. Re-provision snapshots to deploy the intended result.
+
+### Detonation names are resolved for each detonation
+
+These names determine where the sample is copied, what it is called, and where a launch helper and its specification file are staged. Folder tokens such as `{downloads}` and `{temp}` refer to the account running the guest plugins, using folders reported by the [agent](/guest-plugins/agent). Fixed patterns still produce fixed names; names vary when the template uses random values.
+
+The daemon asks the agent for the guest user's folders, resolves the saved guest profile's detonation patterns, and records the resulting names with the job. It copies the sample and any archive siblings to the chosen location.
+
+A process creator with a helper stages that helper and its specification file under the profile's names. After launch, it deletes both files and removes the staging directory if empty. If the guest profile names a build preset, helper variant selection happens for each detonation rather than during snapshot provisioning. The default process creator instead starts the sample directly through the agent.
+
+## Choosing names and sample placement
+
+Choose names that make sense together on your image. A plausible vendor task may attract less attention than an unrelated random process name. Randomness reduces reliance on a fixed identifier, but does not guarantee that the result looks ordinary.
+
+For sample placement, keep the extension when renaming files, for example with `name = "{random:10}{ext}"`. File associations and detonation packages may depend on it. Archive siblings are copied beside the sample.
+
+Changing the sample directory also affects detonation packages. When `[sample] dir` is not exactly `"{sample_dir}"`, the package's `{sample}` token expands to an absolute path. Prepare actions still run in the guest plugins' `sample_dir`, not the relocated sample directory. See [Sample placement](/reference/guest-plugins/guest-profiles#sample) for the exact contract.
+
+<Warning>
+The built-in `default` guest profile uses recognizable names, including port 50051, `C:\malbox\samples`, and scheduled tasks named `malbox-<plugin>`. It also uses the installed plugin binaries rather than build preset variants. Use a custom guest profile when you need to vary these identifiers.
+</Warning>
+
+## Preview and provision a guest profile
+
+Before you start, prepare a base image and registered guest plugins. Store your template and any word lists in [`profiles_dir`](/reference/guest-plugins/settings).
+
+An office desktop guest profile might draw an account and vendor name from word lists, install plugins under that vendor's directories, and place samples in the user's Downloads folder. The [Windows example](/reference/guest-plugins/guest-profiles#windows-desktop) includes the complete template and word lists. The [Linux example](/reference/guest-plugins/guest-profiles#example) uses a shared random code to keep snapshot names consistent.
+
+1. Write a guest profile and its word lists. The [guest profile reference](/reference/guest-plugins/guest-profiles) covers required fields and validation.
+2. Preview its names without provisioning a machine:
+
+   ```bash
+   malbox daemon guest profile office --platform windows --machine win10-01 --plugins monitor netcap
+   ```
+
+   The command reads `office.toml` and its word lists from `profiles_dir`. It prints snapshot and detonation names, with example folders in place of a live guest's folders.
+3. If you need binary variants, [build every required guest plugin and launch helper](/guest-plugins/build-presets#setting-up-variants) and set `[profile] build_preset` before provisioning.
+4. Provision from a snapshot without a guest profile, such as `base`, and pass `--guest-profile <name>` to that first step. Later steps from the resulting snapshot retain its instance. See [Guest profiles in provisioning](/reference/machines/provisioning#guest-profiles).
+5. Review the resolved names and deployed binaries. The Detonation lifecycle report shows the sample's command line and working directory.
+
+Continue with [Detonation configuration](/orchestration/detonation-configuration) for package and process creator choices, or the [guest profile reference](/reference/guest-plugins/guest-profiles) for fields, generators, patterns and complete examples.

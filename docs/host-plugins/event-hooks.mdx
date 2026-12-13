@@ -1,6 +1,7 @@
 ---
 title: "Event hooks"
 description: "How task notifications differ from analysis jobs and connector triggers"
+icon: "bell"
 ---
 
 Event hooks let native host plugins observe task lifecycle activity in addition to processing their own jobs. A plugin can use them to record that a task started, completed, failed or was canceled, without making that notification part of the analysis itself.
@@ -27,14 +28,18 @@ The daemon emits these task lifecycle notifications:
 
 These events describe the task as a whole, not the completion of every individual plugin job. A task may contain many artifacts and many jobs before it reaches its final state.
 
+## Detonation events
+
+A host plugin listed in a detonation's `plugins` also receives that detonation's events, such as `DetonationStarted`, `SampleCreated` and `DetonationStopped`, through the same handlers. Unlike task notifications, these are part of the detonation: the sample is not launched until the plugin's `DetonationStarted` handler returns, nor resumed until its `SampleCreated` handler returns. See [Detonation session API](/reference/orchestration/sessions#events) for payloads and timing.
+
 ## Handling events
 
 In a native host plugin, handlers select the notifications you want to react to. For example, a completion handler can write a log entry when the daemon finishes a task, regardless of which plugins analyzed its files.
 
-The SDK provides the event-handling interface; you do not need to arrange communication with other plugin processes yourself. See the [Rust plugin guide](/plugin-guides/creating-a-rust-plugin) and [SDK events reference](/reference/plugin-sdk/events) for handler syntax and event types.
+The SDK provides the event-handling interface; you do not need to arrange communication with other plugin processes yourself. See the [Rust plugin guide](/plugin-guides/creating-a-rust-plugin) and [SDK events reference](/reference/host-plugins/events) for handler syntax and event types.
 
 <Note>
-Hooks are available only to native host plugins. WASM plugins, connectors and guest plugins do not receive these notifications.
+Task notifications are available only to native host plugins. WASM plugins, connectors and guest plugins do not receive them; guest plugins receive only the events of their detonation.
 </Note>
 
 ## Delivery and lifecycle
@@ -47,7 +52,7 @@ Persistent native plugins are therefore a better fit for ongoing observation tha
 
 Use an event hook when the notification itself is useful, such as recording task activity in a plugin's logs. The plugin is observing the task, not adding another analysis or delivery job to it.
 
-Use a [task connector](/plugin-system/connectors#task-connectors) when another system needs the analysis results. It receives the consolidated task summary and runs as a tracked job before the task is finalized. This is suitable for notifications containing findings, SIEM ingestion or ticket creation.
+Use a [task connector](/host-plugins/connectors#task-connectors) when another system needs the analysis results. It receives the consolidated task summary and runs as a tracked job before the task is finalized. This is suitable for notifications containing findings, SIEM ingestion or ticket creation.
 
 A task connector is not triggered by the `TaskCompleted` hook. Its work happens first; completion is announced afterward. Delivery remains best-effort in the sense that a connector failure does not turn successful analysis into a failed task.
 
@@ -61,4 +66,4 @@ Use the analysis workflow, not event notifications, when one plugin needs anothe
 
 For example, an extractor that needs a recovered password should monitor the relevant shared-data key, rather than wait for a task-completion event. A reputation lookup should run after the plugins that produce its indicators, rather than try to recover their findings from a notification.
 
-See [Routing](/plugin-system/configuration#routing) and [Shared data between plugins](/reference/tasks/jobs#shared-data-between-plugins) for these forms of cooperation.
+See [Routing](/plugins/configuration#routing) and [Shared data between plugins](/reference/orchestration/jobs#shared-data-between-plugins) for these forms of cooperation.

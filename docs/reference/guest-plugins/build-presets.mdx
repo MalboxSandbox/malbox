@@ -1,0 +1,305 @@
+---
+title: "Build presets"
+description: "Reference for guest build preset fields, build commands, post-link hooks, binary validation rules, variant storage, and guest profile-based deployment selection."
+icon: "chef-hat"
+tag: "NEW"
+---
+
+A build preset defines how Malbox builds and checks guest binaries before deployment. It combines Cargo or CMake settings, optional host-side processing hooks, and rules for detecting unwanted strings and symbols.
+
+Use this reference to configure a build preset, build variants, and understand which binary a guest profile deploys. For the purpose and limits of build presets, start with [Build presets](/guest-plugins/build-presets).
+
+Save each build preset as `<build_presets_dir>/<name>.toml`, using [`[guest] build_presets_dir`](/reference/guest-plugins/settings). The `malbox daemon guest build` command produces **variants**: binaries built with separate random seeds and stored for later use. A [profile](/reference/guest-plugins/guest-profiles) must name the build preset with `[profile] build_preset` to deploy those variants. Setting `[guest] default_build_preset` alone does not enable variant deployment.
+
+## Building variants
+
+Before building, you need:
+
+- The plugin's source directory and `plugin.toml`, including its supported `[build] platforms`.
+- The build toolchain for each selected platform. Cargo builds require a `Cargo.lock`; CMake builds require the matching C++ SDK distribution in `[cmake] sdk_dir`.
+- Any tools, keys, or other files used by `post-link` hooks, available on the build host.
+- An explicit `[plugin] api` in `plugin.toml` for quiet builds, because those binaries omit the embedded API record.
+
+```bash
+malbox daemon guest build --source <dir> [--build-preset <name>] [--platform windows-x64|linux-x64]... [--count <n>]
+```
+
+The command accepts these controls:
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `--source` | Required | Plugin source directory containing `plugin.toml`. |
+| `--build-preset` | `[guest] default_build_preset` | Build preset to load from `build_presets_dir`. |
+| `--platform` | The plugin's `[build] platforms` | Target platform; repeat to select more than one. A platform not declared by the plugin is rejected. |
+| `--count` | `4` | Number of variants to build per platform. |
+
+For each variant, Malbox:
+
+1. Draws a random build seed and, for an agent variant, a random embedded configuration marker.
+2. Builds the binary using the build preset's settings.
+3. Runs matching `post-link` hooks in file order.
+4. Runs the [binary validation](#binary-validation).
+5. For an agent variant, checks that the embedded configuration block remains present.
+6. Stores the binary and metadata, then prints its ID, platform, build preset, and SHA-256.
+
+The first failed variant stops the command. Build trees remain under `.build/` in the variant store.
+
+Cargo builds run `cargo build --release --locked` for `x86_64-pc-windows-gnu` or `x86_64-unknown-linux-musl`, using the plugin's `[build] package` and the build preset's profile, features, and path remapping. CMake builds use the build preset's `[cmake]` settings.
+
+A plugin declaring `[detonation] helper` produces **helper** variants; other guest plugins produce **agent** variants. For helper variants, set [`[build] artifact`](/reference/plugins/manifest#build) to the helper's binary name. Agent variants carry a embedded configuration block for snapshot-specific configuration; helpers do not need that area.
+
+## The built-in `default` build preset
+
+The built-in `default` is available without a build preset file. A `default.toml` in `build_presets_dir` replaces it.
+
+```toml
+[preset]
+name = "default"
+
+[cargo]
+profile     = { strip = "symbols", debug = false }
+remap_paths = true
+features    = []
+
+[cmake]
+build_type = "Release"
+defines    = {}
+# sdk_dir = { windows-x64 = "/abs/dist-windows", linux-x64 = "/abs/dist-linux" }
+
+# [[hook]]
+# stage     = "post-link"
+# platforms = ["windows-x64"]
+# run       = ["osslsigncode", "sign", "-pkcs12", "/secure/sign.p12", "-in", "{input}", "-out", "{output}"]
+
+[validate]
+deny = ["malbox", "mbxp"]
+```
+
+This build preset strips symbols and remaps paths, but does not enable `quiet`. A plugin that still contains denied strings can fail binary validation when built with it.
+
+## Build preset format
+
+`[preset]` is required and contains `name`, a string matching the file stem. All other tables are optional. Unknown keys are rejected in every table.
+
+Custom build presets use the field defaults listed below; they do not inherit the built-in build preset's explicit profile overrides. In particular, an omitted `[cargo] profile` defaults to an empty table, not to `strip = "symbols"` and `debug = false`.
+
+### `[cargo]`
+
+These settings apply to Rust plugins built with Cargo.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `profile` | table | `{}` | Release-profile overrides. Only supplied keys override the plugin's build settings. See [Profile keys](#profile-keys). |
+| `remap_paths` | `bool` | `true` | Remap build-host paths embedded in the binary: local workspace packages to `/src/<n>`, the Cargo registry to `/r`, Git checkouts to `/g`, and the Rust toolchain to `/t`. |
+| `features` | `string[]` | `[]` | Cargo features to enable, such as `"malbox-plugin-sdk/quiet"`. |
+
+Path remapping is supplied through `CARGO_ENCODED_RUSTFLAGS`, which takes precedence over `RUSTFLAGS` from your environment.
+
+#### Profile keys
+
+Each supplied key sets the corresponding `CARGO_PROFILE_RELEASE_<KEY>` environment variable for the build.
+
+| Key | Values |
+|-----|--------|
+| `strip` | `"none"`, `"debuginfo"`, `"symbols"` |
+| `debug` | `true`, `false` |
+| `lto` | `true`, `false`, `"thin"`, `"fat"`, `"off"` |
+| `codegen_units` | integer |
+| `opt_level` | `"0"` to `"3"`, `"s"`, `"z"` |
+| `panic` | `"unwind"`, `"abort"` |
+
+`strip = "symbols"` also adds `-s` when linking CMake builds and makes binary validation reject binaries containing a symbol table.
+
+### `[cmake]`
+
+These settings apply to C++ plugins built with CMake.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `build_type` | `string` | `"Release"` | Value of `CMAKE_BUILD_TYPE`. |
+| `defines` | table of strings | `{}` | Extra `-D<key>=<value>` definitions. |
+| `sdk_dir` | table | `{}` | Absolute C++ SDK distribution path for each platform: `windows-x64` or `linux-x64`. Passed as `CMAKE_PREFIX_PATH`; required for every platform you build. Windows builds use its `cmake/mingw-w64-x86_64.cmake` toolchain file. |
+
+C and C++ source paths are remapped to `/src`. For quiet C++ builds, point `sdk_dir` at quiet SDK distributions produced by `cargo xtask dist-cpp-sdk --quiet`, such as `dist-windows-quiet/` and `dist-linux-quiet/`.
+
+### `[[hook]]`
+
+Hooks run programs on the host to process a binary, for example to stamp version resources or sign it. Malbox does not include a signer. The host running each stage needs the hook's executable and input files.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `stage` | `"post-link"` \| `"post-configure"` | Required | Processing stage, described below. |
+| `platforms` | `string[]` | All | Platforms on which to run: `windows-x64`, `linux-x64`, or both. |
+| `run` | `string[]` | Required | Program followed by arguments. Supports [placeholders](#hook-placeholders) and must not be empty. Runs directly, without a shell. |
+
+| Stage | When and where | Input |
+|-------|----------------|-------|
+| `post-link` | Once per variant, in `malbox daemon guest build`, before binary validation | Newly built binary |
+| `post-configure` | On the daemon host, at each provisioning step deploying an agent variant through a guest profile naming the build preset | Binary after its port, directories, and credentials have been embedded |
+
+Hooks at the same stage run in file order. Each receives the previous hook's output. Helper variant selection at detonation does not run `post-configure` hooks.
+
+#### Hook placeholders
+
+| Placeholder | Value |
+|-------------|-------|
+| `{input}` | Path of the binary to process. |
+| `{output}` | Path where the hook must write the result. |
+| `{seed}` | 16 hex digits: variant build seed for `post-link`, guest profile instance seed for `post-configure`. Can be used to derive version-resource values. |
+| `{platform}` | `windows-x64` or `linux-x64`. |
+| `{plugin}` | Plugin name. |
+| `{presets_dir}` | Configured `build_presets_dir`. |
+| `{profile}` | `post-configure` only: temporary JSON file containing the snapshot guest profile instance, including its account, directories, plugin paths, and ports. |
+
+Use `{{` and `}}` for literal braces. Loading rejects unknown placeholders, `{profile}` in `post-link`, and unsupported platform names in hooks or `sdk_dir`.
+
+#### Hook contract
+
+Each hook runs with `build_presets_dir` as its working directory and has a 300-second timeout. It must write the file at `{output}`. A non-zero exit, timeout, or missing output fails the build or provisioning step; the error includes the hook's stderr.
+
+For an agent variant, a `post-link` hook must preserve the embedded configuration block that provisioning will later fill. If the area is missing, the build fails with `variant <id> of <plugin> has no embedded configuration block; a post-link hook must keep it intact`. This requirement does not apply to helpers.
+
+This hook signs a linked Windows variant. It requires `osslsigncode` and the certificate and password files on the build host:
+
+```toml
+[[hook]]
+stage     = "post-link"
+platforms = ["windows-x64"]
+run       = ["osslsigncode", "sign", "-pkcs12", "/secure/sign.p12", "-readpass", "/secure/sign.pass",
+             "-in", "{input}", "-out", "{output}"]
+```
+
+For a signature over the exact agent binary deployed to a snapshot, use `post-configure` instead. Embedding changes the binary after `post-link`, so a signature applied only at that earlier stage does not cover the configured result.
+
+### `[validate]`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `deny` | `string[]` | `["malbox", "mbxp"]` | Strings to reject in binary contents and section names. A supplied list replaces this default list. |
+
+## Binary validation
+
+The build checks each variant after its `post-link` hooks. A finding prevents that variant from being stored, and the error lists all findings. This check is not a guarantee that every identifying string or artifact has been removed.
+
+To check a binary separately, run `malbox daemon guest validate <file> --build-preset <name>`. Omitting `--build-preset` uses `[guest] default_build_preset`. The command exits with status 1 when it finds a violation.
+
+| Rule | Finding |
+|------|---------|
+| `deny-string` | A denied string occurs in the file, compared case-insensitively as ASCII or UTF-16LE. Reports the count and first occurrence's offset. |
+| `deny-section` | An executable section name contains a denied string. |
+| `symbols` | The build preset requires `strip = "symbols"`, but the executable contains a symbol table. |
+
+Binary validation also denies the plugin source directory during `build`, and these host paths when available: `$HOME`, `$CARGO_HOME` (or `$HOME/.cargo`), and the Rust toolchain directory reported by `rustc --print sysroot`.
+
+## Variant store
+
+Variants live in [`[guest] variants_dir`](/reference/guest-plugins/settings) under the plugin, platform, and build preset:
+
+```text
+<variants_dir>/<plugin>/<platform>/<build_preset>/<id>/
+    <binary>
+    variant.json
+```
+
+The ID is the first 16 hex digits of the final binary's SHA-256. `variant.json` records its provenance and deployment information. The following illustrates its fields; angle-bracketed strings stand for generated values:
+
+```json
+{
+  "plugin": "guest-agent",
+  "plugin_version": "1.2.0",
+  "kind": "agent",
+  "platform": "windows-x64",
+  "build_preset": "hardened",
+  "build_preset_sha256": "<SHA-256 of the build preset file>",
+  "source": "/home/me/src/guest-agent",
+  "source_commit": "<git commit, or null>",
+  "toolchain": "rustc 1.89.0 (...)",
+  "target": "x86_64-pc-windows-gnu",
+  "seed": "<16 hex digits>",
+  "marker": "<64 hex digits; null for helper variants>",
+  "hooks": ["post-link: osslsigncode sign ..."],
+  "sha256": "<SHA-256 of the binary>",
+  "api": "3.0",
+  "built_at": "<RFC 3339 time>",
+  "file": "guest-agent.exe"
+}
+```
+
+`kind` is `agent` or `helper`. The actual `source_commit` is a commit string or JSON `null`; `marker` is a 64-digit hex string for agents and `null` for helpers.
+
+List stored entries with `malbox daemon guest variants [plugin]`. Unreadable entries are skipped with a warning.
+
+To retire a variant, delete its directory. Every stored variant matching a plugin, platform, and build preset remains a deployment candidate, regardless of plugin version. Building updated binaries or editing the build preset does not by itself remove older candidates.
+
+## Variant selection
+
+Variant deployment is enabled by `[profile] build_preset`, not by the build command's default build preset setting.
+
+| Binary | Selected when | Selection seed | Processing |
+|--------|---------------|----------------|------------|
+| Guest plugin agent | A provisioning step deploys the plugin | Snapshot guest profile instance's seed | Select agent variant, embed snapshot settings, run `post-configure` hooks, deploy the result. |
+| Launch helper | Each detonation using the helper | Detonation seed | Select helper variant and stage it instead of the installed helper. |
+
+Selection uses variants for the plugin, machine platform, and named build preset. The seed makes the choice repeatable for the same candidate set; it does not guarantee that different snapshots or detonations choose different variants.
+
+If no agent variant matches, provisioning fails with `no variants of guest plugin '<plugin>' for <platform> built with build preset '<build_preset>'; run malbox daemon guest build`. If no helper variant matches, launch fails with `no helper variants of '<plugin>' for <platform> built with build preset '<build_preset>'`.
+
+Without `[profile] build_preset`, Malbox uses the installed plugin and helper binaries and runs no build preset hooks. Guest plugin binaries are still configured with the snapshot's configuration before deployment.
+
+## The `quiet` SDK feature
+
+For Cargo builds, enable `malbox-plugin-sdk/quiet` in the build preset:
+
+```toml
+[cargo]
+features = ["malbox-plugin-sdk/quiet"]
+```
+
+The feature disables compiled `tracing` logging, including logging through the SDK, and removes the SDK's own diagnostic messages and embedded plugin API record. It does not remove arbitrary strings or output written independently by a plugin or dependency. Use binary validation to check known identifiers in the resulting binary.
+
+Keep this feature in builds with a build preset, not the plugin's `Cargo.toml`: Cargo unifies the logging features across a build, which can also affect host code in the workspace. A quiet binary must declare [`[plugin] api`](/reference/plugins/manifest#plugin-api) in `plugin.toml` because API discovery cannot read the omitted record.
+
+For C++ plugins, use a quiet SDK distribution. See [Logging](/reference/plugins/sdk#logging) in the C++ SDK reference.
+
+## Example
+
+This `hardened.toml` build preset enables quiet Cargo builds, strips symbols, adds optimization settings, and signs configured Windows agent binaries. The CMake SDK paths are needed only when building CMake plugins. Prepare the quiet SDK distributions for those builds, and install `osslsigncode` with the referenced signing files on the daemon host before provisioning Windows agents.
+
+```toml
+[preset]
+name = "hardened"
+
+[cargo]
+profile     = { strip = "symbols", debug = false, lto = "fat", codegen_units = 1, panic = "abort" }
+remap_paths = true
+features    = ["malbox-plugin-sdk/quiet"]
+
+[cmake]
+sdk_dir = { windows-x64 = "/opt/malbox-sdk/dist-windows-quiet", linux-x64 = "/opt/malbox-sdk/dist-linux-quiet" }
+
+[[hook]]
+stage     = "post-configure"
+platforms = ["windows-x64"]
+run       = ["osslsigncode", "sign", "-pkcs12", "/secure/sign.p12", "-readpass", "/secure/sign.pass",
+             "-in", "{input}", "-out", "{output}"]
+
+[validate]
+deny = ["malbox", "mbxp", "cuckoo"]
+```
+
+With the source available at `./guest-agent` and the build preset saved in `build_presets_dir`, build and list its variants:
+
+```bash
+malbox daemon guest build --source ./guest-agent --build-preset hardened --count 4
+malbox daemon guest variants guest-agent
+```
+
+Then set `build preset = "hardened"` in the existing `[profile]` table of your complete `stealth.toml` template. The following is only that table, not a complete guest profile:
+
+```toml
+[profile]
+name = "stealth"
+build_preset = "hardened"
+```
+
+Provision from a snapshot without a guest profile to create a new `stealth` instance. Build variants for every agent and helper the environment needs; naming a build preset does not build missing variants automatically.

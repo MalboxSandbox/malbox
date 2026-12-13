@@ -1,0 +1,85 @@
+---
+title: "Plugin configuration"
+sidebarTitle: "Configuration"
+description: "Choose which settings belong in a plugin manifest, daemon configuration or task submission, and configure routing and cooperation."
+icon: "settings-2"
+---
+
+Malbox separates what a plugin declares from how you choose to run it. The plugin's `plugin.toml` describes its runtime, accepted work and available settings. The daemon's `malbox.toml` controls how host plugins are loaded and managed, while a task submission can override settings the plugin exposes.
+
+## Configuration boundaries
+
+| Configuration | What you control | Reference |
+|---------------|------------------|-----------|
+| Plugin manifest (`plugin.toml`) | Runtime, routing, parameters, and declared access | [Plugin manifest](/reference/plugins/manifest) |
+| Daemon (`malbox.toml`) | Installation directory, watching, registry, host pools, and WASM limits | [Loading and registry](/reference/plugins/loading) and [Host runtime settings](/reference/host-plugins/settings) |
+| Task submission | Per-analysis choices exposed by plugins through `params.plugin_params` | [Submission parameters](/reference/orchestration/submission-parameters) |
+
+## Plugin types
+
+A plugin's type determines where it runs. Host plugins have two runtimes, with different access to the analysis server:
+
+| Type | Where it runs | Suitable for |
+|------|---------------|--------------|
+| **Native host** | A separate process with the daemon user's privileges | Local tools, libraries and datasets; resources kept loaded between jobs |
+| **WASM host** | A restricted WebAssembly environment inside the daemon | Sandboxed file analysis and external-service integrations |
+| **Guest** | Inside the analysis VM | Observing the sample's behavior during detonation |
+
+Both host runtimes use `type = "host"`. A `component` entry selects a WebAssembly component instead of a native program. Guest plugins use `type = "guest"` and are started as part of a detonation, rather than routed to files as host plugins are.
+
+Choosing a host runtime does not decide which files the plugin analyzes. [Routing](#routing) makes that decision. See [Host plugins](/host-plugins/overview) for native and WASM execution, or [Guest plugins](/guest-plugins/overview) for the detonation environment.
+
+## Runtime configuration
+
+Runtime settings cover practical concerns such as timeouts, logging and automatic collection of output files. They let a plugin fit into the analysis environment without putting these details into its analysis logic.
+
+Host settings are read from the manifest. With plugin watching enabled, changes reload automatically, and a busy persistent instance finishes its current job before restarting. With watching disabled, restart the daemon. Guest runtime settings are embedded when the plugin is built, so changing them requires a rebuild. A guest plugin's port and working directories are not runtime settings: provisioning writes them into the binary from the machine's [guest profile](/reference/guest-plugins/guest-profiles).
+
+For Python dependency environments, see [Native runtime](/host-plugins/native#python-environments). [Loading and registry](/reference/plugins/loading) documents plugin reload behavior.
+
+## Routing
+
+Routing decides which files a host analysis plugin works on and when it runs. A plugin that understands archives should not need to inspect every executable, image and log in a task.
+
+For example, an extractor can select ZIP and 7-Zip archives and run in the extraction stage:
+
+```toml
+[routing]
+stage = "extract"
+accepts = "archive/(zip|7-zip)"
+```
+
+Without routing settings, a host analysis plugin runs in the `static` stage on every analyzed artifact. You can narrow that selection by accepted or rejected file types and by the plugins that produced a file.
+
+Stages also express dependencies. A plugin that needs earlier findings belongs in a later stage. Setting `uses_indicators = true` gives it indicators from earlier reports on the artifact and its ancestors. Native plugins can also monitor shared-data keys so new information, such as a recovered password, can trigger another run.
+
+Guest plugins run during detonation rather than through `[routing]`. Artifact and indicator connectors participate in artifact routing, while task and fetch connectors use their own [triggers](/host-plugins/connectors). See [Orchestration](/orchestration/overview) for stage ordering and recursion controls.
+
+## Plugin parameters
+
+Parameters expose choices you may want to change for one analysis without changing the plugin's manifest. For example, an extractor can accept a list of additional passwords:
+
+```toml
+[parameters.passwords]
+type = "list"
+default = []
+description = "Extra passwords to try"
+```
+
+The manifest supplies the type and default value. A submission can override it through `params.plugin_params`, and the plugin receives the resolved values. This separates per-task choices from daemon-wide execution and security settings.
+
+See the [parameter reference](/reference/plugins/manifest#parameters) for supported types and submission structure.
+
+## Cooperation between plugins
+
+Plugins cooperate through work coordinated by the daemon, not by calling one another. Extracted files become inputs for matching plugins; later stages can receive earlier indicators. Native plugins can exchange task-wide values through [shared data](/reference/orchestration/jobs#shared-data-between-plugins), including recovered passwords that trigger another extraction attempt.
+
+[Event hooks](/host-plugins/event-hooks) are lifecycle notifications, not a way to transfer results. Use [task connectors](/host-plugins/connectors#task-connectors) to deliver consolidated findings to another system.
+
+## Runtime-specific controls
+
+- [Native runtime](/host-plugins/native) explains host access, Python environments and datasets.
+- [WASM runtime](/host-plugins/wasm) explains sandbox capabilities, credentials, rate limits and deferred work.
+- [Execution and state](/host-plugins/execution) explains state modes, concurrency, instance pools and recycling.
+- [Connectors](/host-plugins/connectors#trigger-configuration) explains trigger-specific routing.
+- [Guest plugins](/guest-plugins/overview) explains the detonation environment and build-time settings.
