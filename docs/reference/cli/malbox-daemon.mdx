@@ -462,7 +462,7 @@ malbox daemon plugin verify <path>
 `verify` checks that:
 
 - `plugin.toml` is valid.
-- The plugin API can be determined, from the binary built with the plugin SDK, or from `[plugin] api` for Python plugins and for binaries without an embedded API (such as `quiet` builds), and this Malbox supports it.
+- The plugin API can be determined and this Malbox supports it. `verify` reads the API from the binary built with the plugin SDK, or from `[plugin] api` for Python plugins and for binaries without an embedded API (such as `quiet` builds).
 - For a tarball, the file name matches the `name` and `version` in `plugin.toml`.
 
 The command exits with a non-zero status if it finds any problem. With the global `--format json` flag, it prints:
