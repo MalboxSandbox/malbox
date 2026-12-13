@@ -29,7 +29,7 @@ fn rules() -> &'static yara_x::Rules {
     RULES.get_or_init(|| yara_x::compile(RULES_SRC).expect("embedded YARA rules must compile"))
 }
 
-#[malbox::guest_plugin]
+#[derive(Default)]
 struct YaraScanner;
 
 #[malbox::handlers]
@@ -37,7 +37,7 @@ impl YaraScanner {
     /// Static scan happens pre-execution: the sample is scanned as dropped,
     /// before the SDK launches it and the malware gets a chance to tamper
     /// with itself on disk.
-    #[malbox::on_start]
+    #[malbox::on_event(DetonationStarted)]
     fn scan(&self, ctx: &Context) -> Result<()> {
         // Touch the rules up front so a bad rules.yar surfaces immediately.
         let n = rules().iter().count();
@@ -78,7 +78,7 @@ impl YaraScanner {
         Ok(())
     }
 
-    #[malbox::on_stop]
+    #[malbox::on_event(DetonationStopped)]
     fn shutdown(&self) -> Result<()> {
         info!("YARA scanner shutting down");
         Ok(())

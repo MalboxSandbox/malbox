@@ -4,7 +4,7 @@ use base64::Engine;
 use malbox::prelude::*;
 use serde_json::json;
 
-#[malbox::host_plugin]
+#[derive(Default)]
 struct ReportShowcase;
 
 #[malbox::handlers]
@@ -15,7 +15,7 @@ impl ReportShowcase {
         Ok(())
     }
 
-    #[malbox::on_task]
+    #[malbox::analyze_artifact]
     fn analyze(&self, ctx: &Context) -> Result<()> {
         ctx.progress(0.1, "generating showcase report")?;
 

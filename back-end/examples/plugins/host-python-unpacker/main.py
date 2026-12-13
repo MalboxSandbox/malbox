@@ -38,11 +38,11 @@ class Outcome:
     reported: bool
 
 
-class PythonUnpacker(malbox.Plugin):
+class PythonUnpacker(malbox.HostPlugin):
     def health_check(self) -> malbox.HealthStatus:
         return malbox.HealthStatus.Healthy()
 
-    def on_task(self, ctx: malbox.Context):
+    def analyze_artifact(self, ctx: malbox.Context):
         process(ctx)
 
 

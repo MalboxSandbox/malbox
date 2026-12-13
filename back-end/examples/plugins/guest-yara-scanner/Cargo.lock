@@ -1555,6 +1555,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
+name = "malbox-launch"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "malbox-plugin-macros"
 version = "0.1.0"
 dependencies = [
@@ -1570,6 +1581,7 @@ version = "0.1.0"
 dependencies = [
  "globset",
  "malbox-plugin-transport",
+ "malbox-report",
  "regex",
  "semver",
  "serde",
@@ -1585,11 +1597,15 @@ version = "0.1.0"
 dependencies = [
  "async-stream",
  "globset",
+ "hex",
+ "malbox-launch",
  "malbox-plugin-macros",
  "malbox-plugin-transport",
+ "malbox-report",
  "prost",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
@@ -1603,16 +1619,26 @@ dependencies = [
 name = "malbox-plugin-transport"
 version = "0.1.0"
 dependencies = [
- "hyper-util",
+ "malbox-launch",
  "prost",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
- "tower",
+]
+
+[[package]]
+name = "malbox-report"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

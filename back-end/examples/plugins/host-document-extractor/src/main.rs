@@ -20,12 +20,12 @@ use std::io::Read;
 use uu::Alphabet;
 
 /// Extracts embedded files from documents and decodes encoded content.
-#[malbox::host_plugin]
+#[derive(Default)]
 struct DocumentExtractor;
 
 #[malbox::handlers]
 impl DocumentExtractor {
-    #[malbox::on_task]
+    #[malbox::analyze_artifact]
     #[allow(
         clippy::unused_self,
         reason = "the handlers macro invokes it as a method"

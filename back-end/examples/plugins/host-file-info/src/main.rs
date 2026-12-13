@@ -3,7 +3,7 @@ extern crate malbox_plugin_sdk as malbox;
 use malbox::prelude::*;
 use sha2::{Digest, Sha256};
 
-#[malbox::host_plugin]
+#[derive(Default)]
 struct FileInfoPlugin;
 
 #[derive(Serialize)]
@@ -20,7 +20,7 @@ impl FileInfoPlugin {
         Ok(())
     }
 
-    #[malbox::on_task]
+    #[malbox::analyze_artifact]
     fn process(&self, ctx: &Context) -> Result<()> {
         let sample = ctx.task().sample_bytes()?;
 

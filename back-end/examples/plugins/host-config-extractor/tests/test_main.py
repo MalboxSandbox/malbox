@@ -286,7 +286,7 @@ class FakeContext:
         self.warnings.append(message)
 
 
-def test_on_task_pushes_report_and_artifacts(cx, tmp_path):
+def test_analyze_artifact_pushes_report_and_artifacts(cx, tmp_path):
     malbox = pytest.importorskip("malbox_plugin_sdk", exc_type=ImportError)
     main = importlib.import_module("main")
     sample = tmp_path / "sample.bin"
@@ -297,7 +297,7 @@ def test_on_task_pushes_report_and_artifacts(cx, tmp_path):
     assert plugin.health_check().is_ready
 
     ctx = FakeContext(malbox, sample)
-    plugin.on_task(ctx)
+    plugin.analyze_artifact(ctx)
     [(name, data, relation)] = ctx.results().artifacts
     assert (data, relation) == (b"MZ-payload", "unpacked")
     assert name.startswith("MarkerFamily_payload_")
@@ -329,4 +329,4 @@ def test_unloaded_plugin_fails_task_with_reason(tmp_path, monkeypatch):
     assert not status.is_ready
     assert PARSER_DIRS_ENV in status.reason
     with pytest.raises(RuntimeError, match=PARSER_DIRS_ENV):
-        plugin.on_task(FakeContext(malbox, tmp_path / "unused"))
+        plugin.analyze_artifact(FakeContext(malbox, tmp_path / "unused"))

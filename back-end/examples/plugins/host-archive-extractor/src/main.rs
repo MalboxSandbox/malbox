@@ -30,12 +30,12 @@ const TIMEOUT_MARGIN: u64 = 30;
 
 /// Extracts archives, compressed streams, disk images, MSI packages and
 /// self-extracting or NSIS executables as child artifacts.
-#[malbox::host_plugin]
+#[derive(Default)]
 struct ArchiveExtractor;
 
 #[malbox::handlers]
 impl ArchiveExtractor {
-    #[malbox::on_task]
+    #[malbox::analyze_artifact]
     fn process(&self, ctx: &Context) -> Result<()> {
         run(ctx)
     }

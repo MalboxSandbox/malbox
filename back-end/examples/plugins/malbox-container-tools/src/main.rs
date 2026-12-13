@@ -55,7 +55,7 @@ const STDERR_TOTAL_CAP: usize = 1024 * 1024;
 /// stderr lines quoted in a failed run's error.
 const STDERR_TAIL: usize = 20;
 
-#[malbox::host_plugin]
+#[derive(Default)]
 struct ToolsPlugin {
     tools: OnceLock<Tools>,
 }
@@ -70,7 +70,7 @@ impl ToolsPlugin {
             .map_err(|_| SdkError::Init(format!("{PLUGIN_NAME} started twice")))
     }
 
-    #[malbox::on_task]
+    #[malbox::analyze_artifact]
     fn process(&self, ctx: &Context) -> Result<()> {
         match self.tools.get() {
             Some(tools) => tools.process(ctx),

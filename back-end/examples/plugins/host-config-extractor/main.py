@@ -30,7 +30,7 @@ PARSER_TIMEOUT = 90
 """Seconds each parser may run; keep below ``[routing] timeout`` in plugin.toml."""
 
 
-class ConfigExtractorPlugin(malbox.Plugin):
+class ConfigExtractorPlugin(malbox.HostPlugin):
     def __init__(self):
         super().__init__()
         self.cx = None
@@ -64,7 +64,7 @@ class ConfigExtractorPlugin(malbox.Plugin):
             )
         return malbox.HealthStatus.Healthy()
 
-    def on_task(self, ctx: malbox.Context):
+    def analyze_artifact(self, ctx: malbox.Context):
         if self.cx is None:
             raise RuntimeError(f"no parsers loaded: {self.load_error}")
 

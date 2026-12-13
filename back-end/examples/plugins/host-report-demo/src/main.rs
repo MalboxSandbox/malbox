@@ -26,12 +26,12 @@ use serde_json::json;
 
 const PLUGIN_ID: &str = "host-report-demo";
 
-#[malbox::host_plugin]
+#[derive(Default)]
 struct ReportDemo;
 
 #[malbox::handlers]
 impl ReportDemo {
-    #[malbox::on_task]
+    #[malbox::analyze_artifact]
     fn analyze(&self, ctx: &Context) -> Result<()> {
         ctx.progress(0.1, "writing demo artifacts")?;
         let artifacts = files::all()?;

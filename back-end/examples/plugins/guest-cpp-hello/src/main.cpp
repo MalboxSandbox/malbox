@@ -8,9 +8,24 @@
 
 class HelloPlugin final : public malbox::GuestPlugin {
 public:
-    void on_start(const malbox::Context& ctx) override {
+    void on_event(const malbox::Context& ctx, const malbox::Event& event) override {
+        switch (event.tag()) {
+        case malbox::EventTag::DetonationStarted:
+            started(ctx);
+            break;
+        case malbox::EventTag::DetonationStopped:
+            std::printf("[guest-cpp-hello] detonation stopped: %s\n",
+                        event.stop_reason().c_str());
+            break;
+        default:
+            break;
+        }
+    }
+
+private:
+    void started(const malbox::Context& ctx) {
         int32_t task_id = ctx.task().id();
-        std::printf("[guest-cpp-hello] on_start called for task %d\n", task_id);
+        std::printf("[guest-cpp-hello] detonation started for task %d\n", task_id);
 
         ctx.progress(0.5, "processing");
 
@@ -24,10 +39,6 @@ public:
         };
 
         ctx.results().push(malbox::PluginResult::json("greeting", data));
-    }
-
-    void on_stop(const malbox::Context& /*ctx*/) override {
-        std::printf("[guest-cpp-hello] on_stop called\n");
     }
 };
 

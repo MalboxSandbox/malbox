@@ -1,10 +1,16 @@
 [plugin]
 name = "host-event-reactor"
 version = "0.1.0"
-description = "Example host plugin that reacts to system events"
+description = "Example events-only host plugin that reacts to system and detonation events"
 authors = ["Malbox Team"]
 type = "host"
 
 [runtime]
 state = "persistent"
 execution = "unrestricted"
+
+[results.event_summary]
+description = "What the detonation's events showed: sample pid, exits, reboots, process tree size, stop reason"
+user_visible = true
+display_name = "Detonation Events"
+render = "json"

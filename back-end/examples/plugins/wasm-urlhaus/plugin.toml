@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Looks the domains, addresses and URLs other plugins found up on URLhaus"
 authors = ["Malbox Team"]
 type = "host"
-api = "2.2"
+api = "3.0"
 component = "wasm_urlhaus.wasm"
 
 [runtime]

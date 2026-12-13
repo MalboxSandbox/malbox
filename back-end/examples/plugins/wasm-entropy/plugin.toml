@@ -7,7 +7,7 @@ version = "0.1.0"
 description = "Shannon entropy of the sample, computed in a sandboxed WebAssembly component"
 authors = ["Malbox Team"]
 type = "host"
-api = "2.2"
+api = "3.0"
 component = "wasm_entropy.wasm"
 
 [runtime]

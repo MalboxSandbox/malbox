@@ -7,11 +7,11 @@ import hashlib
 import malbox_plugin_sdk as malbox
 
 
-class HelloPlugin(malbox.Plugin):
+class HelloPlugin(malbox.HostPlugin):
     def on_start(self, config: dict[str, str]):
         malbox.info("HelloPlugin started")
 
-    def on_task(self, ctx: malbox.Context):
+    def analyze_artifact(self, ctx: malbox.Context):
         ctx.progress(0.0, "reading sample")
 
         data = ctx.task().sample_bytes()
