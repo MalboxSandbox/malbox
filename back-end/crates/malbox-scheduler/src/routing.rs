@@ -2,16 +2,22 @@
 //! profiles exist. Built once from the plugin registry and the config.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use malbox_config::DetonationProfileConfig;
 use malbox_database::repositories::machinery::{MachineArch, MachinePlatform};
 use malbox_plugin_internal::registry::manifest::PluginTypeConfig;
 use malbox_plugin_internal::registry::snapshot::PluginSnapshot;
-use malbox_plugin_manifest::{ConnectorConfig, ParameterConfig, Stage};
+use malbox_plugin_internal::registry::types::Launch;
+use malbox_plugin_manifest::{ConnectorConfig, DetonatorCapability, ParameterConfig, Stage};
+use malbox_plugin_transport::jobs::PluginJob;
 use regex::Regex;
 
+use crate::capabilities::{self, Capabilities};
 use crate::error::SchedulerError;
+use crate::package::PackageSet;
+use crate::session::detonator;
 
 /// A host plugin as the orchestrator sees it.
 #[derive(Debug, Clone)]
@@ -86,14 +92,114 @@ pub struct DetonationProfile {
     pub guest_plugins: Vec<String>,
     /// Detonation time limit.
     pub timeout: Duration,
+    /// Plugins taking part unless the submission lists its own.
+    pub plugins: Vec<String>,
+}
+
+/// A host plugin running as a process, which can take part in detonations.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ParticipantSpec {
+    /// Plugin name.
+    pub name: String,
+    /// Jobs the plugin does on top of receiving events.
+    pub jobs: BTreeSet<PluginJob>,
+    /// Declared submission parameters, by name.
+    pub parameters: BTreeMap<String, ParameterConfig>,
+    /// What the plugin provides when it creates the sample process.
+    pub capabilities: BTreeSet<DetonatorCapability>,
+}
+
+impl ParticipantSpec {
+    /// A participant named `name` doing `jobs`.
+    pub fn new(
+        name: impl Into<String>,
+        jobs: BTreeSet<PluginJob>,
+        parameters: BTreeMap<String, ParameterConfig>,
+        capabilities: BTreeSet<DetonatorCapability>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            jobs,
+            parameters,
+            capabilities,
+        }
+    }
+}
+
+/// Who does what in one detonation, from its plugin list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PluginChoice {
+    /// The host plugin that runs the detonation; `None` runs the package.
+    pub(crate) runner: Option<String>,
+    /// Who creates the sample process: a built-in, a helper guest plugin
+    /// or a host plugin; `None` leaves it to a guest plugin reporting the
+    /// job, else the configured default.
+    pub(crate) creator: Option<String>,
+    /// The host plugins taking part, in list order.
+    pub(crate) host: Vec<String>,
+}
+
+/// Why a detonation's plugin list cannot be used.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum PluginListError {
+    #[error("'{0}' is a guest plugin; list it in guest_plugins")]
+    Guest(String),
+    #[error("'{0}' cannot take part in detonations")]
+    Analyzer(String),
+    #[error("unknown plugin '{0}'")]
+    Unknown(String),
+    #[error("several plugins run the detonation: {}", .0.join(", "))]
+    SeveralRunners(Vec<String>),
+    #[error("several plugins create the sample process: {}", .0.join(", "))]
+    SeveralCreators(Vec<String>),
+}
+
+impl PluginListError {
+    /// Whether the list contradicts itself, whatever plugins are installed.
+    pub(crate) fn contradicts_itself(&self) -> bool {
+        matches!(self, Self::SeveralRunners(_) | Self::SeveralCreators(_))
+    }
 }
 
 /// Lookup of host analyzers, guest plugins and detonation profiles.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct RoutingTable {
     analyzers: BTreeMap<String, AnalyzerSpec>,
     guest_plugins: BTreeSet<String>,
     profiles: Vec<DetonationProfile>,
+    packages: Arc<PackageSet>,
+    /// Registered process creator plugins (host plugins doing
+    /// `create_process`, helper guest plugins) and what each provides.
+    creators: BTreeMap<String, Capabilities>,
+    /// Host plugins running as processes, which can take part in
+    /// detonations.
+    participants: BTreeMap<String, ParticipantSpec>,
+}
+
+impl Default for RoutingTable {
+    fn default() -> Self {
+        Self::new(Vec::new(), BTreeSet::new(), Vec::new())
+    }
+}
+
+fn profile_from_config(p: &DetonationProfileConfig) -> Result<DetonationProfile, SchedulerError> {
+    Ok(DetonationProfile {
+        name: p.name.clone(),
+        accepts: anchored(&p.accepts).map_err(|e| {
+            SchedulerError::Internal(format!(
+                "detonation profile {}: invalid accepts: {e}",
+                p.name
+            ))
+        })?,
+        platform: MachinePlatform::from(p.platform),
+        arch: p.arch.map(MachineArch::from),
+        snapshot: p.snapshot.clone(),
+        tags: p.tags.clone(),
+        guest_plugins: p.guest_plugins.clone(),
+        timeout: Duration::from_secs(p.timeout_secs),
+        plugins: p.plugins.clone(),
+    })
 }
 
 /// Compile a routing expression anchored to the whole artifact type.
@@ -117,6 +223,9 @@ impl RoutingTable {
             analyzers: analyzers.into_iter().map(|a| (a.name.clone(), a)).collect(),
             guest_plugins,
             profiles,
+            packages: PackageSet::shared_stock(),
+            creators: BTreeMap::new(),
+            participants: BTreeMap::new(),
         }
     }
 
@@ -133,16 +242,40 @@ impl RoutingTable {
     ) -> Result<Self, SchedulerError> {
         let mut analyzers = Vec::new();
         let mut guest_plugins = BTreeSet::new();
+        let mut creators = BTreeMap::new();
+        let mut participants = BTreeMap::new();
 
         for entry in snap.list() {
             let manifest = &entry.manifest;
             let name = manifest.plugin.name.clone();
+            // Guest plugins without a helper report their jobs when ready.
+            if let Some(plugin) = detonator::creator_plugin(entry)
+                && plugin.kind != detonator::CreatorKind::Guest
+            {
+                creators.insert(name.clone(), plugin.capabilities);
+            }
             match manifest.plugin.plugin_type {
                 PluginTypeConfig::Guest => {
                     guest_plugins.insert(name);
                 }
                 PluginTypeConfig::Host => {
-                    let routing = &manifest.routing;
+                    if matches!(entry.launch, Launch::Process { .. }) {
+                        participants.insert(
+                            name.clone(),
+                            ParticipantSpec::new(
+                                name.clone(),
+                                entry.jobs.clone(),
+                                manifest.parameters.clone(),
+                                manifest.detonation.capabilities.clone(),
+                            ),
+                        );
+                    }
+                    let planned = matches!(entry.launch, Launch::Wasm(_))
+                        || entry.jobs.contains(&PluginJob::AnalyzeArtifact);
+                    if !planned {
+                        continue;
+                    }
+                    let routing = manifest.routing();
                     let accepts = anchored(&routing.accepts).map_err(|e| {
                         SchedulerError::Internal(format!(
                             "plugin {name}: invalid routing.accepts: {e}"
@@ -187,26 +320,114 @@ impl RoutingTable {
 
         let profiles = profiles
             .iter()
-            .map(|p| {
-                Ok(DetonationProfile {
-                    name: p.name.clone(),
-                    accepts: anchored(&p.accepts).map_err(|e| {
-                        SchedulerError::Internal(format!(
-                            "detonation profile {}: invalid accepts: {e}",
-                            p.name
-                        ))
-                    })?,
-                    platform: MachinePlatform::from(p.platform),
-                    arch: p.arch.map(MachineArch::from),
-                    snapshot: p.snapshot.clone(),
-                    tags: p.tags.clone(),
-                    guest_plugins: p.guest_plugins.clone(),
-                    timeout: Duration::from_secs(p.timeout_secs),
-                })
-            })
+            .map(profile_from_config)
             .collect::<Result<Vec<_>, SchedulerError>>()?;
 
-        Ok(Self::new(analyzers, guest_plugins, profiles))
+        Ok(Self {
+            creators,
+            participants,
+            ..Self::new(analyzers, guest_plugins, profiles)
+        })
+    }
+
+    /// Replace the detonation packages (the stock set by default).
+    #[must_use]
+    pub fn with_packages(mut self, packages: Arc<PackageSet>) -> Self {
+        self.packages = packages;
+        self
+    }
+
+    /// Detonation packages detonations choose from.
+    pub fn packages(&self) -> &PackageSet {
+        &self.packages
+    }
+
+    /// Registered process creator plugins and what each provides, by name:
+    /// host plugins doing `create_process` and helper guest plugins.
+    pub fn creators(&self) -> &BTreeMap<String, BTreeSet<DetonatorCapability>> {
+        &self.creators
+    }
+
+    /// What process creator `name` provides, and how messages name it;
+    /// `None` when no built-in or registered creator has that name.
+    pub(crate) fn creator_capabilities(&self, name: &str) -> Option<(Capabilities, String)> {
+        capabilities::builtin(name).or_else(|| {
+            self.creators
+                .get(name)
+                .map(|capabilities| (capabilities.clone(), name.to_string()))
+        })
+    }
+
+    /// Host plugin running as a process with the given plugin name.
+    pub fn participant(&self, name: &str) -> Option<&ParticipantSpec> {
+        self.participants.get(name)
+    }
+
+    /// Replace the detonation participants; the host process creators
+    /// follow their jobs.
+    #[must_use]
+    pub fn with_participants(mut self, participants: Vec<ParticipantSpec>) -> Self {
+        for p in self.participants.keys() {
+            self.creators.remove(p);
+        }
+        for p in &participants {
+            if p.jobs.contains(&PluginJob::CreateProcess) {
+                self.creators.insert(p.name.clone(), p.capabilities.clone());
+            }
+        }
+        self.participants = participants
+            .into_iter()
+            .map(|p| (p.name.clone(), p))
+            .collect();
+        self
+    }
+
+    /// Check one detonation's plugin list; the first problem as an error.
+    ///
+    /// `malbox.agent` and `malbox.exec` and helper guest plugins create the
+    /// sample process; host plugins take part, running the detonation or
+    /// creating the process when they do that job. At most one plugin may
+    /// run the detonation and at most one may create the process. A name
+    /// listed twice counts once.
+    pub(crate) fn check_plugins(&self, names: &[String]) -> Result<PluginChoice, PluginListError> {
+        let mut choice = PluginChoice::default();
+        let mut runners: Vec<&str> = Vec::new();
+        let mut creators: Vec<&str> = Vec::new();
+        let mut seen = BTreeSet::new();
+        for name in names {
+            if !seen.insert(name.as_str()) {
+                continue;
+            }
+            if capabilities::builtin(name).is_some() {
+                creators.push(name);
+            } else if let Some(spec) = self.participants.get(name) {
+                choice.host.push(name.clone());
+                if spec.jobs.contains(&PluginJob::RunDetonation) {
+                    runners.push(name);
+                }
+                if spec.jobs.contains(&PluginJob::CreateProcess) {
+                    creators.push(name);
+                }
+            } else if self.creators.contains_key(name) {
+                creators.push(name);
+            } else if self.guest_plugins.contains(name) {
+                return Err(PluginListError::Guest(name.clone()));
+            } else if self.analyzers.contains_key(name) {
+                return Err(PluginListError::Analyzer(name.clone()));
+            } else {
+                return Err(PluginListError::Unknown(name.clone()));
+            }
+        }
+        let owned = |names: &[&str]| names.iter().map(ToString::to_string).collect();
+        if runners.len() > 1 {
+            return Err(PluginListError::SeveralRunners(owned(&runners)));
+        }
+        if creators.len() > 1 {
+            return Err(PluginListError::SeveralCreators(owned(&creators)));
+        }
+        choice.runner = runners.first().map(|name| (*name).to_string());
+        choice.creator = creators.first().map(|name| (*name).to_string());
+        Ok(choice)
     }
 
     /// Host analyzer with the given plugin name.
@@ -249,6 +470,11 @@ impl RoutingTable {
     /// Detonation profile with the given name.
     pub fn profile(&self, name: &str) -> Option<&DetonationProfile> {
         self.profiles.iter().find(|p| p.name == name)
+    }
+
+    /// Detonation profiles in config order.
+    pub fn profiles(&self) -> impl Iterator<Item = &DetonationProfile> {
+        self.profiles.iter()
     }
 
     /// First profile, in config order, whose `accepts` matches.

@@ -1,0 +1,5 @@
+# Opens the sample with the desktop default application. Used when no
+# other package accepts the type.
+
+[launch]
+argv = ["xdg-open", "{sample}"]

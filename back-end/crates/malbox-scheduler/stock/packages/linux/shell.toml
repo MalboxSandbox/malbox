@@ -1,0 +1,5 @@
+# Runs the sample as a shell script.
+accepts = "code/shell"
+
+[launch]
+argv = ["sh", "{sample}"]

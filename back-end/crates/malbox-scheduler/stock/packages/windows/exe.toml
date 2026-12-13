@@ -1,0 +1,5 @@
+# Runs the sample as a program.
+accepts = "executable/windows/(pe32|pe64|dotnet)"
+
+[launch]
+argv = ["{sample}"]

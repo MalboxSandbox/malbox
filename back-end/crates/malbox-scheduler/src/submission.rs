@@ -187,7 +187,11 @@ pub(crate) fn explicit_detonation(
         guest_plugins: selected_guest_plugins(&selection, routing),
         timeout_secs: u64::try_from(task.timeout).unwrap_or(0),
         package: params.detonation.package.clone(),
-        dll_function: params.detonation.dll_function.clone(),
+        package_params: params.detonation.package_params.clone(),
+        args: params.detonation.args.clone(),
+        cwd: params.detonation.cwd.clone(),
+        env: params.detonation.env.clone(),
+        plugins: params.detonation.plugins.clone().unwrap_or_default(),
     })
 }
 

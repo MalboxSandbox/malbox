@@ -1,0 +1,5 @@
+# Runs the sample as an HTML application.
+accepts = "code/hta"
+
+[launch]
+argv = ["mshta.exe", "{sample}"]

@@ -1,0 +1,5 @@
+# Runs the sample as a PowerShell script.
+accepts = "code/powershell"
+
+[launch]
+argv = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "{sample}"]

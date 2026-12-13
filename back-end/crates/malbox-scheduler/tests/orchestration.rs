@@ -436,6 +436,7 @@ fn profile(name: &str, accepts: &str) -> DetonationProfile {
         tags: vec![],
         guest_plugins: vec!["mon".into()],
         timeout: Duration::from_secs(10),
+        plugins: vec![],
     }
 }
 
@@ -480,6 +481,7 @@ impl Env {
             settings: Arc::new(settings),
             identifier: Arc::new(FakeIdentify),
             events: Arc::new(()),
+            guest: Arc::new(malbox_config::GuestConfig::default()),
         };
         Some(Self {
             db,

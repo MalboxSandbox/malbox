@@ -1,10 +1,11 @@
 //! Pure job planning for one analysed artifact.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use malbox_database::repositories::machinery::{MachineArch, MachinePlatform};
 use malbox_plugin_manifest::{ConnectorConfig, Stage};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::params::{DetonateMode, DetonationOverrides, SubmissionParams};
@@ -51,10 +52,24 @@ pub struct DetonationRequest {
     pub guest_plugins: Vec<String>,
     /// Detonation time limit, in seconds.
     pub timeout_secs: u64,
-    /// Launch package override (e.g. `exe`, `dll`).
+    /// Detonation package override (e.g. `exe`, `dll`).
     pub package: Option<String>,
-    /// Export to call when launching a DLL.
-    pub dll_function: Option<String>,
+    /// Values for the package's declared parameters.
+    #[serde(default)]
+    pub package_params: BTreeMap<String, Value>,
+    /// Extra arguments appended to the package's command line.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Working directory of the sample instead of the package's.
+    #[serde(default)]
+    pub cwd: Option<String>,
+    /// Environment variables added for the sample.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// Plugins taking part: the submission's, else the profile's; the
+    /// package's are added when the launch is resolved.
+    #[serde(default)]
+    pub plugins: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -125,9 +140,7 @@ pub(crate) fn request_from_profile(
             .collect();
         if both.is_empty() { selected } else { both }
     };
-    let (package, dll_function) = root_overrides.map_or((None, None), |o| {
-        (o.package.clone(), o.dll_function.clone())
-    });
+    let overrides = root_overrides.cloned().unwrap_or_default();
     DetonationRequest {
         profile: profile.name.clone(),
         platform: Some(profile.platform.clone()),
@@ -138,8 +151,12 @@ pub(crate) fn request_from_profile(
         tags: profile.tags.clone(),
         guest_plugins,
         timeout_secs: profile.timeout.as_secs(),
-        package,
-        dll_function,
+        package: overrides.package,
+        package_params: overrides.package_params,
+        args: overrides.args,
+        cwd: overrides.cwd,
+        env: overrides.env,
+        plugins: overrides.plugins.unwrap_or_else(|| profile.plugins.clone()),
     }
 }
 
@@ -224,7 +241,11 @@ fn plan_detonation(input: &PlanInput<'_>) -> Option<DetonationRequest> {
             guest_plugins: selected_guest_plugins(input.task, input.routing),
             timeout_secs: 0,
             package: None,
-            dll_function: None,
+            package_params: BTreeMap::new(),
+            args: Vec::new(),
+            cwd: None,
+            env: BTreeMap::new(),
+            plugins: Vec::new(),
         });
     }
     None
@@ -266,6 +287,7 @@ mod tests {
             tags: vec![],
             guest_plugins: vec!["mon".into()],
             timeout: Duration::from_mins(2),
+            plugins: vec!["watch".into()],
         }
     }
 
@@ -459,7 +481,11 @@ mod tests {
             guest_plugins: vec![],
             timeout_secs: 30,
             package: None,
-            dll_function: None,
+            package_params: BTreeMap::new(),
+            args: vec![],
+            cwd: None,
+            env: BTreeMap::new(),
+            plugins: vec![],
         };
         let jobs = f.plan("executable/windows/pe32", true, Some(&explicit));
         assert_eq!(jobs.len(), 1);
@@ -554,14 +580,26 @@ mod tests {
         let mut f = Fixture::new(table(vec![], vec![profile("win", ".*")]));
         f.params.detonation.pick = vec!["*.dll".into()];
         f.params.detonation.package = Some("dll".into());
-        f.params.detonation.dll_function = Some("Run".into());
+        f.params.detonation.package_params =
+            BTreeMap::from([("function".to_string(), serde_json::json!("Run"))]);
+        f.params.detonation.args = vec!["--x".into()];
+        f.params.detonation.plugins = Some(vec!["clicker".into()]);
         let unpicked = f.plan("executable/windows/dll32", false, None);
         assert_eq!(unpicked[0].detonation.as_ref().unwrap().package, None);
         f.picked = true;
         let jobs = f.plan("executable/windows/dll32", false, None);
         let req = jobs[0].detonation.as_ref().unwrap();
         assert_eq!(req.package.as_deref(), Some("dll"));
-        assert_eq!(req.dll_function.as_deref(), Some("Run"));
+        assert_eq!(
+            req.package_params.get("function"),
+            Some(&serde_json::json!("Run"))
+        );
+        assert_eq!(req.args, ["--x"]);
+        // The submission's plugins replace the profile's.
+        assert_eq!(req.plugins, ["clicker"]);
+        let unpicked = unpicked[0].detonation.as_ref().unwrap();
+        assert_eq!(unpicked.args, Vec::<String>::new());
+        assert_eq!(unpicked.plugins, ["watch"]);
     }
 
     #[test]

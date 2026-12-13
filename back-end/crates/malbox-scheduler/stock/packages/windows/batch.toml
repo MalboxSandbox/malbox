@@ -1,0 +1,5 @@
+# Runs the sample as a batch file.
+accepts = "code/batch"
+
+[launch]
+argv = ["cmd.exe", "/c", "{sample}"]

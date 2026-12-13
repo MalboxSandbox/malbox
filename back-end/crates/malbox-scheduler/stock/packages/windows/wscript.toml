@@ -1,0 +1,5 @@
+# Runs the sample with the Windows Script Host.
+accepts = "code/(javascript|vbs)"
+
+[launch]
+argv = ["wscript.exe", "{sample}"]

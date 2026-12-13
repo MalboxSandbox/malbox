@@ -1,0 +1,5 @@
+# Runs the sample as a program.
+accepts = "executable/linux/.*"
+
+[launch]
+argv = ["{sample}"]

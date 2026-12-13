@@ -1,0 +1,5 @@
+# Runs the sample as a Python script.
+accepts = "code/python"
+
+[launch]
+argv = ["python3", "{sample}"]

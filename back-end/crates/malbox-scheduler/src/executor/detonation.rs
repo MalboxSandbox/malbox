@@ -146,10 +146,16 @@ async fn run_one(
     shared.executors.detonation_notify().notify_one();
 }
 
-/// Record on `job` the guest plugins the leased snapshot runs, before the
-/// run, so the report lists each of them: pending while the job runs, failed
-/// when it ends without their reports.
-async fn record_guest_plugins(shared: &Shared, job: &Job, lease: &Lease, requested: &[String]) {
+/// Record on `job` the plugins expected to report: the guest plugins the
+/// leased snapshot runs and the request's host plugins. Recorded before
+/// the run, so the report lists each of them: pending while the job runs,
+/// failed when it ends without their reports.
+async fn record_guest_plugins(
+    shared: &Shared,
+    job: &Job,
+    lease: &Lease,
+    request: &DetonationRequest,
+) {
     let db = &shared.core.db;
     let snapshot = match snapshots::fetch_snapshot_by_id(db, lease.snapshot_id).await {
         Ok(Some(s)) => s,
@@ -159,7 +165,14 @@ async fn record_guest_plugins(shared: &Shared, job: &Job, lease: &Lease, request
             return;
         }
     };
-    let names = selected_snapshot_plugins(&snapshot, requested);
+    let mut names = selected_snapshot_plugins(&snapshot, &request.guest_plugins);
+    let routing = shared.routing.load();
+    for name in &request.plugins {
+        // Built-in and helper process creators report nothing.
+        if routing.participant(name).is_some() && !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
     if let Err(e) = jobs::set_job_guest_plugins(db, job.id, &names).await {
         warn!(job_id = job.id, error = %e, "failed to record guest plugins");
     }
@@ -206,7 +219,7 @@ async fn execute(
     job: Job,
     request: DetonationRequest,
 ) {
-    record_guest_plugins(shared, &job, &lease, &request.guest_plugins).await;
+    record_guest_plugins(shared, &job, &lease, &request).await;
     let prepared = async {
         let (task, artifact) = load_job_inputs(shared, &job).await?;
         let graph = TaskGraph::load(&shared.core.db, task.id).await?;
@@ -249,6 +262,7 @@ async fn execute(
             sample_path,
             base_config,
             companions,
+            routing: shared.routing.load_full(),
             progress: ProgressReporter::new(Arc::clone(&shared.live), task.id, job.id),
         };
         runner.run(lease, req, token).await

@@ -23,7 +23,7 @@ use crate::ingest::{IngestContext, IngestSummary, ingest_outputs};
 use crate::live::LiveEvent;
 use crate::plan::JobKindPlan;
 use crate::routing::AnalyzerSpec;
-use crate::runner::{JobRunError, LAUNCH_FAILURE_PLUGIN, PluginOutputs};
+use crate::runner::{DETONATION_REPORT_PLUGIN, JobRunError, PluginOutputs};
 use crate::submission::task_params;
 
 /// Longest wait a plugin can impose on a job with one `malbox.defer` or
@@ -190,13 +190,22 @@ async fn finish_inner(
         Err(e) => return handle_error(shared, job, e).await,
     };
 
-    let (launch_failures, per_plugin): (Vec<_>, Vec<_>) = per_plugin
+    let (launch_entries, per_plugin): (Vec<_>, Vec<_>) = per_plugin
         .into_iter()
-        .partition(|p| p.plugin == LAUNCH_FAILURE_PLUGIN);
-    let launch_error = launch_failures
-        .into_iter()
-        .find_map(|p| p.result.err())
-        .map(|e| e.to_string());
+        .partition(|p| p.plugin == DETONATION_REPORT_PLUGIN);
+    // The session's own report is kept whatever the plugins ended with.
+    let mut summary = IngestSummary::default();
+    let mut launch_error = None;
+    for entry in launch_entries {
+        match entry.result {
+            Ok(outputs) => {
+                summary.merge(ingest_outputs(core, ctx, DETONATION_REPORT_PLUGIN, outputs).await?);
+            }
+            Err(e) => {
+                launch_error.get_or_insert_with(|| e.to_string());
+            }
+        }
+    }
 
     let any_ok = per_plugin.is_empty() || per_plugin.iter().any(|p| p.result.is_ok());
     if !any_ok {
@@ -218,7 +227,6 @@ async fn finish_inner(
         return handle_error(shared, job, worst).await;
     }
 
-    let mut summary = IngestSummary::default();
     let mut messages: Vec<String> = Vec::new();
     for p in per_plugin {
         match p.result {

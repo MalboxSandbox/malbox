@@ -1,0 +1,5 @@
+# Opens the sample with the program associated with its extension. Used
+# when no other package accepts the type.
+
+[launch]
+argv = ["cmd.exe", "/c", "start", "", "{sample}"]

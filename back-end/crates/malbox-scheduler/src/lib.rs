@@ -28,6 +28,7 @@ mod admission;
 /// Cross-plugin rollup of plugin reports.
 pub mod aggregate;
 mod cache;
+mod capabilities;
 mod companions;
 mod config;
 mod coordinator;
@@ -46,6 +47,7 @@ mod recursion;
 pub mod routing;
 mod runner;
 mod running;
+mod session;
 mod submission;
 mod verdict;
 
@@ -83,6 +85,8 @@ pub struct OrchestratorCore {
     pub identifier: Arc<dyn Identify>,
     /// `PluginManager::emitter()` in production, `()` in tests.
     pub events: Arc<dyn TransportEmitter + Send + Sync>,
+    /// `[guest]`: where built guest variants live.
+    pub guest: Arc<malbox_config::GuestConfig>,
 }
 
 impl std::fmt::Debug for OrchestratorCore {
@@ -198,9 +202,11 @@ impl OrchestratorHandle {
     /// # Errors
     ///
     /// Fails, keeping the current table, when a plugin's `accepts`/`rejects`
-    /// or a profile's `accepts` is an invalid regular expression.
+    /// or a profile's `accepts` is an invalid regular expression, a launch
+    /// package file is invalid, or a package's own plugin list is invalid or
+    /// its process creator lacks a capability the package needs.
     pub fn reload_routing(&self, snapshot: &PluginSnapshot) -> Result<()> {
-        let table = RoutingTable::from_registry(snapshot, &self.core.settings.detonation_profiles)?;
+        let table = build_routing(snapshot, &self.core.settings)?;
         self.routing.store(Arc::new(table));
         Ok(())
     }
@@ -334,12 +340,37 @@ impl OrchestratorHandle {
     }
 }
 
+/// The routing table for `snapshot`'s plugins and the configured profiles,
+/// with the stock detonation packages overlaid by the operator's directory,
+/// checked against the detonators that would start them.
+fn build_routing(
+    snapshot: &PluginSnapshot,
+    settings: &OrchestrationConfig,
+) -> Result<RoutingTable> {
+    let packages = package::PackageSet::load(&settings.packages_dir)
+        .map_err(|e| SchedulerError::Internal(format!("invalid detonation package: {e}")))?;
+    let table = RoutingTable::from_registry(snapshot, &settings.detonation_profiles)?
+        .with_packages(Arc::new(packages));
+    let audit = capabilities::audit(&table, &settings.create_process);
+    for warning in &audit.warnings {
+        tracing::warn!("{warning}");
+    }
+    if let Some(error) = audit.errors.first() {
+        return Err(SchedulerError::Internal(format!(
+            "invalid detonation package: {error}"
+        )));
+    }
+    Ok(table)
+}
+
 /// Start the orchestrator with the production runners.
 ///
 /// # Errors
 ///
 /// Fails when the routing table cannot be built from the plugin registry and
-/// detonation profiles, or when recovering persisted state from the database fails.
+/// detonation profiles, when a detonation package file is invalid or its own
+/// detonator lacks a capability it needs, or when recovering persisted state
+/// from the database fails.
 pub async fn start(
     core: OrchestratorCore,
     plugin_manager: Arc<PluginManager>,
@@ -347,20 +378,18 @@ pub async fn start(
     transport: Option<Arc<ResolvedTransport>>,
     token: CancellationToken,
 ) -> Result<(OrchestratorHandle, JoinHandle<()>)> {
-    let routing = Arc::new(RoutingTable::from_registry(
+    let routing = Arc::new(build_routing(
         &plugin_manager.registry().snapshot(),
-        &core.settings.detonation_profiles,
+        &core.settings,
     )?);
     let host = Arc::new(PluginManagerHostRunner {
         manager: Arc::clone(&plugin_manager),
     });
     let detonation = Arc::new(MachineDetonationRunner::new(
-        core.db.clone(),
+        &core,
         Arc::clone(&machine_pool),
         plugin_manager,
         transport,
-        core.settings.max_concurrent_vm_boots,
-        Arc::clone(&core.identifier),
     ));
     coordinator::launch(
         core,

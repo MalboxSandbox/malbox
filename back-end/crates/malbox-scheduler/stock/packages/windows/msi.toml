@@ -1,0 +1,5 @@
+# Installs the sample silently with msiexec.
+accepts = "installer/windows/msi"
+
+[launch]
+argv = ["msiexec.exe", "/i", "{sample}", "/quiet"]

@@ -1,0 +1,10 @@
+# Loads the sample with rundll32 and calls one export.
+accepts = "executable/windows/dll(32|64)"
+
+[parameters.function]
+type = "string"
+default = "DllMain"
+description = "Export to call"
+
+[launch]
+argv = ["rundll32.exe", "{sample},{function}"]

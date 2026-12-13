@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 
 use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 use malbox_config::OrchestrationConfig;
-use malbox_plugin_manifest::ParameterKind;
+use malbox_plugin_manifest::{ParameterConfig, ParameterKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tracing::warn;
 
-use crate::package::PACKAGES;
+use crate::capabilities::{self, Controlled};
+use crate::package::merge_plugins;
 use crate::routing::{AnalyzerSpec, RoutingTable};
 
 /// Whether the submitted sample is detonated.
@@ -54,10 +55,20 @@ pub struct InitialData {
 pub struct DetonationOverrides {
     /// Name of the detonation profile to use instead of the matched one.
     pub profile: Option<String>,
-    /// Launch package (e.g. `exe`, `dll`, `shell`) instead of the type default.
+    /// Detonation package (e.g. `exe`, `dll`, `shell`) instead of the type default.
     pub package: Option<String>,
-    /// Export to call when the sample is launched as a DLL.
-    pub dll_function: Option<String>,
+    /// Values for the package's declared parameters, by name.
+    pub package_params: BTreeMap<String, Value>,
+    /// Extra arguments appended to the package's command line.
+    pub args: Vec<String>,
+    /// Working directory of the sample instead of the package's.
+    pub cwd: Option<String>,
+    /// Environment variables added for the sample; they win over the package's.
+    pub env: BTreeMap<String, String>,
+    /// Plugins taking part instead of the profile's: host plugins, helper
+    /// guest plugins, or `malbox.agent` / `malbox.exec` to choose who
+    /// creates the sample process. The package's plugins are still added.
+    pub plugins: Option<Vec<String>>,
     /// Glob patterns (case-insensitive), each matched against an archive member's full path and
     /// its base name; only matching members are detonated.
     pub pick: Vec<String>,
@@ -107,7 +118,7 @@ pub struct SubmissionParams {
     pub detonation: DetonationOverrides,
 }
 
-fn kind_name(kind: ParameterKind) -> &'static str {
+pub(crate) fn kind_name(kind: ParameterKind) -> &'static str {
     match kind {
         ParameterKind::Bool => "bool",
         ParameterKind::Int => "int",
@@ -116,7 +127,7 @@ fn kind_name(kind: ParameterKind) -> &'static str {
     }
 }
 
-fn value_matches(kind: ParameterKind, v: &Value) -> bool {
+pub(crate) fn value_matches(kind: ParameterKind, v: &Value) -> bool {
     match kind {
         ParameterKind::Bool => v.is_boolean(),
         ParameterKind::Int => v.is_i64(),
@@ -189,16 +200,20 @@ impl SubmissionParams {
         }
 
         for (plugin, values) in &self.plugin_params {
-            let Some(spec) = routing.analyzer(plugin) else {
-                errors.push((
-                    format!("params.plugin_params.{plugin}"),
-                    "unknown plugin".to_string(),
-                ));
-                continue;
+            let parameters = match (routing.analyzer(plugin), routing.participant(plugin)) {
+                (Some(spec), _) => &spec.parameters,
+                (None, Some(participant)) => &participant.parameters,
+                (None, None) => {
+                    errors.push((
+                        format!("params.plugin_params.{plugin}"),
+                        "unknown plugin".to_string(),
+                    ));
+                    continue;
+                }
             };
             for (key, value) in values {
                 let field = format!("params.plugin_params.{plugin}.{key}");
-                match spec.parameters.get(key) {
+                match parameters.get(key) {
                     None => errors.push((field, "unknown parameter".to_string())),
                     Some(p) if !value_matches(p.kind, value) => {
                         errors.push((field, format!("expected {}", kind_name(p.kind))));
@@ -217,13 +232,14 @@ impl SubmissionParams {
             ));
         }
         if let Some(package) = &self.detonation.package
-            && !PACKAGES.contains(&package.as_str())
+            && !routing.packages().names().contains(package.as_str())
         {
             errors.push((
                 "params.detonation.package".to_string(),
                 "unknown package".to_string(),
             ));
         }
+        errors.extend(self.detonation_errors(routing, &settings.create_process));
         errors.extend(self.pick_errors());
 
         if errors.is_empty() {
@@ -282,6 +298,119 @@ impl SubmissionParams {
 /// Most `detonation.pick` patterns a submission may carry.
 const MAX_PICK_PATTERNS: usize = 32;
 
+/// Most extra arguments, and most environment variables, a submission may
+/// pass to the sample.
+const MAX_LAUNCH_ITEMS: usize = 64;
+
+impl SubmissionParams {
+    /// Validation errors of the launch overrides in `detonation`;
+    /// `default_creator` is `[orchestration] create_process`.
+    fn detonation_errors(
+        &self,
+        routing: &RoutingTable,
+        default_creator: &str,
+    ) -> Vec<(String, String)> {
+        let detonation = &self.detonation;
+        let mut errors = Vec::new();
+        if let Some(package) = &detonation.package {
+            for (key, value) in &detonation.package_params {
+                // The platform is only known once a machine is leased: accept
+                // a value any platform's package of that name accepts.
+                let kinds: Vec<ParameterKind> = routing
+                    .packages()
+                    .named(package)
+                    .filter_map(|p| p.parameters.get(key))
+                    .map(|p| p.kind)
+                    .collect();
+                let message = match kinds.first() {
+                    None => "unknown parameter".to_string(),
+                    Some(_) if kinds.iter().any(|k| value_matches(*k, value)) => continue,
+                    Some(kind) => format!("must be {}", kind_name(*kind)),
+                };
+                errors.push((format!("params.detonation.package_params.{key}"), message));
+            }
+        }
+        if let Some(cwd) = &detonation.cwd
+            && let Err(e) = crate::package::cwd_depth(cwd)
+        {
+            errors.push(("params.detonation.cwd".to_string(), e));
+        }
+        for (field, len) in [
+            ("params.detonation.args", detonation.args.len()),
+            ("params.detonation.env", detonation.env.len()),
+        ] {
+            if len > MAX_LAUNCH_ITEMS {
+                errors.push((field.to_string(), format!("at most {MAX_LAUNCH_ITEMS}")));
+            }
+        }
+        if let Some(plugins) = &detonation.plugins {
+            let mut lists: Vec<Vec<String>> = match &detonation.package {
+                Some(package) => routing
+                    .packages()
+                    .named(package)
+                    .map(|p| merge_plugins(plugins, &p.plugins))
+                    .collect(),
+                None => Vec::new(),
+            };
+            if lists.is_empty() {
+                lists.push(plugins.clone());
+            }
+            if let Some(message) = lists
+                .iter()
+                .find_map(|list| routing.check_plugins(list).err())
+                .map(|e| e.to_string())
+            {
+                errors.push(("params.detonation.plugins".to_string(), message));
+            }
+        }
+        errors.extend(self.capability_error(routing, default_creator));
+        errors
+    }
+
+    /// The submission names a package whose every possible detonation gets
+    /// a process creator lacking a capability the package needs: on each
+    /// platform that has the package, under each profile it may run in (the
+    /// named one, else every profile of that platform), the plugins are the
+    /// submission's, else the profile's, plus the package's, and the creator
+    /// is the one they list, else `default_creator`. A combination with an
+    /// unknown creator counts as possible; the plugin check reports it.
+    fn capability_error(
+        &self,
+        routing: &RoutingTable,
+        default_creator: &str,
+    ) -> Option<(String, String)> {
+        let detonation = &self.detonation;
+        let package = detonation.package.as_deref()?;
+        let mut refusal = None;
+        for candidate in routing.packages().named(package) {
+            let profiles = routing.profiles().filter(|p| {
+                p.platform == candidate.platform
+                    && detonation
+                        .profile
+                        .as_ref()
+                        .is_none_or(|name| *name == p.name)
+            });
+            for profile in profiles {
+                let plugins = merge_plugins(
+                    detonation.plugins.as_ref().unwrap_or(&profile.plugins),
+                    &candidate.plugins,
+                );
+                let choice = routing.check_plugins(&plugins).ok()?;
+                let creator = choice.creator.as_deref().unwrap_or(default_creator);
+                let (have, label) = routing.creator_capabilities(creator)?;
+                let need = capabilities::unmet(&candidate.needs, &have, Controlled::of(&choice))?;
+                refusal.get_or_insert_with(|| capabilities::refusal(&label, package, need));
+            }
+        }
+        let field = if detonation.plugins.is_some() {
+            "params.detonation.plugins"
+        } else {
+            "params.detonation.package"
+        };
+        refusal.map(|message| (field.to_string(), message))
+    }
+}
+
 fn pick_glob(pattern: &str) -> Result<Glob, globset::Error> {
     GlobBuilder::new(pattern)
         .case_insensitive(true)
@@ -299,22 +428,31 @@ pub(crate) fn pick_matches(set: &GlobSet, path: &str) -> bool {
             .is_some_and(|b| set.is_match(b))
 }
 
-/// Manifest defaults overlaid with the submission's values for `spec`.
-pub fn resolve_plugin_params(spec: &AnalyzerSpec, params: &SubmissionParams) -> Map<String, Value> {
-    let mut out: Map<String, Value> = spec
-        .parameters
+/// Declared defaults of plugin `name` overlaid with the submission's values
+/// for it.
+pub(crate) fn resolve_params(
+    name: &str,
+    parameters: &BTreeMap<String, ParameterConfig>,
+    params: &SubmissionParams,
+) -> Map<String, Value> {
+    let mut out: Map<String, Value> = parameters
         .iter()
         .map(|(k, p)| {
             let v = serde_json::to_value(&p.default).unwrap_or(Value::Null);
             (k.clone(), v)
         })
         .collect();
-    if let Some(overrides) = params.plugin_params.get(&spec.name) {
+    if let Some(overrides) = params.plugin_params.get(name) {
         for (k, v) in overrides {
             out.insert(k.clone(), v.clone());
         }
     }
     out
+}
+
+/// Manifest defaults overlaid with the submission's values for `spec`.
+pub fn resolve_plugin_params(spec: &AnalyzerSpec, params: &SubmissionParams) -> Map<String, Value> {
+    resolve_params(&spec.name, &spec.parameters, params)
 }
 
 #[cfg(test)]
@@ -363,6 +501,7 @@ mod tests {
                 tags: vec![],
                 guest_plugins: vec![],
                 timeout: Duration::from_mins(1),
+                plugins: vec![],
             }],
         )
     }
@@ -384,6 +523,9 @@ mod tests {
         p.plugin_params.entry("nope".into()).or_default();
         p.detonation.profile = Some("missing".into());
         p.detonation.package = Some("pdf".into());
+        p.detonation.plugins = Some(vec!["nope".into()]);
+        p.detonation.args = vec![String::new(); 65];
+        p.detonation.cwd = Some("C:\\Users".into());
         let errors = p
             .validate(&OrchestrationConfig::default(), &routing())
             .unwrap_err();
@@ -394,10 +536,56 @@ mod tests {
         assert!(fields.contains("params.plugin_params.nope"));
         assert!(fields.contains("params.detonation.profile"));
         assert!(fields.contains("params.detonation.package"));
+        assert!(fields.contains("params.detonation.plugins"));
+        assert!(errors.contains(&(
+            "params.detonation.args".to_string(),
+            "at most 64".to_string()
+        )));
+        assert!(errors.contains(&(
+            "params.detonation.cwd".to_string(),
+            "cwd must be a relative path inside the sample directory".to_string()
+        )));
         assert!(errors.contains(&(
             "params.plugin_params.zip.passwords".to_string(),
             "expected list".to_string()
         )));
+    }
+
+    #[test]
+    fn a_named_package_is_refused_with_a_creator_lacking_what_it_needs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("windows")).expect("mkdir");
+        std::fs::write(
+            dir.path().join("windows/watch.toml"),
+            "[launch]\nargv = [\"{sample}\"]\n\n[[on]]\nevent = \"process.exit\"\ndo = [\"stop\"]\n",
+        )
+        .expect("write package");
+        let packages = crate::package::PackageSet::load(dir.path()).expect("valid package");
+        let table = routing().with_packages(std::sync::Arc::new(packages));
+        let settings = OrchestrationConfig {
+            create_process: "malbox.exec".into(),
+            ..OrchestrationConfig::default()
+        };
+        let mut p = SubmissionParams::default();
+        p.detonation.package = Some("watch".into());
+        assert_eq!(
+            p.validate(&settings, &table).unwrap_err(),
+            [(
+                "params.detonation.package".to_string(),
+                "process creator malbox.exec does not provide exit, \
+                 which detonation package watch needs (rule 0 reacts to process.exit)"
+                    .to_string()
+            )]
+        );
+        p.detonation.plugins = Some(vec!["malbox.exec".into()]);
+        let errors = p.validate(&settings, &table).unwrap_err();
+        assert_eq!(errors[0].0, "params.detonation.plugins");
+        p.detonation.plugins = Some(vec!["malbox.agent".into()]);
+        p.validate(&settings, &table)
+            .expect("the guest agent reports exits");
+        p.detonation.plugins = None;
+        p.validate(&OrchestrationConfig::default(), &table)
+            .expect("the default creator is the guest agent");
     }
 
     #[test]
@@ -427,6 +615,117 @@ mod tests {
         let p: SubmissionParams =
             serde_json::from_value(serde_json::json!({"detonate": "never"})).unwrap();
         assert_eq!(p.detonate, DetonateMode::Never);
+    }
+
+    #[test]
+    fn package_params_checked_against_the_named_package() {
+        let mut p = SubmissionParams::default();
+        p.detonation.package = Some("dll".into());
+        p.detonation
+            .package_params
+            .insert("function".into(), Value::from("Run"));
+        p.validate(&OrchestrationConfig::default(), &routing())
+            .expect("the dll package declares a string parameter `function`");
+        p.detonation
+            .package_params
+            .insert("function".into(), Value::from(3));
+        p.detonation
+            .package_params
+            .insert("bogus".into(), Value::from(1));
+        assert_eq!(
+            p.validate(&OrchestrationConfig::default(), &routing())
+                .unwrap_err(),
+            vec![
+                (
+                    "params.detonation.package_params.bogus".to_string(),
+                    "unknown parameter".to_string()
+                ),
+                (
+                    "params.detonation.package_params.function".to_string(),
+                    "must be string".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn builtin_creators_are_accepted() {
+        for creator in ["malbox.agent", "malbox.exec"] {
+            let mut p = SubmissionParams::default();
+            p.detonation.plugins = Some(vec![creator.into()]);
+            p.validate(&OrchestrationConfig::default(), &routing())
+                .expect("built-in process creator");
+        }
+    }
+
+    #[test]
+    fn participants_are_runners_creators_and_parameter_owners() {
+        use crate::routing::ParticipantSpec;
+        use malbox_plugin_transport::jobs::PluginJob;
+
+        let participant = |name: &str, job| {
+            ParticipantSpec::new(
+                name,
+                BTreeSet::from([job]),
+                BTreeMap::from([(
+                    "clicks".to_string(),
+                    ParameterConfig {
+                        kind: ParameterKind::Int,
+                        default: toml::Value::Integer(3),
+                        description: None,
+                    },
+                )]),
+                BTreeSet::new(),
+            )
+        };
+        let table = routing().with_participants(vec![
+            participant("clicker", PluginJob::RunDetonation),
+            participant("clicker2", PluginJob::RunDetonation),
+            participant("desktop", PluginJob::CreateProcess),
+        ]);
+        let mut p = SubmissionParams::default();
+        p.detonation.plugins = Some(vec!["clicker".into(), "desktop".into()]);
+        p.plugin_params
+            .entry("clicker".into())
+            .or_default()
+            .insert("clicks".into(), Value::from(5));
+        p.validate(&OrchestrationConfig::default(), &table)
+            .expect("registered runner, creator and parameter");
+        let spec = table.participant("clicker").expect("participant");
+        assert_eq!(
+            resolve_params(&spec.name, &spec.parameters, &p).get("clicks"),
+            Some(&Value::from(5))
+        );
+
+        p.detonation.plugins = Some(vec!["clicker".into(), "clicker2".into()]);
+        p.plugin_params
+            .entry("clicker".into())
+            .or_default()
+            .insert("clicks".into(), Value::from("many"));
+        assert_eq!(
+            p.validate(&OrchestrationConfig::default(), &table)
+                .unwrap_err(),
+            vec![
+                (
+                    "params.plugin_params.clicker.clicks".to_string(),
+                    "expected int".to_string()
+                ),
+                (
+                    "params.detonation.plugins".to_string(),
+                    "several plugins run the detonation: clicker, clicker2".to_string()
+                ),
+            ]
+        );
+        p.plugin_params.clear();
+        p.detonation.plugins = Some(vec!["nope".into()]);
+        assert_eq!(
+            p.validate(&OrchestrationConfig::default(), &table)
+                .unwrap_err(),
+            vec![(
+                "params.detonation.plugins".to_string(),
+                "unknown plugin 'nope'".to_string()
+            )]
+        );
     }
 
     fn pick_errors(p: &SubmissionParams) -> Vec<(String, String)> {
