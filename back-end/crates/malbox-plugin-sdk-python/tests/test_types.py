@@ -1,4 +1,5 @@
 import malbox_plugin_sdk as malbox
+import pytest
 
 
 def test_health_status_healthy():
@@ -26,8 +27,8 @@ def test_event_creation():
 
 
 def test_event_no_id():
-    event = malbox.Event.daemon_shutdown()
-    assert event.kind == "DaemonShutdown"
+    event = malbox.Event.config_reloaded()
+    assert event.kind == "ConfigReloaded"
     assert event.id is None
 
 
@@ -39,14 +40,36 @@ def test_event_all_variants():
     assert malbox.Event.plugin_started(5).kind == "PluginStarted"
     assert malbox.Event.plugin_stopped(6).kind == "PluginStopped"
     assert malbox.Event.config_reloaded().kind == "ConfigReloaded"
-    assert malbox.Event.sample_started(7).kind == "SampleStarted"
-    assert malbox.Event.sample_stopped(8).kind == "SampleStopped"
-    assert malbox.Event.sample_result_produced(9).kind == "SampleResultProduced"
+    assert malbox.Event.detonation_started().kind == "DetonationStarted"
+    assert malbox.Event.sample_created(7, "a.exe", False).kind == "SampleCreated"
+    assert malbox.Event.process_exited(7).kind == "ProcessExited"
+    assert malbox.Event.reboot("begin").kind == "Reboot"
+    assert malbox.Event.detonation_stopped("timeout").kind == "DetonationStopped"
+    assert malbox.Event.custom("x", "p", None).kind == "Custom"
 
 
-def test_event_sample_id():
-    event = malbox.Event.sample_started(42)
-    assert event.id == 42
+def test_detonation_events_expose_payload():
+    created = malbox.Event.sample_created(7, "a.exe", True)
+    assert created.sample.pid == 7
+    assert (created.sample.image, created.sample.suspended) == ("a.exe", True)
+    assert created.id is None
+
+    exited = malbox.Event.process_exited(7, 3)
+    assert (exited.pid, exited.exit_code) == (7, 3)
+    assert malbox.Event.process_exited(7).exit_code is None
+
+    assert malbox.Event.reboot("done").phase == "done"
+    assert malbox.Event.detonation_stopped("rule").reason == "rule"
+
+    custom = malbox.Event.custom("x", "p", {"a": 1})
+    assert (custom.name, custom.source) == ("x", "p")
+    assert custom.data == {"a": 1}
+    assert created.data is None
+
+
+def test_event_reboot_rejects_unknown_phase():
+    with pytest.raises(ValueError, match="unknown reboot phase"):
+        malbox.Event.reboot("later")
 
 
 def test_plugin_result_json():

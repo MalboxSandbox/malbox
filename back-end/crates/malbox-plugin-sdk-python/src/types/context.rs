@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::event::PyEvent;
 use super::result::PyPluginResult;
 
 pyo3::create_exception!(
@@ -17,10 +16,20 @@ pyo3::create_exception!(
 );
 
 /// Convert a JSON value into a Python object via the stdlib `json` module.
-fn json_to_py(py: Python<'_>, value: &serde_json::Value) -> PyResult<Py<PyAny>> {
+pub(crate) fn json_to_py(py: Python<'_>, value: &serde_json::Value) -> PyResult<Py<PyAny>> {
     let text = serde_json::to_string(value)
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
     Ok(py.import("json")?.call_method1("loads", (text,))?.unbind())
+}
+
+/// Convert a Python object into a JSON value via the stdlib `json` module.
+pub(crate) fn py_to_json(value: &Bound<'_, PyAny>) -> PyResult<serde_json::Value> {
+    let text: String = value
+        .py()
+        .import("json")?
+        .call_method1("dumps", (value,))?
+        .extract()?;
+    serde_json::from_str(&text).map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
 }
 
 /// Resolve an artifact relation label (`root` is reserved and rejected).
@@ -357,9 +366,18 @@ impl PyContext {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
     }
 
-    fn emit_event(&self, event: PyEvent) -> PyResult<()> {
+    /// Publish a custom event into the current detonation.
+    fn emit(&self, kind: &str, data: &Bound<'_, PyAny>) -> PyResult<()> {
+        let data = py_to_json(data)?;
         ctx_from_ptr(self.ptr, &self.valid)?
-            .emit_event(event.inner)
+            .emit(kind, data)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
+    }
+
+    /// Add a line to the detonation timeline.
+    fn note(&self, text: &str) -> PyResult<()> {
+        ctx_from_ptr(self.ptr, &self.valid)?
+            .note(text)
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
     }
 
@@ -374,13 +392,8 @@ impl PyContext {
         Ok(())
     }
 
-    fn shared_put(&self, py: Python<'_>, key: &str, value: Bound<'_, PyAny>) -> PyResult<()> {
-        let text: String = py
-            .import("json")?
-            .call_method1("dumps", (value,))?
-            .extract()?;
-        let parsed: serde_json::Value = serde_json::from_str(&text)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    fn shared_put(&self, key: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        let parsed = py_to_json(value)?;
         ctx_from_ptr(self.ptr, &self.valid)?
             .shared_put(key, parsed)
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))

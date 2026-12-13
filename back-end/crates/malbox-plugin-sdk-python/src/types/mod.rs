@@ -1,4 +1,5 @@
 pub(crate) mod context;
+pub(crate) mod detonation;
 pub(crate) mod event;
 pub(crate) mod health;
 pub(crate) mod report;
@@ -11,6 +12,10 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<context::PyContext>()?;
     m.add_class::<context::PyTaskInfo>()?;
     m.add_class::<context::PyResultSink>()?;
+    m.add_class::<detonation::PyDetonation>()?;
+    m.add_class::<detonation::PySampleProcess>()?;
+    m.add_class::<detonation::PyExecOutput>()?;
+    m.add_class::<detonation::PyLaunchOutcome>()?;
     m.add(
         "ArtifactLimitError",
         m.py().get_type::<context::ArtifactLimitError>(),

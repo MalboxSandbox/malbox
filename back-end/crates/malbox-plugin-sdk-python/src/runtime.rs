@@ -5,7 +5,7 @@ use pyo3::prelude::*;
 /// Start the plugin runtime. Blocks until the daemon signals shutdown.
 ///
 /// This is the main entry point for Python plugins. Call at the end of
-/// your plugin script with your Plugin subclass instance.
+/// your plugin script with your `HostPlugin` subclass instance.
 #[pyfunction]
 #[pyo3(signature = (plugin, name=None, version=None))]
 pub(crate) fn run(
@@ -23,7 +23,7 @@ pub(crate) fn run(
         .with_state(PluginState::Persistent)
         .with_execution(ExecutionContext::Parallel);
 
-    let python_plugin = PythonPlugin::new(plugin);
+    let python_plugin = PythonPlugin::new(py, plugin)?;
 
     // Detach from the interpreter (releasing the GIL) while the Rust runtime
     // runs the blocking event loop. PythonPlugin's trait methods re-attach

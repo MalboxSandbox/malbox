@@ -65,17 +65,66 @@ class Context:
     def task(self) -> TaskInfo: ...
     def results(self) -> ResultSink: ...
     def progress(self, pct: float, message: str) -> None: ...
-    def emit_event(self, event: Event) -> None: ...
+    def emit(self, kind: str, data: Any) -> None:
+        """Publish a custom event into the current detonation; every plugin
+        taking part receives it as a ``Custom`` event."""
+    def note(self, text: str) -> None:
+        """Add ``<plugin>: <text>`` to the detonation timeline. Only during a
+        detonation."""
     def warn(self, message: str) -> None: ...
     def mark_collected(self, path: str | Path) -> None: ...
     def shared_put(self, key: str, value: Any) -> None: ...
     def drop_artifact(self) -> None: ...
 
+EventKind: TypeAlias = Literal[
+    "TaskCreated",
+    "TaskStarting",
+    "TaskCompleted",
+    "TaskFailed",
+    "TaskCanceled",
+    "PluginStarted",
+    "PluginStopped",
+    "ConfigReloaded",
+    "DetonationStarted",
+    "SampleCreated",
+    "ProcessExited",
+    "Reboot",
+    "DetonationStopped",
+    "Custom",
+]
+
 class Event:
+    """An event delivered to ``HostPlugin.on_event``."""
+
     @property
-    def kind(self) -> str: ...
+    def kind(self) -> EventKind: ...
     @property
-    def id(self) -> int | None: ...
+    def id(self) -> int | None:
+        """Task id of task events, plugin id of plugin events."""
+    @property
+    def sample(self) -> SampleProcess | None:
+        """The sample process of ``SampleCreated``."""
+    @property
+    def pid(self) -> int | None:
+        """Process id of ``SampleCreated`` and ``ProcessExited``."""
+    @property
+    def exit_code(self) -> int | None:
+        """Exit code of ``ProcessExited``, when the guest reported one."""
+    @property
+    def phase(self) -> Literal["begin", "done"] | None:
+        """Phase of ``Reboot``."""
+    @property
+    def reason(self) -> str | None:
+        """Why the detonation ended, for ``DetonationStopped``."""
+    @property
+    def name(self) -> str | None:
+        """Kind of a ``Custom`` event."""
+    @property
+    def source(self) -> str | None:
+        """Publisher of a ``Custom`` event; ``malbox`` for the daemon."""
+    @property
+    def data(self) -> Any:
+        """Payload of a ``Custom`` event."""
     @staticmethod
     def task_created(task_id: int) -> Event: ...
     @staticmethod
@@ -91,15 +140,19 @@ class Event:
     @staticmethod
     def plugin_stopped(plugin_id: int) -> Event: ...
     @staticmethod
-    def sample_started(sample_id: int) -> Event: ...
-    @staticmethod
-    def sample_stopped(sample_id: int) -> Event: ...
-    @staticmethod
-    def sample_result_produced(sample_id: int) -> Event: ...
-    @staticmethod
-    def daemon_shutdown() -> Event: ...
-    @staticmethod
     def config_reloaded() -> Event: ...
+    @staticmethod
+    def detonation_started() -> Event: ...
+    @staticmethod
+    def sample_created(pid: int, image: str, suspended: bool) -> Event: ...
+    @staticmethod
+    def process_exited(pid: int, exit_code: int | None = None) -> Event: ...
+    @staticmethod
+    def reboot(phase: Literal["begin", "done"]) -> Event: ...
+    @staticmethod
+    def detonation_stopped(reason: str) -> Event: ...
+    @staticmethod
+    def custom(name: str, source: str, data: Any) -> Event: ...
 
 class HealthStatus:
     @property
@@ -367,16 +420,115 @@ class SectionBuilder:
     def block(self, block: Block) -> SectionBuilder: ...
     def get_blocks(self) -> list[Block]: ...
 
-class Plugin:
+class SampleProcess:
+    """A process launched in the guest."""
+
+    def __init__(self, pid: int, image: str, suspended: bool) -> None: ...
+    @property
+    def pid(self) -> int: ...
+    @property
+    def image(self) -> str: ...
+    @property
+    def suspended(self) -> bool: ...
+
+class LaunchOutcome:
+    """A process ``HostPlugin.create_process`` started in the guest."""
+
+    def __init__(self, pid: int, suspended: bool) -> None: ...
+    @property
+    def pid(self) -> int: ...
+    @property
+    def suspended(self) -> bool:
+        """Whether the process is still stopped and needs ``resume_process``."""
+
+class ExecOutput:
+    """Result of a command run in the guest with ``Detonation.exec``."""
+
+    def __init__(
+        self,
+        exit_code: int | None,
+        stdout: str,
+        stderr: str,
+        truncated: bool,
+    ) -> None: ...
+    @property
+    def exit_code(self) -> int | None: ...
+    @property
+    def stdout(self) -> str: ...
+    @property
+    def stderr(self) -> str: ...
+    @property
+    def truncated(self) -> bool: ...
+
+class Detonation:
+    """The detonation a host plugin runs in ``HostPlugin.run_detonation``.
+
+    Only valid inside ``run_detonation``, on the thread running it. A refused
+    or failed request raises ``RuntimeError("<code>: <message>")``; an
+    operation the daemon does not support raises ``NotImplementedError``.
+    """
+
+    def plan(self) -> dict[str, Any]:
+        """Return ``{"package": name, "spec": launch spec}``."""
+    def run_package(self) -> None:
+        """Run the resolved detonation package as the daemon does without a
+        runner: launch it, apply its rules, and return once the detonation
+        has stopped."""
+    def launch(
+        self,
+        argv: list[str] | None = None,
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+    ) -> SampleProcess:
+        """Launch ``argv`` in the guest, or the resolved package spec when
+        called without arguments. ``cwd`` and ``env`` require ``argv``."""
+    def exec(self, argv: list[str], timeout: float = 60.0) -> ExecOutput: ...
+    def push_file(self, host_path: str | Path, guest_name: str) -> None: ...
+    def kill(self, pid: int) -> None: ...
+    def reboot(self) -> None: ...
+    def wait(
+        self,
+        timeout: float = 0.0,
+        kinds: list[EventKind] | None = None,
+    ) -> Event | None:
+        """Wait up to ``timeout`` seconds for an event whose kind is in
+        ``kinds`` (any kind when omitted); ``None`` when the wait timed out.
+        ``DetonationStopped`` is returned whatever ``kinds`` says. An unknown
+        kind raises ``ValueError``."""
+    def remaining(self) -> float:
+        """Seconds left in the observation window."""
+    def stop(self) -> None: ...
+    def input(self, action: Any) -> None: ...
+    def screenshot(self) -> bytes: ...
+
+class HostPlugin:
+    """Base class of Python host plugins.
+
+    A plugin does a job by overriding its method; the base class versions
+    raise ``NotImplementedError``. A plugin that overrides ``create_process``
+    must also override ``resume_process``; ``run`` raises ``TypeError`` otherwise.
+    """
+
     def __init__(self) -> None: ...
-    def on_task(self, ctx: Context) -> None: ...
     def on_start(self, config: dict[str, str]) -> None: ...
     def on_stop(self) -> None: ...
+    def on_event(self, ctx: Context, event: Event) -> None:
+        """Handle a system or detonation event; check ``event.kind``. The
+        sample is not launched before the ``DetonationStarted`` handler has
+        returned, nor resumed before the ``SampleCreated`` one has."""
     def health_check(self) -> HealthStatus: ...
-    def on_event(self, event: Event) -> None: ...
+    def analyze_artifact(self, ctx: Context) -> None:
+        """Job: analyze the artifact ``ctx`` describes."""
+    def run_detonation(self, ctx: Context, detonation: Detonation) -> None:
+        """Job: run the whole detonation; returning ends it."""
+    def create_process(self, ctx: Context, spec: dict[str, Any]) -> LaunchOutcome:
+        """Job: create the sample process in the guest from outside it.
+        ``spec`` has keys ``argv``, ``cwd``, ``env``, ``suspended``, ``sample``."""
+    def resume_process(self, ctx: Context, pid: int) -> None:
+        """Resume process ``pid`` that ``create_process`` created suspended."""
 
 def run(
-    plugin: Plugin,
+    plugin: HostPlugin,
     name: str | None = None,
     version: str | None = None,
 ) -> None: ...

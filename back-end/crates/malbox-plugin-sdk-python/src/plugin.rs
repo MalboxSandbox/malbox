@@ -1,21 +1,33 @@
 use malbox_plugin_sdk::context::Context;
 use malbox_plugin_sdk::error::{Result, SdkError};
 use malbox_plugin_sdk::health::HealthStatus;
-use malbox_plugin_sdk::plugin::{HostPlugin, Plugin};
-use malbox_plugin_transport::messages::events::Event;
+use malbox_plugin_sdk::plugin::host::{
+    AnalyzeArtifact, CreateProcess, HostJobs, HostPlugin, RunDetonation,
+};
+use malbox_plugin_sdk::{Detonation, Event, LaunchOutcome, LaunchSpec};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 
-use crate::types::context::PyContext;
+use crate::types::context::{PyContext, json_to_py};
+use crate::types::detonation::{PyDetonation, PyLaunchOutcome};
 use crate::types::event::PyEvent;
 use crate::types::health::PyHealthStatus;
 
-/// Python base class for plugins. Users subclass this.
-/// All handler methods have default no-op implementations.
-#[pyclass(name = "Plugin", module = "malbox_plugin_sdk", subclass)]
+/// Python base class for host plugins. Users subclass this.
+///
+/// `on_start`, `on_stop`, `on_event` and `health_check` have no-op defaults.
+/// The job methods raise `NotImplementedError`; a subclass does a job by
+/// overriding its method.
+#[pyclass(name = "HostPlugin", module = "malbox_plugin_sdk", subclass)]
 #[derive(Debug)]
 pub(crate) struct PyPlugin;
+
+/// The `NotImplementedError` a job method of the base class raises.
+fn not_implemented(name: &str) -> PyErr {
+    pyo3::exceptions::PyNotImplementedError::new_err(format!("{name} is not implemented"))
+}
 
 #[pymethods]
 #[expect(
@@ -29,10 +41,6 @@ impl PyPlugin {
         Self
     }
 
-    fn on_task(&self, _ctx: &PyContext) -> PyResult<()> {
-        Ok(())
-    }
-
     fn on_start(&self, _config: &Bound<'_, PyDict>) -> PyResult<()> {
         Ok(())
     }
@@ -41,40 +49,140 @@ impl PyPlugin {
         Ok(())
     }
 
+    fn on_event(&self, _ctx: &Bound<'_, PyAny>, _event: &Bound<'_, PyAny>) -> PyResult<()> {
+        Ok(())
+    }
+
     fn health_check(&self) -> PyHealthStatus {
         PyHealthStatus::default_healthy()
     }
 
-    fn on_event(&self, _event: &PyEvent) -> PyResult<()> {
-        Ok(())
+    fn analyze_artifact(&self, _ctx: &Bound<'_, PyAny>) -> PyResult<()> {
+        Err(not_implemented("analyze_artifact"))
+    }
+
+    fn run_detonation(
+        &self,
+        _ctx: &Bound<'_, PyAny>,
+        _detonation: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        Err(not_implemented("run_detonation"))
+    }
+
+    fn create_process(&self, _ctx: &Bound<'_, PyAny>, _spec: &Bound<'_, PyAny>) -> PyResult<()> {
+        Err(not_implemented("create_process"))
+    }
+
+    fn resume_process(&self, _ctx: &Bound<'_, PyAny>, _pid: &Bound<'_, PyAny>) -> PyResult<()> {
+        Err(not_implemented("resume_process"))
     }
 }
 
-/// Adapter that wraps a Python Plugin subclass and implements the Rust Plugin trait.
+/// Adapter that wraps a Python `HostPlugin` subclass and implements the Rust
+/// host plugin traits.
 pub(crate) struct PythonPlugin {
     py_plugin: Py<PyAny>,
 }
 
 impl PythonPlugin {
-    pub(crate) fn new(py_plugin: Py<PyAny>) -> Self {
-        Self { py_plugin }
+    /// Wrap `py_plugin`, rejecting a plugin that overrides `create_process`
+    /// without `resume_process`: the stock resume cannot resume a process it
+    /// did not create, so such a plugin would leave suspended samples stuck.
+    pub(crate) fn new(py: Python<'_>, py_plugin: Py<PyAny>) -> PyResult<Self> {
+        let plugin = Self { py_plugin };
+        if plugin.overrides(py, "create_process")? && !plugin.overrides(py, "resume_process")? {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "a plugin that overrides create_process must also override resume_process",
+            ));
+        }
+        Ok(plugin)
+    }
+
+    /// Whether the plugin's class overrides the base class method `name`.
+    fn overrides(&self, py: Python<'_>, name: &str) -> PyResult<bool> {
+        let own = self.py_plugin.bind(py).get_type().getattr(name)?;
+        let base = py.get_type::<PyPlugin>().getattr(name)?;
+        Ok(!own.is(&base))
+    }
+
+    /// Call method `name` with a `Context` for `ctx` followed by `args`,
+    /// awaiting a returned coroutine, and pass the result to `finish`.
+    ///
+    /// The `Context` is invalidated once the call is done.
+    fn call_with_ctx<T>(
+        &self,
+        ctx: &Context,
+        name: &str,
+        args: impl for<'py> FnOnce(Python<'py>) -> PyResult<Vec<Bound<'py, PyAny>>>,
+        finish: impl for<'py> FnOnce(Bound<'py, PyAny>) -> PyResult<T>,
+    ) -> Result<T> {
+        Python::attach(|py| {
+            // SAFETY: `valid` is cleared below once the handler (and the
+            // coroutine it may have returned) has finished, while `ctx` is
+            // still borrowed, so the PyContext never outlives `ctx`.
+            let (py_ctx, valid) = unsafe { PyContext::from_ref(ctx) };
+            let result = (|| {
+                let mut call_args = vec![Bound::new(py, py_ctx)?.into_any()];
+                call_args.extend(args(py)?);
+                let args = pyo3::types::PyTuple::new(py, call_args)?;
+                let result = self.py_plugin.bind(py).call_method1(name, args)?;
+                finish(resolve(py, result)?)
+            })();
+            valid.store(false, Ordering::Release);
+            result
+        })
+        .map_err(|e| py_err(&e))
     }
 }
 
-/// Drive `result` to completion on a fresh event loop if the handler returned a coroutine.
-fn maybe_await(py: Python<'_>, result: &Bound<'_, PyAny>) -> PyResult<()> {
+/// Run `result` to completion on a fresh event loop if the handler returned
+/// a coroutine; the handler's value otherwise.
+fn resolve<'py>(py: Python<'py>, result: Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let asyncio = py.import("asyncio")?;
-    let is_coro: bool = asyncio.call_method1("iscoroutine", (result,))?.extract()?;
-    if is_coro {
-        let event_loop = asyncio.call_method0("new_event_loop")?;
-        let run_result = event_loop.call_method1("run_until_complete", (result,));
-        event_loop.call_method0("close")?;
-        run_result?;
+    let is_coro: bool = asyncio.call_method1("iscoroutine", (&result,))?.extract()?;
+    if !is_coro {
+        return Ok(result);
     }
-    Ok(())
+    let event_loop = asyncio.call_method0("new_event_loop")?;
+    let run_result = event_loop.call_method1("run_until_complete", (result,));
+    event_loop.call_method0("close")?;
+    run_result
 }
 
-impl Plugin for PythonPlugin {
+fn py_err(e: &PyErr) -> SdkError {
+    SdkError::Plugin(Box::new(PythonError(e.to_string())))
+}
+
+impl HostPlugin for PythonPlugin {
+    fn on_start(&self, config: &HashMap<String, String>) -> Result<()> {
+        Python::attach(|py| {
+            let dict = PyDict::new(py);
+            for (k, v) in config {
+                dict.set_item(k, v)?;
+            }
+            let result = self.py_plugin.bind(py).call_method1("on_start", (dict,))?;
+            resolve(py, result).map(drop)
+        })
+        .map_err(|e| py_err(&e))
+    }
+
+    fn on_stop(&self) -> Result<()> {
+        Python::attach(|py| {
+            let result = self.py_plugin.bind(py).call_method0("on_stop")?;
+            resolve(py, result).map(drop)
+        })
+        .map_err(|e| py_err(&e))
+    }
+
+    fn on_event(&self, ctx: &Context, event: &Event) -> Result<()> {
+        self.call_with_ctx(
+            ctx,
+            "on_event",
+            |py| Ok(vec![Bound::new(py, PyEvent::from(event))?.into_any()]),
+            |_| Ok(()),
+        )
+    }
+
     fn health_check(&self) -> HealthStatus {
         Python::attach(|py| {
             let result = self.py_plugin.call_method0(py, "health_check");
@@ -93,59 +201,86 @@ impl Plugin for PythonPlugin {
             }
         })
     }
+
+    fn jobs(&self) -> HostJobs<Self> {
+        let (analyze, run, create) = Python::attach(|py| {
+            let has = |name: &str| {
+                self.overrides(py, name).unwrap_or_else(|e| {
+                    tracing::warn!("cannot inspect {name}: {e}");
+                    false
+                })
+            };
+            (
+                has("analyze_artifact"),
+                has("run_detonation"),
+                has("create_process"),
+            )
+        });
+        let mut jobs = HostJobs::new();
+        if analyze {
+            jobs = jobs.analyze_artifact();
+        }
+        if run {
+            jobs = jobs.run_detonation();
+        }
+        if create {
+            jobs = jobs.create_process();
+        }
+        jobs
+    }
 }
 
-impl HostPlugin for PythonPlugin {
-    fn on_task(&self, ctx: &Context) -> Result<()> {
-        Python::attach(|py| {
-            // SAFETY: `valid` is cleared right after the handler call returns,
-            // while `ctx` is still borrowed, so the PyContext never dereferences
-            // the pointer after `ctx` is gone.
-            let (py_ctx, valid) = unsafe { PyContext::from_ref(ctx) };
+impl AnalyzeArtifact for PythonPlugin {
+    fn analyze_artifact(&self, ctx: &Context) -> Result<()> {
+        self.call_with_ctx(ctx, "analyze_artifact", |_| Ok(Vec::new()), |_| Ok(()))
+    }
+}
 
-            let result = self.py_plugin.call_method1(py, "on_task", (py_ctx,));
-            valid.store(false, std::sync::atomic::Ordering::Release);
+impl RunDetonation for PythonPlugin {
+    fn run_detonation(&self, ctx: &Context, detonation: &Detonation<'_>) -> Result<()> {
+        // SAFETY: `valid` is cleared once the handler has returned, while
+        // `detonation` is still borrowed, so the Python object never reaches
+        // the `Detonation` after it is gone.
+        let (py_detonation, valid) = unsafe { PyDetonation::from_ref(detonation) };
+        let result = self.call_with_ctx(
+            ctx,
+            "run_detonation",
+            |py| Ok(vec![Bound::new(py, py_detonation)?.into_any()]),
+            |_| Ok(()),
+        );
+        valid.store(false, Ordering::Release);
+        result
+    }
+}
 
-            let result = result?;
-            maybe_await(py, result.bind(py))?;
-            Ok(())
+impl CreateProcess for PythonPlugin {
+    fn create_process(&self, ctx: &Context, spec: &LaunchSpec) -> Result<LaunchOutcome> {
+        let spec = serde_json::to_value(spec)?;
+        let outcome = self.call_with_ctx(
+            ctx,
+            "create_process",
+            |py| Ok(vec![json_to_py(py, &spec)?.into_bound(py)]),
+            |result| {
+                Ok(result
+                    .cast::<PyLaunchOutcome>()
+                    .ok()
+                    .map(|outcome| LaunchOutcome::new(outcome.get().pid, outcome.get().suspended)))
+            },
+        )?;
+        outcome.ok_or_else(|| {
+            SdkError::Plugin(Box::new(PythonError(
+                "create_process must return LaunchOutcome".into(),
+            )))
         })
-        .map_err(|e: PyErr| SdkError::Plugin(Box::new(PythonError(e.to_string()))))
     }
 
-    fn on_start(&self, config: HashMap<String, String>) -> Result<()> {
-        Python::attach(|py| {
-            let dict = PyDict::new(py);
-            for (k, v) in &config {
-                dict.set_item(k, v)?;
-            }
-
-            let result = self.py_plugin.call_method1(py, "on_start", (dict,))?;
-            maybe_await(py, result.bind(py))?;
-            Ok(())
-        })
-        .map_err(|e: PyErr| SdkError::Plugin(Box::new(PythonError(e.to_string()))))
-    }
-
-    fn on_stop(&self) -> Result<()> {
-        Python::attach(|py| {
-            let result = self.py_plugin.call_method0(py, "on_stop")?;
-            maybe_await(py, result.bind(py))?;
-            Ok(())
-        })
-        .map_err(|e: PyErr| SdkError::Plugin(Box::new(PythonError(e.to_string()))))
-    }
-
-    fn on_event(&self, event: Event) -> Result<()> {
-        Python::attach(|py| {
-            let py_event = PyEvent::from(event);
-
-            let result = self.py_plugin.call_method1(py, "on_event", (py_event,))?;
-
-            maybe_await(py, result.bind(py))?;
-            Ok(())
-        })
-        .map_err(|e: PyErr| SdkError::Plugin(Box::new(PythonError(e.to_string()))))
+    fn resume_process(&self, ctx: &Context, pid: u32) -> Result<()> {
+        self.call_with_ctx(
+            ctx,
+            "resume_process",
+            |py| Ok(vec![pid.into_pyobject(py)?.into_any()]),
+            |_| Ok(()),
+        )
     }
 }
 
