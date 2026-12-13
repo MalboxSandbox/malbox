@@ -6,9 +6,12 @@ edition = "2024"
 [dependencies]
 malbox-cli-common = { path = "../../crates/malbox-cli-common" }
 malbox-config = { path = "../../crates/malbox-config" }
+malbox-guest-profile = { path = "../../crates/malbox-guest-profile" }
+malbox-pki = { path = "../../crates/malbox-pki" }
 malbox-installer = { path = "../../crates/malbox-installer" }
 malbox-plugin-registry = { path = "../../crates/malbox-plugin-registry" }
 malbox-plugin-manifest = { path = "../../crates/malbox-plugin-manifest" }
+malbox-build-preset = { path = "../../crates/malbox-build-preset" }
 malbox-plugin-wasm = { path = "../../crates/malbox-plugin-wasm", features = ["redirect"] }
 malbox-report = { path = "../../crates/malbox-report" }
 malbox-tracing = { path = "../../crates/malbox-tracing" }
@@ -28,6 +31,7 @@ which = "8.0.3"
 uuid = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
+getrandom = { workspace = true }
 
 [lints]
 workspace = true

@@ -120,7 +120,7 @@ impl Command for TestCommand {
         let mut config = self.job_config(&manifest, &connector)?;
         let timeout = Duration::from_secs(
             self.timeout
-                .or(manifest.routing.timeout)
+                .or(manifest.routing().timeout)
                 .unwrap_or(DEFAULT_TIMEOUT_SECS),
         );
         let sample_path = self.artifact.clone().unwrap_or_default();

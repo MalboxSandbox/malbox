@@ -71,6 +71,9 @@ pub struct ProvisionRequest {
     /// Guest plugins to install during provisioning.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plugins: Option<Vec<String>>,
+    /// Guest profile template for the snapshot's guest names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guest_profile: Option<String>,
     /// Name of the snapshot to take after provisioning.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<String>,

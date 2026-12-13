@@ -4,6 +4,7 @@ use malbox_cli_common::context::Context;
 use malbox_cli_common::error::Result;
 
 pub(crate) mod config;
+mod guest;
 pub(crate) mod install;
 pub(crate) mod plugin;
 pub(crate) mod provider;
@@ -39,6 +40,8 @@ pub(crate) enum DaemonCommands {
     Plugin(plugin::PluginCommand),
     /// Inspect and rebuild the search index
     Search(search::SearchCommand),
+    /// Preview guest profiles
+    Guest(guest::GuestCommand),
 }
 
 impl Command for DaemonCommand {
@@ -51,6 +54,7 @@ impl Command for DaemonCommand {
             DaemonCommands::Provider(cmd) => cmd.execute(ctx).await,
             DaemonCommands::Plugin(cmd) => cmd.execute(ctx).await,
             DaemonCommands::Search(cmd) => cmd.execute(ctx).await,
+            DaemonCommands::Guest(cmd) => cmd.execute(ctx).await,
         }
     }
 }

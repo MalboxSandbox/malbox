@@ -101,6 +101,10 @@ struct ProvisionArgs {
     /// Guest plugin names to deploy (resolved from daemon's plugin registry)
     #[arg(long, num_args = 1..)]
     plugins: Option<Vec<String>>,
+    /// Guest profile template for the snapshot's guest names (default: the
+    /// base snapshot's guest profile, else the daemon's `[guest] default_profile`)
+    #[arg(long)]
+    guest_profile: Option<String>,
 }
 
 impl Command for MachineCommand {
@@ -314,6 +318,7 @@ async fn provision(ctx: &Context, args: ProvisionArgs) -> Result<()> {
         provisioner: args.provisioner,
         config,
         plugins: args.plugins,
+        guest_profile: args.guest_profile,
         snapshot: args.snapshot,
         revert_to: args.revert_to,
     };
