@@ -1,0 +1,30 @@
+---
+title: "Database settings"
+sidebarTitle: "Database"
+description: "Configure the PostgreSQL connection in malbox.toml, including host, port, user, password, and environment-variable fallbacks."
+icon: "database"
+---
+
+The `[database]` section of `malbox.toml` configures the daemon's PostgreSQL connection. The database is named `malbox`; `malbox daemon install` creates it during [PostgreSQL setup](/reference/cli/malbox-daemon#postgresql-setup).
+
+## `[database]`
+
+```toml
+[database]
+host = "127.0.0.1"
+port = 5432
+# Falls back to PGUSER, then the daemon's OS user.
+user = "malbox"
+# PGPASSWORD still applies when this field is omitted.
+# Local trust or peer authentication needs no password.
+password = "secret"
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `host` | `string` | No (default `127.0.0.1`) | PostgreSQL server hostname or IP address. |
+| `port` | `u16` | No (default `5432`) | PostgreSQL server port. |
+| `user` | `string` | No | Connection role. If omitted, uses `PGUSER`, then the OS user running the daemon. |
+| `password` | `string` | No | Password for `user`. Honors `PGPASSWORD` when omitted. Not required for local trust or peer authentication. |
+
+The database name is fixed, so it is not a configurable field. Connection-user resolution follows `psql`: an explicit `user` takes precedence over `PGUSER`, followed by the daemon's OS user.

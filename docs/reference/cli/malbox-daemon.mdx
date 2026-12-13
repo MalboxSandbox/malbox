@@ -1,6 +1,7 @@
 ---
 title: "malbox daemon"
 description: "CLI reference for host-local Malbox daemon administration"
+icon: "square-terminal"
 ---
 
 The `malbox daemon` subcommands manage the host-local daemon installation: installing and upgrading Malbox, generating configuration, controlling which virtualization providers are compiled in, and installing plugins from the registry.
@@ -105,7 +106,7 @@ malbox daemon upgrade --reconfigure
 
 Re-run `--reconfigure` and keep the same managed choice: the installer then reconfigures and restarts the instance with mmap enabled.
 
-See the [`[search]` reference](/reference/configuration/search) for the resulting configuration.
+See the [`[search]` reference](/reference/results/search) for the resulting configuration.
 
 ### Blob storage
 
@@ -196,7 +197,7 @@ This command also writes a `cli.toml` alongside the daemon configuration so the 
 
 ## search
 
-Inspect and rebuild the search index of a running daemon. These commands call the daemon's HTTP API, so the daemon must be running. See [Search](/task-management/search) for the query language and API.
+Inspect and rebuild the search index of a running daemon. These commands call the daemon's HTTP API, so the daemon must be running. See [Search](/results/search) for the query language and API.
 
 ### search status
 
@@ -325,9 +326,9 @@ malbox daemon plugin install acme-corp/custom-plugin
 malbox daemon plugin install ./my-plugin
 ```
 
-For host plugins, `install` also downloads and checks the datasets declared in [`[data.<name>]`](/reference/configuration/plugins#data-%3Cname%3E) and records their hashes in `malbox-pins.json` in the plugin directory. Reinstall the plugin to pick up a new dataset.
+For host plugins, `install` also downloads and checks the datasets declared in [`[data.<name>]`](/reference/plugins/manifest#data-%3Cname%3E) and records their hashes in `malbox-pins.json` in the plugin directory. Reinstall the plugin to pick up a new dataset.
 
-For a [WASM plugin](/plugin-system/configuration#wasm-plugins), installing grants the capabilities its manifest declares in [`[capabilities]`](/reference/configuration/plugins#capabilities), without a prompt. `install` shows them in a `Granting capabilities` step, for example `egress: mb-api.abuse.ch:443; secrets: auth_key; sample: no; rate: 30/min`.
+For a [WASM plugin](/host-plugins/wasm#capabilities), installing grants the capabilities its manifest declares in [`[capabilities]`](/reference/plugins/manifest#capabilities), without a prompt. `install` shows them in a `Granting capabilities` step, for example `egress: mb-api.abuse.ch:443; secrets: auth_key; sample: no; rate: 30/min`.
 
 #### Release selection and plugin API compatibility
 
@@ -392,7 +393,7 @@ Updates run the same plugin API and release checks as [`install`](#release-selec
 
 When you update a single plugin that's already up to date, `update` offers to reinstall it. For a plugin pinned with `--rev`, the prompt offers to rebuild the same commit. The prompt defaults to No, and non-interactive runs skip the reinstall unless you pass `--force` or `-y`. When you update all plugins, Malbox doesn't prompt and reports up-to-date plugins as such.
 
-An update installs the capabilities the new version of a [WASM plugin](/plugin-system/configuration#wasm-plugins) declares. When they differ from the installed version's, `update` prints the new grants under the plugin's line, or `capabilities removed`.
+An update installs the capabilities the new version of a [WASM plugin](/host-plugins/wasm#capabilities) declares. When they differ from the installed version's, `update` prints the new grants under the plugin's line, or `capabilities removed`.
 
 ```bash
 # Update every installed plugin
@@ -461,7 +462,7 @@ malbox daemon plugin verify <path>
 `verify` checks that:
 
 - `plugin.toml` is valid.
-- The plugin API can be determined, from the binary built with the plugin SDK or from `[plugin] api` for Python plugins, and this Malbox supports it.
+- The plugin API can be determined, from the binary built with the plugin SDK, or from `[plugin] api` for Python plugins and for binaries without an embedded API (such as `quiet` builds), and this Malbox supports it.
 - For a tarball, the file name matches the `name` and `version` in `plugin.toml`.
 
 The command exits with a non-zero status if it finds any problem. With the global `--format json` flag, it prints:
@@ -471,7 +472,7 @@ The command exits with a non-zero status if it finds any problem. With the globa
   "name": "yara-scanner",
   "version": "1.2.0",
   "type": "guest",
-  "api": "1.0",
+  "api": "3.0",
   "api_source": "binary",
   "compatible": true,
   "problems": []
@@ -480,104 +481,82 @@ The command exits with a non-zero status if it finds any problem. With the globa
 
 `api_source` is `binary` when the API came from the plugin binary and `manifest` when it came from `plugin.toml`. Fields that couldn't be determined are `null`.
 
-## Plugin registry configuration
+## guest
 
-`malbox daemon plugin` reads its registry settings from the `[plugins.registry]` section of the daemon configuration. When the section is omitted, the official registry is used.
+Use these host-local commands to preview [guest profiles](/reference/guest-plugins/guest-profiles), build guest plugin variants, inspect stored variants and check binaries for identifying strings. They do not require a running daemon.
 
-```toml
-[plugins]
-# Directory plugins are installed into.
-directory = "~/.config/malbox/plugins"
-# Reload plugins when files change in `directory`.
-watch = true
+The commands read the daemon configuration's [`[guest]`](/reference/guest-plugins/settings) settings. If no configuration file exists, they use the defaults.
 
-[plugins.registry]
-# GitHub repository hosting the registry index (owner/repo).
-repository = "MalboxSandbox/malbox-plugin-registry"
-# Local cache directory for downloaded index data and assets.
-cache_dir = "~/.cache/malbox/registry"
+### guest profile
+
+Preview the names a guest profile would assign to a snapshot and a detonation. The command resolves both instances and prints them as JSON without modifying a machine.
+
+```bash
+malbox daemon guest profile <name> [--platform windows|linux] [--machine <name>] [--plugins <plugin>...]
 ```
 
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `directory` | `path` | Platform config dir under `malbox/plugins` | Directory the daemon loads plugins from. |
-| `watch` | `bool` | `true` | Pick up plugins added to, changed in, or removed from `directory` while the daemon runs, without a restart. |
+| Argument / Flag | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `name` | `string` | Yes | - | Guest profile template name. `default` is the built-in one unless `profiles_dir` holds a `default.toml`. |
+| `--platform` | `windows` \| `linux` | No | `windows` | Guest platform to resolve for. |
+| `--machine` | `string` | No | `machine` | Machine name; its DNS label becomes `{machine_label}`. |
+| `--plugins` | `string[]` | No | `plugin` | Guest plugins to place in the snapshot. |
 
-With `watch = true`, the daemon reloads a plugin's directory shortly after its files stop changing, so you can install a plugin by copying its directory into `directory`:
+Each run selects new random values. The task instance uses example guest folders, such as `C:\Users\u\AppData\Local\Temp` or `/tmp` for `{temp}`, rather than querying a machine. An invalid template produces an error and a non-zero exit status.
 
-- **Added plugins** become available to new analyses.
-- **Removed plugins** are no longer selected for new analyses.
-- **Changed plugins**: ephemeral plugins use the new version on their next run, and persistent plugins restart with it.
+### guest build
 
-Reloads never interrupt a running analysis: a persistent plugin that is busy finishes its current job before it stops or restarts. If a changed `plugin.toml` fails to parse, the daemon keeps the previous version and logs a warning. Hidden files and `__pycache__` directories are ignored. With `watch = false`, the daemon loads plugins only at startup.
+Build multiple binaries from a guest plugin's source using a [build preset](/reference/guest-plugins/build-presets), then save the successful variants in the variant store. The source directory must contain the plugin's `plugin.toml` and meet the build preset's [build prerequisites](/reference/guest-plugins/build-presets#building-variants).
 
-Registry fields:
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `repository` | `string` | `MalboxSandbox/malbox-plugin-registry` | `owner/repo` of the registry index on GitHub. Point this at a fork or private mirror to use a different registry. |
-| `cache_dir` | `path` | Platform cache dir under `malbox/registry` | Where registry index data and downloaded assets are cached. |
-
-## Plugin pool and WASM configuration
-
-Three more `[plugins]` tables decide how host plugins are [pooled](/plugin-system/configuration#instance-pools) and how [WASM plugins](/plugin-system/configuration#wasm-plugins) run. The values below are the defaults.
-
-```toml
-[plugins.defaults]
-instances_min = 1                    # instances kept running (persistent plugins)
-instances_max = 1                    # concurrent instances per plugin
-recycle_after_tasks = 0              # restart an instance after N tasks; 0 = never
-
-[plugins.wasm]
-memory_mb = 512                      # cap for [capabilities] memory_mb
-# cache_dir = "..."                  # default: <paths.cache_dir>/wasm
-# secrets_dir = "..."                # default: <paths.config_dir>/secrets
-
-[plugins.overrides.wasm-malwarebazaar]
-instances_max = 2
-recycle_after_tasks = 100
-egress = ["mb-api.abuse.ch:443"]
+```bash
+malbox daemon guest build --source <dir> [--build-preset <name>] [--platform windows-x64|linux-x64]... [--count <n>]
 ```
 
-`[plugins.defaults]` applies to every host plugin:
+| Flag | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `--source` | `path` | Yes | - | Guest plugin source directory, with its `plugin.toml`. |
+| `--build-preset` | `string` | No | `[guest] default_build_preset` | Build preset. |
+| `--platform` | `windows-x64` \| `linux-x64` | No | the plugin's [`[build] platforms`](/reference/plugins/manifest#build) | Platform to build for. Repeat for several. |
+| `--count` | `integer` | No | `4` | Variants to build per platform. |
 
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `instances_min` | `integer` | `1` | Instances kept running for persistent plugins. Must not exceed `instances_max`. |
-| `instances_max` | `integer` | `1` | Most instances of one plugin running at once, each serving one task. Must be at least 1. |
-| `recycle_after_tasks` | `integer` | `0` | Restart a persistent instance after this many tasks. `0` never recycles. |
+For each stored variant, the command prints its ID, platform, build preset and SHA-256. A build or verification failure stops the command. See [Building variants](/reference/guest-plugins/build-presets#building-variants) for the build sequence.
 
-`[plugins.wasm]` applies to WASM plugins:
+### guest validate
 
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `memory_mb` | `integer` | `512` | Most linear memory in MiB a plugin's [`[capabilities] memory_mb`](/reference/configuration/plugins#capabilities) can get. A larger request is lowered to this cap, and the daemon logs a warning. At least 16. |
-| `cache_dir` | `path` | `<paths.cache_dir>/wasm` | Cache of compiled components. |
-| `secrets_dir` | `path` | `<paths.config_dir>/secrets` | Directory holding plugin secrets, one file per secret at `<secrets_dir>/<plugin>/<name>`. See [Secrets](/plugin-system/configuration#secrets). |
+Check a binary for denied strings and section names, and for symbols prohibited by the build preset. This checks an existing file without building or deploying it.
 
-Each `[plugins.overrides.<name>]` table replaces `instances_min`, `instances_max` or `recycle_after_tasks` for the plugin with that name. Its optional `egress` list narrows the destinations a WASM plugin may reach: the plugin gets only the `host:port` entries listed both here and in its manifest's `[capabilities] egress`. Without `egress`, the plugin gets its manifest's list; `egress = []` denies all.
-
-## Database configuration
-
-The daemon connects to PostgreSQL using discrete fields under `[database]`. The database name is fixed at `malbox` and is provisioned by `malbox daemon install`, so it no longer appears in the configuration.
-
-```toml
-[database]
-host = "127.0.0.1"
-port = 5432
-# Optional. Falls back to PGUSER, then the OS user the daemon runs as.
-user = "malbox"
-# Optional. PGPASSWORD still applies when omitted.
-# Local trust or peer authentication needs no password.
-password = "secret"
+```bash
+malbox daemon guest validate <file> [--build-preset <name>]
 ```
 
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `host` | `string` | No (default `127.0.0.1`) | PostgreSQL server hostname or IP address |
-| `port` | `u16` | No (default `5432`) | PostgreSQL server port |
-| `user` | `string` | No | Role to connect as. When omitted, resolution matches `psql`: `PGUSER` from the environment, then the OS user. |
-| `password` | `string` | No | Password for `user`. Honors `PGPASSWORD` when omitted. Not required for local trust or peer setups. |
+| Argument / Flag | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `file` | `path` | Yes | - | Binary to check. |
+| `--build-preset` | `string` | No | `[guest] default_build_preset` | Build preset whose `[validate] deny` list and `strip` setting apply. |
+
+The command prints all findings and exits with status 1 if it finds any. See [Binary validation](/reference/guest-plugins/build-presets#binary-validation) for the checks and the additional paths always included in the deny list.
+
+### guest variants
+
+List stored variants, optionally restricted to one plugin.
+
+```bash
+malbox daemon guest variants [plugin]
+```
+
+| Argument | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `plugin` | `string` | No | all | Only this plugin's variants. |
+
+The output identifies each variant's plugin, version, platform, build preset, kind (`agent` or `helper`), ID and build time. See [Variant selection](/reference/guest-plugins/build-presets#variant-selection) before retiring old variants: deployment can select any matching stored version.
+
+## Related configuration
+
+The commands above use settings from `malbox.toml`. Field references are organized by the feature they configure:
+
+- [Plugin loading and registry](/reference/plugins/loading): plugin directories, watching, reload behavior, and registry sources.
+- [Host runtime settings](/reference/host-plugins/settings): instance pools, WASM limits, secrets, and destination overrides.
+- [Database settings](/reference/configuration/database): PostgreSQL connection fields and environment fallbacks.
 
 ## completion
 

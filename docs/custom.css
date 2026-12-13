@@ -110,6 +110,23 @@ html[data-current-path="/changelog"] a.nav-anchor[href="/changelog"] svg {
   background: rgba(148, 163, 184, 0.08);
 }
 
+/* Keep page tags at normal weight without inheriting active-link text shadows. */
+.nav-tag-pill-text {
+  font-weight: 400;
+  text-shadow: none;
+}
+
+/* Sidebar page tags: `tag: "WIP"` in frontmatter renders yellow instead of the primary color. */
+.nav-tag-pill-text[data-nav-tag="WIP"] {
+  color: #b45309;
+  background-color: #fef3c7;
+}
+
+.dark .nav-tag-pill-text[data-nav-tag="WIP"] {
+  color: #fbbf24;
+  background-color: rgba(251, 191, 36, 0.12);
+}
+
 .rm-dot {
   width: 6px;
   height: 6px;
@@ -411,6 +428,146 @@ html[data-current-path="/changelog"] a.nav-anchor[href="/changelog"] svg {
 }
 
 /*
+ * Provider diagram (snippets/provider-diagram.jsx): the chips of the task tree in
+ * a fixed three-column grid. The second row joins the registry, the provider and
+ * the machine; the daemon and the provisioner sit above its ends, and the
+ * provider is a card with its capabilities listed below its name.
+ * --pv-card: width of the provider card.
+ */
+
+.pv {
+  overflow-x: auto;
+}
+
+.pv-grid {
+  --pv-card: 200px;
+  display: grid;
+  grid-template-columns: var(--tt-w) var(--pv-card) var(--tt-w);
+  gap: var(--tt-rowgap) var(--tt-colgap);
+  align-items: start;
+  width: max-content;
+}
+
+.pv-grid > * {
+  position: relative;
+}
+
+.pv-daemon,
+.pv-registry {
+  grid-column: 1;
+}
+
+.pv-provider {
+  grid-column: 2;
+  grid-row: 2;
+  border: 1px solid var(--tt-border);
+  border-radius: 8px;
+  background: var(--tt-card);
+}
+
+.pv-provisioner,
+.pv-machine {
+  grid-column: 3;
+}
+
+.pv-daemon,
+.pv-provisioner {
+  grid-row: 1;
+}
+
+.pv-registry,
+.pv-machine {
+  grid-row: 2;
+}
+
+/* The provider's name: a plugin chip that forms the top of the card. */
+.pv-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: calc(var(--tt-h) - 2px);
+  padding: 0 10px 0 7px;
+  border-bottom: 1px solid var(--tt-border);
+  border-radius: 7px 7px 0 0;
+  background: var(--tt-fill);
+  font-weight: 500;
+}
+
+.pv-head svg.icon {
+  background-color: var(--tt-accent);
+}
+
+.pv-caps {
+  padding: 7px 10px 6px 9px;
+}
+
+.pv-caps-title {
+  margin-bottom: 2px;
+  color: var(--tt-muted);
+  font-size: 0.6875rem;
+  font-weight: 500;
+}
+
+.pv-cap {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  font-weight: 500;
+}
+
+.pv-cap--more {
+  color: var(--tt-muted);
+}
+
+.pv .tt-tag {
+  text-transform: uppercase;
+}
+
+.pv-cap--required .tt-tag {
+  color: var(--tt-accent);
+}
+
+/* The provisioner links to its page; it keeps the chip's border, not the site's link underline. */
+.pv a.pv-provisioner {
+  border: 1px solid transparent;
+}
+
+.pv a.pv-provisioner:hover {
+  border: 1px solid var(--tt-dash);
+}
+
+.pv-go {
+  display: flex;
+  margin-left: auto;
+}
+
+.pv .pv-go svg.icon {
+  background-color: var(--tt-muted);
+}
+
+/* Lines: straight down from the daemon and the provisioner, straight across the row. */
+
+.pv-registry::before,
+.pv-machine::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--tt-rail) - 1px);
+  top: calc(-1px - var(--tt-rowgap));
+  height: var(--tt-rowgap);
+  border-left: 1px solid var(--tt-line);
+}
+
+.pv-provider::before,
+.pv-machine::after {
+  content: "";
+  position: absolute;
+  left: calc(-1px - var(--tt-colgap));
+  top: calc(var(--tt-h) / 2 - 1px);
+  width: var(--tt-colgap);
+  border-top: 1px solid var(--tt-line);
+}
+
+/*
  * Task flow and orchestrator diagram (snippets/task-flow.jsx,
  * snippets/orchestrator-diagram.jsx): SVGs that use the chip styles of the task
  * tree. Steps and files are outlined, the entry and end of a task are dashed
@@ -515,4 +672,60 @@ html[data-current-path="/changelog"] a.nav-anchor[href="/changelog"] svg {
   font-size: 11px;
   line-height: 16px;
   white-space: nowrap;
+}
+
+/* Callouts (<Note>, <Info>, <Tip>, <Check>, <Warning>, <Danger>): square corners,
+   a thin tinted border, faint tinted background, and body-colored text. Each type
+   sets one accent as an RGB triplet so the tints share a single source. */
+
+.callout[data-callout-type] {
+  --callout-accent: 100 116 139;
+  border-radius: 6px;
+  border: 1px solid rgb(var(--callout-accent) / 0.18);
+  background-color: rgb(var(--callout-accent) / 0.05);
+  padding: 12px 16px;
+  gap: 12px;
+}
+
+.callout[data-callout-type="note"] { --callout-accent: 81 108 249; }
+.callout[data-callout-type="info"] { --callout-accent: 100 116 139; }
+.callout[data-callout-type="tip"] { --callout-accent: 13 148 136; }
+.callout[data-callout-type="check"] { --callout-accent: 22 128 61; }
+.callout[data-callout-type="warning"] { --callout-accent: 180 83 9; }
+.callout[data-callout-type="danger"] { --callout-accent: 185 28 28; }
+
+.dark .callout[data-callout-type] {
+  border-color: rgb(var(--callout-accent) / 0.22);
+  background-color: rgb(var(--callout-accent) / 0.08);
+}
+
+.dark .callout[data-callout-type="note"] { --callout-accent: 140 160 255; }
+.dark .callout[data-callout-type="info"] { --callout-accent: 148 163 184; }
+.dark .callout[data-callout-type="tip"] { --callout-accent: 77 182 172; }
+.dark .callout[data-callout-type="check"] { --callout-accent: 74 186 120; }
+.dark .callout[data-callout-type="warning"] { --callout-accent: 230 170 70; }
+.dark .callout[data-callout-type="danger"] { --callout-accent: 239 110 110; }
+
+/* Icon carries the accent; sizes are normalized across types. */
+.callout[data-callout-type] [data-component-part="callout-icon"] svg {
+  width: 16px;
+  height: 16px;
+  color: rgb(var(--callout-accent));
+}
+
+/* Text stays body-colored instead of saturated type colors. */
+.callout[data-callout-type] [data-component-part="callout-content"] {
+  color: rgb(55 65 81);
+}
+
+.dark .callout[data-callout-type] [data-component-part="callout-content"] {
+  color: rgb(209 213 219);
+}
+
+.callout[data-callout-type] [data-component-part="callout-content"] a {
+  border-bottom-color: rgb(var(--callout-accent) / 0.7);
+}
+
+.callout[data-callout-type] [data-component-part="callout-content"] code {
+  background-color: rgb(var(--callout-accent) / 0.08);
 }

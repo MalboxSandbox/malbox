@@ -1,6 +1,7 @@
 ---
 title: "malbox"
 description: "CLI reference for the malbox command-line tool"
+icon: "square-terminal"
 ---
 
 The `malbox` CLI is the unified entry point for Malbox. Use it to submit samples, manage analysis tasks and machines, register VM images, and administer the daemon.
@@ -55,12 +56,12 @@ malbox task submit <file> [options]
 | `--deep-scan` | - | No | `false` | Ask plugins for a deeper, slower scan |
 | `--ignore-cache` | - | No | `false` | Do not reuse cached host plugin results |
 | `--password` | `string` | No | - | Password to try on encrypted content (repeatable) |
-| `--pick` | `string` | No | - | Archive member to detonate instead of the archive, as a glob matched against its full path or file name (repeatable). See [Picking archive members](/reference/tasks/detonation#picking-archive-members). |
-| `--detonate-alone` | - | No | `false` | Detonate files without copying their [archive siblings](/reference/tasks/detonation#archive-siblings) into the guest |
+| `--pick` | `string` | No | - | Archive member to detonate instead of the archive, as a glob matched against its full path or file name (repeatable). See [Picking archive members](/reference/orchestration/detonation#picking-archive-members). |
+| `--detonate-alone` | - | No | `false` | Detonate files without copying their [archive siblings](/reference/orchestration/detonation#archive-siblings) into the guest |
 | `--continue-after-extract` | - | No | `false` | Keep running later stages on an archive after `host-archive-extractor` extracted files from it, which it otherwise skips. Sets the plugin's `continue_after_extract` parameter; a `--param` for the same key wins. |
 | `--param` | `plugin.key=value` | No | - | Plugin parameter override (repeatable). The value is parsed as JSON, or used as a plain string if it is not valid JSON. |
 
-If you pass `--platform`, `--snapshot-id`, or `--machine-id`, the sample is detonated on a matching machine. Otherwise, it is detonated only if a [detonation profile](/reference/configuration/orchestration#detonation-profiles) matches its type. Host plugins run on the sample and on every analysed child artifact. See [Orchestration](/task-management/orchestration) for how artifacts and jobs work, and [Submission parameters](/reference/tasks/submission-parameters) for what the flags set.
+If you pass `--platform`, `--snapshot-id`, or `--machine-id`, the sample is detonated on a matching machine. Otherwise, it is detonated only if a [detonation profile](/reference/orchestration/settings#detonation-profiles) matches its type. Host plugins run on the sample and on every analysed child artifact. See [Orchestration](/orchestration/overview) for how artifacts and jobs work, and [Submission parameters](/reference/orchestration/submission-parameters) for what the flags set.
 
 ```bash
 malbox task submit archive.zip --password infected --param host-archive-extractor.passwords='["x"]'
@@ -156,7 +157,8 @@ malbox machine provision [machine] --provisioner <type> [options]
 | `--snapshot` | `string` | No | - | Snapshot name to create after provisioning |
 | `--revert-to` | `string` | No | `base` | Snapshot to revert to before provisioning |
 | `--config` | `string` | No | - | Provisioner config as JSON (for example, `'{"playbook": "setup.yml"}'`) |
-| `--plugins` | `string[]` | No | - | Guest plugin names to deploy (resolved from the daemon's plugin registry). The daemon issues the machine's guest plugin TLS credentials, which the provisioner installs with the plugins; see [Guest plugin authentication](/machinery/provisioners#guest-plugin-authentication) |
+| `--plugins` | `string[]` | No | - | Guest plugin names to deploy (resolved from the daemon's plugin registry). The daemon writes each plugin's port, directories and the machine's TLS credentials into the binary it deploys; see [Guest plugin authentication](/machines/provisioning#guest-plugin-authentication) |
+| `--guest-profile` | `string` | No | starting snapshot's, else `[guest] default_profile` | [Guest profile](/reference/guest-plugins/guest-profiles) template that names the guest's account, directories, files, tasks and ports. A starting snapshot that already has a guest profile cannot switch to another one; see [Guest profiles](/reference/machines/provisioning#guest-profiles) |
 
 ### machine provision-history
 

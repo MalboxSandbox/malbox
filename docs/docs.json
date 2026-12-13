@@ -1,186 +1,469 @@
 {
-    "$schema": "https://mintlify.com/docs.json",
-    "theme": "mint",
-    "name": "Malbox Docs",
-    "colors": {
-        "primary": "#516cf9",
-        "light": "#516cf9",
-        "dark": "#516cf9"
-    },
-    "banner": {
-        "content": "Documentation is still a work-in-progress! Some parts may be missing or incomplete.",
-        "dismissible": true
-    },
-    "icons": { "library": "lucide" },
-    "favicon": "/favicon.svg",
-    "navigation": {
-        "tabs": [
-            {
-                "tab": "Documentation",
-                "groups": [
-                    {
-                        "group": "Getting Started",
-                        "pages": ["index", "quickstart"]
-                    },
-                    {
-                        "group": "Plugin System",
-                        "pages": [
-                            "plugin-system/overview",
-                            "plugin-system/host-plugins",
-                            "plugin-system/guest-plugins",
-                            "plugin-system/connectors",
-                            "plugin-system/event-hooks",
-                            "plugin-system/configuration"
-                        ]
-                    },
-                    {
-                        "group": "Machinery",
-                        "pages": [
-                            "machinery/providers",
-                            "machinery/provisioners",
-                            "machinery/packer"
-                        ]
-                    },
-                    {
-                        "group": "Fundamentals",
-                        "pages": [
-                            "task-management/orchestration",
-                            "task-management/artifacts",
-                            "task-management/search"
-                        ]
-                    },
-                    {
-                        "group": "Contributing",
-                        "pages": [
-                            "contributing/guidelines",
-                            "contributing/dev-environment"
-                        ]
-                    }
-                ]
-            },
-            {
-                "tab": "Guides",
-                "groups": [
-                    {
-                        "group": "Installation",
-                        "pages": [
-                            "installation/automatic",
-                            "installation/manual"
-                        ]
-                    },
-                    {
-                        "group": "Plugin Development",
-                        "pages": [
-                            "plugin-guides/creating-a-rust-plugin",
-                            "plugin-guides/creating-a-cpp-plugin",
-                            "plugin-guides/creating-a-python-plugin",
-                            "plugin-guides/creating-a-wasm-plugin",
-                            "plugin-guides/creating-a-connector"
-                        ]
-                    }
-                ]
-            },
-{
-                "tab": "Reference",
-                "groups": [
-                    {
-                        "group": "CLI",
-                        "pages": [
-                            "reference/cli/malbox",
-                            "reference/cli/malbox-daemon",
-                            "reference/cli/malboxd"
-                        ]
-                    },
-                    {
-                        "group": "Configuration",
-                        "pages": [
-                            "reference/configuration/http",
-                            "reference/configuration/identify",
-                            "reference/configuration/orchestration",
-                            "reference/configuration/plugins",
-                            "reference/configuration/search",
-                            "reference/configuration/storage"
-                        ]
-                    },
-                    {
-                        "group": "Tasks",
-                        "pages": [
-                            "reference/tasks/tasks",
-                            "reference/tasks/artifacts",
-                            "reference/tasks/jobs",
-                            "reference/tasks/detonation",
-                            "reference/tasks/orchestrator",
-                            "reference/tasks/submission-parameters",
-                            "reference/tasks/artifact-types",
-                            "reference/tasks/api"
-                        ]
-                    },
-                    {
-                        "group": "Plugin SDK",
-                        "pages": [
-                        "reference/plugin-sdk/sdk",
-                        "reference/plugin-sdk/results",
-                        "reference/plugin-sdk/events"
-                    ]
-                    }
-                ]
-            }
-        ],
-        "global": {
-            "anchors": [
-                {
-                    "anchor": "Changelog",
-                    "href": "/changelog",
-                    "icon": "scroll-text"
-                },
-                {
-                    "anchor": "Roadmap",
-                    "href": "/roadmap",
-                    "icon": "map"
-                }
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "Malbox Docs",
+  "colors": {
+    "primary": "#516cf9",
+    "light": "#516cf9",
+    "dark": "#516cf9"
+  },
+  "banner": {
+    "content": "Documentation is still a work-in-progress! Some parts may be missing or incomplete.",
+    "dismissible": true
+  },
+  "icons": {
+    "library": "lucide"
+  },
+  "favicon": "/favicon.svg",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Getting started",
+            "icon": "rocket",
+            "pages": [
+              "index",
+              "installation/overview"
             ]
-        }
-    },
-    "redirects": [
-        {
-            "source": "/task-management/workers",
-            "destination": "/task-management/orchestration"
-        },
-        {
-            "source": "/reference/configuration/workers",
-            "destination": "/reference/configuration/orchestration"
-        },
-        {
-            "source": "/task-management/scheduling",
-            "destination": "/task-management/orchestration"
-        },
-        {
-            "source": "/reference/tasks/model",
-            "destination": "/reference/tasks/tasks"
-        }
+          },
+          {
+            "group": "Orchestration",
+            "icon": "workflow",
+            "pages": [
+              "orchestration/overview",
+              {
+                "group": "Sample execution",
+                "icon": "play",
+                "expanded": false,
+                "pages": [
+                  "orchestration/detonation",
+                  "orchestration/detonation-configuration"
+                ]
+              }
+            ]
+          },
+          {
+            "group": "Artifacts and search",
+            "icon": "folder-search",
+            "pages": [
+              "results/artifacts",
+              "results/search"
+            ]
+          },
+          {
+            "group": "Plugins",
+            "icon": "puzzle",
+            "pages": [
+              "plugins/overview",
+              "plugins/configuration",
+              {
+                "group": "Host plugins",
+                "icon": "server",
+                "expanded": false,
+                "pages": [
+                  "host-plugins/overview",
+                  "host-plugins/native",
+                  "host-plugins/wasm",
+                  "host-plugins/execution",
+                  "host-plugins/connectors",
+                  "host-plugins/event-hooks"
+                ]
+              },
+              {
+                "group": "Guest plugins",
+                "icon": "monitor",
+                "expanded": false,
+                "pages": [
+                  "guest-plugins/overview",
+                  "guest-plugins/agent",
+                  "guest-plugins/guest-profiles",
+                  "guest-plugins/build-presets"
+                ]
+              }
+            ]
+          },
+          {
+            "group": "Machinery",
+            "icon": "server",
+            "pages": [
+              "machines/providers",
+              "machines/provisioning",
+              "machines/sandbox-fingerprints"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Guides",
+        "groups": [
+          {
+            "group": "Installation",
+            "icon": "download",
+            "pages": [
+              "installation/automatic",
+              "installation/manual"
+            ]
+          },
+          {
+            "group": "Machinery",
+            "icon": "cpu",
+            "pages": [
+              "machines/base-images"
+            ]
+          },
+          {
+            "group": "Plugin development",
+            "icon": "code",
+            "pages": [
+              "plugin-guides/creating-a-rust-plugin",
+              "plugin-guides/creating-a-cpp-plugin",
+              "plugin-guides/creating-a-python-plugin",
+              "plugin-guides/creating-a-wasm-plugin",
+              "plugin-guides/creating-a-connector"
+            ]
+          },
+          {
+            "group": "Contributing",
+            "icon": "git-pull-request",
+            "pages": [
+              "contributing/dev-environment",
+              "contributing/guidelines"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Reference",
+        "groups": [
+          {
+            "group": "CLI and API",
+            "icon": "terminal",
+            "pages": [
+              "reference/cli/malbox",
+              "reference/cli/malbox-daemon",
+              "reference/cli/malboxd",
+              "reference/api/tasks"
+            ]
+          },
+          {
+            "group": "Orchestration",
+            "icon": "workflow",
+            "pages": [
+              "reference/orchestration/tasks",
+              "reference/orchestration/jobs",
+              "reference/orchestration/submission-parameters",
+              "reference/orchestration/settings",
+              {
+                "group": "Sample execution",
+                "icon": "play",
+                "expanded": false,
+                "pages": [
+                  "reference/orchestration/detonation",
+                  "reference/orchestration/detonation-packages",
+                  "reference/orchestration/detonators",
+                  "reference/orchestration/sessions"
+                ]
+              },
+              "reference/orchestration/orchestrator"
+            ]
+          },
+          {
+            "group": "Artifacts and search",
+            "icon": "folder-search",
+            "pages": [
+              "reference/results/artifacts",
+              "reference/results/artifact-types",
+              "reference/results/identification",
+              "reference/results/search"
+            ]
+          },
+          {
+            "group": "Plugins",
+            "icon": "puzzle",
+            "pages": [
+              "reference/plugins/manifest",
+              "reference/plugins/loading",
+              "reference/plugins/sdk",
+              "reference/plugins/results",
+              {
+                "group": "Host plugins",
+                "icon": "server",
+                "expanded": false,
+                "pages": [
+                  "reference/host-plugins/settings",
+                  "reference/host-plugins/events"
+                ]
+              },
+              {
+                "group": "Guest plugins",
+                "icon": "monitor",
+                "expanded": false,
+                "pages": [
+                  "reference/guest-plugins/settings",
+                  "reference/guest-plugins/guest-profiles",
+                  "reference/guest-plugins/build-presets"
+                ]
+              }
+            ]
+          },
+          {
+            "group": "Machinery",
+            "icon": "cpu",
+            "pages": [
+              "reference/machines/providers",
+              "reference/machines/provisioning",
+              "reference/machines/image-templates"
+            ]
+          },
+          {
+            "group": "Service configuration",
+            "icon": "settings",
+            "pages": [
+              "reference/configuration/http",
+              "reference/configuration/database",
+              "reference/configuration/storage"
+            ]
+          }
+        ]
+      }
     ],
-    "logo": {
-        "light": "/logo/light.svg",
-        "dark": "/logo/dark.svg"
-    },
-    "navbar": {
-        "primary": {
-            "type": "github",
-            "label": "Malbox Repository",
-            "href": "https://github.com/MalboxSandbox/malbox/"
+    "global": {
+      "anchors": [
+        {
+          "anchor": "Changelog",
+          "href": "/changelog",
+          "icon": "scroll-text"
+        },
+        {
+          "anchor": "Roadmap",
+          "href": "/roadmap",
+          "icon": "map"
         }
+      ]
+    }
+  },
+  "redirects": [
+    {
+      "source": "/guest-plugins/binary-variants",
+      "destination": "/guest-plugins/build-presets"
     },
-    "contextual": {
-        "options": ["copy", "view", "mcp"]
+    {
+      "source": "/guest-plugins/reducing-detection",
+      "destination": "/machines/sandbox-fingerprints"
     },
-    "footer": {
-        "socials": {
-            "x": "https://x.com/malbox_sandbox",
-            "github": "https://github.com/MalboxSandbox/malbox"
-        }
+    {
+      "source": "/plugin-system/guest-plugins",
+      "destination": "/guest-plugins/overview"
     },
-    "background": {
-      "decoration": "windows"
+    {
+      "source": "/task-management/stealth",
+      "destination": "/machines/sandbox-fingerprints"
     },
-    "description": "Documentation website for Malbox, the extensible, open-source solution for automated file sandboxing and analysis written in Rust."
+    {
+      "source": "/task-management/sample-launch",
+      "destination": "/orchestration/detonation"
+    },
+    {
+      "source": "/reference/configuration/guest",
+      "destination": "/reference/guest-plugins/settings"
+    },
+    {
+      "source": "/reference/tasks/detonation",
+      "destination": "/reference/orchestration/detonation"
+    },
+    {
+      "source": "/reference/tasks/launch-packages",
+      "destination": "/reference/orchestration/detonation-packages"
+    },
+    {
+      "source": "/reference/plugin-sdk/sessions",
+      "destination": "/reference/orchestration/sessions"
+    },
+    {
+      "source": "/task-management/workers",
+      "destination": "/orchestration/overview"
+    },
+    {
+      "source": "/reference/configuration/workers",
+      "destination": "/reference/orchestration/settings"
+    },
+    {
+      "source": "/task-management/scheduling",
+      "destination": "/orchestration/overview"
+    },
+    {
+      "source": "/reference/tasks/model",
+      "destination": "/reference/orchestration/tasks"
+    },
+    {
+      "source": "/quickstart",
+      "destination": "/installation/overview"
+    },
+    {
+      "source": "/task-management/orchestration",
+      "destination": "/orchestration/overview"
+    },
+    {
+      "source": "/task-management/artifacts",
+      "destination": "/results/artifacts"
+    },
+    {
+      "source": "/task-management/search",
+      "destination": "/results/search"
+    },
+    {
+      "source": "/sample-execution/lifecycle",
+      "destination": "/orchestration/detonation"
+    },
+    {
+      "source": "/sample-execution/launch-configuration",
+      "destination": "/orchestration/detonation-configuration"
+    },
+    {
+      "source": "/plugin-system/overview",
+      "destination": "/plugins/overview"
+    },
+    {
+      "source": "/plugin-system/configuration",
+      "destination": "/plugins/configuration"
+    },
+    {
+      "source": "/plugin-system/host-plugins",
+      "destination": "/host-plugins/overview"
+    },
+    {
+      "source": "/plugin-system/connectors",
+      "destination": "/host-plugins/connectors"
+    },
+    {
+      "source": "/plugin-system/event-hooks",
+      "destination": "/host-plugins/event-hooks"
+    },
+    {
+      "source": "/machinery/providers",
+      "destination": "/machines/providers"
+    },
+    {
+      "source": "/machinery/provisioners",
+      "destination": "/machines/provisioning"
+    },
+    {
+      "source": "/machinery/packer",
+      "destination": "/machines/base-images"
+    },
+    {
+      "source": "/reference/configuration/orchestration",
+      "destination": "/reference/orchestration/settings"
+    },
+    {
+      "source": "/reference/configuration/plugins",
+      "destination": "/reference/plugins/manifest"
+    },
+    {
+      "source": "/reference/configuration/identify",
+      "destination": "/reference/results/identification"
+    },
+    {
+      "source": "/reference/configuration/search",
+      "destination": "/reference/results/search"
+    },
+    {
+      "source": "/reference/tasks/tasks",
+      "destination": "/reference/orchestration/tasks"
+    },
+    {
+      "source": "/reference/tasks/jobs",
+      "destination": "/reference/orchestration/jobs"
+    },
+    {
+      "source": "/reference/tasks/submission-parameters",
+      "destination": "/reference/orchestration/submission-parameters"
+    },
+    {
+      "source": "/reference/tasks/orchestrator",
+      "destination": "/reference/orchestration/orchestrator"
+    },
+    {
+      "source": "/reference/tasks/artifacts",
+      "destination": "/reference/results/artifacts"
+    },
+    {
+      "source": "/reference/tasks/artifact-types",
+      "destination": "/reference/results/artifact-types"
+    },
+    {
+      "source": "/reference/tasks/api",
+      "destination": "/reference/api/tasks"
+    },
+    {
+      "source": "/reference/sample-execution/detonation",
+      "destination": "/reference/orchestration/detonation"
+    },
+    {
+      "source": "/reference/sample-execution/launch-packages",
+      "destination": "/reference/orchestration/detonation-packages"
+    },
+    {
+      "source": "/reference/sample-execution/launchers",
+      "destination": "/reference/orchestration/detonators"
+    },
+    {
+      "source": "/reference/sample-execution/sessions",
+      "destination": "/reference/orchestration/sessions"
+    },
+    {
+      "source": "/reference/plugin-sdk/sdk",
+      "destination": "/reference/plugins/sdk"
+    },
+    {
+      "source": "/reference/plugin-sdk/results",
+      "destination": "/reference/plugins/results"
+    },
+    {
+      "source": "/reference/plugin-sdk/events",
+      "destination": "/reference/host-plugins/events"
+    },
+    {
+      "source": "/reference/machinery/providers",
+      "destination": "/reference/machines/providers"
+    },
+    {
+      "source": "/reference/machinery/provisioners",
+      "destination": "/reference/machines/provisioning"
+    },
+    {
+      "source": "/reference/machinery/packer",
+      "destination": "/reference/machines/image-templates"
+    }
+  ],
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg"
+  },
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "label": "Malbox Repository",
+      "href": "https://github.com/MalboxSandbox/malbox/"
+    }
+  },
+  "contextual": {
+    "options": [
+      "copy",
+      "view",
+      "mcp"
+    ]
+  },
+  "footer": {
+    "socials": {
+      "x": "https://x.com/malbox_sandbox",
+      "github": "https://github.com/MalboxSandbox/malbox"
+    }
+  },
+  "background": {
+    "decoration": "windows"
+  },
+  "description": "Documentation website for Malbox, the extensible, open-source solution for automated file sandboxing and analysis written in Rust."
 }
