@@ -4,171 +4,77 @@
   gather_facts: yes
 
   vars:
-    # Plugin binaries and startup scripts live here. Not configurable per
-    # plugin because it's an install-time concern, not a runtime one.
-    malbox_plugins_dir: C:\ProgramData\malbox\plugins
-    # guest_plugins is injected by the ansible provisioner as an extra var.
-    # Each entry has: {name, binary, toml, port, paths}
-    # paths.sample_dir, paths.artifact_dir, paths.stash_dir, paths.log_dir
-    # are resolved from the plugin's [runtime.paths] in plugin.toml.
+    # Injected by the ansible provisioner as extra vars:
+    #   guest_profile: {template, user: {name, password}, dirs: {sample, artifact,
+    #            stash, log, external_log}}: the snapshot guest profile's account and
+    #            directories (Windows paths).
+    #   guest_plugins: [{name, binary, dest, port, task_name, task_folder,
+    #            task_description, firewall_rule}], in deployment order. Each
+    #            binary is already configured with its port, directories and TLS
+    #            credentials; nothing else is installed next to it.
     guest_plugins: []
-    # guest_tls ({ca, cert, key}, PEM) is injected alongside guest_plugins:
-    # the daemon's guest CA and this machine's server certificate and key.
-    # Plugins refuse to start without them (they only serve mutual TLS).
-    guest_tls_files:
-      - { key: ca, file: ca.pem }
-      - { key: cert, file: server.pem }
-      - { key: key, file: server.key }
-    # Must match the user created in configure-autologin.yml.
-    sandbox_username: John
-    sandbox_password: malbox!sandbox42
-    # Working directory of the plugins, and so of the samples they launch.
-    # Used when a plugin has no paths.sample_dir; matches the guest SDK's
-    # Windows [runtime.paths].sample_dir default.
-    sample_dir: C:\malbox\samples
 
   tasks:
-    - name: Require guest plugin TLS credentials
+    - name: Require the snapshot guest profile
       assert:
-        that: guest_tls is defined
+        that: guest_profile is defined
         fail_msg: >-
-          guest_tls is missing. Guest plugins only serve mutual TLS with
-          credentials issued by the daemon; deploy them with
+          guest_profile is missing. Deploy guest plugins with
           `malbox machine provision <machine> --plugins ...`.
-      when: guest_plugins | length > 0
 
-    - name: Create plugin install directory
+    - name: Create guest profile directories
       win_file:
-        path: "{{ malbox_plugins_dir }}\\{{ item.name }}"
+        path: "{{ item }}"
+        state: directory
+      loop: "{{ guest_profile.dirs.values() | list }}"
+
+    - name: Grant the guest profile user full control of its directories
+      win_shell: |
+        icacls "{{ item }}" /grant "{{ guest_profile.user.name }}:(OI)(CI)F" /T /Q
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      loop: "{{ guest_profile.dirs.values() | list }}"
+
+    - name: Create guest plugin install directory
+      win_file:
+        path: "{{ item.dest | win_dirname }}"
         state: directory
       loop: "{{ guest_plugins }}"
-
-    # Always created: it is the scheduled task's working directory, and the
-    # task fails to start if that directory is missing.
-    - name: Create plugin sample directory
-      win_file:
-        path: "{{ item.paths.sample_dir | default(sample_dir) }}"
-        state: directory
-      loop: "{{ guest_plugins }}"
-
-    - name: Create plugin artifact directory
-      win_file:
-        path: "{{ item.paths.artifact_dir }}"
-        state: directory
-      loop: "{{ guest_plugins }}"
-      when: item.paths is defined
-
-    - name: Create plugin stash directory
-      win_file:
-        path: "{{ item.paths.stash_dir }}"
-        state: directory
-      loop: "{{ guest_plugins }}"
-      when: item.paths is defined
-
-    - name: Create plugin log directory
-      win_file:
-        path: "{{ item.paths.log_dir }}"
-        state: directory
-      loop: "{{ guest_plugins }}"
-      when: item.paths is defined
 
     - name: Copy guest plugin binary
       win_copy:
         src: "{{ item.binary }}"
-        dest: "{{ malbox_plugins_dir }}\\{{ item.name }}\\{{ item.name }}.exe"
+        dest: "{{ item.dest }}"
       loop: "{{ guest_plugins }}"
-
-    - name: Copy guest plugin manifest
-      win_copy:
-        src: "{{ item.toml }}"
-        dest: "{{ malbox_plugins_dir }}\\{{ item.name }}\\plugin.toml"
-      loop: "{{ guest_plugins }}"
-
-    # The plugin reads tls\ next to its executable. Only SYSTEM (S-1-5-18),
-    # Administrators (S-1-5-32-544) and the sandbox user the plugin runs as
-    # may read the credentials, so tls\ is restricted before they are written
-    # and the files inherit the restricted ACL.
-    - name: Create guest plugin TLS directory
-      win_file:
-        path: "{{ malbox_plugins_dir }}\\{{ item.name }}\\tls"
-        state: directory
-      loop: "{{ guest_plugins }}"
-
-    - name: Restrict guest plugin TLS directory
-      win_shell: |
-        icacls "{{ malbox_plugins_dir }}\{{ item.name }}\tls" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "{{ sandbox_username }}:(OI)(CI)RX" /T /Q
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      loop: "{{ guest_plugins }}"
-
-    - name: Install guest plugin TLS credentials
-      win_copy:
-        content: "{{ guest_tls[item.1.key] }}"
-        dest: "{{ malbox_plugins_dir }}\\{{ item.0.name }}\\tls\\{{ item.1.file }}"
-      loop: "{{ guest_plugins | product(guest_tls_files) | list }}"
-      no_log: true
-
-    - name: Create guest plugin startup script
-      # Runtime settings (port, log_filter, stash thresholds, etc.) are baked
-      # into the plugin binary at compile time from its plugin.toml [runtime]
-      # section. The startup script just launches the binary and redirects
-      # stdout/stderr to the plugin's log_dir for post-mortem triage.
-      win_copy:
-        content: |
-          @echo off
-          "{{ malbox_plugins_dir }}\{{ item.name }}\{{ item.name }}.exe" >> "{{ item.paths.log_dir | default('C:\\ProgramData\\malbox\\logs') }}\{{ item.name }}.log" 2>&1
-        dest: "{{ malbox_plugins_dir }}\\{{ item.name }}\\start.bat"
-      loop: "{{ guest_plugins }}"
-
-    - name: Grant sandbox user full control of plugin directories
-      win_shell: |
-        icacls "{{ malbox_plugins_dir }}" /grant "{{ sandbox_username }}:(OI)(CI)F" /T /Q
-        icacls "{{ item.paths.sample_dir }}" /grant "{{ sandbox_username }}:(OI)(CI)F" /T /Q
-        icacls "{{ item.paths.artifact_dir }}" /grant "{{ sandbox_username }}:(OI)(CI)F" /T /Q
-        icacls "{{ item.paths.stash_dir }}" /grant "{{ sandbox_username }}:(OI)(CI)F" /T /Q
-        icacls "{{ item.paths.log_dir }}" /grant "{{ sandbox_username }}:(OI)(CI)F" /T /Q
-      loop: "{{ guest_plugins }}"
-      when: item.paths is defined
-      failed_when: false
-
-    # The grant above reaches every plugin's tls\ through /T, including those
-    # installed by earlier provisioning steps, so restrict all of them again.
-    - name: Re-restrict every guest plugin TLS directory
-      win_shell: |
-        foreach ($plugin in Get-ChildItem -LiteralPath "{{ malbox_plugins_dir }}" -Directory) {
-          $tls = Join-Path $plugin.FullName 'tls'
-          if (-not (Test-Path -LiteralPath $tls -PathType Container)) { continue }
-          icacls "$tls" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "{{ sandbox_username }}:(OI)(CI)RX" /T /Q
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        }
-      when: guest_plugins | length > 0
 
     - name: Register guest plugin as scheduled task (interactive session)
       win_scheduled_task:
-        name: "malbox-{{ item.name }}"
-        description: "Malbox guest plugin: {{ item.name }}"
+        name: "{{ item.task_name }}"
+        path: "{{ item.task_folder }}"
+        description: "{{ item.task_description }}"
         actions:
-          - path: "{{ malbox_plugins_dir }}\\{{ item.name }}\\start.bat"
+          - path: "{{ item.dest }}"
             # Samples inherit the plugin's working directory.
-            working_directory: "{{ item.paths.sample_dir | default(sample_dir) }}"
+            working_directory: "{{ guest_profile.dirs.sample }}"
         triggers:
           - type: logon
-            user_id: "{{ sandbox_username }}"
-        username: "{{ sandbox_username }}"
-        password: "{{ sandbox_password }}"
+            user_id: "{{ guest_profile.user.name }}"
+        username: "{{ guest_profile.user.name }}"
+        password: "{{ guest_profile.user.password }}"
         logon_type: interactive_token
         run_level: highest
         state: present
         enabled: yes
       loop: "{{ guest_plugins }}"
+      no_log: true
 
     - name: Start guest plugin now
       win_command: >
-        schtasks /Run /TN "malbox-{{ item.name }}"
+        schtasks /Run /TN "{{ item.task_folder }}{{ item.task_name }}"
       loop: "{{ guest_plugins }}"
 
     - name: Allow inbound gRPC traffic for guest plugin
       win_firewall_rule:
-        name: "Malbox Guest Plugin {{ item.name }} (TCP {{ item.port }})"
+        name: "{{ item.firewall_rule }}"
         localport: "{{ item.port }}"
         action: allow
         direction: in

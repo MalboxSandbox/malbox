@@ -66,6 +66,10 @@ pub enum ResourceError {
     /// Communicating with the guest failed.
     #[error("Guest access error: {0}")]
     GuestAccess(String),
+
+    /// Resolving or embedding the guest profile of a snapshot failed.
+    #[error("{0}")]
+    GuestProfile(String),
     /// The task needs guest access but none is configured.
     #[error("Guest access not configured but required by task")]
     GuestAccessNotConfigured,

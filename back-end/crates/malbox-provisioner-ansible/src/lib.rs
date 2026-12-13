@@ -18,24 +18,10 @@ use tracing::{debug, info, warn};
 use malbox_machinery::ManagementAccess;
 use malbox_machinery::provisioner::config::deserialize;
 use malbox_machinery::provisioner::{
-    GuestTlsCredentials, ProvisionContext, ProvisionResult, ProvisionStatus, Provisioner,
-    ProvisionerMetadata,
+    ProvisionContext, ProvisionResult, ProvisionStatus, Provisioner, ProvisionerMetadata,
 };
 
 use crate::error::AnsibleError;
-
-/// Resolved plugin info injected by the server.
-#[derive(Debug, Deserialize, serde::Serialize)]
-struct PluginInfo {
-    binary: String,
-    manifest: String,
-    #[serde(default = "default_plugin_port")]
-    port: u16,
-}
-
-fn default_plugin_port() -> u16 {
-    50051
-}
 
 /// Configuration for the Ansible provisioner.
 ///
@@ -54,12 +40,6 @@ struct AnsibleConfig {
     /// Extra variables passed to `ansible-playbook --extra-vars`.
     #[serde(default)]
     extra_vars: HashMap<String, String>,
-
-    /// Resolved plugins from the server's plugin registry.
-    /// Each key is a plugin name, value has `binary` and `manifest` paths.
-    /// These are flattened into `extra_vars` as `{name}_binary` and `{name}_toml`.
-    #[serde(default)]
-    plugins: HashMap<String, PluginInfo>,
 
     /// Timeout in seconds for the ansible-playbook process.
     #[serde(default = "default_timeout")]
@@ -304,41 +284,26 @@ fn inventory_content(
 }
 
 /// Extra variables for the playbook: the configured `extra_vars`, the
-/// resolved plugins as a `guest_plugins` list to loop over, and the machine's
-/// guest plugin credentials as `guest_tls` (`ca`, `cert`, `key`; PEM).
+/// configured guest plugins as a `guest_plugins` list to loop over (in
+/// deployment order) and the snapshot guest profile as `guest_profile`.
 fn extra_vars(
     config: &AnsibleConfig,
-    guest_tls: Option<&GuestTlsCredentials>,
+    context: &ProvisionContext,
 ) -> Result<serde_json::Value, serde_json::Error> {
     let mut vars = serde_json::to_value(&config.extra_vars)?;
-    if !config.plugins.is_empty() {
-        let guest_plugins: Vec<serde_json::Value> = config
-            .plugins
-            .iter()
-            .map(|(name, plugin)| {
-                debug!(
-                    plugin = name.as_str(),
-                    port = plugin.port,
-                    binary = plugin.binary.as_str(),
-                    manifest = plugin.manifest.as_str(),
-                    "Including plugin in guest_plugins list"
-                );
-                serde_json::json!({
-                    "name": name,
-                    "binary": plugin.binary,
-                    "toml": plugin.manifest,
-                    "port": plugin.port,
-                })
-            })
-            .collect();
-        vars["guest_plugins"] = serde_json::Value::Array(guest_plugins);
+    if !context.guest_plugins.is_empty() {
+        for plugin in &context.guest_plugins {
+            debug!(
+                plugin = plugin.name.as_str(),
+                port = plugin.port,
+                binary = %plugin.binary.display(),
+                "Including plugin in guest_plugins list"
+            );
+        }
+        vars["guest_plugins"] = serde_json::to_value(&context.guest_plugins)?;
     }
-    if let Some(tls) = guest_tls {
-        vars["guest_tls"] = serde_json::json!({
-            "ca": tls.ca_pem,
-            "cert": tls.cert_pem,
-            "key": tls.key_pem,
-        });
+    if let Some(profile) = &context.guest_profile {
+        vars["guest_profile"] = profile.clone();
     }
     Ok(vars)
 }
@@ -383,9 +348,9 @@ impl Provisioner for AnsibleProvisioner {
         cmd.arg(self.config.playbook.as_os_str());
 
         // Extra vars go through an owner-only temp file, never the command
-        // line: they can carry the guest TLS private key. Kept alive until
+        // line: they can carry the guest account password. Kept alive until
         // ansible-playbook exits.
-        let all_vars = extra_vars(&self.config, context.guest_tls.as_ref())?;
+        let all_vars = extra_vars(&self.config, context)?;
         let _vars_file = if all_vars == serde_json::json!({}) {
             None
         } else {
@@ -514,7 +479,8 @@ mod tests {
             },
             config: TomlValue::from(std::collections::BTreeMap::<String, TomlValue>::new()),
             access,
-            guest_tls: None,
+            guest_profile: None,
+            guest_plugins: Vec::new(),
         }
     }
 
@@ -662,50 +628,46 @@ mod tests {
     }
 
     #[test]
-    fn extra_vars_carry_guest_plugins_and_tls() {
+    fn extra_vars_carry_guest_plugins_and_guest_profile() {
         let dir = tempfile::tempdir().unwrap();
         let playbook = dir.path().join("site.yml");
         std::fs::write(&playbook, "").unwrap();
-        let mut plugin = std::collections::BTreeMap::new();
-        plugin.insert("binary".to_owned(), TomlValue::String("/p/bin".into()));
-        plugin.insert(
-            "manifest".to_owned(),
-            TomlValue::String("/p/plugin.toml".into()),
-        );
-        plugin.insert("port".to_owned(), TomlValue::Integer(50051));
-        let config = TomlValue::from(std::collections::BTreeMap::from([
-            (
-                "playbook".to_owned(),
-                TomlValue::String(playbook.to_string_lossy().into_owned()),
-            ),
-            (
-                "plugins".to_owned(),
-                TomlValue::from(std::collections::BTreeMap::from([(
-                    "scanner".to_owned(),
-                    TomlValue::from(plugin),
-                )])),
-            ),
-        ]));
+        let config = TomlValue::from(std::collections::BTreeMap::from([(
+            "playbook".to_owned(),
+            TomlValue::String(playbook.to_string_lossy().into_owned()),
+        )]));
         let provisioner = AnsibleProvisioner::new(&config).unwrap();
-        let tls = GuestTlsCredentials {
-            ca_pem: "CA".into(),
-            cert_pem: "CERT".into(),
-            key_pem: "SECRET-KEY".into(),
-        };
-        assert!(!format!("{tls:?}").contains("SECRET-KEY"));
-
-        let vars = extra_vars(&provisioner.config, Some(&tls)).unwrap();
-        assert_eq!(vars["guest_plugins"][0]["name"], "scanner");
-        assert_eq!(vars["guest_plugins"][0]["port"], 50051);
+        let mut ctx = context(
+            malbox_machinery::Platform::Windows,
+            ManagementAccess::Network { port: 5986 },
+        );
         assert_eq!(
-            vars["guest_tls"],
-            serde_json::json!({"ca": "CA", "cert": "CERT", "key": "SECRET-KEY"})
+            extra_vars(&provisioner.config, &ctx).unwrap(),
+            serde_json::json!({})
         );
-        assert!(
-            extra_vars(&provisioner.config, None)
-                .unwrap()
-                .get("guest_tls")
-                .is_none()
+
+        let plugin = |name: &str, port| malbox_machinery::DeployedGuestPlugin {
+            name: name.into(),
+            binary: format!("/tmp/configured/{name}.exe").into(),
+            dest: format!("C:\\apps\\{name}.exe"),
+            port,
+            task_name: Some(format!("t-{name}")),
+            task_folder: Some("\\".into()),
+            task_description: None,
+            firewall_rule: Some(format!("fw {port}")),
+            autostart: None,
+        };
+        ctx.guest_plugins = vec![plugin("zeta", 20000), plugin("alpha", 20001)];
+        ctx.guest_profile =
+            Some(serde_json::json!({"template": "office", "user": {"name": "ann"}}));
+        let vars = extra_vars(&provisioner.config, &ctx).unwrap();
+        assert_eq!(
+            vars["guest_plugins"][0]["name"], "zeta",
+            "deployment order kept"
         );
+        assert_eq!(vars["guest_plugins"][1]["port"], 20001);
+        assert_eq!(vars["guest_plugins"][0]["dest"], "C:\\apps\\zeta.exe");
+        assert_eq!(vars["guest_plugins"][0]["task_name"], "t-zeta");
+        assert_eq!(vars["guest_profile"]["user"]["name"], "ann");
     }
 }

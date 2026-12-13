@@ -5,12 +5,15 @@ use malbox_config::MachineConfig;
 use malbox_database::repositories::machinery::{self, MachinePlatform, MachineStatusDb};
 use malbox_database::repositories::provision_runs::{self, ProvisionRun};
 use malbox_database::repositories::snapshots;
+use malbox_guest_profile::{GuestPlatform, ProfileInstance};
 use malbox_machinery::Machine;
 use malbox_machinery::machine::{CreateMachineParams, ManagementAccess};
 use malbox_machinery::provider::capabilities::{Allocate, StopMode};
 use malbox_machinery::provisioner::{
-    GuestTlsCredentials, ProvisionContext, ProvisionStatus, create_provisioner,
+    DeployedGuestPlugin, ProvisionContext, ProvisionStatus, create_provisioner,
 };
+
+use super::guest_embed;
 use sha2::{Digest, Sha256};
 use std::net::{IpAddr, SocketAddr};
 use tokio::net::TcpStream;
@@ -180,6 +183,7 @@ impl MachinePool {
                 Some("Clean OS disk state"),
                 None,
                 None,
+                None,
                 snapshots::SnapshotActivation::Activate,
             )
             .await
@@ -266,6 +270,7 @@ impl MachinePool {
                 BASE_SNAPSHOT_NAME,
                 &snap_id.0,
                 Some("Clean OS disk state"),
+                None,
                 None,
                 None,
                 snapshots::SnapshotActivation::Activate,
@@ -418,10 +423,10 @@ impl MachinePool {
         revert_to: Option<&str>,
     ) -> Result<()> {
         let ProvisionTarget {
-            name,
             provider_id,
             ip,
             platform,
+            ..
         } = target;
         let (ip, platform) = (*ip, *platform);
         let allocate = self.provider.allocate();
@@ -442,15 +447,24 @@ impl MachinePool {
         // of booting the VM and waiting for connectivity.
         let provisioner = create_provisioner(&step.provisioner_type, &step.config)
             .map_err(|e| ResourceError::Provisioner(e.to_string()))?;
-        let guest_tls = self.guest_tls_for(name, step)?;
 
         // Revert to a snapshot so we provision from a clean state
-        self.revert_before_provisioning(
-            machine_id,
-            runtime_vm,
-            revert_to.unwrap_or(BASE_SNAPSHOT_NAME),
-        )
-        .await?;
+        let base = self
+            .revert_before_provisioning(
+                machine_id,
+                runtime_vm,
+                revert_to.unwrap_or(BASE_SNAPSHOT_NAME),
+            )
+            .await?;
+        let profile = self.profile_for_step(target, base.as_ref(), step)?;
+        // Configured binaries live here until the provisioner has copied them.
+        let embed_dir = tempfile::Builder::new()
+            .prefix("malbox-guest-")
+            .tempdir()
+            .map_err(|e| ResourceError::Internal(format!("cannot create embed dir: {e}")))?;
+        let guest_plugins = self
+            .embed_guest_plugins(target, step, &profile, embed_dir.path())
+            .await?;
 
         self.delete_stale_step_snapshot(machine_id, runtime_vm, step)
             .await?;
@@ -490,7 +504,8 @@ impl MachinePool {
             },
             config: step.config.clone(),
             access,
-            guest_tls,
+            guest_profile: Some(profile.playbook_vars()),
+            guest_plugins,
         };
 
         info!(
@@ -520,51 +535,22 @@ impl MachinePool {
             .await
             .map_err(|e| ResourceError::Provider(format!("Failed to stop VM: {e}")))?;
 
-        self.snapshot_after_provisioning(machine_id, runtime_vm, step)
+        self.snapshot_after_provisioning(machine_id, runtime_vm, step, &profile)
             .await
     }
 
-    /// Issue mutual-TLS credentials for the guest plugins `step` deploys onto
-    /// `machine_name`; `None` when it deploys none.
-    fn guest_tls_for(
-        &self,
-        machine_name: &str,
-        step: &malbox_config::provisioning::ProvisionStep,
-    ) -> Result<Option<GuestTlsCredentials>> {
-        if step.guest_plugins.is_empty() {
-            return Ok(None);
-        }
-        let cert = self
-            .guest_pki
-            .issue_guest_server(machine_name)
-            .map_err(|e| {
-                ResourceError::Internal(format!(
-                    "failed to issue guest TLS certificate for machine '{machine_name}': {e}"
-                ))
-            })?;
-        info!(
-            machine = machine_name,
-            server_name = %malbox_pki::guest_server_name(machine_name),
-            "Issued guest plugin TLS certificate"
-        );
-        Ok(Some(GuestTlsCredentials {
-            ca_pem: self.guest_pki.ca_pem().to_owned(),
-            cert_pem: cert.cert_pem,
-            key_pem: cert.key_pem,
-        }))
-    }
-
-    /// Restore the DB-tracked snapshot `revert_name` so provisioning starts clean.
+    /// Restore the DB-tracked snapshot `revert_name` so provisioning starts
+    /// clean, returning its row.
     ///
-    /// No-op when the provider has no snapshot capability.
+    /// `None` when the provider has no snapshot capability.
     async fn revert_before_provisioning(
         &self,
         machine_id: i32,
         runtime_vm: &Machine,
         revert_name: &str,
-    ) -> Result<()> {
+    ) -> Result<Option<snapshots::MachineSnapshot>> {
         let Some(snapshot_cap) = self.provider.snapshot() else {
-            return Ok(());
+            return Ok(None);
         };
         let snap = snapshots::fetch_snapshots_for_machine(&self.db, machine_id)
             .await
@@ -585,10 +571,11 @@ impl MachinePool {
         snapshot_cap
             .restore_snapshot(
                 runtime_vm,
-                &malbox_machinery::SnapshotId(snap.provider_snapshot_id),
+                &malbox_machinery::SnapshotId(snap.provider_snapshot_id.clone()),
             )
             .await
-            .map_err(|e| ResourceError::Provider(format!("Snapshot revert failed: {e}")))
+            .map_err(|e| ResourceError::Provider(format!("Snapshot revert failed: {e}")))?;
+        Ok(Some(snap))
     }
 
     /// Delete a provider snapshot named like the step's target that the DB
@@ -632,12 +619,14 @@ impl MachinePool {
         Ok(())
     }
 
-    /// Take and record the step's requested snapshot, if any.
+    /// Take and record the step's requested snapshot, if any, with the
+    /// guest profile instance it was provisioned with.
     async fn snapshot_after_provisioning(
         &self,
         machine_id: i32,
         runtime_vm: &Machine,
         step: &malbox_config::provisioning::ProvisionStep,
+        profile: &ProfileInstance,
     ) -> Result<()> {
         let Some(snap_name) = &step.snapshot else {
             return Ok(());
@@ -660,6 +649,8 @@ impl MachinePool {
         } else {
             Some(serde_json::json!(step.guest_plugins))
         };
+        let profile_json = serde_json::to_value(profile)
+            .map_err(|e| ResourceError::Internal(format!("cannot encode guest profile: {e}")))?;
 
         snapshots::insert_snapshot(
             &self.db,
@@ -669,6 +660,7 @@ impl MachinePool {
             None,
             None,
             guest_plugins_json.as_ref(),
+            Some(&profile_json),
             snapshots::SnapshotActivation::Activate,
         )
         .await
@@ -677,10 +669,181 @@ impl MachinePool {
         info!(
             machine_id,
             snapshot = snap_name,
+            guest_profile = profile.template.as_str(),
             provider_id = %snap_id,
             "Snapshot created (disk-only)"
         );
         Ok(())
+    }
+
+    /// The guest profile instance a step provisions under: the base
+    /// snapshot's when it has one (and the step names no other template),
+    /// else a fresh instance of the step's template or
+    /// `[guest] default_profile`.
+    fn profile_for_step(
+        &self,
+        target: &ProvisionTarget,
+        base: Option<&snapshots::MachineSnapshot>,
+        step: &malbox_config::provisioning::ProvisionStep,
+    ) -> Result<ProfileInstance> {
+        let invalid =
+            |e: malbox_guest_profile::ProfileError| ResourceError::GuestProfile(e.to_string());
+        let inherited = base
+            .and_then(|snap| snap.guest_profile.clone().map(|p| (snap.name.clone(), p)))
+            .map(|(snap, value)| {
+                serde_json::from_value::<ProfileInstance>(value)
+                    .map(|profile| (snap.clone(), profile))
+                    .map_err(|e| {
+                        ResourceError::GuestProfile(format!(
+                            "snapshot '{snap}' has an unreadable guest profile: {e}"
+                        ))
+                    })
+            })
+            .transpose()?;
+        let mut profile = match inherited {
+            Some((_, profile))
+                if step
+                    .guest_profile
+                    .as_ref()
+                    .is_none_or(|name| *name == profile.template) =>
+            {
+                profile
+            }
+            Some((snap, profile)) => {
+                return Err(ResourceError::GuestProfile(format!(
+                    "snapshot '{snap}' already uses guest profile '{}'; provision from a snapshot without a guest profile to use '{}'",
+                    profile.template,
+                    step.guest_profile.as_deref().unwrap_or_default()
+                )));
+            }
+            None => {
+                let template = step
+                    .guest_profile
+                    .as_ref()
+                    .unwrap_or(&self.guest.default_profile);
+                let platform = match target.platform {
+                    malbox_machinery::Platform::Windows => GuestPlatform::Windows,
+                    malbox_machinery::Platform::Linux => GuestPlatform::Linux,
+                };
+                let seed = u64::from_le_bytes(guest_embed::random_bytes()?);
+                self.guest
+                    .profiles
+                    .load(template)
+                    .and_then(|t| {
+                        t.instantiate(platform, &malbox_pki::dns_label(&target.name), seed)
+                    })
+                    .map_err(invalid)?
+            }
+        };
+        profile.add_plugins(&step.guest_plugins).map_err(invalid)?;
+        Ok(profile)
+    }
+
+    /// Embed `profile` into every guest plugin `step` deploys, in `out_dir`.
+    async fn embed_guest_plugins(
+        &self,
+        target: &ProvisionTarget,
+        step: &malbox_config::provisioning::ProvisionStep,
+        profile: &ProfileInstance,
+        out_dir: &std::path::Path,
+    ) -> Result<Vec<DeployedGuestPlugin>> {
+        if step.guest_plugins.is_empty() {
+            return Ok(Vec::new());
+        }
+        let cert = self
+            .guest_pki
+            .issue_guest_server(&profile.server_name)
+            .map_err(|e| {
+                ResourceError::Internal(format!(
+                    "failed to issue guest TLS certificate for '{}': {e}",
+                    profile.server_name
+                ))
+            })?;
+        info!(
+            machine = target.name.as_str(),
+            server_name = profile.server_name.as_str(),
+            "Issued guest plugin TLS certificate"
+        );
+        let tls = guest_embed::GuestTls {
+            ca: self.guest_pki.ca_pem(),
+            cert: &cert.cert_pem,
+            key: &cert.key_pem,
+        };
+        // Post-configure hooks of the guest profile's build preset, with the
+        // guest profile file they get as `{profile}`.
+        let hooks = match &profile.build_preset {
+            Some(name) => {
+                let preset = self
+                    .guest
+                    .build_presets
+                    .load(name)
+                    .map_err(|e| ResourceError::GuestProfile(e.to_string()))?;
+                let json = out_dir.join("profile.json");
+                let bytes = serde_json::to_vec(profile).map_err(|e| {
+                    ResourceError::Internal(format!("cannot encode guest profile: {e}"))
+                })?;
+                tokio::fs::write(&json, bytes).await.map_err(|e| {
+                    ResourceError::Internal(format!("cannot write {}: {e}", json.display()))
+                })?;
+                Some((preset, json))
+            }
+            None => None,
+        };
+        let mut slots = Vec::with_capacity(step.guest_plugins.len());
+        let mut wanted: Vec<(String, std::path::PathBuf)> =
+            Vec::with_capacity(step.guest_plugins.len());
+        for name in &step.guest_plugins {
+            slots.push(profile.plugin(name).ok_or_else(|| {
+                ResourceError::Internal(format!(
+                    "guest profile has no slots for guest plugin '{name}'"
+                ))
+            })?);
+            let installed = step.guest_binaries.get(name).ok_or_else(|| {
+                ResourceError::GuestProfile(format!(
+                    "guest plugin '{name}' has no binary to deploy"
+                ))
+            })?;
+            wanted.push((name.clone(), installed.clone()));
+        }
+        // Picking variants reads the variant store: off the async workers.
+        let sources = {
+            let variants = self.guest.variants.clone();
+            let profile = profile.clone();
+            tokio::task::spawn_blocking(move || {
+                wanted
+                    .iter()
+                    .map(|(name, installed)| {
+                        guest_embed::select_source(&variants, &profile, name, installed)
+                    })
+                    .collect::<Result<Vec<_>>>()
+            })
+            .await
+            .map_err(|e| ResourceError::Internal(format!("variant selection failed: {e}")))??
+        };
+        let mut deployed = Vec::with_capacity(sources.len());
+        for ((name, slots), source) in step.guest_plugins.iter().zip(slots).zip(sources) {
+            let mut plugin =
+                guest_embed::embed_plugin(profile, slots, &source, target.ip, &tls, out_dir)
+                    .await?;
+            if let Some((preset, json)) = &hooks {
+                plugin = guest_embed::post_configure(
+                    preset,
+                    self.guest.build_presets.dir(),
+                    profile,
+                    json,
+                    plugin,
+                )
+                .await?;
+            }
+            info!(
+                machine = target.name.as_str(),
+                plugin = name.as_str(),
+                source = %source.path.display(),
+                "Configured guest plugin"
+            );
+            deployed.push(plugin);
+        }
+        Ok(deployed)
     }
 }
 

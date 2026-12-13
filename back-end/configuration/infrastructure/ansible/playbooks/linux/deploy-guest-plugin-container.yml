@@ -6,153 +6,68 @@
 # command runs every executable in /opt/malbox/autostart/ when the container
 # next starts from the committed snapshot.
 #
-# Plugins run as an unprivileged user from the sample directory, so the sample
-# they launch runs as that user from there too (like the Windows playbook's
-# sandbox user). Override sandbox_username / sample_dir through the
-# provisioner's extra_vars; sandbox_username: root keeps the old behaviour.
+# Plugins run as the guest profile's unprivileged user from its sample directory,
+# so the sample they launch runs as that user from there too.
 - name: Deploy Guest Plugins (container)
   hosts: all
   gather_facts: false
 
   vars:
-    # guest_plugins is injected by the ansible provisioner as an extra var.
-    # Each entry has: {name, binary, toml, port} and optionally paths
-    # (paths.sample_dir, paths.artifact_dir, paths.stash_dir, paths.log_dir).
+    # Injected by the ansible provisioner as extra vars:
+    #   guest_profile: {template, user: {name}, dirs: {sample, artifact, stash, log,
+    #            external_log}}: the snapshot guest profile's account and directories.
+    #   guest_plugins: [{name, binary, dest, port, autostart}], in deployment
+    #            order. Each binary is already configured with its port, directories
+    #            and TLS credentials; nothing else is installed next to it.
     guest_plugins: []
-    # guest_tls ({ca, cert, key}, PEM) is injected alongside guest_plugins:
-    # the daemon's guest CA and this machine's server certificate and key.
-    # Plugins refuse to start without them (they only serve mutual TLS).
-    guest_tls_files:
-      - { key: ca, file: ca.pem }
-      - { key: cert, file: server.pem }
-      - { key: key, file: server.key }
-    # Account the plugins (and therefore the samples) run as.
-    sandbox_username: sandbox
-    # Guest SDK's unix runtime root; sample_dir must match the plugins'
-    # [runtime.paths].sample_dir (default: <root>/samples).
-    malbox_runtime_dir: /tmp/malbox
-    sample_dir: "{{ malbox_runtime_dir }}/samples"
 
   tasks:
-    - name: Require guest plugin TLS credentials
+    - name: Require the snapshot guest profile
       ansible.builtin.assert:
-        that: guest_tls is defined
+        that: guest_profile is defined
         fail_msg: >-
-          guest_tls is missing. Guest plugins only serve mutual TLS with
-          credentials issued by the daemon; deploy them with
+          guest_profile is missing. Deploy guest plugins with
           `malbox machine provision <machine> --plugins ...`.
-      when: guest_plugins | length > 0
 
-    - name: Create the sandbox user
+    - name: Create the guest profile user
       ansible.builtin.user:
-        name: "{{ sandbox_username }}"
+        name: "{{ guest_profile.user.name }}"
         shell: /bin/sh
         create_home: true
 
-    # The plugin creates its runtime directories at startup, now unprivileged.
-    - name: Create runtime and sample directories, owned by the sandbox user
+    - name: Create guest profile directories, owned by the guest profile user
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
-        owner: "{{ sandbox_username }}"
+        owner: "{{ guest_profile.user.name }}"
         mode: "0755"
-      loop:
-        - "{{ malbox_runtime_dir }}"
-        - "{{ sample_dir }}"
+      loop: "{{ guest_profile.dirs.values() | list }}"
 
-    - name: Create plugin install directory
-      ansible.builtin.file:
-        path: "/opt/malbox/plugins/{{ item.name }}"
-        state: directory
-        mode: "0755"
-      loop: "{{ guest_plugins }}"
-
-    - name: Create autostart and log directories
+    - name: Create guest plugin install and autostart directories
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
         mode: "0755"
-      loop:
-        - /opt/malbox/autostart
-        - /var/log/malbox
-
-    - name: Create plugin sample directory
-      ansible.builtin.file:
-        path: "{{ item.paths.sample_dir }}"
-        state: directory
-        owner: "{{ sandbox_username }}"
-        mode: "0755"
-      loop: "{{ guest_plugins }}"
-      when: item.paths is defined
-
-    - name: Create plugin artifact directory
-      ansible.builtin.file:
-        path: "{{ item.paths.artifact_dir }}"
-        state: directory
-        owner: "{{ sandbox_username }}"
-        mode: "0755"
-      loop: "{{ guest_plugins }}"
-      when: item.paths is defined
-
-    - name: Create plugin stash directory
-      ansible.builtin.file:
-        path: "{{ item.paths.stash_dir }}"
-        state: directory
-        owner: "{{ sandbox_username }}"
-        mode: "0755"
-      loop: "{{ guest_plugins }}"
-      when: item.paths is defined
-
-    - name: Create plugin log directory
-      ansible.builtin.file:
-        path: "{{ item.paths.log_dir }}"
-        state: directory
-        owner: "{{ sandbox_username }}"
-        mode: "0755"
-      loop: "{{ guest_plugins }}"
-      when: item.paths is defined
+      loop: >-
+        {{ (guest_plugins | map(attribute='dest') | map('dirname') | list)
+           + (guest_plugins | map(attribute='autostart') | map('dirname') | list) }}
 
     - name: Copy guest plugin binary
       ansible.builtin.copy:
         src: "{{ item.binary }}"
-        dest: "/opt/malbox/plugins/{{ item.name }}/{{ item.name }}"
+        dest: "{{ item.dest }}"
         mode: "0755"
       loop: "{{ guest_plugins }}"
 
-    - name: Copy guest plugin manifest
-      ansible.builtin.copy:
-        src: "{{ item.toml }}"
-        dest: "/opt/malbox/plugins/{{ item.name }}/plugin.toml"
-        mode: "0644"
-      loop: "{{ guest_plugins }}"
-
-    # The plugin reads tls/ next to its executable, as the sandbox user.
-    - name: Create guest plugin TLS directory
-      ansible.builtin.file:
-        path: "/opt/malbox/plugins/{{ item.name }}/tls"
-        state: directory
-        owner: "{{ sandbox_username }}"
-        mode: "0700"
-      loop: "{{ guest_plugins }}"
-
-    - name: Install guest plugin TLS credentials
-      ansible.builtin.copy:
-        content: "{{ guest_tls[item.1.key] }}"
-        dest: "/opt/malbox/plugins/{{ item.0.name }}/tls/{{ item.1.file }}"
-        owner: "{{ sandbox_username }}"
-        mode: "0600"
-      loop: "{{ guest_plugins | product(guest_tls_files) | list }}"
-      no_log: true
-
     # cd before su: su without a login flag keeps the working directory, so
     # the plugin and the sample it launches start in the sample directory.
-    # The log redirect is opened by this (root) shell.
+    # The container provider's command runs /opt/malbox/autostart/*: a guest profile
+    # autostart elsewhere only runs when that command points at it.
     - name: Create guest plugin autostart script
       ansible.builtin.copy:
         content: |
           #!/bin/sh
-          cd {{ item.paths.sample_dir | default(sample_dir) }}
-          exec su -s /bin/sh {{ sandbox_username }} -c 'exec /opt/malbox/plugins/{{ item.name }}/{{ item.name }}' >> {{ item.paths.log_dir | default('/var/log/malbox') }}/{{ item.name }}.log 2>&1
-        dest: "/opt/malbox/autostart/{{ item.name }}.sh"
+          cd '{{ guest_profile.dirs.sample }}' && exec su -s /bin/sh {{ guest_profile.user.name }} -c 'exec {{ item.dest }}' >/dev/null 2>&1
+        dest: "{{ item.autostart }}"
         mode: "0755"
       loop: "{{ guest_plugins }}"

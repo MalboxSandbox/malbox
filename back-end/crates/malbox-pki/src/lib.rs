@@ -5,7 +5,7 @@
 //! are provisioned onto a machine, one server certificate for that machine.
 //! Guests accept only clients holding a certificate from this CA, and the
 //! daemon accepts only guests presenting a certificate from this CA for the
-//! machine it meant to reach (see [`guest_server_name`]).
+//! server name of the snapshot guest profile it meant to reach.
 //!
 //! Rotation: delete the directory; the next daemon start creates a new CA,
 //! after which every guest plugin snapshot must be re-provisioned.
@@ -33,8 +33,6 @@ const DAEMON_CERT_FILE: &str = "daemon.pem";
 /// Daemon client private key file name.
 const DAEMON_KEY_FILE: &str = "daemon.key";
 
-/// DNS suffix of every guest server name.
-const GUEST_DOMAIN: &str = "guest.malbox";
 /// Longest DNS label (RFC 1035).
 const MAX_LABEL_LEN: usize = 63;
 /// Hex digits of the machine-name digest appended to rewritten labels.
@@ -98,6 +96,14 @@ pub enum PkiError {
     /// Generating a key or signing a certificate failed.
     #[error("certificate generation failed: {0}")]
     Generate(#[from] rcgen::Error),
+
+    /// The system random number generator failed.
+    #[error("no system randomness: {0}")]
+    Random(#[from] getrandom::Error),
+
+    /// A guest server name is not a lowercase DNS name.
+    #[error("invalid guest server name {0:?}: expected lowercase DNS labels of [a-z0-9-]")]
+    InvalidServerName(String),
 }
 
 /// Result alias for CA operations.
@@ -189,7 +195,10 @@ impl GuestPki {
         } else {
             let daemon = issue(
                 &issuer,
-                &leaf_params("malbox-daemon", ExtendedKeyUsagePurpose::ClientAuth),
+                &leaf_params(
+                    &random_token(LOWER_ALNUM, 12)?,
+                    ExtendedKeyUsagePurpose::ClientAuth,
+                ),
             )?;
             write_private(&key_path, &daemon.key_pem)?;
             write_private(&cert_path, &daemon.cert_pem)?;
@@ -220,31 +229,42 @@ impl GuestPki {
         &self.daemon
     }
 
-    /// Issue a server certificate for the guest plugins on `machine_name`,
-    /// valid for [`guest_server_name`]`(machine_name)`.
+    /// Issue a server certificate for guest plugins presenting `server_name`
+    /// (the subject CN and only DNS SAN).
     ///
     /// # Errors
     ///
-    /// Fails if key generation or signing fails.
-    pub fn issue_guest_server(&self, machine_name: &str) -> Result<IssuedCert> {
-        let server_name = guest_server_name(machine_name);
-        let mut params = leaf_params(&server_name, ExtendedKeyUsagePurpose::ServerAuth);
+    /// Fails if `server_name` is not a valid DNS name, or key generation or
+    /// signing fails.
+    pub fn issue_guest_server(&self, server_name: &str) -> Result<IssuedCert> {
+        if !is_dns_name(server_name) {
+            return Err(PkiError::InvalidServerName(server_name.to_string()));
+        }
+        let mut params = leaf_params(server_name, ExtendedKeyUsagePurpose::ServerAuth);
         params.subject_alt_names = vec![SanType::DnsName(server_name.try_into()?)];
         issue(&self.issuer, &params)
     }
 }
 
-/// The DNS name a machine's guest plugins present: `<label>.guest.malbox`.
-///
-/// The label is the machine name when it already is a valid lowercase DNS
-/// label. Otherwise it is the name lowercased, with every other character
-/// replaced by `-`, followed by a digest of the original name so two machine
-/// names never map to the same label.
-pub fn guest_server_name(machine_name: &str) -> String {
-    format!("{}.{GUEST_DOMAIN}", dns_label(machine_name))
+/// Whether `name` is non-empty dot-separated lowercase labels of `[a-z0-9-]`,
+/// each 1..=63 long without a leading or trailing `-`, at most 253 in total.
+fn is_dns_name(name: &str) -> bool {
+    name.len() <= 253
+        && name.split('.').all(|label| {
+            (1..=MAX_LABEL_LEN).contains(&label.len())
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        })
 }
 
-fn dns_label(name: &str) -> String {
+/// `name` as a DNS label: itself when it already is a valid lowercase label,
+/// else lowercased with every other character replaced by `-` and a digest of
+/// the original name appended, so two names never map to the same label.
+#[must_use]
+pub fn dns_label(name: &str) -> String {
     let is_label_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
     if !name.is_empty()
         && name.len() <= MAX_LABEL_LEN
@@ -315,7 +335,8 @@ fn load_or_create_ca(dir: &Path) -> Result<(String, KeyPair, bool)> {
             }
             let key = KeyPair::generate()?;
             let mut params = CertificateParams::default();
-            params.distinguished_name = common_name("Malbox guest CA");
+            params.distinguished_name =
+                common_name(&format!("{} Root CA", random_token(UPPER_ALNUM, 10)?));
             params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
             params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
             set_validity(&mut params);
@@ -383,6 +404,31 @@ fn issue(issuer: &Issuer<'_, KeyPair>, params: &CertificateParams) -> Result<Iss
     })
 }
 
+/// `[A-Z0-9]`, for the CA name.
+const UPPER_ALNUM: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+/// `[a-z0-9]`, for the daemon client name.
+const LOWER_ALNUM: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+
+/// `len` random characters of `alphabet`, so certificate names carry no
+/// product name.
+fn random_token(alphabet: &[u8], len: usize) -> Result<String> {
+    // Bytes at or above the largest multiple of the alphabet size are redrawn,
+    // so every symbol is equally likely.
+    let limit = 256 - 256 % alphabet.len();
+    let mut out = String::with_capacity(len);
+    let mut bytes = [0u8; 32];
+    while out.len() < len {
+        getrandom::fill(&mut bytes)?;
+        for &b in bytes.iter().filter(|&&b| usize::from(b) < limit) {
+            if out.len() == len {
+                break;
+            }
+            out.push(char::from(alphabet[usize::from(b) % alphabet.len()]));
+        }
+    }
+    Ok(out)
+}
+
 fn common_name(name: &str) -> DistinguishedName {
     let mut dn = DistinguishedName::new();
     dn.push(DnType::CommonName, name);
@@ -443,19 +489,35 @@ mod tests {
 
     #[test]
     fn valid_label_is_kept() {
-        assert_eq!(guest_server_name("win10-x64"), "win10-x64.guest.malbox");
+        assert_eq!(dns_label("win10-x64"), "win10-x64");
     }
 
     #[test]
     fn invalid_names_are_rewritten_without_collisions() {
-        let a = guest_server_name("Win 10");
-        let b = guest_server_name("win-10");
+        let a = dns_label("Win 10");
+        let b = dns_label("win-10");
         assert!(a.starts_with("win-10-"), "{a}");
         assert_ne!(a, b);
-        let long = guest_server_name(&"A".repeat(200));
-        let label = long.split('.').next().unwrap();
+        let label = dns_label(&"A".repeat(200));
         assert!(label.len() <= MAX_LABEL_LEN, "{label}");
-        assert!(guest_server_name("___").starts_with("m-"));
+        assert!(dns_label("___").starts_with("m-"));
+    }
+
+    #[test]
+    fn guest_server_name_must_be_dns() {
+        let dir = tempfile::tempdir().unwrap();
+        let pki = GuestPki::load_or_create(&dir.path().join("pki")).unwrap();
+        assert!(pki.issue_guest_server("win10.guest.test").is_ok());
+        for bad in ["Bad Name", "", "a..b", "-a", "a-", "Upper"] {
+            assert!(
+                matches!(
+                    pki.issue_guest_server(bad),
+                    Err(PkiError::InvalidServerName(_))
+                ),
+                "{bad}"
+            );
+        }
+        assert_eq!(random_token(LOWER_ALNUM, 40).unwrap().len(), 40);
     }
 
     #[test]
@@ -566,7 +628,7 @@ mod tests {
     fn guest_server_cert_is_issued() {
         let dir = tempfile::tempdir().unwrap();
         let pki = GuestPki::load_or_create(dir.path()).unwrap();
-        let cert = pki.issue_guest_server("win10").unwrap();
+        let cert = pki.issue_guest_server("win10.guest.test").unwrap();
         assert!(cert.cert_pem.starts_with("-----BEGIN CERTIFICATE-----"));
         assert!(cert.key_pem.contains("PRIVATE KEY"));
     }

@@ -10,6 +10,7 @@ sha2 = { workspace = true }
 x509-parser = { version = "0.18.1", default-features = false, features = ["verify-aws"] }
 hex = { workspace = true }
 thiserror = { workspace = true }
+getrandom = { workspace = true }
 time = { workspace = true }
 tracing = { workspace = true }
 

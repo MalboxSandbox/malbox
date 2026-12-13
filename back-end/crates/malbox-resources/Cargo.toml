@@ -8,6 +8,11 @@ malbox-machinery = { path = "../malbox-machinery" }
 malbox-config = { path = "../malbox-config" }
 malbox-database = { path = "../malbox-database" }
 malbox-pki = { path = "../malbox-pki" }
+malbox-guest-profile = { path = "../malbox-guest-profile" }
+malbox-build-preset = { path = "../malbox-build-preset" }
+malbox-plugin-transport = { path = "../malbox-plugin-transport" }
+getrandom = { workspace = true }
+tempfile = { workspace = true }
 sqlx = { workspace = true }
 uuid = { workspace = true }
 thiserror.workspace = true

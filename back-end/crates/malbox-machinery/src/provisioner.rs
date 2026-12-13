@@ -45,37 +45,37 @@ pub struct ProvisionContext {
     /// How to reach the machine; provisioners must honour it instead of
     /// assuming SSH/WinRM.
     pub access: ManagementAccess,
-    /// Mutual-TLS credentials for the guest plugins this step deploys,
-    /// issued for this machine by the daemon's guest CA. `Some` exactly when
-    /// the step deploys guest plugins; provisioners must install them next
-    /// to each plugin (see [`GuestTlsCredentials`]).
-    pub guest_tls: Option<GuestTlsCredentials>,
+    /// Snapshot guest profile for playbooks: `{"template", "user": {"name",
+    /// "password"}, "dirs": {"sample", "artifact", "stash", "log",
+    /// "external_log"}}`. `Some` whenever the step deploys guest plugins.
+    pub guest_profile: Option<serde_json::Value>,
+    /// Guest plugins this step deploys, in deployment order. Each binary
+    /// already embeds its configuration (port, directories, TLS credentials).
+    pub guest_plugins: Vec<DeployedGuestPlugin>,
 }
 
-/// PEM credentials a machine's guest plugins serve mutual TLS with.
-///
-/// Provisioners install them as `tls/ca.pem`, `tls/server.pem` and
-/// `tls/server.key` beside each guest plugin executable, readable only by
-/// administrators and the account the plugin runs as. The key is a secret:
-/// never pass it on a command line or write it to logs. `Debug` redacts it.
-#[derive(Clone)]
-pub struct GuestTlsCredentials {
-    /// The daemon's guest CA certificate; plugins accept only clients it issued.
-    pub ca_pem: String,
-    /// Server certificate issued for this machine.
-    pub cert_pem: String,
-    /// Private key of `cert_pem`.
-    pub key_pem: String,
-}
-
-impl std::fmt::Debug for GuestTlsCredentials {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GuestTlsCredentials")
-            .field("ca_pem", &self.ca_pem)
-            .field("cert_pem", &self.cert_pem)
-            .field("key_pem", &"<redacted>")
-            .finish()
-    }
+/// A configured guest plugin binary and the guest profile names it is
+/// installed under.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DeployedGuestPlugin {
+    /// Plugin name.
+    pub name: String,
+    /// Host path of the configured binary to copy into the guest.
+    pub binary: std::path::PathBuf,
+    /// Guest path the binary is installed at.
+    pub dest: String,
+    /// Port the plugin listens on.
+    pub port: u16,
+    /// Scheduled task name (Windows).
+    pub task_name: Option<String>,
+    /// Scheduled task folder (Windows).
+    pub task_folder: Option<String>,
+    /// Scheduled task description (Windows).
+    pub task_description: Option<String>,
+    /// Firewall rule name (Windows).
+    pub firewall_rule: Option<String>,
+    /// Autostart script path (Linux).
+    pub autostart: Option<String>,
 }
 
 /// Result of a provisioning operation.

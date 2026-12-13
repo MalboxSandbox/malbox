@@ -20,6 +20,6 @@ pub use provider::{
     ProviderHandle, ProviderMetadata, create_provider, get_provider_metadata, list_providers,
 };
 pub use provisioner::{
-    ProvisionContext, ProvisionResult, ProvisionStatus, Provisioner, ProvisionerMetadata,
-    create_provisioner, get_provisioner_metadata, list_provisioners,
+    DeployedGuestPlugin, ProvisionContext, ProvisionResult, ProvisionStatus, Provisioner,
+    ProvisionerMetadata, create_provisioner, get_provisioner_metadata, list_provisioners,
 };

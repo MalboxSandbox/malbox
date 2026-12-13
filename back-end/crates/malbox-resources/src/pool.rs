@@ -1,6 +1,7 @@
 //! Machine pool for managing persistent, user-created machines.
 
 mod acquire;
+mod guest_embed;
 mod provisioning;
 mod reconcile;
 mod revert;
@@ -8,8 +9,10 @@ mod revert;
 pub use acquire::{AcquireOutcome, MachineRequest};
 
 use crate::error::{ResourceError, Result};
+use malbox_build_preset::{PresetStore, VariantStore};
 use malbox_database::PgPool;
 use malbox_database::repositories::machinery::{self, MachinePlatform, MachineStatusDb};
+use malbox_guest_profile::ProfileStore;
 use malbox_machinery::ProviderHandle;
 use malbox_machinery::machine::MachineEndpoint;
 use malbox_machinery::{Machine as RuntimeMachine, MachineId, Platform};
@@ -41,18 +44,43 @@ pub struct MachinePool {
     /// Guest CA that issues each machine's guest plugin server certificate
     /// when provisioning deploys guest plugins.
     pub(crate) guest_pki: Arc<GuestPki>,
+    /// Guest profile templates and built guest variants used when provisioning.
+    pub(crate) guest: Arc<GuestArtifacts>,
+}
+
+/// Where provisioning finds guest profiles and built guest variants.
+#[derive(Debug)]
+pub struct GuestArtifacts {
+    /// Guest profile templates.
+    pub profiles: ProfileStore,
+    /// Template used when a provisioning step names none and its base
+    /// snapshot has no guest profile.
+    pub default_profile: String,
+    /// Build presets (`[guest] build_presets_dir`); their `post-configure`
+    /// hooks run at provisioning.
+    pub build_presets: PresetStore,
+    /// Built guest variants (`[guest] variants_dir`), deployed for guest
+    /// profiles with a build preset.
+    pub variants: VariantStore,
 }
 
 impl MachinePool {
     /// Create a pool backed by `provider` and the machine tables in `db`,
-    /// issuing guest plugin TLS credentials from `guest_pki`.
-    pub fn new(provider: Arc<ProviderHandle>, db: PgPool, guest_pki: Arc<GuestPki>) -> Self {
+    /// issuing guest plugin TLS credentials from `guest_pki` and naming guest
+    /// artefacts after the guest profiles in `guest`.
+    pub fn new(
+        provider: Arc<ProviderHandle>,
+        db: PgPool,
+        guest_pki: Arc<GuestPki>,
+        guest: GuestArtifacts,
+    ) -> Self {
         Self {
             provider,
             db,
             machine_available: Arc::new(Notify::new()),
             provider_configs: Arc::new(RwLock::new(HashMap::new())),
             guest_pki,
+            guest: Arc::new(guest),
         }
     }
 
@@ -174,8 +202,8 @@ impl MachinePool {
         Ok(plugins)
     }
 
-    /// Start an acquired machine's VM and wait for the guest plugin gRPC port
-    /// (50051) to become reachable.
+    /// Start an acquired machine's VM and wait for guest plugin gRPC `port`
+    /// to become reachable.
     ///
     /// After a snapshot revert the VM is stopped. Workers must call this before
     /// attempting to connect to guest plugins.
@@ -184,7 +212,7 @@ impl MachinePool {
     ///
     /// Fails if the machine lacks a provider ID or valid IP, the provider
     /// cannot start it, or the port is unreachable within two minutes.
-    pub async fn start_and_wait(&self, db_machine: &DbMachine) -> Result<()> {
+    pub async fn start_and_wait(&self, db_machine: &DbMachine, port: u16) -> Result<()> {
         let provider_id = db_machine
             .provider_id
             .as_deref()
@@ -223,8 +251,8 @@ impl MachinePool {
             "VM started, waiting for guest plugin port"
         );
 
-        // Wait for the guest plugin gRPC port (50051) to become reachable.
-        let addr = std::net::SocketAddr::new(ip, 50051);
+        // Wait for the guest plugin gRPC port to become reachable.
+        let addr = std::net::SocketAddr::new(ip, port);
         let start = std::time::Instant::now();
         let timeout = std::time::Duration::from_mins(2);
         let connect_timeout = std::time::Duration::from_secs(5);
