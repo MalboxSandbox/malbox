@@ -13,7 +13,7 @@ Providers give Malbox the machines where analysis runs. They create and remove t
 
 A provider supplies the machine; a [provisioner](/machines/provisioning) prepares what runs inside it. Keeping these separate lets you configure the operating system, tools and guest plugins without making that setup part of the provider itself.
 
-Providers are modular. Each one is compiled into the daemon and registered under a name, and your configuration decides which one is used: the `default` named under `[providers]`, or the first enabled provider when none is set. The daemon works with that one provider.
+Providers are modular. Each one is compiled into the daemon and registered under a name. Your configuration decides which one the daemon uses: the `default` named under `[providers]`, or the first enabled provider when none is set. The daemon works with that one provider.
 
 <ProviderDiagram />
 
