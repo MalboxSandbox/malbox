@@ -12,5 +12,9 @@ quote = "1.0.45"
 proc-macro2 = "1.0.106"
 malbox-plugin-manifest = { path = "../malbox-plugin-manifest" }
 
+[features]
+host = []
+guest = []
+
 [lints]
 workspace = true
