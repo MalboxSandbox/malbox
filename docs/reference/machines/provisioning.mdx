@@ -188,13 +188,13 @@ At startup:
 
 ### Per-machine credentials
 
-Every step that deploys guest plugins issues a fresh server certificate for that machine. Its name is the profile's `server_name`; the built-in `default` guest profile uses `<machine-label>.guest.malbox`, where the machine label is the machine name when it is already a lowercase DNS label, and otherwise the name lowercased, sanitized, and given a short hash suffix.
+Every step that deploys guest plugins issues a fresh server certificate for that machine. Its name is the profile's `server_name`; the built-in `default` guest profile uses `<machine-label>.guest.malbox`. The machine label is the machine name when it is already a lowercase DNS label. Otherwise, Malbox lowercases and sanitizes the name and adds a short hash suffix.
 
 The credentials are written into each plugin binary together with its port and directories; no certificate or key file is installed in the guest. A guest plugin binary that carries no credentials exits at startup with code 2. The snapshot saved after provisioning contains the configured binaries.
 
 ### Older snapshots and CA rotation
 
-Snapshots created by earlier releases have no guest profile and carry plugins built against plugin API 2.x, so they need to be rebuilt: rebuild the plugins, delete the plugin snapshot, then repeat its deployment step with the same `--plugins` and `--snapshot`, restoring a suitable earlier snapshot with `--revert-to`. Restore a snapshot without guest plugins, or `base`, if you want to choose a guest profile with `--guest-profile`.
+Snapshots created by earlier releases have no guest profile and carry plugins built against plugin API 2.x. To rebuild such a snapshot, rebuild the plugins, delete the plugin snapshot, then repeat its deployment step with the same `--plugins` and `--snapshot`, restoring a suitable earlier snapshot with `--revert-to`. Restore a snapshot without guest plugins, or `base`, if you want to choose a guest profile with `--guest-profile`.
 
 To rotate the CA, stop the daemon, remove `<data_dir>/pki/`, and start the daemon again. It creates a new CA and client identity. Every guest plugin snapshot containing credentials from the old CA must then be deleted and re-provisioned. Certificates are valid for 3,650 days (about ten years); rotate before expiry.
 

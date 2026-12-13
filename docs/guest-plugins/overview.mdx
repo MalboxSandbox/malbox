@@ -30,7 +30,7 @@ When planning a detonation, Malbox needs a machine matching the required platfor
 
 The daemon starts the selected guest plugins and waits for them to initialize before launching the sample. This gives a monitoring plugin time to prepare its collectors before the behavior it needs to observe begins.
 
-Initialization does not instruct each plugin to launch the sample itself. The daemon chooses how to start it for the artifact type and platform, and one plugin creates the process: by default the agent, or a guest plugin that implements process creation when no other plugin in the detonation does. One selected plugin also acts as the [guest agent](/guest-plugins/agent), providing the common operations needed to place and run the sample.
+Initialization does not instruct each plugin to launch the sample itself. The daemon chooses how to start it for the artifact type and platform. One plugin creates the process: by default the agent, or a guest plugin that implements process creation when no other plugin in the detonation does. One selected plugin also acts as the [guest agent](/guest-plugins/agent), providing the common operations needed to place and run the sample.
 
 ### Observe execution
 

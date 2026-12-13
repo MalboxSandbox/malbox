@@ -271,7 +271,7 @@ Invalid packages are rejected with the file path and a reason. The loader checks
 
 For example: `/etc/malbox/packages/windows/jar.toml: launch.argv: list parameter jvm_args must be a whole argument ("{jvm_args}")`.
 
-A package whose `plugins` names a plugin that is not installed, or one that cannot take part in detonations, is still loaded: the daemon logs a warning, and detonations with that package fail until the plugin is installed.
+A package whose `plugins` names a plugin that is not installed, or one that cannot take part in detonations, is still loaded. The daemon logs a warning, and detonations with that package fail until you install the plugin.
 
 ## Examples
 
