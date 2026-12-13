@@ -1,0 +1,22 @@
+[plugin]
+name = "guest-cpp-process-creator"
+version = "0.1.0"
+description = "Example guest plugin written in C++ that creates the sample process itself"
+authors = ["Malbox Team"]
+type = "guest"
+
+[runtime]
+state = "ephemeral"
+execution = "exclusive"
+
+# create_process honours PreparedLaunch::suspended: the child stops itself
+# right before execve and resume_process continues it. Guest plugins report
+# the pid on their own, so "suspend" is the only capability to declare.
+[detonation]
+capabilities = ["suspend"]
+
+[results.launch]
+description = "How the sample process was created and how it ended"
+user_visible = true
+display_name = "Sample Launch"
+render = "json"

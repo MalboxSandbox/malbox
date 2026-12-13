@@ -1,0 +1,16 @@
+[plugin]
+name = "host-cpp-events"
+version = "0.1.0"
+description = "Example host plugin written in C++ that follows a detonation through its events"
+authors = ["Malbox Team"]
+type = "host"
+
+[runtime]
+state = "persistent"
+execution = "unrestricted"
+
+[results.detonation_summary]
+description = "What the detonation's events reported: sample process, exit, custom events, stop reason"
+user_visible = true
+display_name = "Detonation Summary"
+render = "json"
