@@ -1,0 +1,20 @@
+[preset]
+name = "default"
+
+[cargo]
+profile     = { strip = "symbols", debug = false }   # keys: strip, debug, lto, codegen_units, opt_level, panic
+remap_paths = true
+features    = []                                     # e.g. ["malbox-plugin-sdk/quiet"]
+
+[cmake]
+build_type = "Release"
+defines    = {}
+# sdk_dir = { windows-x64 = "/abs/dist-windows", linux-x64 = "/abs/dist-linux" }   # required for CMake plugins
+
+# [[hook]]
+# stage     = "post-link"            # "post-link" (per variant, CLI) | "post-configure" (per snapshot, daemon)
+# platforms = ["windows-x64"]        # default: all
+# run       = ["osslsigncode", "sign", "-pkcs12", "/secure/sign.p12", "-in", "{input}", "-out", "{output}"]
+
+[validate]
+deny = ["malbox", "mbxp"]            # case-insensitive; ASCII and UTF-16LE
