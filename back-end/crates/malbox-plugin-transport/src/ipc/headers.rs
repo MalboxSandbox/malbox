@@ -64,7 +64,7 @@ pub struct EventHeader {
     pub event_type: u16,
     /// Which plugin originated this event (0 for daemon events).
     pub source_plugin_id: i32,
-    /// Context-dependent: `task_id`, `sample_id`, etc.
+    /// Context-dependent: `task_id`, `plugin_id`, etc.
     pub associated_id: i32,
     /// Announced plugin API major on `PluginStarted`; 0 on every other event.
     pub api_major: u16,
@@ -180,13 +180,7 @@ pub enum EventKind {
     /// A plugin stopped.
     PluginStopped = 11,
 
-    // Sample lifecycle (associated_id = sample_id)
-    /// A sample started.
-    SampleStarted = 20,
-    /// A sample stopped.
-    SampleStopped = 21,
-    /// A sample produced a result.
-    SampleResultProduced = 22,
+    // 20-22 are retired.
 
     // System (associated_id = 0)
     /// The daemon is shutting down.
@@ -244,9 +238,6 @@ impl TryFrom<u16> for EventKind {
             4 => Ok(Self::TaskCanceled),
             10 => Ok(Self::PluginStarted),
             11 => Ok(Self::PluginStopped),
-            20 => Ok(Self::SampleStarted),
-            21 => Ok(Self::SampleStopped),
-            22 => Ok(Self::SampleResultProduced),
             30 => Ok(Self::DaemonShutdown),
             31 => Ok(Self::ConfigReloaded),
             _ => Err(v),
@@ -317,11 +308,12 @@ mod tests {
 
     #[test]
     fn event_kind_roundtrip() {
-        let cases = [0, 1, 2, 3, 4, 10, 11, 20, 21, 22, 30, 31u16];
+        let cases = [0, 1, 2, 3, 4, 10, 11, 30, 31u16];
         for v in cases {
             let kind = EventKind::try_from(v).unwrap();
             assert_eq!(u16::from(kind), v);
         }
         assert!(EventKind::try_from(99).is_err());
+        assert!(EventKind::try_from(20).is_err());
     }
 }

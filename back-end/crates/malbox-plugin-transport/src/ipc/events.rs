@@ -32,11 +32,6 @@ impl TryFrom<&EventHeader> for Event {
             Ok(EventKind::TaskCanceled) => Ok(Event::TaskCanceled { task_id: id }),
             Ok(EventKind::PluginStarted) => Ok(Event::PluginStarted { plugin_id: id }),
             Ok(EventKind::PluginStopped) => Ok(Event::PluginStopped { plugin_id: id }),
-            Ok(EventKind::SampleStarted) => Ok(Event::SampleStarted { sample_id: id }),
-            Ok(EventKind::SampleStopped) => Ok(Event::SampleStopped { sample_id: id }),
-            Ok(EventKind::SampleResultProduced) => {
-                Ok(Event::SampleResultProduced { sample_id: id })
-            }
             Ok(EventKind::DaemonShutdown) => Ok(Event::DaemonShutdown),
             Ok(EventKind::ConfigReloaded) => Ok(Event::ConfigReloaded),
             Err(v) => Err(v),
@@ -54,11 +49,6 @@ impl From<&Event> for EventHeader {
             Event::TaskCanceled { task_id } => (EventKind::TaskCanceled, *task_id),
             Event::PluginStarted { plugin_id } => (EventKind::PluginStarted, *plugin_id),
             Event::PluginStopped { plugin_id } => (EventKind::PluginStopped, *plugin_id),
-            Event::SampleStarted { sample_id } => (EventKind::SampleStarted, *sample_id),
-            Event::SampleStopped { sample_id } => (EventKind::SampleStopped, *sample_id),
-            Event::SampleResultProduced { sample_id } => {
-                (EventKind::SampleResultProduced, *sample_id)
-            }
             Event::DaemonShutdown => (EventKind::DaemonShutdown, 0),
             Event::ConfigReloaded => (EventKind::ConfigReloaded, 0),
         };
@@ -440,7 +430,7 @@ mod tests {
         let subscriber = PluginEventSubscriber::new(&node, "test-ev-pl").expect("sub");
 
         let header = EventHeader {
-            event_type: u16::from(EventKind::SampleResultProduced),
+            event_type: u16::from(EventKind::TaskCompleted),
             source_plugin_id: 1,
             associated_id: 7,
             ..Default::default()

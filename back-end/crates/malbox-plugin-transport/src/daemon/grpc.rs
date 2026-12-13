@@ -11,12 +11,17 @@ use crate::grpc::proto::guest_agent_service_client::GuestAgentServiceClient;
 use crate::grpc::proto::plugin_service_client::PluginServiceClient;
 use crate::grpc::{MAX_MESSAGE_BYTES, conversions, proto};
 use crate::messages::events::Event;
-use std::collections::HashMap;
+use malbox_launch::{LaunchOutcome, LaunchSpec, WaitOutcome};
+use std::collections::{BTreeMap, HashMap};
 #[cfg(feature = "grpc-tls")]
 use std::net::SocketAddr;
+use std::time::Duration;
 #[cfg(feature = "grpc-tls")]
 use tonic::transport::{Certificate, ClientTlsConfig, Identity};
 use tonic::transport::{Channel, Endpoint};
+
+/// Extra time a `WaitProcess` request gets beyond the wait it asks for.
+const WAIT_DEADLINE_SLACK: Duration = Duration::from_secs(5);
 
 /// Whether a guest plugin should finish in-flight work before shutting down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,15 +243,21 @@ impl GrpcClient {
         Ok(response.into_inner())
     }
 
-    /// Push a file to the guest via streaming chunks.
+    /// Push a file to the guest via streaming chunks; `executable` marks it
+    /// executable (Unix mode 0755).
     ///
     /// # Errors
     ///
     /// Returns [`TransportError::GrpcStatus`] if the RPC fails.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "mirrors the FileChunk executable flag"
+    )]
     pub async fn push_file(
         &mut self,
         dest: &str,
         data: Vec<u8>,
+        executable: bool,
     ) -> Result<proto::FileTransferResponse> {
         let dest = dest.to_string();
         let chunks = data
@@ -258,6 +269,7 @@ impl GrpcClient {
                     path: dest.clone(),
                     data: chunk.to_vec(),
                     is_last: remaining == 0,
+                    executable,
                 }
             })
             .collect::<Vec<_>>();
@@ -376,6 +388,174 @@ impl GrpcClient {
             .await
             .map_err(TransportError::GrpcStatus)?;
         Ok(response.into_inner())
+    }
+
+    /// Tell the guest plugin the sample's root process exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError::GrpcStatus`] if the RPC fails.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "mirrors the SampleCreated request fields"
+    )]
+    pub async fn sample_created(
+        &mut self,
+        task_id: i32,
+        pid: u32,
+        image: &str,
+        suspended: bool,
+    ) -> Result<()> {
+        self.plugin
+            .sample_created(proto::SampleCreatedRequest {
+                task_id,
+                pid,
+                image: image.to_string(),
+                suspended,
+            })
+            .await
+            .map_err(TransportError::GrpcStatus)?;
+        Ok(())
+    }
+
+    /// Ask the guest plugin to launch the sample described by `spec_json`
+    /// (a JSON-encoded `malbox_launch::LaunchSpec`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError::GrpcStatus`] if the RPC fails.
+    pub async fn launch(
+        &mut self,
+        task_id: i32,
+        spec_json: String,
+    ) -> Result<proto::LaunchResponse> {
+        let response = self
+            .plugin
+            .launch(proto::LaunchRequest { task_id, spec_json })
+            .await
+            .map_err(TransportError::GrpcStatus)?;
+        Ok(response.into_inner())
+    }
+
+    /// Ask the guest plugin to resume a sample it launched suspended.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError::GrpcStatus`] if the RPC fails.
+    pub async fn resume_sample(&mut self, task_id: i32, pid: u32) -> Result<()> {
+        self.plugin
+            .resume_sample(proto::ResumeSampleRequest { task_id, pid })
+            .await
+            .map_err(TransportError::GrpcStatus)?;
+        Ok(())
+    }
+
+    /// Ask the guest agent to create a process from `spec`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError::GrpcStatus`] if the RPC fails, or
+    /// [`TransportError::Grpc`] if `spec` cannot be encoded.
+    pub async fn create_process(&mut self, spec: &LaunchSpec) -> Result<LaunchOutcome> {
+        let spec_json = serde_json::to_string(spec)
+            .map_err(|e| TransportError::Grpc(format!("cannot encode launch spec: {e}")))?;
+        let response = self
+            .agent
+            .create_process(proto::CreateProcessRequest { spec_json })
+            .await
+            .map_err(TransportError::GrpcStatus)?
+            .into_inner();
+        Ok(LaunchOutcome::new(response.pid, response.suspended))
+    }
+
+    /// Resume process `pid`, created suspended by [`Self::create_process`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError::GrpcStatus`] if the RPC fails.
+    pub async fn resume_process(&mut self, pid: u32) -> Result<()> {
+        self.agent
+            .resume_process(proto::ProcessRequest { pid })
+            .await
+            .map_err(TransportError::GrpcStatus)?;
+        Ok(())
+    }
+
+    /// Wait up to `timeout` for process `pid` to exit; the request itself
+    /// gets 5 seconds more.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError::GrpcStatus`] if the RPC fails.
+    pub async fn wait_process(&mut self, pid: u32, timeout: Duration) -> Result<WaitOutcome> {
+        let mut request = tonic::Request::new(proto::WaitProcessRequest {
+            pid,
+            timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+        });
+        request.set_timeout(timeout.saturating_add(WAIT_DEADLINE_SLACK));
+        let response = self
+            .agent
+            .wait_process(request)
+            .await
+            .map_err(TransportError::GrpcStatus)?
+            .into_inner();
+        Ok(WaitOutcome {
+            exited: response.exited,
+            exit_code: response.exit_code,
+        })
+    }
+
+    /// Kill process `pid` and the processes it started.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError::GrpcStatus`] if the RPC fails.
+    pub async fn kill_process(&mut self, pid: u32) -> Result<()> {
+        self.agent
+            .kill_process(proto::ProcessRequest { pid })
+            .await
+            .map_err(TransportError::GrpcStatus)?;
+        Ok(())
+    }
+
+    /// Remove one guest file; `prune_parent` then removes its parent
+    /// directory when it is empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError::GrpcStatus`] if the RPC fails.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "mirrors the RemoveFile request fields"
+    )]
+    pub async fn remove_file(
+        &mut self,
+        path: &str,
+        prune_parent: bool,
+    ) -> Result<proto::FileTransferResponse> {
+        let response = self
+            .agent
+            .remove_file(proto::RemoveFileRequest {
+                path: path.to_string(),
+                prune_parent,
+            })
+            .await
+            .map_err(TransportError::GrpcStatus)?;
+        Ok(response.into_inner())
+    }
+
+    /// Well-known folders of the guest agent's account, by folder token.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError::GrpcStatus`] if the RPC fails.
+    pub async fn get_folders(&mut self) -> Result<BTreeMap<String, String>> {
+        let response = self
+            .agent
+            .get_folders(proto::GetFoldersRequest {})
+            .await
+            .map_err(TransportError::GrpcStatus)?;
+        Ok(response.into_inner().folders.into_iter().collect())
     }
 }
 

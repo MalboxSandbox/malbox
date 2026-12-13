@@ -52,11 +52,6 @@ pub fn event_to_task_result(task_id: i32, event: &Event) -> proto::TaskResult {
         Event::PluginStarted { plugin_id } | Event::PluginStopped { plugin_id } => {
             format!(r#"{{"plugin_id":{plugin_id}}}"#).into_bytes()
         }
-        Event::SampleStarted { sample_id }
-        | Event::SampleStopped { sample_id }
-        | Event::SampleResultProduced { sample_id } => {
-            format!(r#"{{"sample_id":{sample_id}}}"#).into_bytes()
-        }
         Event::DaemonShutdown | Event::ConfigReloaded => b"{}".to_vec(),
     };
 
@@ -73,7 +68,7 @@ pub fn event_to_task_result(task_id: i32, event: &Event) -> proto::TaskResult {
 
 /// Convert an internal `Event` into the `DeliverEvent` request message.
 ///
-/// The associated id is the variant's `task_id`, `plugin_id` or `sample_id`,
+/// The associated id is the variant's `task_id` or `plugin_id`,
 /// and `0` for system events.
 #[must_use]
 pub fn event_to_proto(event: &Event) -> proto::PluginEvent {
@@ -86,9 +81,6 @@ pub fn event_to_proto(event: &Event) -> proto::PluginEvent {
         Event::TaskCanceled { task_id } => (K::TaskCanceled, task_id),
         Event::PluginStarted { plugin_id } => (K::PluginStarted, plugin_id),
         Event::PluginStopped { plugin_id } => (K::PluginStopped, plugin_id),
-        Event::SampleStarted { sample_id } => (K::SampleStarted, sample_id),
-        Event::SampleStopped { sample_id } => (K::SampleStopped, sample_id),
-        Event::SampleResultProduced { sample_id } => (K::SampleResultProduced, sample_id),
         Event::DaemonShutdown => (K::DaemonShutdown, 0),
         Event::ConfigReloaded => (K::ConfigReloaded, 0),
     };
@@ -111,9 +103,6 @@ pub fn event_from_proto(event: &proto::PluginEvent) -> Option<Event> {
         K::TaskCanceled => Event::TaskCanceled { task_id: id },
         K::PluginStarted => Event::PluginStarted { plugin_id: id },
         K::PluginStopped => Event::PluginStopped { plugin_id: id },
-        K::SampleStarted => Event::SampleStarted { sample_id: id },
-        K::SampleStopped => Event::SampleStopped { sample_id: id },
-        K::SampleResultProduced => Event::SampleResultProduced { sample_id: id },
         K::DaemonShutdown => Event::DaemonShutdown,
         K::ConfigReloaded => Event::ConfigReloaded,
     })
@@ -133,9 +122,6 @@ mod tests {
             Event::TaskCanceled { task_id: 5 },
             Event::PluginStarted { plugin_id: 6 },
             Event::PluginStopped { plugin_id: 7 },
-            Event::SampleStarted { sample_id: 8 },
-            Event::SampleStopped { sample_id: 9 },
-            Event::SampleResultProduced { sample_id: 10 },
             Event::DaemonShutdown,
             Event::ConfigReloaded,
         ];
@@ -189,15 +175,6 @@ mod tests {
         assert_eq!(result.task_id, 200);
         assert!(result.result_name.contains("PluginStarted"));
         assert_eq!(result.data, br#"{"plugin_id":5}"#);
-    }
-
-    #[test]
-    fn event_to_task_result_sample() {
-        let event = Event::SampleStopped { sample_id: 11 };
-        let result = event_to_task_result(300, &event);
-        assert_eq!(result.task_id, 300);
-        assert!(result.result_name.contains("SampleStopped"));
-        assert_eq!(result.data, br#"{"sample_id":11}"#);
     }
 
     #[test]

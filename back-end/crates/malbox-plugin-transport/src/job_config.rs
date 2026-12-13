@@ -24,7 +24,8 @@ pub const MAX_FILE_SIZE: &str = "malbox.max_file_size";
 pub const REMAINING_BYTES: &str = "malbox.remaining_bytes";
 /// `true` / `false`.
 pub const DEEP_SCAN: &str = "malbox.deep_scan";
-/// `daemon` / `plugin` (guest plugins only).
+/// Always `daemon`. Guest plugins built against plugin API below 2.3 launch
+/// the sample themselves when it is absent.
 pub const LAUNCH_OWNER: &str = "malbox.launch_owner";
 /// JSON object of task-wide shared data.
 pub const SHARED: &str = "malbox.shared";
@@ -40,3 +41,8 @@ pub const CONTINUATION: &str = "malbox.continuation";
 pub const TASK_SUMMARY: &str = "malbox.task_summary";
 /// Lowercase hex MD5, SHA-1 or SHA-256 to fetch; fetch connectors only.
 pub const FETCH_HASH: &str = "malbox.fetch_hash";
+/// Boot number of the guest within this detonation (decimal, 1 on first boot).
+pub const BOOT: &str = "malbox.boot";
+/// Present on detonation tasks of host plugins: comma-separated jobs this plugin does in
+/// the detonation (`run_detonation`, `create_process`); empty when it only receives events.
+pub const DETONATION_JOBS: &str = "malbox.detonation_jobs";

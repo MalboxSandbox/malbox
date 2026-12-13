@@ -12,6 +12,7 @@ pub mod events;
 pub mod headers;
 pub mod notify;
 pub mod reactor_wakeup;
+pub mod session;
 pub mod task_payload;
 pub mod tasks;
 
@@ -39,6 +40,7 @@ pub use events::{
 pub use headers::{EventHeader, EventKind, TaskRequestHeader, TaskResponseHeader};
 pub use notify::{NotifyKind, PluginNotifier, PluginWakeupListener};
 pub use reactor_wakeup::{ReactorWaker, ReactorWakeupListener};
+pub use session::{ActiveSessionRequest, PendingSessionCall, SessionClient, SessionServer};
 pub use task_payload::{
     TASK_PAYLOAD_FORMAT, TaskPayloadError, TaskRequestPayload, decode_task_request,
     encode_task_request,

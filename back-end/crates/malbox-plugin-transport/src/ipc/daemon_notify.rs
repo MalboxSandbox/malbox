@@ -18,8 +18,9 @@ use iceoryx2::prelude::*;
 use super::IpcService;
 
 const DAEMON_NOTIFY_SERVICE_NAME: &str = "malbox/daemon/notify";
-// Each plugin process opens two notifiers (TaskServer + PluginEventPublisher),
-// so the budget is 2 x 65 plugins, plus headroom.
+// Each plugin process opens two notifiers (TaskServer + PluginEventPublisher;
+// the session client reuses the TaskServer's), so the budget is 2 x 65
+// plugins, plus headroom.
 const MAX_NOTIFIERS: usize = 140;
 const MAX_LISTENERS: usize = 2;
 
@@ -32,6 +33,8 @@ pub enum DaemonNotifyKind {
     TaskResponse = 0,
     /// A plugin event emission (e.g. `PluginStarted`, `TaskCompleted`).
     PluginEvent = 1,
+    /// A request on the plugin's session service.
+    SessionRequest = 2,
 }
 
 impl DaemonNotifyKind {
@@ -40,6 +43,7 @@ impl DaemonNotifyKind {
         EventId::new(match self {
             Self::TaskResponse => 0,
             Self::PluginEvent => 1,
+            Self::SessionRequest => 2,
         })
     }
 
@@ -48,6 +52,7 @@ impl DaemonNotifyKind {
         match id.as_value() {
             0 => Some(Self::TaskResponse),
             1 => Some(Self::PluginEvent),
+            2 => Some(Self::SessionRequest),
             _ => None,
         }
     }

@@ -8,6 +8,7 @@ pub mod api;
 pub mod artifact;
 #[cfg(feature = "grpc")]
 pub mod daemon;
+pub mod embedded_config;
 pub mod env;
 pub mod error;
 #[cfg(feature = "grpc")]
@@ -15,9 +16,12 @@ pub mod grpc;
 #[cfg(feature = "ipc")]
 pub mod ipc;
 pub mod job_config;
+pub mod jobs;
 pub mod messages;
 #[cfg(feature = "grpc")]
 pub mod plugin;
+pub mod rng;
+pub mod session;
 pub mod traits;
 
 pub use traits::{TransportEmitter, TransportReceiver};
@@ -43,3 +47,7 @@ pub const DEFER_RESULT_NAME: &str = "malbox.defer";
 
 /// Reserved `result_name` of the sample bytes a fetch connector returns.
 pub const SAMPLE_RESULT_NAME: &str = "malbox.sample";
+
+/// Largest session event a plugin may publish, counting the JSON-encoded
+/// payload bytes plus the event kind bytes. The daemon drops larger events.
+pub const MAX_SESSION_EVENT_BYTES: usize = 65_536;

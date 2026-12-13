@@ -18,6 +18,10 @@ pub enum TransportError {
     #[error("Not connected: {0}")]
     NotConnected(String),
 
+    /// The peer did not answer in time.
+    #[error("Timed out: {0}")]
+    Timeout(String),
+
     /// gRPC-level failure described by a free-form message.
     #[cfg(feature = "grpc")]
     #[error("gRPC error: {0}")]

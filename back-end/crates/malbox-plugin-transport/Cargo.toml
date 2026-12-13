@@ -13,6 +13,8 @@ ipc = ["dep:iceoryx2", "dep:postcard", "iceoryx2/tracing"]
 iceoryx2 = { workspace = true, optional = true }
 postcard = { version = "1", features = ["alloc"], optional = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
+malbox-launch = { path = "../malbox-launch" }
 
 tonic = { version = "0.14.6", optional = true, default-features = false, features = ["transport", "codegen", "router"] }
 prost = { version = "0.14.3", optional = true }
@@ -21,6 +23,9 @@ tokio = { workspace = true, optional = true }
 tokio-stream = { workspace = true, optional = true }
 
 thiserror.workspace = true
+
+[dev-dependencies]
+sha2 = { workspace = true }
 
 [build-dependencies]
 tonic-prost-build = { version = "0.14.6", optional = true }

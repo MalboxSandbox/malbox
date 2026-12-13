@@ -168,6 +168,13 @@ impl TaskServer {
         })
     }
 
+    /// Wake the daemon for data sent outside the task service (a session
+    /// request), through this server's notifier. A lost notify only delays
+    /// the daemon until its next interval tick.
+    pub fn notify_daemon(&self, kind: DaemonNotifyKind) {
+        let _ = self.daemon_notifier.notify(kind);
+    }
+
     /// Non-blocking receive of a pending task request.
     ///
     /// # Errors

@@ -25,7 +25,7 @@ pub const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
     reason = "tonic/prost-generated code is not hand-editable"
 )]
 pub mod proto {
-    tonic::include_proto!("malbox.plugin");
+    tonic::include_proto!("rpc.v1");
 }
 
 /// Build an [`ApiVersion`] from wire fields; components beyond `u16` saturate,

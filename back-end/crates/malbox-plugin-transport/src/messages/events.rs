@@ -9,7 +9,7 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
-    reason = "matched exhaustively by malbox-plugin-sdk-cpp and malbox-plugin-sdk-python FFI conversions"
+    reason = "matched exhaustively by malbox-plugin-sdk's Event conversion"
 )]
 pub enum Event {
     /// A task has been created and queued.
@@ -47,22 +47,6 @@ pub enum Event {
     PluginStopped {
         /// Database id of the plugin.
         plugin_id: i32,
-    },
-
-    /// A sample has started.
-    SampleStarted {
-        /// Database id of the sample.
-        sample_id: i32,
-    },
-    /// A sample has stopped.
-    SampleStopped {
-        /// Database id of the sample.
-        sample_id: i32,
-    },
-    /// A sample has produced a result.
-    SampleResultProduced {
-        /// Database id of the sample.
-        sample_id: i32,
     },
 
     /// The daemon is shutting down.
