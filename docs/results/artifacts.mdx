@@ -1,28 +1,30 @@
 ---
-title: "Artifacts"
+title: "Artifacts and outputs"
+sidebarTitle: "Artifacts"
 description: "How Malbox represents files in a task, stores their content, and tracks their relationships, with options for inspecting and analysing them"
+icon: "files"
 ---
 
-An **artifact** is a file associated with a Malbox [task](/task-management/orchestration#planning-and-execution). The submitted sample is the root artifact. Files produced during analysis, such as extracted payloads, dropped files, memory dumps, and logs, become child artifacts. You can inspect their relationships, download stored content, and choose which files to analyse further.
+An **artifact** is a file associated with a Malbox [task](/orchestration/overview#planning-and-execution). The submitted sample is the root artifact. Files produced during analysis, such as extracted payloads, dropped files, memory dumps, and logs, become child artifacts. You can inspect their relationships, download stored content, and choose which files to analyse further.
 
-See the [Artifacts reference](/reference/tasks/artifacts) for relation values, analysis defaults, states, and drop reasons.
+See the [Artifacts reference](/reference/results/artifacts) for relation values, analysis defaults, states, and drop reasons.
 
 ## Analysis and supporting outputs
 
 Not every file needs its own analysis. An extracted executable may be passed to other plugins, while a log may only need to be kept alongside the findings:
 
-- An **analysed** artifact is registered as a sample and receives [jobs](/task-management/orchestration#jobs) from matching plugins.
+- An **analysed** artifact is registered as a sample and receives [jobs](/orchestration/overview#jobs) from matching plugins.
 - A **stored** artifact is kept for download without scheduling plugins to analyse it.
 
-A stored artifact can be analysed later through a [rescan or promotion](#per-artifact-control). See [Routing](/reference/tasks/jobs#routing) for how jobs are selected and [Stages](/reference/tasks/jobs#stages) for how they are ordered.
+A stored artifact can be analysed later through a [rescan or promotion](#per-artifact-control). See [Routing](/reference/orchestration/jobs#routing) for how jobs are selected and [Stages](/reference/orchestration/jobs#stages) for how they are ordered.
 
 ## Relations
 
-Each parent-child link records how the child was produced. A file can be `extracted` from an archive, `dropped` by a running sample, or recovered as an `unpacked` payload. Plugins specify this relation when they [push an artifact](/reference/plugin-sdk/sdk).
+Each parent-child link records how the child was produced. A file can be `extracted` from an archive, `dropped` by a running sample, or recovered as an `unpacked` payload. Plugins specify this relation when they [push an artifact](/reference/plugins/sdk).
 
-The relation determines whether the child is analysed by default. Extracted, dropped, unpacked, and downloaded files, as well as network captures, are selected for analysis. Memory dumps and general plugin outputs are stored without analysis. Outputs that are not [reports](/reference/plugin-sdk/results#reports) or [reserved control messages](/reference/plugin-sdk/results#how-the-daemon-stores-results), and are not explicitly pushed as artifacts, become `output` artifacts.
+The relation determines whether the child is analysed by default. Extracted, dropped, unpacked, and downloaded files, as well as network captures, are selected for analysis. Memory dumps and general plugin outputs are stored without analysis. Outputs that are not [reports](/reference/plugins/results#reports) or [reserved control messages](/reference/plugins/results#how-the-daemon-stores-results), and are not explicitly pushed as artifacts, become `output` artifacts.
 
-See the [relations reference](/reference/tasks/artifacts#relations) for the full list and defaults.
+See the [relations reference](/reference/results/artifacts#relations) for the full list and defaults.
 
 ## Identity and deduplication
 
@@ -45,37 +47,37 @@ See [Storage configuration](/reference/configuration/storage) for paths, object 
 
 ### When limits affect storage
 
-An artifact record does not always mean its content is available. The [per-task limits](/reference/configuration/orchestration#per-task-limits) distinguish between retaining a file and allowing it to be analysed:
+An artifact record does not always mean its content is available. The [per-task limits](/reference/orchestration/settings#per-task-limits) distinguish between retaining a file and allowing it to be analysed:
 
 - Files beyond the depth, analysed-artifact count, or file-size limit are kept without analysis.
 - A file that would exceed `max_total_bytes` is recorded without its content.
 - Outputs beyond `max_artifacts_per_job` are discarded, and the job's error message records that limit.
 
-Reaching an analysis limit does not fail the whole task. The affected artifact is marked [`dropped`](#artifact-states) with a `drop_reason`, and the [task is marked partial](/reference/tasks/tasks#task-fields). See [Limits](/reference/tasks/tasks#limits) for how task limits apply to a submission.
+Reaching an analysis limit does not fail the whole task. The affected artifact is marked [`dropped`](#artifact-states) with a `drop_reason`, and the [task is marked partial](/reference/orchestration/tasks#task-fields). See [Limits](/reference/orchestration/tasks#limits) for how task limits apply to a submission.
 
 ## File types
 
-Malbox identifies a file when it is stored and assigns an artifact type, such as `archive/zip` or `executable/windows/pe32`. [Host plugins](/plugin-system/host-plugins) and [detonation profiles](/reference/configuration/orchestration#detonation-profiles) use that type for [routing](/reference/tasks/jobs#routing).
+Malbox identifies a file when it is stored and assigns an artifact type, such as `archive/zip` or `executable/windows/pe32`. [Host plugins](/host-plugins/overview) and [detonation profiles](/reference/orchestration/settings#detonation-profiles) use that type for [routing](/reference/orchestration/jobs#routing).
 
 File identification is modelled on AssemblyLine 4. It uses libmagic and custom magic rules, an ordered mapping table for MIME types, descriptions and extensions, structural checks, YARA rules, and Magika. Structural checks cover PE headers, ZIP members, OLE CLSIDs and encryption, PDF markers, JSON/CSV, and URI files. Fallback types are used for untrusted MIME types.
 
 The assigned type is recorded on the artifact. Later rule changes affect newly stored artifacts, not existing ones. The `identification` field in `GET /v1/tasks/{id}/tree` records which identification step assigned the type.
 
-You can add and test mapping rows, YARA and magic rules, and Magika labels and types, or disable stock YARA rules. Use **Settings → Identification** or [`[identify]` source files](/reference/configuration/identify). See [Artifact types](/reference/tasks/artifact-types) for the stock types.
+You can add and test mapping rows, YARA and magic rules, and Magika labels and types, or disable stock YARA rules. Use **Settings → Identification** or [`[identify]` source files](/reference/results/identification). See [Artifact types](/reference/results/artifact-types) for the stock types.
 
 ## Artifact states
 
 An artifact's state describes its analysis progress. A `stored` artifact is kept without analysis. An artifact selected for analysis moves through `pending` and `running` to `done`, or ends as `canceled` or `dropped`.
 
-The `dropped` state means a limit prevented analysis, and `drop_reason` identifies the reason. This is separate from the [`dropped` relation](#relations), which means the sample created the file during [detonation](/reference/tasks/detonation).
+The `dropped` state means a limit prevented analysis, and `drop_reason` identifies the reason. This is separate from the [`dropped` relation](#relations), which means the sample created the file during [detonation](/reference/orchestration/detonation).
 
-See [Artifact states](/reference/tasks/artifacts#artifact-states) for each state's meaning and the possible drop reasons.
+See [Artifact states](/reference/results/artifacts#artifact-states) for each state's meaning and the possible drop reasons.
 
 ## Per-artifact control
 
-You can inspect and manage individual artifacts through the [CLI](/reference/cli/malbox#task) or [HTTP API](/reference/tasks/api#tasks-artifacts-and-jobs):
+You can inspect and manage individual artifacts through the [CLI](/reference/cli/malbox#task) or [HTTP API](/reference/api/tasks#tasks-artifacts-and-jobs):
 
-- **Inspect.** `GET /v1/tasks/{id}/tree` returns the task's artifacts, parent-child links, and [jobs](/task-management/orchestration#jobs), including progress reported by running plugins.
+- **Inspect.** `GET /v1/tasks/{id}/tree` returns the task's artifacts, parent-child links, and [jobs](/orchestration/overview#jobs), including progress reported by running plugins.
 - **Download.** Use `GET /v1/tasks/{id}/artifacts/{artifact_id}/content` to retrieve an artifact whose content was stored.
 - **Cancel.** Cancel an artifact's unfinished jobs, with or without its descendants. You can also cancel individual jobs or the whole task.
 - **Reprioritize.** Change the priority of an artifact's queued jobs, optionally including all its descendants.
@@ -84,4 +86,4 @@ You can inspect and manage individual artifacts through the [CLI](/reference/cli
 
 Rescan when you want the new analysis to remain part of the existing task. Promote when you want a separate task for that file.
 
-See the [Task API](/reference/tasks/api) for endpoints, request bodies, status codes, and report retrieval options. [Events](/reference/tasks/api#events) explains how to follow analysis progress.
+See the [Task API](/reference/api/tasks) for endpoints, request bodies, status codes, and report retrieval options. [Events](/reference/api/tasks#events) explains how to follow analysis progress.

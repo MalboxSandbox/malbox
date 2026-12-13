@@ -1,9 +1,10 @@
 ---
 title: "Artifact types"
-description: "Reference for the stock artifact types Malbox assigns to files, and the launch package each type is detonated with"
+description: "Reference for the stock artifact types assigned to files and used to select analysis plugins and detonation profiles."
+icon: "file-type"
 ---
 
-Malbox gives every stored file an artifact type, such as `executable/windows/pe32`. Host plugins and detonation profiles [route](/reference/tasks/jobs#routing) on these types. To add your own types and rules, see [`[identify]`](/reference/configuration/identify).
+Malbox gives every stored file an artifact type, such as `executable/windows/pe32`. Host plugins and detonation profiles [route](/reference/orchestration/jobs#routing) on these types. To add your own types and rules, see [`[identify]`](/reference/results/identification).
 
 ## Types
 
@@ -39,23 +40,4 @@ The stock content also covers AssemblyLine's trusted MIME types and magic patter
 
 The type is stamped when the artifact is stored, so rule changes affect new artifacts only. Each artifact records which stage of identification decided its type, as `identification` in `GET /v1/tasks/{id}/tree`.
 
-## Launch packages
-
-In a detonation, the daemon starts the sample with a launch package chosen from the artifact type and the machine platform. See [Sample launch](/reference/tasks/detonation#sample-launch).
-
-| Platform | Package | Command | Default for |
-|----------|---------|---------|-------------|
-| Windows | `exe` | `cmd.exe /c <file>` | `executable/windows/pe32`, `pe64`, `dotnet` |
-| Windows | `dll` | `rundll32.exe <file>,<function>` (function defaults to `DllMain`) | `executable/windows/dll32`, `dll64` |
-| Windows | `msi` | `msiexec.exe /i <file> /quiet` | `installer/windows/msi` |
-| Windows | `powershell` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <file>` | `code/powershell` |
-| Windows | `wscript` | `wscript.exe <file>` | `code/javascript`, `code/vbs` |
-| Windows | `batch` | `cmd.exe /c <file>` | `code/batch` |
-| Windows | `hta` | `mshta.exe <file>` | `code/hta` |
-| Windows | `open` | `cmd.exe /c start "" <file>` | Everything else |
-| Linux | `elf` | `sh -c "chmod +x ./<file> && ./<file>"` | `executable/linux/*` |
-| Linux | `shell` | `sh <file>` | `code/shell` |
-| Linux | `python` | `python3 <file>` | `code/python` |
-| Linux | `open` | `xdg-open <file>` | Everything else |
-
-Override the package and the DLL export for the submitted sample with `params.detonation.package` and `params.detonation.dll_function`. See [Submission parameters](/reference/tasks/submission-parameters).
+For the commands used to run these types, see the [stock detonation packages](/reference/orchestration/detonation-packages#stock-packages).

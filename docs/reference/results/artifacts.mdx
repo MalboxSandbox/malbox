@@ -1,13 +1,15 @@
 ---
-title: "Artifacts"
+title: "Artifact relations and states"
+sidebarTitle: "Artifacts"
 description: "Reference for artifact relations, default analysis choices, states, and drop reasons"
+icon: "files"
 ---
 
-This page lists artifact relations and states. See [Artifacts](/task-management/artifacts) for how files are stored, linked, and managed within a task. Analysis progress is tracked through [jobs](/reference/tasks/jobs).
+This page lists artifact relations and states. See [Artifacts](/results/artifacts) for how files are stored, linked, and managed within a task. Analysis progress is tracked through [jobs](/reference/orchestration/jobs).
 
 ## Relations
 
-Each edge from a parent artifact to a child has a relation. A plugin chooses the relation when it [pushes an artifact](/reference/plugin-sdk/sdk), and the relation decides whether the child is analysed by default.
+Each edge from a parent artifact to a child has a relation. A plugin chooses the relation when it [pushes an artifact](/reference/plugins/sdk), and the relation decides whether the child is analysed by default.
 
 | Relation | Meaning | Analysed by default |
 |----------|---------|---------------------|
@@ -33,4 +35,4 @@ Plugin outputs that are not reports and not pushed as artifacts are stored as `o
 | `done` | All jobs finished. |
 | `canceled` | Canceled by a user, a deadline, or a canceled parent. |
 
-`drop_reason` is one of `too_large`, `max_depth`, `max_artifacts`, `max_total_bytes`, `max_artifacts_per_job`, or `filtered`. See [per-task limits](/reference/configuration/orchestration#per-task-limits) for the limits behind them.
+`drop_reason` is one of `too_large`, `max_depth`, `max_artifacts`, `max_total_bytes`, `max_artifacts_per_job`, or `filtered`. See [per-task limits](/reference/orchestration/settings#per-task-limits) for the limits behind them.

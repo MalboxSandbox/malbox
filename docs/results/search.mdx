@@ -1,11 +1,13 @@
 ---
-title: "Search"
+title: "Search analysis results"
+sidebarTitle: "Search"
 description: "Search samples, tasks, and plugin results with one query language, from the web UI or the HTTP API"
+icon: "search"
 ---
 
-Malbox indexes every sample, [task](/task-management/orchestration#planning-and-execution), and [plugin result](/reference/plugin-sdk/results) so you can search them with one query language. You can search from the **Search** page of the web UI or through the [`/v1/search` HTTP API](#search).
+Malbox indexes every sample, [task](/orchestration/overview#planning-and-execution), and [plugin result](/reference/plugins/results) so you can search them with one query language. You can search from the **Search** page of the web UI or through the [`/v1/search` HTTP API](#search).
 
-Search runs on PostgreSQL by default, with no extra service. For large deployments, you can switch to OpenSearch. See the [`[search]` reference](/reference/configuration/search) for the configuration.
+Search runs on PostgreSQL by default, with no extra service. For large deployments, you can switch to OpenSearch. See the [`[search]` reference](/reference/results/search) for the configuration.
 
 ## Indexes
 
@@ -13,9 +15,9 @@ There are three indexes. Each query runs against one of them.
 
 | Index | One entry per | Typical use |
 |-------|---------------|-------------|
-| `samples` | Submitted sample or [analysed artifact](/task-management/artifacts#analysis-and-supporting-outputs), one entry per SHA256 | "Which files contacted this domain?" |
-| `tasks` | Submitted [task](/task-management/orchestration#planning-and-execution) | "Which of my tasks tagged `urgent` failed?" |
-| `results` | [Plugin report](/reference/plugin-sdk/results#reports) on one artifact | "Which plugin reports mention this mutex?" |
+| `samples` | Submitted sample or [analysed artifact](/results/artifacts#analysis-and-supporting-outputs), one entry per SHA256 | "Which files contacted this domain?" |
+| `tasks` | Submitted [task](/orchestration/overview#planning-and-execution) | "Which of my tasks tagged `urgent` failed?" |
+| `results` | [Plugin report](/reference/plugins/results#reports) on one artifact | "Which plugin reports mention this mutex?" |
 
 Results are sorted newest first.
 
@@ -43,7 +45,7 @@ A banner appears while the index is being rebuilt (results may be incomplete) or
 
 ### Indicator pages
 
-Each [indicator](/reference/plugin-sdk/results#indicator), such as a domain, IP address, or mutex, has its own page. It shows how many samples and findings contain the indicator, how many of those samples are malicious or suspicious, when it was first and last seen, and the samples seen per day. Its tabs list the samples, the findings, and **Relations**: other indicators reported in the same samples, grouped into network, host, file, and detection indicators.
+Each [indicator](/reference/plugins/results#indicator), such as a domain, IP address, or mutex, has its own page. It shows how many samples and findings contain the indicator, how many of those samples are malicious or suspicious, when it was first and last seen, and the samples seen per day. Its tabs list the samples, the findings, and **Relations**: other indicators reported in the same samples, grouped into network, host, file, and detection indicators.
 
 To open an indicator page, pick an indicator in the top bar's suggestions, or right-click an indicator on a sample page and choose **Open indicator page**. The same menu's **Search samples with it** opens a sample search for that indicator, such as `network.domain:"evil.example"`.
 
@@ -146,7 +148,7 @@ A query may be at most 4096 bytes, contain at most 256 predicates, and nest at m
 | `ssdeep` | keyword | | ssdeep fuzzy hash (`blocksize:hash1:hash2`), case-sensitive. Quote the value: `ssdeep:"3:aaX8v:aV"` |
 | `size` | integer | | Size in bytes |
 | `magic` | text | | File type description |
-| `type` | keyword | ✓ | [File type](/reference/tasks/artifact-types) of the latest artifact with this hash, such as `executable/windows/pe32` |
+| `type` | keyword | ✓ | [File type](/reference/results/artifact-types) of the latest artifact with this hash, such as `executable/windows/pe32` |
 | `created` | date | | When the sample was first stored |
 | `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | Sample verdict |
 | `score` | integer | | Sample score |
@@ -161,24 +163,24 @@ A query may be at most 4096 bytes, contain at most 256 predicates, and nest at m
 | Field | Type | Facet | Description |
 |-------|------|-------|-------------|
 | `id` | integer | | Task ID |
-| `status` | enum: `pending`, `running`, `completed`, `failed`, `canceled` | ✓ | [Task status](/reference/tasks/tasks#task-statuses) |
+| `status` | enum: `pending`, `running`, `completed`, `failed`, `canceled` | ✓ | [Task status](/reference/orchestration/tasks#task-statuses) |
 | `target` | keyword | | Task target |
 | `platform` | enum: `windows`, `linux` | ✓ | Requested platform |
 | `owner` | keyword | ✓ | Task owner |
 | `tag` | keyword, multi | ✓ | Task tags |
 | `created`, `completed` | date | | When the task was created and completed |
-| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | [Task verdict](/reference/tasks/tasks#task-fields) |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | [Task verdict](/reference/orchestration/tasks#task-fields) |
 | `score` | integer | | Task score |
 | `error_count`, `artifact_count` | integer | | Number of errors and artifacts |
 | `sha256` | keyword, lowercased | | SHA256 of the submitted sample |
-| `partial` | boolean | | The task completed as [partial](/reference/tasks/tasks#task-fields) |
+| `partial` | boolean | | The task completed as [partial](/reference/orchestration/tasks#task-fields) |
 
 ### `results`
 
 | Field | Type | Facet | Description |
 |-------|------|-------|-------------|
 | `id` | integer | | Report ID |
-| `task_id`, `artifact_id` | integer | | Task and [artifact](/task-management/artifacts) the report belongs to |
+| `task_id`, `artifact_id` | integer | | Task and [artifact](/results/artifacts) the report belongs to |
 | `sha256` | keyword, lowercased | | SHA256 of the analysed artifact |
 | `type` | keyword | ✓ | File type of the analysed artifact |
 | `plugin` | keyword | ✓ | Plugin name |
@@ -189,13 +191,13 @@ A query may be at most 4096 bytes, contain at most 256 predicates, and nest at m
 | `label` | keyword, multi | ✓ | Report labels |
 | `summary` | text | | Report summary |
 | `ttp` | keyword, multi, uppercased | | MITRE ATT&CK technique IDs |
-| `source` | enum: `static`, `dynamic` | ✓ | `dynamic` for reports from a [detonation](/reference/tasks/detonation), `static` for [host plugins](/plugin-system/host-plugins) |
+| `source` | enum: `static`, `dynamic` | ✓ | `dynamic` for reports from a [detonation](/reference/orchestration/detonation), `static` for [host plugins](/host-plugins/overview) |
 | `created` | date | | When the report was stored |
 | [indicator kinds](#indicator-fields) | keyword, multi | ✓ | Indicator values in the report |
 
 ### Indicator fields
 
-The `samples` and `results` indexes have one field per [indicator kind](/reference/plugin-sdk/results#indicator), named after the kind: `network.domain:evil.example`, `hash.sha256:<hash>`, `host.mutex:Global\\abc`.
+The `samples` and `results` indexes have one field per [indicator kind](/reference/plugins/results#indicator), named after the kind: `network.domain:evil.example`, `hash.sha256:<hash>`, `host.mutex:Global\\abc`.
 
 Values of these kinds are lowercased when indexed and queried, so matching ignores case: `hash.md5`, `hash.sha1`, `hash.sha256`, `hash.sha512`, `hash.tlsh`, `network.ipv6`, `network.domain`, `network.email`, `network.ja3`, `file.pe.imphash`, `file.cert.thumbprint`, `attribution.family`.
 
@@ -326,7 +328,7 @@ Both backends accept the same query language and return the same results, with t
 |---|---|---|
 | Fuzzy terms (`~`) | Rejected with 422 (`fuzzy queries require the OpenSearch backend`) | Supported |
 | Phrase proximity (`"a b"~n`) | Rejected with 422 (`phrase proximity requires the OpenSearch backend`) | Supported |
-| Facet and histogram counts | Items created in the last [`facet_window_days`](/reference/configuration/search) days | All items |
+| Facet and histogram counts | Items created in the last [`facet_window_days`](/reference/results/search) days | All items |
 | Wildcards and regular expressions | Faster with the optional `pg_trgm` extension | Native |
 | Extra service | None | An OpenSearch cluster |
 
