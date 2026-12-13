@@ -1,7 +1,7 @@
 //! Integration tests for the daemon gRPC client against an in-process guest
 //! plugin server, including the mutual-TLS handshake in both directions.
 
-use malbox_pki::{GuestPki, guest_server_name};
+use malbox_pki::GuestPki;
 use malbox_plugin_internal::transport::daemon::{
     GrpcClient, GuestClientTls, GuestEndpoint, LogReplay,
 };
@@ -22,12 +22,15 @@ use tonic::{Request, Response, Status};
 struct TestHandler {
     /// Simple in-memory stash for `pull_result` integration tests.
     stash: Mutex<HashMap<String, Vec<u8>>>,
+    /// Every `SampleCreated` request received.
+    created: Mutex<Vec<proto::SampleCreatedRequest>>,
 }
 
 impl TestHandler {
     fn new() -> Self {
         Self {
             stash: Mutex::new(HashMap::new()),
+            created: Mutex::new(Vec::new()),
         }
     }
 }
@@ -236,6 +239,36 @@ impl PluginService for TestHandler {
     ) -> Result<Response<proto::DeliverEventResponse>, Status> {
         Ok(Response::new(proto::DeliverEventResponse {}))
     }
+
+    async fn sample_created(
+        &self,
+        request: Request<proto::SampleCreatedRequest>,
+    ) -> Result<Response<proto::SampleCreatedResponse>, Status> {
+        self.created
+            .lock()
+            .expect("created mutex poisoned")
+            .push(request.into_inner());
+        Ok(Response::new(proto::SampleCreatedResponse {}))
+    }
+
+    async fn launch(
+        &self,
+        request: Request<proto::LaunchRequest>,
+    ) -> Result<Response<proto::LaunchResponse>, Status> {
+        let spec: serde_json::Value = serde_json::from_str(&request.get_ref().spec_json)
+            .map_err(|e| Status::invalid_argument(e.to_string()))?;
+        Ok(Response::new(proto::LaunchResponse {
+            pid: 4242,
+            suspended: spec["suspended"] == true,
+        }))
+    }
+
+    async fn resume_sample(
+        &self,
+        _request: Request<proto::ResumeSampleRequest>,
+    ) -> Result<Response<proto::ResumeSampleResponse>, Status> {
+        Ok(Response::new(proto::ResumeSampleResponse {}))
+    }
 }
 
 #[tonic::async_trait]
@@ -261,6 +294,7 @@ impl GuestAgentService for TestHandler {
                 path: String::new(),
                 data: b"test file contents".to_vec(),
                 is_last: true,
+                executable: false,
             });
         };
         Ok(Response::new(Box::pin(stream)))
@@ -277,6 +311,57 @@ impl GuestAgentService for TestHandler {
             stderr: vec![],
             pid: None,
         }))
+    }
+
+    async fn create_process(
+        &self,
+        _request: Request<proto::CreateProcessRequest>,
+    ) -> Result<Response<proto::LaunchResponse>, Status> {
+        Ok(Response::new(proto::LaunchResponse {
+            pid: 42,
+            suspended: true,
+        }))
+    }
+
+    async fn resume_process(
+        &self,
+        _request: Request<proto::ProcessRequest>,
+    ) -> Result<Response<proto::ProcessResponse>, Status> {
+        Ok(Response::new(proto::ProcessResponse {}))
+    }
+
+    async fn wait_process(
+        &self,
+        _request: Request<proto::WaitProcessRequest>,
+    ) -> Result<Response<proto::WaitProcessResponse>, Status> {
+        Ok(Response::new(proto::WaitProcessResponse {
+            exited: true,
+            exit_code: Some(0),
+        }))
+    }
+
+    async fn kill_process(
+        &self,
+        _request: Request<proto::ProcessRequest>,
+    ) -> Result<Response<proto::ProcessResponse>, Status> {
+        Ok(Response::new(proto::ProcessResponse {}))
+    }
+
+    async fn remove_file(
+        &self,
+        _request: Request<proto::RemoveFileRequest>,
+    ) -> Result<Response<proto::FileTransferResponse>, Status> {
+        Ok(Response::new(proto::FileTransferResponse {
+            success: true,
+            error_message: String::new(),
+        }))
+    }
+
+    async fn get_folders(
+        &self,
+        _request: Request<proto::GetFoldersRequest>,
+    ) -> Result<Response<proto::GetFoldersResponse>, Status> {
+        Ok(Response::new(proto::GetFoldersResponse::default()))
     }
 }
 
@@ -309,15 +394,22 @@ impl TestPki {
     }
 }
 
-const MACHINE: &str = "win10";
+const MACHINE: &str = "win10.guest.test";
 
-/// Serve [`TestHandler`] over `tls` on an ephemeral localhost port.
+/// Serve a fresh [`TestHandler`] over `tls` on an ephemeral localhost port.
 async fn spawn_server(tls: tonic::transport::ServerTlsConfig) -> SocketAddr {
+    spawn_handler(Arc::new(TestHandler::new()), tls).await
+}
+
+/// Serve `handler` over `tls` on an ephemeral localhost port.
+async fn spawn_handler(
+    handler: Arc<TestHandler>,
+    tls: tonic::transport::ServerTlsConfig,
+) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind ephemeral port");
     let addr = listener.local_addr().expect("listener has a local address");
-    let handler = Arc::new(TestHandler::new());
     let router = tonic::transport::Server::builder()
         .tls_config(tls)
         .expect("valid server TLS config")
@@ -335,7 +427,7 @@ async fn spawn_server(tls: tonic::transport::ServerTlsConfig) -> SocketAddr {
 fn endpoint(addr: SocketAddr, machine: &str) -> GuestEndpoint {
     GuestEndpoint {
         addr,
-        server_name: guest_server_name(machine),
+        server_name: machine.to_string(),
     }
 }
 
@@ -375,7 +467,7 @@ async fn mtls_rejects_client_without_certificate() {
     let addr = spawn_server(pki.server_tls(MACHINE, pki.pki.ca_pem())).await;
     let tls = tonic::transport::ClientTlsConfig::new()
         .ca_certificate(tonic::transport::Certificate::from_pem(pki.pki.ca_pem()))
-        .domain_name(guest_server_name(MACHINE));
+        .domain_name(MACHINE);
     let result = async {
         let channel = tonic::transport::Endpoint::from_shared(format!("https://{addr}"))?
             .tls_config(tls)?
@@ -420,7 +512,7 @@ async fn mtls_rejects_server_cert_as_client() {
 #[tokio::test]
 async fn client_rejects_server_issued_for_other_machine() {
     let pki = TestPki::new();
-    let addr = spawn_server(pki.server_tls("other-machine", pki.pki.ca_pem())).await;
+    let addr = spawn_server(pki.server_tls("other.guest.test", pki.pki.ca_pem())).await;
     let err = health(&endpoint(addr, MACHINE), &pki.client_tls())
         .await
         .expect_err("server cert for another machine was accepted");
@@ -530,6 +622,58 @@ async fn test_health_check() {
         .expect("health_check RPC should succeed");
 
     assert!(resp.ready, "expected ready=true");
+}
+
+#[tokio::test]
+async fn sample_created_reaches_handler() {
+    let pki = TestPki::new();
+    let handler = Arc::new(TestHandler::new());
+    let addr = spawn_handler(
+        Arc::clone(&handler),
+        pki.server_tls(MACHINE, pki.pki.ca_pem()),
+    )
+    .await;
+    let mut client = GrpcClient::connect(&endpoint(addr, MACHINE), &pki.client_tls())
+        .await
+        .expect("client should connect");
+
+    client
+        .sample_created(7, 1234, "sample.exe", true)
+        .await
+        .expect("sample_created RPC should succeed");
+
+    assert_eq!(
+        *handler.created.lock().expect("created mutex poisoned"),
+        vec![proto::SampleCreatedRequest {
+            task_id: 7,
+            pid: 1234,
+            image: "sample.exe".to_string(),
+            suspended: true,
+        }]
+    );
+}
+
+#[tokio::test]
+async fn launch_returns_pid() {
+    let mut client = setup().await;
+    let spec = serde_json::json!({"argv": ["sample.exe"], "suspended": true});
+
+    let resp = client
+        .launch(7, spec.to_string())
+        .await
+        .expect("launch RPC should succeed");
+    assert_eq!((resp.pid, resp.suspended), (4242, true));
+
+    client
+        .resume_sample(7, resp.pid)
+        .await
+        .expect("resume_sample RPC should succeed");
+
+    let err = client
+        .launch(7, "not a spec".to_string())
+        .await
+        .expect_err("a malformed spec is rejected");
+    assert!(err.to_string().contains("expected"), "{err}");
 }
 
 #[tokio::test]

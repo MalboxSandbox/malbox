@@ -10,13 +10,14 @@ use std::num::NonZeroU32;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use malbox_config::plugins::{PluginDefaults, PluginOverride};
 use malbox_plugin_manifest::api::{ApiVersion, check_compatible};
 use malbox_plugin_manifest::binary::{parse_plugin_manifest, resolve_plugin_api};
 use malbox_plugin_manifest::{Pins, parse_egress, read_pins};
-use malbox_plugin_transport::env::DATA_DIR_NAME;
+use malbox_plugin_transport::env::{DATA_DIR_NAME, PLUGIN_DIR};
+use malbox_plugin_transport::jobs::{DESCRIBE_FLAG, PluginJob, PluginJobs};
 use malbox_plugin_wasm::Grants;
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
@@ -110,11 +111,10 @@ impl Scanner {
         };
 
         let binary_path = manifest.entry_point(dir);
-        let plugin_type = manifest.plugin.plugin_type;
         let runtime_config =
             malbox_plugin_manifest::ResolvedRuntimeConfig::from_raw(&manifest.runtime);
         runtime_config
-            .validate(plugin_type)
+            .validate()
             .map_err(|e| invalid(format!("invalid runtime config: {e}")))?;
 
         let pins = read_pins(dir).map_err(|e| invalid(e.to_string()))?;
@@ -130,6 +130,19 @@ impl Scanner {
                 ))
             })?),
             _ => None,
+        };
+        let jobs = match &launch {
+            Launch::Process {
+                program,
+                interpreter,
+            } => describe(program, interpreter.as_deref(), dir).map_err(invalid)?,
+            Launch::Wasm(_) => BTreeSet::from([PluginJob::AnalyzeArtifact]),
+            // Guest plugins report their jobs when they are ready; a helper
+            // plugin has nothing running to report them.
+            Launch::Guest if !manifest.detonation.helper.is_empty() => {
+                BTreeSet::from([PluginJob::CreateProcess])
+            }
+            Launch::Guest => BTreeSet::new(),
         };
         let fingerprint = fingerprint(&manifest.plugin.version, component_sha256.as_deref(), &pins);
         let pool = pool_policy(&manifest, &plugins.defaults, overrides);
@@ -152,6 +165,7 @@ impl Scanner {
             pool,
             fingerprint,
             pins,
+            jobs,
             manifest,
         })
     }
@@ -165,13 +179,32 @@ impl Scanner {
         overrides: Option<&PluginOverride>,
     ) -> Result<(Launch, ApiVersion), ScanError> {
         if manifest.plugin.plugin_type == PluginTypeConfig::Guest {
-            check_binary(binary_path, PluginTypeConfig::Guest, None).map_err(|reason| {
-                ScanError::Invalid {
-                    plugin: manifest.plugin.name.clone(),
-                    reason,
+            let invalid = |reason: String| ScanError::Invalid {
+                plugin: manifest.plugin.name.clone(),
+                reason,
+            };
+            let helpers = &manifest.detonation.helper;
+            if helpers.is_empty() {
+                check_binary(binary_path, PluginTypeConfig::Guest, None).map_err(invalid)?;
+                return Ok((Launch::Guest, binary_api(manifest, binary_path)?));
+            }
+            // A helper plugin has no main binary: its helpers stay on the
+            // host and are pushed per detonation, never provisioned.
+            for helper in helpers.values() {
+                let path = dir.join(helper);
+                if !path.is_file() {
+                    return Err(invalid(format!("helper not found: {}", path.display())));
                 }
+            }
+            let api = manifest
+                .plugin
+                .api
+                .ok_or_else(|| invalid("[detonation] helper requires [plugin] api".into()))?;
+            check_compatible(api).map_err(|source| ScanError::Incompatible {
+                plugin: manifest.plugin.name.clone(),
+                source,
             })?;
-            return Ok((Launch::Guest, binary_api(manifest, binary_path)?));
+            return Ok((Launch::Guest, api));
         }
         if manifest.is_wasm() {
             return self.wasm_launch(manifest, binary_path, overrides);
@@ -254,6 +287,129 @@ impl Scanner {
         };
         Ok((launch, api))
     }
+}
+
+/// How long `<plugin> --describe` may run.
+const DESCRIBE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How often a running `--describe` is checked for having exited.
+const DESCRIBE_POLL: Duration = Duration::from_millis(50);
+/// Characters of a failed `--describe`'s stderr kept in the error.
+const DESCRIBE_STDERR_TAIL: usize = 500;
+/// Bytes of a `--describe`'s stdout, and of its stderr, read at most.
+const DESCRIBE_OUTPUT_LIMIT: u64 = 65_536;
+
+/// Up to [`DESCRIBE_OUTPUT_LIMIT`] + 1 bytes of `pipe`, read on a thread
+/// of its own and delivered once the pipe closes or the limit is passed.
+fn read_capped<R: std::io::Read + Send + 'static>(
+    pipe: Option<R>,
+) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        if let Some(pipe) = pipe {
+            let _ = pipe.take(DESCRIBE_OUTPUT_LIMIT + 1).read_to_end(&mut out);
+        }
+        let _ = tx.send(out);
+    });
+    rx
+}
+
+/// Kill every process left in the process group `group`.
+fn kill_group(group: Option<nix::unistd::Pid>) {
+    if let Some(group) = group {
+        // Fails with ESRCH once the group is empty, which is the goal.
+        let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
+    }
+}
+
+/// The jobs a host plugin reports when run with `--describe`: the last
+/// non-empty line of its stdout, so stray prints before it are ignored.
+fn describe(
+    program: &Path,
+    interpreter: Option<&Path>,
+    plugin_dir: &Path,
+) -> Result<BTreeSet<PluginJob>, String> {
+    use std::os::unix::process::CommandExt as _;
+    use std::process::Stdio;
+    use std::sync::mpsc::RecvTimeoutError;
+
+    let mut child = crate::manager::plugin_command(program, interpreter)
+        .arg(DESCRIBE_FLAG)
+        .env(PLUGIN_DIR, plugin_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        // Its own group, so whatever it starts is killed with it.
+        .process_group(0)
+        .spawn()
+        .map_err(|e| format!("cannot run --describe: {e}"))?;
+    let group = i32::try_from(child.id())
+        .ok()
+        .map(nix::unistd::Pid::from_raw);
+    let stdout = read_capped(child.stdout.take());
+    let stderr = read_capped(child.stderr.take());
+
+    let deadline = Instant::now() + DESCRIBE_TIMEOUT;
+    let timed_out = || {
+        format!(
+            "--describe did not finish within {} s",
+            DESCRIBE_TIMEOUT.as_secs()
+        )
+    };
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                kill_group(group);
+                let _ = child.wait();
+                return Err(timed_out());
+            }
+            Ok(None) => std::thread::sleep(DESCRIBE_POLL),
+            Err(e) => {
+                kill_group(group);
+                let _ = child.wait();
+                return Err(format!("cannot wait for --describe: {e}"));
+            }
+        }
+    };
+    // Processes the plugin left behind would hold the pipes open.
+    kill_group(group);
+    let collect = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| match rx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    {
+        Ok(out) => Ok(out),
+        Err(RecvTimeoutError::Timeout) => Err(timed_out()),
+        Err(RecvTimeoutError::Disconnected) => Ok(Vec::new()),
+    };
+    let stdout = collect(&stdout)?;
+    let stderr = collect(&stderr)?;
+    if u64::try_from(stdout.len()).unwrap_or(u64::MAX) > DESCRIBE_OUTPUT_LIMIT {
+        return Err(format!(
+            "--describe printed more than {DESCRIBE_OUTPUT_LIMIT} bytes"
+        ));
+    }
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr);
+        let stderr = stderr.trim();
+        let tail_start = stderr
+            .char_indices()
+            .rev()
+            .nth(DESCRIBE_STDERR_TAIL.saturating_sub(1))
+            .map_or(0, |(at, _)| at);
+        return Err(format!(
+            "--describe failed ({status}): {}",
+            &stderr[tail_start..]
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&stdout);
+    let line = stdout
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or_default();
+    serde_json::from_str::<PluginJobs>(line.trim())
+        .map(|described| described.jobs)
+        .map_err(|e| format!("--describe printed invalid output: {e}"))
 }
 
 /// The plugin API of a plugin with an entry point: from its binary's info
@@ -450,7 +606,11 @@ mod tests {
         std::fs::write(dir.join("plugin.toml"), manifest_toml).unwrap();
 
         let binary_path = dir.join(name);
-        std::fs::write(&binary_path, "#!/bin/sh\n").unwrap();
+        std::fs::write(
+            &binary_path,
+            "#!/bin/sh\necho '{\"jobs\":[\"analyze_artifact\"]}'\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&binary_path, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         dir
@@ -463,7 +623,7 @@ mod tests {
 name = "{name}"
 version = "1.0.0"
 type = "host"
-api = "2.0"
+api = "3.0"
 
 [runtime]
 state = "ephemeral"
@@ -532,7 +692,7 @@ execution = "parallel"
         let entry = scanner().scan_one(&dir).unwrap();
 
         assert_eq!(entry.id.as_str(), "pe-parser");
-        assert_eq!(entry.api.to_string(), "2.0");
+        assert_eq!(entry.api.to_string(), "3.0");
         assert!(entry.binary_path.exists());
     }
 
@@ -587,7 +747,7 @@ name = "custom-bin"
 version = "1.0.0"
 type = "host"
 binary = "my-custom-binary"
-api = "2.0"
+api = "3.0"
 
 [runtime]
 state = "ephemeral"
@@ -596,7 +756,11 @@ execution = "parallel"
         std::fs::write(dir.join("plugin.toml"), manifest).unwrap();
 
         let binary_path = dir.join("my-custom-binary");
-        std::fs::write(&binary_path, "#!/bin/sh\n").unwrap();
+        std::fs::write(
+            &binary_path,
+            "#!/bin/sh\necho '{\"jobs\":[\"analyze_artifact\"]}'\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&binary_path, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let entry = scanner().scan_one(&dir).unwrap();
@@ -610,7 +774,7 @@ execution = "parallel"
 name = "{name}"
 version = "1.0.0"
 type = "guest"
-api = "2.0"
+api = "3.0"
 
 [runtime]
 state = "ephemeral"
@@ -655,6 +819,123 @@ execution = "exclusive"
     }
 
     #[test]
+    fn guest_helper_plugin_registers_without_a_main_binary() {
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path().join("guest-detonator");
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = format!(
+            "{}\n[detonation]\nhelper = {{ linux-x64 = \"h\" }}\n",
+            guest_manifest("guest-detonator").replace(
+                "api = \"3.0\"",
+                &format!("api = \"{}\"", malbox_plugin_manifest::api::PLUGIN_API)
+            )
+        );
+        std::fs::write(dir.join("plugin.toml"), manifest).unwrap();
+
+        let err = scanner().scan_one(&dir).unwrap_err();
+        assert!(
+            matches!(&err, ScanError::Invalid { reason, .. } if reason.starts_with("helper not found: ")),
+            "got {err:?}"
+        );
+
+        std::fs::write(dir.join("h"), b"\x7fELF").unwrap();
+        let entry = scanner().scan_one(&dir).unwrap();
+        assert!(matches!(entry.launch, Launch::Guest));
+        assert_eq!(entry.api, malbox_plugin_manifest::api::PLUGIN_API);
+        assert_eq!(entry.jobs, BTreeSet::from([PluginJob::CreateProcess]));
+    }
+
+    /// A host plugin directory whose entry point is the shell `script`.
+    fn scripted_plugin(parent: &Path, name: &str, script: &str) -> PathBuf {
+        let dir = create_plugin_dir(parent, name, &valid_manifest(name));
+        std::fs::write(dir.join(name), format!("#!/bin/sh\n{script}\n")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn describe_reports_jobs() {
+        let tmp = TempDir::new().unwrap();
+        let dir = scripted_plugin(
+            tmp.path(),
+            "runner",
+            r#"echo '{"jobs":["run_detonation","create_process"]}'"#,
+        );
+        let entry = scanner().scan_one(&dir).unwrap();
+        assert_eq!(
+            entry.jobs,
+            BTreeSet::from([PluginJob::RunDetonation, PluginJob::CreateProcess])
+        );
+    }
+
+    #[test]
+    fn describe_failure_makes_the_plugin_invalid() {
+        let tmp = TempDir::new().unwrap();
+        let dir = scripted_plugin(tmp.path(), "broken", "echo oops >&2; exit 3");
+        let err = scanner().scan_one(&dir).unwrap_err();
+        assert!(
+            matches!(&err, ScanError::Invalid { reason, .. }
+                if reason.starts_with("--describe failed") && reason.ends_with("oops")),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn describe_garbage_is_invalid() {
+        let tmp = TempDir::new().unwrap();
+        let dir = scripted_plugin(tmp.path(), "chatty", "echo nope");
+        let err = scanner().scan_one(&dir).unwrap_err();
+        assert!(
+            matches!(&err, ScanError::Invalid { reason, .. }
+                if reason.starts_with("--describe printed invalid output")),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn describe_reads_the_last_line_past_stray_prints() {
+        let tmp = TempDir::new().unwrap();
+        let dir = scripted_plugin(
+            tmp.path(),
+            "noisy",
+            r#"echo 'loading model...'; echo '{"jobs":["run_detonation"]}'; echo"#,
+        );
+        let entry = scanner().scan_one(&dir).unwrap();
+        assert_eq!(entry.jobs, BTreeSet::from([PluginJob::RunDetonation]));
+    }
+
+    #[test]
+    fn describe_output_beyond_the_limit_is_invalid() {
+        let tmp = TempDir::new().unwrap();
+        let dir = scripted_plugin(tmp.path(), "flood", "head -c 200000 /dev/zero");
+        let err = scanner().scan_one(&dir).unwrap_err();
+        assert!(
+            matches!(&err, ScanError::Invalid { reason, .. }
+                if reason.starts_with("--describe printed more than")),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn describe_finishes_when_a_leftover_process_holds_stdout() {
+        let tmp = TempDir::new().unwrap();
+        // The background sleep inherits stdout and would keep it open for
+        // far longer than the describe timeout.
+        let dir = scripted_plugin(
+            tmp.path(),
+            "forker",
+            r#"sleep 120 & echo '{"jobs":["run_detonation"]}'"#,
+        );
+        let started = Instant::now();
+        let entry = scanner().scan_one(&dir).unwrap();
+        assert_eq!(entry.jobs, BTreeSet::from([PluginJob::RunDetonation]));
+        assert!(
+            started.elapsed() < DESCRIBE_TIMEOUT,
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
     fn scan_all_nonexistent_directory() {
         let scanner = Scanner::new(PathBuf::from("/nonexistent/path"), Arc::default());
         let result = scanner.scan_all();
@@ -677,7 +958,7 @@ execution = "exclusive"
     fn scan_all_returns_only_usable_plugins() {
         let tmp = TempDir::new().unwrap();
         create_plugin_dir(tmp.path(), "good", &valid_manifest("good"));
-        let no_api = valid_manifest("no-api").replace("api = \"2.0\"\n", "");
+        let no_api = valid_manifest("no-api").replace("api = \"3.0\"\n", "");
         create_plugin_dir(tmp.path(), "no-api", &no_api);
 
         let entries = Scanner::new(tmp.path().to_path_buf(), Arc::default())
@@ -690,7 +971,7 @@ execution = "exclusive"
     #[test]
     fn scan_one_script_without_api_is_invalid() {
         let tmp = TempDir::new().unwrap();
-        let manifest = valid_manifest("no-api").replace("api = \"2.0\"\n", "");
+        let manifest = valid_manifest("no-api").replace("api = \"3.0\"\n", "");
         let dir = create_plugin_dir(tmp.path(), "no-api", &manifest);
 
         match scanner().scan_one(&dir) {
@@ -703,11 +984,13 @@ execution = "exclusive"
     }
 
     #[test]
-    fn scan_one_binary_without_record_is_invalid() {
+    fn scan_one_binary_without_record_or_api_is_invalid() {
         let tmp = TempDir::new().unwrap();
         let dir = tmp.path().join("no-record");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("plugin.toml"), valid_manifest("no-record")).unwrap();
+        // A declared `api` stands in for the record (quiet builds).
+        let manifest = valid_manifest("no-record").replace("api = \"3.0\"\n", "");
+        std::fs::write(dir.join("plugin.toml"), manifest).unwrap();
         // This test executable is a real object file that links no malbox SDK.
         std::os::unix::fs::symlink(std::env::current_exe().unwrap(), dir.join("no-record"))
             .unwrap();
@@ -721,7 +1004,7 @@ execution = "exclusive"
     #[test]
     fn unsupported_declared_api_is_skipped() {
         let tmp = TempDir::new().unwrap();
-        let manifest = valid_manifest("future").replace("api = \"2.0\"", "api = \"3.0\"");
+        let manifest = valid_manifest("future").replace("api = \"3.0\"", "api = \"4.0\"");
         let dir = create_plugin_dir(tmp.path(), "future", &manifest);
 
         let err = scanner().scan_one(&dir).unwrap_err();
@@ -744,7 +1027,7 @@ name = "py-env"
 version = "1.0.0"
 type = "host"
 binary = "main.py"
-api = "2.0"
+api = "3.0"
 
 [runtime]
 state = "ephemeral"
@@ -777,9 +1060,16 @@ requirements = "requirements.txt"
         let dir = python_plugin_dir(tmp.path());
         let interpreter = dir.join(".venv/bin/python");
         std::fs::create_dir_all(interpreter.parent().unwrap()).unwrap();
-        std::fs::write(&interpreter, "").unwrap();
+        // Stands in for Python answering `main.py --describe`.
+        std::fs::write(
+            &interpreter,
+            "#!/bin/sh\necho '{\"jobs\":[\"analyze_artifact\"]}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&interpreter, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let entry = scanner().scan_one(&dir).unwrap();
+        assert_eq!(entry.jobs, BTreeSet::from([PluginJob::AnalyzeArtifact]));
         assert!(entry.binary_path.ends_with("main.py"));
         assert_eq!(
             entry.manifest.python_interpreter(&entry.plugin_dir),
@@ -873,7 +1163,7 @@ requirements = "requirements.txt"
 name = "wasm-malwarebazaar"
 version = "0.1.0"
 type = "host"
-api = "2.2"
+api = "3.0"
 component = "wasm_malwarebazaar.wasm"
 
 [runtime]
@@ -922,7 +1212,7 @@ rate = ["30/min"]
         );
         assert_eq!(grants.memory_mb, DEFAULT_WASM_MEMORY_MB);
         assert!(!grants.sample);
-        assert_eq!(entry.api.to_string(), "2.2");
+        assert_eq!(entry.api.to_string(), "3.0");
     }
 
     #[test]
@@ -1050,26 +1340,26 @@ mod runtime_validation_tests {
     }
 
     #[test]
-    fn scanner_skips_plugin_with_runtime_port_out_of_range() {
+    fn scanner_skips_plugin_with_invalid_runtime_config() {
         let dir = write_plugin_dir(
-            "bad-port-plugin",
+            "bad-runtime-plugin",
             r#"
 [plugin]
-name = "bad-port-plugin"
+name = "bad-runtime-plugin"
 version = "0.1.0"
 type = "guest"
-api = "2.0"
+api = "3.0"
 
 [runtime]
 state = "ephemeral"
 execution = "exclusive"
-port = 80
+analysis_timeout = 0
 "#,
         );
-        let plugin_dir = dir.path().join("bad-port-plugin");
+        let plugin_dir = dir.path().join("bad-runtime-plugin");
         assert!(matches!(
             scanner().scan_one(&plugin_dir),
-            Err(ScanError::Invalid { reason, .. }) if reason.contains("port")
+            Err(ScanError::Invalid { reason, .. }) if reason.contains("analysis_timeout")
         ));
         assert!(
             Scanner::new(dir.path().to_path_buf(), Arc::default())
@@ -1088,22 +1378,18 @@ port = 80
 name = "good-plugin"
 version = "0.1.0"
 type = "guest"
-api = "2.0"
+api = "3.0"
 
 [runtime]
 state = "ephemeral"
 execution = "exclusive"
-port = 50100
+log_filter = "debug"
 "#,
         );
         let scanner = Scanner::new(dir.path().to_path_buf(), Arc::default());
         let entries = scanner.scan_all().unwrap();
         let runtime = &entries[0].runtime_config;
-        assert_eq!(runtime.port, 50100);
-        assert_eq!(
-            runtime.sample_dir,
-            std::path::PathBuf::from("/tmp/malbox/samples")
-        );
-        assert_eq!(runtime.log_filter, "info");
+        assert_eq!(runtime.log_filter, "debug");
+        assert_eq!(runtime.analysis_timeout, 300);
     }
 }

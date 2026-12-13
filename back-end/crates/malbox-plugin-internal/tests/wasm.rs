@@ -67,7 +67,7 @@ fn plugin_dir(tmp: &Path, name: &str, component: &[u8]) -> PathBuf {
 name = "{name}"
 version = "0.1.0"
 type = "host"
-api = "2.2"
+api = "3.0"
 component = "probe.wasm"
 
 [runtime]

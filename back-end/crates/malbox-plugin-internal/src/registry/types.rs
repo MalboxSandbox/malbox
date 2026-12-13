@@ -1,5 +1,6 @@
 //! Core registry data types: plugin identifiers and registered entries.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -7,6 +8,7 @@ use std::time::SystemTime;
 
 use malbox_plugin_manifest::api::ApiVersion;
 use malbox_plugin_manifest::{Pins, ResolvedRuntimeConfig};
+use malbox_plugin_transport::jobs::PluginJob;
 
 /// Unique identifier for a plugin, derived from its manifest name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -59,6 +61,11 @@ pub struct PluginEntry {
     pub fingerprint: String,
     /// Install-time pins of the dataset hashes.
     pub pins: Pins,
+    /// Jobs the plugin does on top of receiving events: from `--describe`
+    /// for host processes, `analyze_artifact` for WASM plugins,
+    /// `create_process` for guest helper plugins. Other guest plugins report
+    /// theirs when ready, so this is empty for them.
+    pub jobs: BTreeSet<PluginJob>,
 }
 
 /// How the daemon starts a plugin.

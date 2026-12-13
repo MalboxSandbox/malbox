@@ -578,7 +578,7 @@ impl ManagerCore {
             self.next_instance.fetch_add(1, Ordering::Relaxed)
         );
         self.ipc.open_channels(&entry.id, &key).await?;
-        let mut command = plugin_command(program, interpreter);
+        let mut command = tokio::process::Command::from(plugin_command(program, interpreter));
         command
             .env(env::PLUGIN_ID, &key)
             .env(env::PLUGIN_DIR, &entry.plugin_dir)
@@ -631,14 +631,14 @@ const PYTHON_ENV_SCRUB: [&str; 3] = ["PYTHONPATH", "PYTHONHOME", "CONDA_PREFIX"]
 /// environment, `<venv>/bin/python -E -s <entry>` with the environment
 /// activated (its `bin` first on `PATH`, `VIRTUAL_ENV` set) so tools the
 /// plugin runs resolve inside it too.
-fn plugin_command(
+pub(crate) fn plugin_command(
     binary: &std::path::Path,
     interpreter: Option<&std::path::Path>,
-) -> tokio::process::Command {
+) -> std::process::Command {
     let Some(interpreter) = interpreter else {
-        return tokio::process::Command::new(binary);
+        return std::process::Command::new(binary);
     };
-    let mut cmd = tokio::process::Command::new(interpreter);
+    let mut cmd = std::process::Command::new(interpreter);
     cmd.arg("-E").arg("-s").arg(binary);
     for var in PYTHON_ENV_SCRUB {
         cmd.env_remove(var);
@@ -664,8 +664,7 @@ mod tests {
 
     #[test]
     fn compiled_plugin_runs_directly() {
-        let cmd = plugin_command(Path::new("/p/x/x"), None);
-        let std = cmd.as_std();
+        let std = plugin_command(Path::new("/p/x/x"), None);
         assert_eq!(std.get_program(), "/p/x/x");
         assert_eq!(std.get_args().count(), 0);
         assert_eq!(std.get_envs().count(), 0);
@@ -673,11 +672,10 @@ mod tests {
 
     #[test]
     fn python_plugin_runs_in_its_environment() {
-        let cmd = plugin_command(
+        let std = plugin_command(
             Path::new("/p/py/main.py"),
             Some(Path::new("/p/py/.venv/bin/python")),
         );
-        let std = cmd.as_std();
         assert_eq!(std.get_program(), "/p/py/.venv/bin/python");
         let args: Vec<&OsStr> = std.get_args().collect();
         assert_eq!(args, ["-E", "-s", "/p/py/main.py"]);

@@ -13,23 +13,39 @@
 //! - `detach`: starts `sleep 600`, writes its pid to
 //!   `<plugin_dir>/grandchild.pid` and finishes, leaving it running;
 //! - `big`: pushes bytes `big` of `echo.size` bytes.
+//!
+//! In a detonation the plugin adds the note `echo joined the detonation`
+//! when it starts and otherwise only receives events.
 
 use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
-use malbox_plugin_sdk::{Context, HostPlugin, Plugin, PluginMeta, PluginResult, SdkError};
+use malbox_plugin_sdk::{
+    AnalyzeArtifact, Context, Event, HostJobs, HostPlugin, PluginMeta, PluginResult, SdkError,
+};
 
 /// How long the `sleep` and `spawn` modes block.
 const SLEEP: Duration = Duration::from_secs(600);
 
 struct EchoPlugin;
 
-impl Plugin for EchoPlugin {}
-
 impl HostPlugin for EchoPlugin {
-    fn on_task(&self, ctx: &Context) -> malbox_plugin_sdk::Result<()> {
+    fn on_event(&self, ctx: &Context, event: &Event) -> malbox_plugin_sdk::Result<()> {
+        if matches!(event, Event::DetonationStarted) {
+            ctx.note("echo joined the detonation")?;
+        }
+        Ok(())
+    }
+
+    fn jobs(&self) -> HostJobs<Self> {
+        HostJobs::new().analyze_artifact()
+    }
+}
+
+impl AnalyzeArtifact for EchoPlugin {
+    fn analyze_artifact(&self, ctx: &Context) -> malbox_plugin_sdk::Result<()> {
         let task = ctx.task();
         match task.config_value("echo.mode").unwrap_or("ok") {
             "ok" => {

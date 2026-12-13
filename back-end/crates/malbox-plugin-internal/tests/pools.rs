@@ -15,10 +15,14 @@ use std::time::{Duration, Instant};
 use common::LiveManager;
 use malbox_config::plugins::PluginOverride;
 use malbox_plugin_internal::manager::error::ManagerError;
-use malbox_plugin_internal::manager::handle::{PluginHandle, PluginOutput, TaskObservers};
+use malbox_plugin_internal::manager::handle::{
+    PluginHandle, PluginOutput, SessionHandler, TaskObservers,
+};
 use malbox_plugin_internal::registry::PluginRegistry;
 use malbox_plugin_internal::registry::settings::RegistrySettings;
 use malbox_plugin_internal::registry::types::PluginId;
+use malbox_plugin_transport::job_config;
+use malbox_plugin_transport::session::{SessionEvent, SessionRequest, SessionResponse};
 use nix::errno::Errno;
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
@@ -432,5 +436,94 @@ async fn pool_serves_instances_max_tasks_at_once() {
 
     f.live.manager.kill_handle(first).await;
     f.live.manager.kill_handle(second).await;
+    f.live.shutdown().await;
+}
+
+/// Records every session request and answers it like an idle detonation
+/// session: no event for a wait, an acknowledgement for anything else.
+#[derive(Default)]
+struct RecordingSession {
+    requests: std::sync::Mutex<Vec<(PluginId, SessionRequest)>>,
+}
+
+impl SessionHandler for RecordingSession {
+    fn handle(
+        &self,
+        plugin: PluginId,
+        request: Vec<u8>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Vec<u8>> + Send>> {
+        let request: SessionRequest =
+            serde_json::from_slice(&request).expect("session request is JSON");
+        let response = match request {
+            // The detonation ends at the plugin's first wait.
+            SessionRequest::Wait { .. } => SessionResponse::Event {
+                event: Some(SessionEvent::new(
+                    1,
+                    "stop",
+                    "malbox",
+                    serde_json::json!({"reason": "timeout"}),
+                )),
+            },
+            _ => SessionResponse::Ok,
+        };
+        self.requests
+            .lock()
+            .expect("requests poisoned")
+            .push((plugin, request));
+        Box::pin(async move {
+            // Answer from a later poll, as a real session loop would.
+            tokio::task::yield_now().await;
+            serde_json::to_vec(&response).expect("encode session response")
+        })
+    }
+}
+
+#[tokio::test]
+async fn detonation_task_reaches_the_session_handler() {
+    let f = fixture("echo-session", "persistent");
+    let handle = f.acquire().await;
+    let session = Arc::new(RecordingSession::default());
+
+    let config = HashMap::from([(job_config::DETONATION_JOBS.to_owned(), String::new())]);
+    let handler: Arc<dyn SessionHandler> = Arc::<RecordingSession>::clone(&session);
+    let outputs = handle
+        .execute_task(
+            1,
+            f.sample.to_str().expect("utf-8 sample path"),
+            config,
+            TASK_TIMEOUT,
+            TaskObservers {
+                session: Some(handler),
+                ..TaskObservers::default()
+            },
+        )
+        .await
+        .expect("detonation task");
+
+    assert!(outputs.is_empty(), "unexpected outputs: {outputs:?}");
+    assert_eq!(
+        *session.requests.lock().expect("requests poisoned"),
+        [
+            (
+                f.id.clone(),
+                SessionRequest::Note {
+                    text: "echo joined the detonation".into(),
+                },
+            ),
+            (f.id.clone(), SessionRequest::Ready),
+            (
+                f.id.clone(),
+                SessionRequest::Wait {
+                    kinds: Vec::new(),
+                    timeout_ms: 500,
+                },
+            ),
+        ]
+    );
+
+    // Outside a detonation the same instance serves plain tasks again.
+    f.echo(&handle).await;
+
+    handle.release().await;
     f.live.shutdown().await;
 }

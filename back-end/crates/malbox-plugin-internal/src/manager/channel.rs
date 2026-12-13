@@ -5,16 +5,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use malbox_plugin_transport::MAX_SESSION_EVENT_BYTES;
+use malbox_plugin_transport::jobs::PluginJobs;
 use malbox_plugin_wasm::{OutputLimits, RunError, RunRequest};
 
 use prost::Message as _;
 use tokio_stream::{Stream, StreamExt as _};
 use tonic::Status;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::manager::error::{ManagerError, Result};
 use crate::manager::handle::{
-    OutputFormat, PluginOutput, TaskObservers, TaskProgress, forward_progress,
+    EventSink, OutputFormat, PluginEvent, PluginOutput, TaskObservers, TaskProgress,
+    forward_progress,
 };
 use crate::manager::limits::{OutputBudget, RpcLimits, sanitize_name};
 use crate::manager::workload::Channel;
@@ -64,6 +67,7 @@ impl Channel {
                         config,
                         timeout,
                         observers.progress,
+                        observers.session,
                     )
                     .await
             }
@@ -161,6 +165,31 @@ fn output_format(format: i32) -> OutputFormat {
     }
 }
 
+/// Hand a `SESSION_EVENT` frame to `sink`. An event whose payload plus kind
+/// exceeds [`MAX_SESSION_EVENT_BYTES`] is logged and dropped; one that is not
+/// JSON is delivered with `Null` data.
+fn forward_session_event(
+    sink: Option<&EventSink>,
+    plugin_id: &PluginId,
+    result: proto::TaskResult,
+) {
+    let bytes = result.data.len().saturating_add(result.result_name.len());
+    if bytes > MAX_SESSION_EVENT_BYTES {
+        warn!(
+            plugin = %plugin_id,
+            task_id = result.task_id,
+            kind = %result.result_name,
+            bytes,
+            "dropping oversized session event"
+        );
+    } else if let Some(sink) = sink {
+        sink(PluginEvent {
+            data: serde_json::from_slice(&result.data).unwrap_or(serde_json::Value::Null),
+            kind: result.result_name,
+        });
+    }
+}
+
 /// Consume an rpc task stream until the final marker, collecting inline
 /// outputs and the result refs to pull afterwards.
 async fn collect_stream<S>(
@@ -175,6 +204,8 @@ where
     let TaskObservers {
         mut ready,
         progress,
+        events,
+        session: _,
     } = observers;
     let mut inline_outputs: Vec<PluginOutput> = Vec::new();
     let mut pending_refs: Vec<proto::ResultRef> = Vec::new();
@@ -204,11 +235,14 @@ where
             ResultKind::Ready => {
                 debug!(plugin = %plugin_id, task_id = result.task_id, "plugin signaled ready");
                 if let Some(tx) = ready.take() {
-                    let _ = tx.send(());
+                    let _ = tx.send(ready_jobs(plugin_id, &result.data));
                 }
             }
             ResultKind::Event => {
                 debug!(plugin = %plugin_id, task_id = result.task_id, "dropping event message from task stream");
+            }
+            ResultKind::SessionEvent => {
+                forward_session_event(events.as_ref(), plugin_id, result);
             }
             ResultKind::Result => {
                 info!(
@@ -264,6 +298,18 @@ where
             return Ok((inline_outputs, pending_refs));
         }
     }
+}
+
+/// The jobs a READY message reports; none when it carries no payload or an
+/// undecodable one.
+fn ready_jobs(plugin_id: &PluginId, data: &[u8]) -> PluginJobs {
+    if data.is_empty() {
+        return PluginJobs::default();
+    }
+    serde_json::from_slice(data).unwrap_or_else(|e| {
+        warn!(plugin = %plugin_id, error = %e, "invalid READY payload");
+        PluginJobs::default()
+    })
 }
 
 /// Pull one stashed result announced by a [`proto::ResultRef`], charging
@@ -344,6 +390,22 @@ mod tests {
         max_progress_bytes: 16,
     };
 
+    #[test]
+    fn ready_jobs_decodes_the_payload_and_falls_back_to_none() {
+        let id = PluginId::new("mon");
+        assert!(ready_jobs(&id, b"").jobs.is_empty(), "no payload, no jobs");
+        assert_eq!(
+            ready_jobs(&id, br#"{"jobs":["create_process"]}"#).jobs,
+            std::collections::BTreeSet::from([
+                malbox_plugin_transport::jobs::PluginJob::CreateProcess
+            ])
+        );
+        assert!(
+            ready_jobs(&id, b"\xffnot json").jobs.is_empty(),
+            "an undecodable payload reports no jobs"
+        );
+    }
+
     /// A non-final inline result.
     fn result(name: &str, data: &[u8]) -> proto::TaskResult {
         proto::TaskResult {
@@ -362,6 +424,58 @@ mod tests {
         let mut budget = OutputBudget::new(&id, &LIMITS);
         let mut stream = tokio_stream::iter(messages.into_iter().map(Ok));
         collect_stream(&id, &mut stream, TaskObservers::default(), &mut budget).await
+    }
+
+    #[tokio::test]
+    async fn session_event_frames_reach_the_sink() {
+        let event = |name: &str, data: Vec<u8>| proto::TaskResult {
+            task_id: 1,
+            result_name: name.into(),
+            data,
+            kind: ResultKind::SessionEvent.into(),
+            ..Default::default()
+        };
+        let last = proto::TaskResult {
+            is_final: true,
+            ..Default::default()
+        };
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let observers = TaskObservers {
+            events: Some(Arc::new(move |e| {
+                sink.lock().expect("sink poisoned").push(e);
+            })),
+            ..TaskObservers::default()
+        };
+        let id = PluginId::new("p");
+        let mut budget = OutputBudget::new(&id, &LIMITS);
+        let mut stream = tokio_stream::iter(
+            [
+                event("window.opened", br#"{"title":"Setup"}"#.to_vec()),
+                event("garbled", b"not json".to_vec()),
+                // The payload alone fits; payload plus kind does not.
+                event("huge", vec![b' '; MAX_SESSION_EVENT_BYTES - 1]),
+                last,
+            ]
+            .map(Ok),
+        );
+        let (outputs, refs) = collect_stream(&id, &mut stream, observers, &mut budget)
+            .await
+            .unwrap();
+        assert!(outputs.is_empty() && refs.is_empty());
+        assert_eq!(
+            *seen.lock().expect("sink poisoned"),
+            vec![
+                PluginEvent {
+                    kind: "window.opened".into(),
+                    data: serde_json::json!({"title": "Setup"}),
+                },
+                PluginEvent {
+                    kind: "garbled".into(),
+                    data: serde_json::Value::Null,
+                },
+            ]
+        );
     }
 
     #[tokio::test]
@@ -483,13 +597,31 @@ mod tests {
         ) -> std::result::Result<Response<proto::DeliverEventResponse>, Status> {
             Ok(Response::new(proto::DeliverEventResponse {}))
         }
+        async fn sample_created(
+            &self,
+            _: Request<proto::SampleCreatedRequest>,
+        ) -> std::result::Result<Response<proto::SampleCreatedResponse>, Status> {
+            Err(Status::unimplemented("sample_created"))
+        }
+        async fn launch(
+            &self,
+            _: Request<proto::LaunchRequest>,
+        ) -> std::result::Result<Response<proto::LaunchResponse>, Status> {
+            Err(Status::unimplemented("launch"))
+        }
+        async fn resume_sample(
+            &self,
+            _: Request<proto::ResumeSampleRequest>,
+        ) -> std::result::Result<Response<proto::ResumeSampleResponse>, Status> {
+            Err(Status::unimplemented("resume_sample"))
+        }
     }
 
     #[tokio::test]
     async fn stalled_result_pull_times_out() {
         let dir = tempfile::tempdir().expect("temp dir");
         let pki = malbox_pki::GuestPki::load_or_create(dir.path()).expect("guest CA");
-        let cert = pki.issue_guest_server("m").expect("server cert");
+        let cert = pki.issue_guest_server("guest.test").expect("server cert");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind ephemeral port");
@@ -509,7 +641,7 @@ mod tests {
         let client = GrpcClient::connect(
             &GuestEndpoint {
                 addr,
-                server_name: malbox_pki::guest_server_name("m"),
+                server_name: "guest.test".to_string(),
             },
             &GuestClientTls::from_pem(pki.ca_pem(), &daemon.cert_pem, &daemon.key_pem),
         )

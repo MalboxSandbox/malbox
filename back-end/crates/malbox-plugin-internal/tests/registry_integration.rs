@@ -21,7 +21,7 @@ fn create_plugin(parent: &Path, name: &str) {
 name = "{name}"
 version = "1.0.0"
 type = "host"
-api = "2.0"
+api = "3.0"
 
 [runtime]
 state = "ephemeral"
@@ -31,7 +31,11 @@ execution = "parallel"
     )
     .unwrap();
     let binary = dir.join(name);
-    std::fs::write(&binary, "#!/bin/sh\n").unwrap();
+    std::fs::write(
+        &binary,
+        "#!/bin/sh\necho '{\"jobs\":[\"analyze_artifact\"]}'\n",
+    )
+    .unwrap();
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 

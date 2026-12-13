@@ -246,7 +246,7 @@ mod tests {
 name = "{name}"
 version = "1.0.0"
 type = "host"
-api = "2.0"
+api = "3.0"
 
 [runtime]
 state = "ephemeral"
@@ -256,7 +256,11 @@ execution = "parallel"
         )
         .unwrap();
         let binary = dir.join(name);
-        std::fs::write(&binary, "#!/bin/sh\n").unwrap();
+        std::fs::write(
+            &binary,
+            "#!/bin/sh\necho '{\"jobs\":[\"analyze_artifact\"]}'\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
@@ -348,7 +352,7 @@ execution = "parallel"
 
         let manifest = tmp.path().join("plugin-dir/plugin.toml");
         let text = std::fs::read_to_string(&manifest).unwrap();
-        std::fs::write(&manifest, text.replace(r#"api = "2.0""#, r#"api = "99.0""#)).unwrap();
+        std::fs::write(&manifest, text.replace(r#"api = "3.0""#, r#"api = "99.0""#)).unwrap();
         thread::sleep(Duration::from_millis(800));
 
         let diff = registry.apply_pending();

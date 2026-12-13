@@ -113,14 +113,12 @@ mod tests {
         plugin_type: PluginTypeConfig,
         execution: ExecutionContextConfig,
     ) -> PluginEntry {
-        use malbox_plugin_manifest::{PathsConfig, ResolvedRuntimeConfig, StashConfig};
+        use malbox_plugin_manifest::{ResolvedRuntimeConfig, StashConfig};
         let runtime = RuntimeConfig {
             state: PluginStateConfig::Ephemeral,
             execution,
-            port: None,
             log_filter: None,
             analysis_timeout: None,
-            paths: PathsConfig::default(),
             stash: StashConfig::default(),
             auto_collect: malbox_plugin_manifest::AutoCollectConfig::default(),
             python: None,
@@ -141,12 +139,14 @@ mod tests {
                 },
                 scope: None,
                 results: HashMap::new(),
-                routing: malbox_plugin_manifest::RoutingConfig::default(),
+                routing: None,
                 parameters: std::collections::BTreeMap::default(),
                 runtime,
                 data: std::collections::BTreeMap::default(),
                 capabilities: malbox_plugin_manifest::Capabilities::default(),
                 connector: None,
+                detonation: malbox_plugin_manifest::DetonationConfig::default(),
+                build: None,
             },
             binary_path: PathBuf::from(format!("/plugins/{name}/{name}")),
             plugin_dir: PathBuf::from(format!("/plugins/{name}")),
@@ -163,6 +163,9 @@ mod tests {
             },
             fingerprint: String::new(),
             pins: malbox_plugin_manifest::Pins::default(),
+            jobs: std::collections::BTreeSet::from([
+                malbox_plugin_transport::jobs::PluginJob::AnalyzeArtifact,
+            ]),
         }
     }
 

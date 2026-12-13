@@ -12,6 +12,7 @@
 //! checks deadlines.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -29,21 +30,34 @@ use malbox_plugin_transport::ipc::headers::{
 };
 use malbox_plugin_transport::ipc::notify::NotifyKind;
 use malbox_plugin_transport::ipc::{
-    CallbackProgression, DaemonEventPublisher, DaemonNotifyListener, IpcService, Node, NodeBuilder,
-    PluginEventSubscriber, PluginNotifier, ReactorWaker, ReactorWakeupListener, SignalHandlingMode,
-    TaskClient, TaskPendingResponse, TaskRequestPayload, TaskResponse, WaitSetBuilder,
-    cleanup_stale_resources, decode_artifact_meta, encode_task_request,
+    ActiveSessionRequest, CallbackProgression, DaemonEventPublisher, DaemonNotifyListener,
+    IpcService, Node, NodeBuilder, PluginEventSubscriber, PluginNotifier, ReactorWaker,
+    ReactorWakeupListener, SessionServer, SignalHandlingMode, TaskClient, TaskPendingResponse,
+    TaskRequestPayload, TaskResponse, WaitSetBuilder, cleanup_stale_resources,
+    decode_artifact_meta, encode_task_request,
 };
 use malbox_plugin_transport::messages::events::Event;
+use malbox_plugin_transport::session::SessionResponse;
 use malbox_plugin_transport::traits::TransportEmitter;
 
 use crate::manager::error::{ManagerError, Result};
-use crate::manager::handle::{OutputFormat, PluginOutput, ProgressSink, forward_progress};
+use crate::manager::handle::{
+    OutputFormat, PluginOutput, ProgressSink, SessionHandler, forward_progress,
+};
 use crate::registry::types::PluginId;
 
 /// Tick driving deadline sweeps and disconnect detection. Data-path latency
 /// does not depend on this: every send is followed by a notify wake.
 const TICK: Duration = Duration::from_millis(100);
+
+/// Where the session requests of a task's instance go while the task runs.
+struct SessionDispatch {
+    handler: Arc<dyn SessionHandler>,
+    /// Runtime the handler's futures run on (the one that dispatched the task).
+    runtime: tokio::runtime::Handle,
+    /// Carries each answer back to the reactor thread.
+    reactor: IpcReactorHandle,
+}
 
 /// A task dispatch queued for the reactor thread.
 pub(crate) struct ExecuteRequest {
@@ -55,6 +69,7 @@ pub(crate) struct ExecuteRequest {
     config: HashMap<String, String>,
     timeout: Duration,
     progress: Option<ProgressSink>,
+    session: Option<SessionDispatch>,
     reply: oneshot::Sender<Result<Vec<PluginOutput>>>,
 }
 
@@ -81,6 +96,13 @@ pub(crate) enum IpcCommand {
     /// Drop an instance's channels (instance stopped or the manager is
     /// shutting down). Fails any in-flight task on that instance.
     RemoveChannels(String),
+    /// A session handler's answer to the pending session request `id` of the
+    /// instance keyed `key`.
+    SessionReply {
+        key: String,
+        id: u64,
+        payload: Vec<u8>,
+    },
     Shutdown,
 }
 
@@ -107,7 +129,8 @@ impl IpcReactorHandle {
 
     /// Dispatch a task to the host plugin instance whose channels are keyed
     /// `key` and await its streamed outputs. `progress` receives the
-    /// plugin's progress updates on the reactor thread.
+    /// plugin's progress updates on the reactor thread; `session` answers its
+    /// session requests on the calling runtime.
     ///
     /// # Errors
     ///
@@ -130,6 +153,7 @@ impl IpcReactorHandle {
         config: HashMap<String, String>,
         timeout: Duration,
         progress: Option<ProgressSink>,
+        session: Option<Arc<dyn SessionHandler>>,
     ) -> Result<Vec<PluginOutput>> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.send(IpcCommand::ExecuteTask(ExecuteRequest {
@@ -140,6 +164,11 @@ impl IpcReactorHandle {
             config,
             timeout,
             progress,
+            session: session.map(|handler| SessionDispatch {
+                handler,
+                runtime: tokio::runtime::Handle::current(),
+                reactor: self.clone(),
+            }),
             reply: reply_tx,
         }))
         .map_err(|()| reactor_gone(plugin_id))?;
@@ -337,14 +366,7 @@ fn reactor_thread(
 
     let _ = ready_tx.send(Ok(()));
 
-    let mut reactor = Reactor {
-        node,
-        emitter,
-        command_rx,
-        channels: HashMap::new(),
-        active: Vec::new(),
-        shutdown: false,
-    };
+    let mut reactor = Reactor::new(node, emitter, command_rx);
 
     info!("IPC reactor running");
 
@@ -359,6 +381,7 @@ fn reactor_thread(
         // every active task, sweep deadlines.
         reactor.drain_commands();
         reactor.pump_tasks();
+        reactor.pump_sessions();
 
         if reactor.shutdown {
             CallbackProgression::Stop
@@ -380,6 +403,7 @@ struct PluginChannels {
     task_client: TaskClient,
     plugin_notifier: PluginNotifier,
     event_sub: PluginEventSubscriber,
+    session_server: SessionServer,
 }
 
 impl PluginChannels {
@@ -390,6 +414,7 @@ impl PluginChannels {
                 .map_err(ManagerError::Transport)?,
             event_sub: PluginEventSubscriber::new(node, plugin_id)
                 .map_err(ManagerError::Transport)?,
+            session_server: SessionServer::new(node, plugin_id).map_err(ManagerError::Transport)?,
         })
     }
 }
@@ -454,6 +479,7 @@ struct ActiveTask {
     deadline: Instant,
     reply: oneshot::Sender<Result<Vec<PluginOutput>>>,
     progress: Option<ProgressSink>,
+    session: Option<SessionDispatch>,
     state: TaskState,
 }
 
@@ -462,11 +488,33 @@ enum TaskOutcome {
     Finished(Result<Vec<PluginOutput>>),
 }
 
+/// Answer `request`, logging a failure: the plugin's call then times out.
+fn respond_session(key: &str, request: ActiveSessionRequest, payload: &[u8]) {
+    if let Err(e) = request.respond(payload) {
+        warn!(key = %key, error = %e, "failed to send session response");
+    }
+}
+
+/// Response to a session request that arrives while its instance runs no
+/// detonation task.
+fn no_detonation_response() -> Vec<u8> {
+    serde_json::to_vec(&SessionResponse::Err {
+        code: "stopped".into(),
+        message: "no detonation is running".into(),
+    })
+    .expect("a session response always serializes")
+}
+
 /// Reactor state. Lives entirely on the reactor thread.
 struct Reactor {
     node: Node<IpcService>,
     emitter: DaemonEventPublisher,
     command_rx: mpsc::UnboundedReceiver<IpcCommand>,
+    /// Unanswered session requests by instance key, then by request id. A
+    /// plugin may have several requests in flight (a parked wait next to a
+    /// launch, say).
+    pending_sessions: HashMap<String, HashMap<u64, ActiveSessionRequest>>,
+    next_session: u64,
     /// Open channels by instance key.
     channels: HashMap<String, PluginChannels>,
     active: Vec<ActiveTask>,
@@ -474,6 +522,23 @@ struct Reactor {
 }
 
 impl Reactor {
+    fn new(
+        node: Node<IpcService>,
+        emitter: DaemonEventPublisher,
+        command_rx: mpsc::UnboundedReceiver<IpcCommand>,
+    ) -> Self {
+        Self {
+            node,
+            emitter,
+            command_rx,
+            pending_sessions: HashMap::new(),
+            next_session: 0,
+            channels: HashMap::new(),
+            active: Vec::new(),
+            shutdown: false,
+        }
+    }
+
     fn drain_commands(&mut self) {
         loop {
             match self.command_rx.try_recv() {
@@ -517,7 +582,18 @@ impl Reactor {
                         i += 1;
                     }
                 }
+                self.pending_sessions.remove(&key);
                 self.channels.remove(&key);
+            }
+            IpcCommand::SessionReply { key, id, payload } => {
+                if let Entry::Occupied(mut pending) = self.pending_sessions.entry(key)
+                    && let Some(request) = pending.get_mut().remove(&id)
+                {
+                    respond_session(pending.key(), request, &payload);
+                    if pending.get().is_empty() {
+                        pending.remove();
+                    }
+                }
             }
             IpcCommand::Shutdown => self.shutdown = true,
         }
@@ -541,6 +617,7 @@ impl Reactor {
             config,
             timeout,
             progress,
+            session,
             reply,
         } = req;
         let channels = match self.ensure_channels(&key) {
@@ -619,6 +696,7 @@ impl Reactor {
             deadline,
             reply,
             progress,
+            session,
             state,
         });
     }
@@ -630,10 +708,83 @@ impl Reactor {
                 TaskOutcome::Pending => i += 1,
                 TaskOutcome::Finished(result) => {
                     let task = self.active.swap_remove(i);
+                    if task.session.is_some() {
+                        // The detonation is over: an unanswered request
+                        // disconnects instead of reaching a later task.
+                        self.pending_sessions.remove(&task.key);
+                    }
                     let _ = task.reply.send(result);
                 }
             }
         }
+    }
+
+    /// Receive the session requests of every instance and hand each to the
+    /// handler of the task running on that instance. Requests whose caller
+    /// has already given up are dropped unhandled.
+    fn pump_sessions(&mut self) {
+        for (key, channels) in &self.channels {
+            loop {
+                let request = match channels.session_server.receive() {
+                    Ok(Some(request)) if request.is_connected() => request,
+                    Ok(Some(_abandoned)) => {
+                        debug!(key = %key, "dropping session request abandoned by its caller");
+                        continue;
+                    }
+                    Ok(None) => break,
+                    Err(e) => {
+                        warn!(key = %key, error = %e, "session request receive failed");
+                        break;
+                    }
+                };
+                Self::dispatch_session(
+                    &self.active,
+                    &mut self.pending_sessions,
+                    &mut self.next_session,
+                    key,
+                    request,
+                );
+            }
+        }
+    }
+
+    /// Hand one session request of instance `key` to the handler of the
+    /// task running on it, or refuse it when none runs.
+    fn dispatch_session(
+        active: &[ActiveTask],
+        pending_sessions: &mut HashMap<String, HashMap<u64, ActiveSessionRequest>>,
+        next_session: &mut u64,
+        key: &str,
+        request: ActiveSessionRequest,
+    ) {
+        let dispatch = active
+            .iter()
+            .filter(|task| task.key == *key)
+            .find_map(|task| Some((&task.plugin_id, task.session.as_ref()?)));
+        let Some((plugin_id, session)) = dispatch else {
+            respond_session(key, request, &no_detonation_response());
+            return;
+        };
+
+        let id = *next_session;
+        *next_session = next_session.wrapping_add(1);
+        let answer = session
+            .handler
+            .handle(plugin_id.clone(), request.payload().to_vec());
+        let reactor = session.reactor.clone();
+        let reply_key = key.to_owned();
+        session.runtime.spawn(async move {
+            let payload = answer.await;
+            let _ = reactor.send(IpcCommand::SessionReply {
+                key: reply_key,
+                id,
+                payload,
+            });
+        });
+        pending_sessions
+            .entry(key.to_owned())
+            .or_default()
+            .insert(id, request);
     }
 
     fn pump_one(&mut self, idx: usize) -> TaskOutcome {
@@ -911,6 +1062,7 @@ impl Reactor {
 
     /// Fail every in-flight task (used on reactor exit).
     fn fail_all_inflight(&mut self) {
+        self.pending_sessions.clear();
         for task in self.active.drain(..) {
             let _ = task.reply.send(Err(ManagerError::ExecutionFailed(
                 task.plugin_id,
@@ -923,7 +1075,7 @@ impl Reactor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use malbox_plugin_transport::ipc::{EventHeader, PluginEventPublisher};
+    use malbox_plugin_transport::ipc::{EventHeader, PluginEventPublisher, SessionClient};
 
     /// A node in a namespace of its own, so the test neither sees nor
     /// disturbs a daemon or another test run on the same machine.
@@ -957,14 +1109,7 @@ mod tests {
         let publisher = PluginEventPublisher::new(&node, &key).expect("publisher");
         let emitter = DaemonEventPublisher::new(&node).expect("emitter");
         let (_tx, command_rx) = mpsc::unbounded_channel();
-        let mut reactor = Reactor {
-            node,
-            emitter,
-            command_rx,
-            channels: HashMap::new(),
-            active: Vec::new(),
-            shutdown: false,
-        };
+        let mut reactor = Reactor::new(node, emitter, command_rx);
 
         let (reply, reply_rx) = oneshot::channel();
         reactor.handle_execute(ExecuteRequest {
@@ -975,6 +1120,7 @@ mod tests {
             config: HashMap::new(),
             timeout: Duration::from_mins(1),
             progress: None,
+            session: None,
             reply,
         });
         assert!(matches!(
@@ -1021,5 +1167,35 @@ mod tests {
         // Accepted; the resend still finds no task server, so it stays parked.
         assert_eq!(reactor.active.len(), 1);
         assert!(reply_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn session_request_without_detonation_is_refused() {
+        let key = "session-idle.0";
+        let node = isolated_node("s");
+        let emitter = DaemonEventPublisher::new(&node).expect("emitter");
+        let (_tx, command_rx) = mpsc::unbounded_channel();
+        let mut reactor = Reactor::new(node, emitter, command_rx);
+        reactor.ensure_channels(key).expect("channels");
+        let reactor = std::cell::RefCell::new(reactor);
+
+        let plugin_node = isolated_node("s");
+        let client = SessionClient::new(&plugin_node, key).expect("client");
+        let response = client
+            .call(
+                br#"{"op":"ready"}"#,
+                &|| reactor.borrow_mut().pump_sessions(),
+                Duration::from_secs(5),
+            )
+            .expect("call");
+
+        assert_eq!(
+            serde_json::from_slice::<SessionResponse>(&response).expect("decode"),
+            SessionResponse::Err {
+                code: "stopped".into(),
+                message: "no detonation is running".into(),
+            }
+        );
+        assert!(reactor.borrow().pending_sessions.is_empty());
     }
 }

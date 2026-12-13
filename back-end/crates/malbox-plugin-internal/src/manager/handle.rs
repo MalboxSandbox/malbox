@@ -5,6 +5,7 @@
 //! for executing tasks and releasing the plugin back to the pool when done.
 
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,12 +13,14 @@ use malbox_plugin_transport::artifact::ArtifactMeta;
 use tokio::sync::{Mutex, oneshot};
 use tracing::{debug, instrument};
 
-use crate::manager::error::Result;
+use crate::manager::error::{ManagerError, Result};
 use crate::manager::instance::{PluginInstance, PluginLifecycle, stop_instance};
 use crate::manager::pool::Pool;
 use crate::registry::manifest::PluginStateConfig;
 use crate::registry::types::{PluginEntry, PluginId, PoolPolicy};
 use crate::transport::daemon::GrpcClient;
+use crate::transport::error::TransportError;
+use crate::transport::grpc::proto;
 
 /// Format of a plugin output payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,14 +97,53 @@ pub(crate) fn forward_progress(
     }
 }
 
+/// An event a guest plugin published to its detonation session
+/// (SDK `ctx.emit(kind, data)`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginEvent {
+    /// Event kind, e.g. `window.opened`.
+    pub kind: String,
+    /// Event payload; `Null` when the plugin sent invalid JSON.
+    pub data: serde_json::Value,
+}
+
+/// Receives the session events of one task run. Called on the transport's
+/// task, so it must not block.
+pub type EventSink = Arc<dyn Fn(PluginEvent) + Send + Sync>;
+
+/// Answers the detonation session requests of host plugins.
+///
+/// `request` is a JSON-encoded
+/// [`SessionRequest`](malbox_plugin_transport::session::SessionRequest); the
+/// returned bytes must be a JSON-encoded
+/// [`SessionResponse`](malbox_plugin_transport::session::SessionResponse).
+/// The plugin may have several requests in flight at once (a held `Wait`
+/// next to its other calls); each is answered on its own.
+pub trait SessionHandler: Send + Sync {
+    /// Answer one request of `plugin`. Called on the IPC reactor thread, so
+    /// it must return the future without blocking; the future runs on the
+    /// runtime the task was dispatched from.
+    fn handle(
+        &self,
+        plugin: PluginId,
+        request: Vec<u8>,
+    ) -> Pin<Box<dyn Future<Output = Vec<u8>> + Send>>;
+}
+
 /// Per-run observers of a task execution.
 #[derive(Default)]
 pub struct TaskObservers {
-    /// Fires on the plugin's first READY message. Only guest plugins send
-    /// READY; host runtimes drop it.
-    pub ready: Option<oneshot::Sender<()>>,
+    /// Fires on the plugin's first READY message with the jobs it reports.
+    /// Only guest plugins send READY; host runtimes drop it.
+    pub ready: Option<oneshot::Sender<malbox_plugin_transport::jobs::PluginJobs>>,
     /// Receives every progress update the plugin reports during the run.
     pub progress: Option<ProgressSink>,
+    /// Receives every session event the plugin publishes during the run.
+    /// Only guest plugins publish them.
+    pub events: Option<EventSink>,
+    /// Answers the session requests the plugin sends during the run. Only
+    /// host plugins on the IPC channel send them.
+    pub session: Option<Arc<dyn SessionHandler>>,
 }
 
 impl std::fmt::Debug for TaskObservers {
@@ -109,6 +151,8 @@ impl std::fmt::Debug for TaskObservers {
         f.debug_struct("TaskObservers")
             .field("ready", &self.ready.is_some())
             .field("progress", &self.progress.is_some())
+            .field("events", &self.events.is_some())
+            .field("session", &self.session.is_some())
             .finish()
     }
 }
@@ -229,6 +273,81 @@ impl PluginHandle {
         };
         client.lock().await.stop_task(task_id).await?;
         Ok(())
+    }
+
+    /// A clone of the control connection, so a long RPC does not hold the
+    /// lock other control calls (e.g. `StopTask`) need.
+    async fn control(&self) -> Option<GrpcClient> {
+        match &self.control_client {
+            Some(client) => Some(client.lock().await.clone()),
+            None => None,
+        }
+    }
+
+    /// Tell a guest plugin that the sample's root process `pid` exists, so
+    /// it can attach before the process is resumed. A no-op for host plugins
+    /// and for guest plugins built against a plugin API without this call.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ManagerError::Transport`] if the `SampleCreated` RPC fails
+    /// or the plugin's handler reports an error.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "mirrors the SampleCreated request fields"
+    )]
+    pub async fn sample_created(
+        &self,
+        task_id: i32,
+        pid: u32,
+        image: &str,
+        suspended: bool,
+    ) -> Result<()> {
+        let Some(mut client) = self.control().await else {
+            return Ok(());
+        };
+        match client.sample_created(task_id, pid, image, suspended).await {
+            Err(TransportError::GrpcStatus(status))
+                if status.code() == tonic::Code::Unimplemented =>
+            {
+                debug!(plugin = %self.plugin_id, "plugin does not implement SampleCreated");
+                Ok(())
+            }
+            other => Ok(other?),
+        }
+    }
+
+    /// Ask a guest detonator plugin to create the sample process described
+    /// by `spec_json` (a JSON-encoded `malbox_launch::LaunchSpec`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ManagerError::InvalidState`] for a plugin without a control
+    /// connection (host plugins) and [`ManagerError::Transport`] if the
+    /// `Launch` RPC fails or the plugin could not launch.
+    pub async fn launch(&self, task_id: i32, spec_json: String) -> Result<proto::LaunchResponse> {
+        let mut client = self.control().await.ok_or_else(|| self.no_control())?;
+        Ok(client.launch(task_id, spec_json).await?)
+    }
+
+    /// Ask a guest detonator plugin to resume the sample `pid` it launched
+    /// suspended.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ManagerError::InvalidState`] for a plugin without a control
+    /// connection (host plugins) and [`ManagerError::Transport`] if the
+    /// `ResumeSample` RPC fails or the plugin could not resume.
+    pub async fn resume_sample(&self, task_id: i32, pid: u32) -> Result<()> {
+        let mut client = self.control().await.ok_or_else(|| self.no_control())?;
+        Ok(client.resume_sample(task_id, pid).await?)
+    }
+
+    fn no_control(&self) -> ManagerError {
+        ManagerError::InvalidState(
+            self.plugin_id.clone(),
+            "plugin has no control connection".to_string(),
+        )
     }
 
     /// Release the plugin instance after a task.
