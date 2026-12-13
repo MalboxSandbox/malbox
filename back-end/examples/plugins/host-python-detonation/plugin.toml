@@ -1,0 +1,24 @@
+[plugin]
+name = "host-python-detonation"
+version = "0.1.0"
+description = "Runs the detonation from Python: launches the sample, follows its events, hashes dropped files and lists the guest's processes"
+authors = ["Malbox Team"]
+type = "host"
+binary = "main.py"
+api = "3.0"
+
+# Doing the RunDetonation job (main.py overrides run_detonation), it runs any
+# detonation that lists it in `plugins`.
+[runtime]
+state = "persistent"
+execution = "parallel"
+
+# malbox creates .venv with uv at install time and runs main.py with its
+# interpreter. The plugin needs only the SDK, so no requirements file.
+[runtime.python]
+
+[results.report]
+description = "How the detonation ran: launch, end, dropped-file hashes, custom events and the guest's process list"
+user_visible = true
+display_name = "Detonation Run"
+render = "report"
