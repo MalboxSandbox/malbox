@@ -182,6 +182,8 @@ async fn available_plugins(
     let guest: Vec<GuestPluginInfo> = registry_snapshot
         .by_type(PluginTypeConfig::Guest)
         .into_iter()
+        // Launch-helper plugins run from the host and are never provisioned.
+        .filter(|e| e.manifest.detonation.helper.is_empty())
         .map(|e| {
             let name = &e.manifest.plugin.name;
             let snapshot_ids = provisioned_map

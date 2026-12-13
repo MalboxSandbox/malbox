@@ -10,6 +10,7 @@ use malbox_config::provisioning::ProvisionStep;
 use malbox_database::repositories::snapshots;
 use malbox_resources::error::ResourceError;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use tracing::{error, info};
 
 pub(crate) fn router() -> Router<AppState> {
@@ -104,10 +105,15 @@ struct ProvisionMachineRequest {
     /// Opaque provisioner config — passed through as-is.
     #[serde(default)]
     config: Option<serde_json::Value>,
-    /// Plugin names to include — resolved from the daemon's plugin registry.
-    /// Resolved paths are injected into the config under a `plugins` table.
+    /// Guest plugin names to deploy, resolved from the daemon's plugin
+    /// registry; the daemon configures each binary for the snapshot's guest
+    /// profile.
     #[serde(default)]
     plugins: Option<Vec<String>>,
+    /// Guest profile template the snapshot's guest names come from; `None`
+    /// keeps the base snapshot's guest profile, else the configured default.
+    #[serde(default)]
+    guest_profile: Option<String>,
     /// Snapshot name to create after provisioning
     #[serde(default)]
     snapshot: Option<String>,
@@ -123,81 +129,42 @@ async fn provision_machine(
     Json(req): Json<ProvisionMachineRequest>,
 ) -> impl IntoResponse {
     // Convert the opaque JSON config to a TOML value for the provisioner
-    let mut config = match req.config {
+    let config = match req.config {
         Some(json_val) => json_to_toml(json_val),
         None => toml::Value::Table(toml::map::Map::new()),
     };
 
-    // Resolve plugins from registry and inject into config
-    if let Some(ref plugin_names) = req.plugins {
+    // Resolve guest plugin binaries from the registry.
+    let plugin_names = req.plugins.unwrap_or_default();
+    let mut guest_binaries = BTreeMap::new();
+    if !plugin_names.is_empty() {
         let registry_snapshot = state.plugin_registry.snapshot();
         let guest_plugins = registry_snapshot
             .by_type(malbox_plugin_internal::registry::manifest::PluginTypeConfig::Guest);
-
-        let mut plugins_table = toml::map::Map::new();
-        let base_port: u16 = 50051;
-
-        for (i, name) in plugin_names.iter().enumerate() {
+        for name in &plugin_names {
             let found = guest_plugins
                 .iter()
                 .find(|p| p.manifest.plugin.name == *name);
-
-            match found {
+            let error = match found {
+                Some(entry) if !entry.manifest.detonation.helper.is_empty() => format!(
+                    "'{name}' is a helper plugin; it runs from the host and is not provisioned"
+                ),
                 Some(entry) => {
-                    let Some(port) = u16::try_from(i)
-                        .ok()
-                        .and_then(|offset| base_port.checked_add(offset))
-                    else {
-                        return (
-                            StatusCode::BAD_REQUEST,
-                            Json(serde_json::json!({
-                                "error": "too many guest plugins to assign ports"
-                            })),
-                        )
-                            .into_response();
-                    };
-                    let mut plugin_info = toml::map::Map::new();
-                    plugin_info.insert(
-                        "binary".to_string(),
-                        toml::Value::String(entry.binary_path.to_string_lossy().to_string()),
-                    );
-                    plugin_info.insert(
-                        "manifest".to_string(),
-                        toml::Value::String(
-                            entry
-                                .plugin_dir
-                                .join("plugin.toml")
-                                .to_string_lossy()
-                                .to_string(),
-                        ),
-                    );
-                    plugin_info.insert("port".to_string(), toml::Value::Integer(i64::from(port)));
-                    plugins_table.insert(name.clone(), toml::Value::Table(plugin_info));
-
                     info!(
                         plugin = name.as_str(),
-                        port,
                         binary = %entry.binary_path.display(),
                         "Resolved guest plugin for provisioning"
                     );
+                    guest_binaries.insert(name.clone(), entry.binary_path.clone());
+                    continue;
                 }
-                None => {
-                    return (
-                        StatusCode::BAD_REQUEST,
-                        Json(serde_json::json!({
-                            "error": format!("Guest plugin '{name}' not found in registry")
-                        })),
-                    )
-                        .into_response();
-                }
-            }
-        }
-
-        if !plugins_table.is_empty() {
-            // Inject resolved plugins into the config table
-            if let toml::Value::Table(ref mut table) = config {
-                table.insert("plugins".to_string(), toml::Value::Table(plugins_table));
-            }
+                None => format!("Guest plugin '{name}' not found in registry"),
+            };
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": error })),
+            )
+                .into_response();
         }
     }
 
@@ -205,7 +172,9 @@ async fn provision_machine(
         provisioner_type: req.provisioner,
         snapshot: req.snapshot,
         config,
-        guest_plugins: req.plugins.unwrap_or_default(),
+        guest_plugins: plugin_names,
+        guest_profile: req.guest_profile,
+        guest_binaries,
     };
 
     match state
