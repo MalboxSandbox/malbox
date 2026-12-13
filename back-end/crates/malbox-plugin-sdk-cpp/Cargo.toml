@@ -12,6 +12,7 @@ crate-type = ["staticlib"]
 default = ["host", "guest"]
 host = ["malbox-plugin-sdk/host", "malbox-plugin-transport/ipc"]
 guest = ["malbox-plugin-sdk/guest", "malbox-plugin-transport/grpc-tls"]
+quiet = ["malbox-plugin-sdk/quiet"]
 
 [dependencies]
 malbox-plugin-sdk = { path = "../malbox-plugin-sdk", features = ["testkit"] }
@@ -21,6 +22,7 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+malbox-launch = { path = "../malbox-launch" }
 malbox-plugin-sdk = { path = "../malbox-plugin-sdk", features = ["testkit"] }
 
 [build-dependencies]

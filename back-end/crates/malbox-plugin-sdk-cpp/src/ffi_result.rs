@@ -74,7 +74,7 @@ unsafe fn cstr_to_string(ptr: *const c_char, field: &str) -> Option<String> {
 /// # Safety
 ///
 /// - `builder` must be a valid `*mut ResultBuilder` cast to
-///   `*mut MalboxResultBuilder`, as provided by the runtime to the `on_task`
+///   `*mut MalboxResultBuilder`, as provided by the runtime to the `analyze_artifact`
 ///   callback.
 /// - `name` must point to a valid null-terminated C string.
 /// - If `data_len > 0`, `data` must point to at least `data_len` readable bytes.
@@ -121,7 +121,7 @@ pub unsafe extern "C" fn malbox_result_builder_push_json(
 /// # Safety
 ///
 /// - `builder` must be a valid `*mut ResultBuilder` cast to
-///   `*mut MalboxResultBuilder`, as provided by the runtime to the `on_task`
+///   `*mut MalboxResultBuilder`, as provided by the runtime to the `analyze_artifact`
 ///   callback.
 /// - `name` must point to a valid null-terminated C string.
 /// - If `data_len > 0`, `data` must point to at least `data_len` readable bytes.
@@ -169,7 +169,7 @@ pub unsafe extern "C" fn malbox_result_builder_push_bytes(
 /// # Safety
 ///
 /// - `builder` must be a valid `*mut ResultBuilder` cast to
-///   `*mut MalboxResultBuilder`, as provided by the runtime to the `on_task`
+///   `*mut MalboxResultBuilder`, as provided by the runtime to the `analyze_artifact`
 ///   callback.
 /// - `name` and `path` must each point to a valid null-terminated C string.
 #[unsafe(no_mangle)]

@@ -19,7 +19,7 @@ pub mod vtable;
 pub use enums::{MalboxExecutionContext, MalboxPluginState};
 pub use structs::{
     MalboxAutoCollectConfig, MalboxAutoCollectRule, MalboxGuestRuntimeConfig, MalboxHealthStatus,
-    MalboxPluginMeta,
+    MalboxPluginMeta, MalboxPreparedLaunch,
 };
 pub use vtable::{
     MALBOX_ABI_VERSION, MalboxContext, MalboxGuestPluginVtable, MalboxPluginVtable,

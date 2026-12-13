@@ -271,33 +271,10 @@ unsafe fn convert_auto_collect(
 unsafe fn convert_guest_config(
     config: &MalboxGuestRuntimeConfig,
 ) -> Result<GuestRuntimeConfig, ()> {
-    // Null-check all non-nullable path fields and log_filter.
-    for (ptr, name) in [
-        (config.sample_dir, "sample_dir"),
-        (config.artifact_dir, "artifact_dir"),
-        (config.stash_dir, "stash_dir"),
-        (config.log_dir, "log_dir"),
-        (config.external_log_dir, "external_log_dir"),
-        (config.log_filter, "log_filter"),
-    ] {
-        if ptr.is_null() {
-            set_last_error(&format!("config.{name} is null"));
-            return Err(());
-        }
+    if config.log_filter.is_null() {
+        set_last_error("config.log_filter is null");
+        return Err(());
     }
-
-    // Convert each C string to a leaked `&'static str`.
-    // SAFETY: non-null (checked above) and NUL-terminated per the caller contract.
-    let sample_dir = unsafe { leak_cstr_to_static(config.sample_dir, "sample_dir") }?;
-    // SAFETY: non-null (checked above) and NUL-terminated per the caller contract.
-    let artifact_dir = unsafe { leak_cstr_to_static(config.artifact_dir, "artifact_dir") }?;
-    // SAFETY: non-null (checked above) and NUL-terminated per the caller contract.
-    let stash_dir = unsafe { leak_cstr_to_static(config.stash_dir, "stash_dir") }?;
-    // SAFETY: non-null (checked above) and NUL-terminated per the caller contract.
-    let log_dir = unsafe { leak_cstr_to_static(config.log_dir, "log_dir") }?;
-    // SAFETY: non-null (checked above) and NUL-terminated per the caller contract.
-    let external_log_dir =
-        unsafe { leak_cstr_to_static(config.external_log_dir, "external_log_dir") }?;
     // SAFETY: non-null (checked above) and NUL-terminated per the caller contract.
     let log_filter = unsafe { leak_cstr_to_static(config.log_filter, "log_filter") }?;
 
@@ -308,15 +285,6 @@ unsafe fn convert_guest_config(
         unsafe { convert_auto_collect(&config.auto_collect_external_logs) }?;
 
     Ok(GuestRuntimeConfig {
-        listen_addr: std::net::SocketAddr::V4(std::net::SocketAddrV4::new(
-            std::net::Ipv4Addr::UNSPECIFIED,
-            config.port,
-        )),
-        sample_dir,
-        artifact_dir,
-        stash_dir,
-        log_dir,
-        external_log_dir,
         stash_threshold_bytes: config.stash_threshold_bytes,
         stash_ttl_secs: config.stash_ttl_secs,
         log_filter,
@@ -347,8 +315,10 @@ fn format_error_chain(prefix: &str, err: &dyn std::error::Error) -> String {
 /// Rust `PluginMeta`, initialises tracing, and blocks until the plugin
 /// receives a shutdown signal.
 ///
-/// Returns `0` on clean shutdown, `-1` on any error (the error message is
-/// available via [`malbox_last_error`](crate::error::malbox_last_error)).
+/// Returns `0` on clean shutdown, `-2` when the binary carries no embedded
+/// configuration (an unprovisioned binary or a corrupt block), `-1` on any other
+/// error (the error message is available via
+/// [`malbox_last_error`](crate::error::malbox_last_error)).
 ///
 /// # Safety
 ///
@@ -383,9 +353,13 @@ pub unsafe extern "C" fn malbox_run_guest_plugin(
         return -1;
     };
 
+    let Ok(Some(embedded)) = malbox_plugin_sdk::runtime::guest::embedded_config() else {
+        return -2;
+    };
+
     let plugin = GuestVtablePlugin::new(vtable);
 
-    let log_dir_path = std::path::PathBuf::from(rt_config.log_dir);
+    let log_dir_path = std::path::PathBuf::from(&embedded.log_dir);
     let _ = std::fs::create_dir_all(&log_dir_path);
     malbox_plugin_sdk::runtime::guest::sweep_log_overflow_orphans(&log_dir_path);
     let overflow_path = log_dir_path.join(format!("run-{}.overflow.jsonl", std::process::id()));
@@ -400,7 +374,7 @@ pub unsafe extern "C" fn malbox_run_guest_plugin(
     );
     crate::ffi_log::set_global_log_bus(std::sync::Arc::clone(&log_bus));
 
-    let runtime = GuestRuntime::with_config(plugin, rt_config).with_log_bus(log_bus);
+    let runtime = GuestRuntime::new(plugin, rt_config, embedded).with_log_bus(log_bus);
 
     match runtime.run_blocking() {
         Ok(()) => 0,
@@ -478,11 +452,6 @@ mod tests {
         };
 
         let filter = std::ffi::CString::new("info").unwrap();
-        let sample_dir = std::ffi::CString::new("/tmp/malbox/samples").unwrap();
-        let artifact_dir = std::ffi::CString::new("/tmp/malbox/artifacts").unwrap();
-        let stash_dir = std::ffi::CString::new("/tmp/malbox/stash").unwrap();
-        let log_dir = std::ffi::CString::new("/tmp/malbox/logs").unwrap();
-        let external_log_dir = std::ffi::CString::new("/tmp/malbox/ext-logs").unwrap();
         let disabled_ac = crate::ffi_types::structs::MalboxAutoCollectConfig {
             enabled: false,
             include: std::ptr::null(),
@@ -494,12 +463,6 @@ mod tests {
             rule_count: 0,
         };
         let config = MalboxGuestRuntimeConfig {
-            port: 50051,
-            sample_dir: sample_dir.as_ptr(),
-            artifact_dir: artifact_dir.as_ptr(),
-            stash_dir: stash_dir.as_ptr(),
-            log_dir: log_dir.as_ptr(),
-            external_log_dir: external_log_dir.as_ptr(),
             stash_threshold_bytes: 1_048_576,
             stash_ttl_secs: 120,
             log_filter: filter.as_ptr(),
@@ -519,7 +482,7 @@ mod tests {
 
     #[cfg(feature = "guest")]
     #[test]
-    fn guest_plugin_rejects_null_sample_dir() {
+    fn unbound_guest_plugin_returns_minus_two() {
         let (name, version, desc, authors) = make_meta_cstrings();
         let meta = MalboxPluginMeta {
             name: name.as_ptr(),
@@ -535,10 +498,6 @@ mod tests {
             ..MalboxGuestPluginVtable::default()
         };
         let filter = std::ffi::CString::new("info").unwrap();
-        let artifact_dir = std::ffi::CString::new("/tmp/malbox/artifacts").unwrap();
-        let stash_dir = std::ffi::CString::new("/tmp/malbox/stash").unwrap();
-        let log_dir = std::ffi::CString::new("/tmp/malbox/logs").unwrap();
-        let external_log_dir = std::ffi::CString::new("/tmp/malbox/ext-logs").unwrap();
         let disabled_ac = crate::ffi_types::structs::MalboxAutoCollectConfig {
             enabled: false,
             include: std::ptr::null(),
@@ -550,12 +509,6 @@ mod tests {
             rule_count: 0,
         };
         let config = MalboxGuestRuntimeConfig {
-            port: 50051,
-            sample_dir: std::ptr::null(),
-            artifact_dir: artifact_dir.as_ptr(),
-            stash_dir: stash_dir.as_ptr(),
-            log_dir: log_dir.as_ptr(),
-            external_log_dir: external_log_dir.as_ptr(),
             stash_threshold_bytes: 1_048_576,
             stash_ttl_secs: 120,
             log_filter: filter.as_ptr(),
@@ -564,12 +517,10 @@ mod tests {
             auto_collect_external_logs: disabled_ac,
         };
 
-        // SAFETY: all non-null strings borrow live CStrings; the null
-        // `sample_dir` is rejected before the runtime starts.
+        // SAFETY: all strings borrow live CStrings; the test binary's slot is
+        // unbound, so the call returns before any callback could run.
         let rc = unsafe { malbox_run_guest_plugin(vtable, meta, config) };
-        assert_eq!(rc, -1);
-        let err = crate::error::last_error_string().unwrap();
-        assert!(err.contains("sample_dir"));
+        assert_eq!(rc, -2);
     }
 
     // Null meta fields

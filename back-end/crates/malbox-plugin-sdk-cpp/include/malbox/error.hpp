@@ -6,6 +6,7 @@
 
 extern "C" {
 int32_t malbox_last_error(const char** out_message);
+void malbox_set_last_error(const char* message);
 }
 
 namespace malbox {

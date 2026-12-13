@@ -4,11 +4,12 @@
 #include <atomic>
 
 static std::atomic<int> start_count{0};
-static std::atomic<int> task_count{0};
+static std::atomic<int> analyze_count{0};
+static std::atomic<int> event_count{0};
 static std::atomic<int> stop_count{0};
 static std::atomic<int> health_count{0};
 
-class TestPlugin : public malbox::HostPlugin {
+class TestPlugin : public malbox::HostPlugin, public malbox::AnalyzeArtifact {
 public:
     void on_start(const std::unordered_map<std::string, std::string>& config) override {
         start_count++;
@@ -16,14 +17,19 @@ public:
         assert(config.at("key") == "value");
     }
 
-    void on_task(const malbox::Context& ctx) override {
-        task_count++;
+    void analyze_artifact(const malbox::Context& ctx) override {
+        analyze_count++;
         assert(ctx.task().id() == 42);
         ctx.progress(0.5, "halfway");
         std::string json = R"({"status": "ok"})";
         auto data = std::span<const uint8_t>(
             reinterpret_cast<const uint8_t*>(json.data()), json.size());
         ctx.results().push(malbox::PluginResult::json("result", data));
+    }
+
+    void on_event(const malbox::Context&, const malbox::Event& event) override {
+        event_count++;
+        assert(event.tag() == malbox::EventTag::ConfigReloaded);
     }
 
     void on_stop() override {
@@ -36,17 +42,30 @@ public:
     }
 };
 
+// A plugin that only receives events.
+class Listener : public malbox::HostPlugin {};
+
 int main() {
+    // The analyze_artifact slot follows the AnalyzeArtifact mixin.
+    TestPlugin analyzer;
+    assert(malbox::detail::build_vtable(&analyzer).analyze_artifact != nullptr);
+    Listener listener;
+    assert(malbox::detail::build_vtable(&listener).analyze_artifact == nullptr);
+
     auto plugin = std::make_unique<TestPlugin>();
     // Use test_run_plugin to exercise the full lifecycle.
-    // Sequence: on_start -> on_task -> health_check -> on_event -> on_stop
+    // Sequence: on_start -> analyze_artifact -> health_check -> on_event -> on_stop
     malbox::test_run_plugin(std::move(plugin), 42, "/tmp/sample.bin",
         {{"key", "value"}});
 
     assert(start_count == 1);
-    assert(task_count == 1);
-    assert(stop_count == 1);
+    assert(analyze_count == 1);
     assert(health_count == 1);
+    assert(event_count == 1);
+    assert(stop_count == 1);
+
+    // A plugin without jobs runs the same lifecycle.
+    malbox::test_run_plugin(std::make_unique<Listener>(), 1, "/tmp/sample.bin");
 
     std::printf("test_plugin: all assertions passed\n");
     return 0;

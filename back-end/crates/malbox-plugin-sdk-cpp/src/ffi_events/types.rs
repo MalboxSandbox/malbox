@@ -1,13 +1,14 @@
 //! C-ABI event type definitions.
 //!
-//! All types here are `#[repr(C)]` and mirror the flat `Event` enum from
-//! `malbox_plugin_transport::messages::events` so they can cross the C ABI
-//! boundary.
+//! All types here are `#[repr(C)]` and mirror the SDK's `Event` enum
+//! (`malbox_plugin_sdk::event::Event`) so it can cross the C ABI boundary.
 
-/// Discriminant for `MalboxEvent`, matching the flat `Event` enum variants.
+use std::ffi::c_char;
+
+/// Discriminant for `MalboxEvent`, one value per SDK `Event` variant.
 ///
-/// Value 7 is retired (formerly the result-chaining event); the remaining
-/// values keep their numbers.
+/// Values 7-11 are retired (the result-chaining, sample lifecycle and daemon
+/// shutdown events); the remaining values keep their numbers.
 #[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -26,32 +27,50 @@ pub enum MalboxEventTag {
     PluginStarted = 5,
     /// A plugin process shut down; `id` is the plugin ID.
     PluginStopped = 6,
-    /// Analysis of a sample began; `id` is the sample ID.
-    SampleStarted = 8,
-    /// Analysis of a sample ended; `id` is the sample ID.
-    SampleStopped = 9,
-    /// A result was produced for a sample; `id` is the sample ID.
-    SampleResultProduced = 10,
-    /// The daemon is shutting down; `id` is unused.
-    DaemonShutdown = 11,
-    /// The daemon reloaded its configuration; `id` is unused.
+    /// The daemon reloaded its configuration.
     ConfigReloaded = 12,
+    /// A detonation this plugin takes part in begins.
+    DetonationStarted = 13,
+    /// The sample's root process exists: `pid`, `text` (image) and `suspended`.
+    SampleCreated = 14,
+    /// A process of the detonation exited: `pid`, and `exit_code` when
+    /// `has_exit_code`.
+    ProcessExited = 15,
+    /// The guest reboots: `text` is `"begin"` or `"done"`.
+    Reboot = 16,
+    /// The detonation ended: `text` is the reason.
+    DetonationStopped = 17,
+    /// A plugin-published event: `text` is its kind, `source` the publishing
+    /// plugin and `data_json` its payload as JSON text.
+    Custom = 18,
 }
 
-/// A C-ABI representation of a system-wide event.
+/// A C-ABI representation of an event delivered to `on_event`.
 ///
-/// Each event carries at most one integer identifier (`id`):
-/// - Task events: `id` is the `task_id`.
-/// - Plugin events: `id` is the `plugin_id`.
-/// - Sample events: `id` is the `sample_id`.
-/// - Daemon events: `id` is unused (set to `0`).
+/// Fields a tag does not use are zero, `false` or `NULL`. The string
+/// pointers are valid only for the duration of the callback.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct MalboxEvent {
     /// Which kind of event this is.
     pub tag: MalboxEventTag,
-    /// Task, plugin or sample ID selected by `tag`; `0` for daemon events.
+    /// Task ID for task events, plugin ID for plugin events, else `0`.
     pub id: i32,
+    /// Process ID for `SampleCreated` and `ProcessExited`, else `0`.
+    pub pid: u32,
+    /// Whether the sample process is still suspended (`SampleCreated`).
+    pub suspended: bool,
+    /// Whether `exit_code` is set (`ProcessExited`).
+    pub has_exit_code: bool,
+    /// Exit code of the process (`ProcessExited` with `has_exit_code`).
+    pub exit_code: i32,
+    /// `SampleCreated`: image; `Reboot`: `"begin"` or `"done"`;
+    /// `DetonationStopped`: reason; `Custom`: kind; else `NULL`.
+    pub text: *const c_char,
+    /// `Custom`: the publishing plugin; else `NULL`.
+    pub source: *const c_char,
+    /// `Custom`: JSON text of the payload; else `NULL`.
+    pub data_json: *const c_char,
 }
 
 #[cfg(test)]
@@ -71,16 +90,37 @@ mod tests {
         assert_eq!(MalboxEventTag::TaskCanceled as i32, 4);
         assert_eq!(MalboxEventTag::PluginStarted as i32, 5);
         assert_eq!(MalboxEventTag::PluginStopped as i32, 6);
-        assert_eq!(MalboxEventTag::SampleStarted as i32, 8);
-        assert_eq!(MalboxEventTag::SampleStopped as i32, 9);
-        assert_eq!(MalboxEventTag::SampleResultProduced as i32, 10);
-        assert_eq!(MalboxEventTag::DaemonShutdown as i32, 11);
         assert_eq!(MalboxEventTag::ConfigReloaded as i32, 12);
+        assert_eq!(MalboxEventTag::DetonationStarted as i32, 13);
+        assert_eq!(MalboxEventTag::SampleCreated as i32, 14);
+        assert_eq!(MalboxEventTag::ProcessExited as i32, 15);
+        assert_eq!(MalboxEventTag::Reboot as i32, 16);
+        assert_eq!(MalboxEventTag::DetonationStopped as i32, 17);
+        assert_eq!(MalboxEventTag::Custom as i32, 18);
     }
 
     #[test]
     fn event_struct_size() {
-        // tag (i32) + id (i32)
-        assert_eq!(std::mem::size_of::<MalboxEvent>(), 8);
+        // Destructuring without `..` only compiles while the struct has
+        // exactly these nine fields.
+        fn nine_fields(event: MalboxEvent) {
+            let MalboxEvent {
+                tag: _,
+                id: _,
+                pid: _,
+                suspended: _,
+                has_exit_code: _,
+                exit_code: _,
+                text: _,
+                source: _,
+                data_json: _,
+            } = event;
+        }
+        let _: fn(MalboxEvent) = nine_fields;
+        // `data_json` is the last field and the struct has no tail padding.
+        assert_eq!(
+            std::mem::offset_of!(MalboxEvent, data_json) + std::mem::size_of::<*const c_char>(),
+            std::mem::size_of::<MalboxEvent>()
+        );
     }
 }

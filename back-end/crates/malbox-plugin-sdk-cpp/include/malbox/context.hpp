@@ -11,7 +11,6 @@
 #include <vector>
 #include "../../generated/malbox_plugin.h"
 #include <malbox/error.hpp>
-#include <malbox/events.hpp>
 #include <malbox/result.hpp>
 #include <malbox/types.hpp>
 
@@ -90,9 +89,19 @@ public:
         detail::check_rc(malbox_context_warn(ptr_, message));
     }
 
-    /// Emit a flat event back to the daemon.
-    void emit_event(const Event& event) const {
-        detail::check_rc(malbox_context_emit_event(ptr_, event.to_c()));
+    /// Publish a custom event into the current detonation; every plugin
+    /// taking part receives it as an EventTag::Custom event.
+    ///
+    /// @param kind       Event name, e.g. "window.opened".
+    /// @param data_json  Payload as JSON text; nullptr means JSON null.
+    void emit(const char* kind, const char* data_json = nullptr) const {
+        detail::check_rc(malbox_context_emit(ptr_, kind, data_json));
+    }
+
+    /// Add "<plugin>: <text>" to the detonation timeline. Host plugins
+    /// only, during a detonation.
+    void note(const char* text) const {
+        detail::check_rc(malbox_context_note(ptr_, text));
     }
 
     /// Mark a file path as already collected so auto-collection skips it.

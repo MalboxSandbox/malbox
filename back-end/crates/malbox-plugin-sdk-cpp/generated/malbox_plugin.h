@@ -19,13 +19,13 @@
  * this value whenever the vtable layout or calling convention changes in a
  * backward-incompatible way.
  */
-#define MALBOX_ABI_VERSION 8
+#define MALBOX_ABI_VERSION 11
 
 /**
- * Discriminant for `MalboxEvent`, matching the flat `Event` enum variants.
+ * Discriminant for `MalboxEvent`, one value per SDK `Event` variant.
  *
- * Value 7 is retired (formerly the result-chaining event); the remaining
- * values keep their numbers.
+ * Values 7-11 are retired (the result-chaining, sample lifecycle and daemon
+ * shutdown events); the remaining values keep their numbers.
  */
 enum MalboxEventTag
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -61,25 +61,35 @@ enum MalboxEventTag
      */
     MALBOX_EVENT_TAG_PLUGIN_STOPPED = 6,
     /**
-     * Analysis of a sample began; `id` is the sample ID.
-     */
-    MALBOX_EVENT_TAG_SAMPLE_STARTED = 8,
-    /**
-     * Analysis of a sample ended; `id` is the sample ID.
-     */
-    MALBOX_EVENT_TAG_SAMPLE_STOPPED = 9,
-    /**
-     * A result was produced for a sample; `id` is the sample ID.
-     */
-    MALBOX_EVENT_TAG_SAMPLE_RESULT_PRODUCED = 10,
-    /**
-     * The daemon is shutting down; `id` is unused.
-     */
-    MALBOX_EVENT_TAG_DAEMON_SHUTDOWN = 11,
-    /**
-     * The daemon reloaded its configuration; `id` is unused.
+     * The daemon reloaded its configuration.
      */
     MALBOX_EVENT_TAG_CONFIG_RELOADED = 12,
+    /**
+     * A detonation this plugin takes part in begins.
+     */
+    MALBOX_EVENT_TAG_DETONATION_STARTED = 13,
+    /**
+     * The sample's root process exists: `pid`, `text` (image) and `suspended`.
+     */
+    MALBOX_EVENT_TAG_SAMPLE_CREATED = 14,
+    /**
+     * A process of the detonation exited: `pid`, and `exit_code` when
+     * `has_exit_code`.
+     */
+    MALBOX_EVENT_TAG_PROCESS_EXITED = 15,
+    /**
+     * The guest reboots: `text` is `"begin"` or `"done"`.
+     */
+    MALBOX_EVENT_TAG_REBOOT = 16,
+    /**
+     * The detonation ended: `text` is the reason.
+     */
+    MALBOX_EVENT_TAG_DETONATION_STOPPED = 17,
+    /**
+     * A plugin-published event: `text` is its kind, `source` the publishing
+     * plugin and `data_json` its payload as JSON text.
+     */
+    MALBOX_EVENT_TAG_CUSTOM = 18,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -171,26 +181,6 @@ typedef struct MalboxContext MalboxContext;
 typedef struct MalboxResultBuilder MalboxResultBuilder;
 
 /**
- * A C-ABI representation of a system-wide event.
- *
- * Each event carries at most one integer identifier (`id`):
- * - Task events: `id` is the `task_id`.
- * - Plugin events: `id` is the `plugin_id`.
- * - Sample events: `id` is the `sample_id`.
- * - Daemon events: `id` is unused (set to `0`).
- */
-typedef struct MalboxEvent {
-    /**
-     * Which kind of event this is.
-     */
-    MalboxEventTag tag;
-    /**
-     * Task, plugin or sample ID selected by `tag`; `0` for daemon events.
-     */
-    int32_t id;
-} MalboxEvent;
-
-/**
  * Health status reported by a plugin's `health_check` callback.
  *
  * The `reason` field is optional: when `ready` is `true` it may be null.
@@ -211,12 +201,58 @@ typedef struct MalboxHealthStatus {
 } MalboxHealthStatus;
 
 /**
- * Function-pointer table filled in by a C++ plugin and passed to a runtime
- * entry point ([`malbox_run_host_plugin`](crate::ffi_runtime::malbox_run_host_plugin) or
- * [`malbox_run_guest_plugin`](crate::ffi_runtime::malbox_run_guest_plugin)).
+ * A C-ABI representation of an event delivered to `on_event`.
  *
- * Each `Option` field may be `None` (null function pointer) to opt out of
- * that callback; the runtime treats a missing callback as a successful no-op.
+ * Fields a tag does not use are zero, `false` or `NULL`. The string
+ * pointers are valid only for the duration of the callback.
+ */
+typedef struct MalboxEvent {
+    /**
+     * Which kind of event this is.
+     */
+    MalboxEventTag tag;
+    /**
+     * Task ID for task events, plugin ID for plugin events, else `0`.
+     */
+    int32_t id;
+    /**
+     * Process ID for `SampleCreated` and `ProcessExited`, else `0`.
+     */
+    uint32_t pid;
+    /**
+     * Whether the sample process is still suspended (`SampleCreated`).
+     */
+    bool suspended;
+    /**
+     * Whether `exit_code` is set (`ProcessExited`).
+     */
+    bool has_exit_code;
+    /**
+     * Exit code of the process (`ProcessExited` with `has_exit_code`).
+     */
+    int32_t exit_code;
+    /**
+     * `SampleCreated`: image; `Reboot`: `"begin"` or `"done"`;
+     * `DetonationStopped`: reason; `Custom`: kind; else `NULL`.
+     */
+    const char *text;
+    /**
+     * `Custom`: the publishing plugin; else `NULL`.
+     */
+    const char *source;
+    /**
+     * `Custom`: JSON text of the payload; else `NULL`.
+     */
+    const char *data_json;
+} MalboxEvent;
+
+/**
+ * Function-pointer table filled in by a C++ host plugin and passed to
+ * [`malbox_run_host_plugin`](crate::ffi_runtime::malbox_run_host_plugin).
+ *
+ * Each `Option` field may be `None` (null function pointer): a missing
+ * lifecycle or event callback is a successful no-op, a missing
+ * `analyze_artifact` means the plugin does not analyze artifacts.
  *
  * All callbacks receive `plugin_ptr` as their first argument, which is the
  * C++ `this` pointer (or any other user data the plugin author chooses).
@@ -236,11 +272,12 @@ typedef struct MalboxPluginVtable {
      */
     void *plugin_ptr;
     /**
-     * Called when the daemon dispatches a task to this plugin.
+     * Analyzes one artifact; non-null iff the plugin does the
+     * `analyze_artifact` job.
      *
      * Arguments: `plugin_ptr`, context handle (contains task info), result builder.
      */
-    int32_t (*on_task)(void*, const struct MalboxContext*, struct MalboxResultBuilder*);
+    int32_t (*analyze_artifact)(void*, const struct MalboxContext*, struct MalboxResultBuilder*);
     /**
      * Called once when the plugin is started with its configuration.
      *
@@ -261,11 +298,12 @@ typedef struct MalboxPluginVtable {
      */
     int32_t (*health_check)(void*, struct MalboxHealthStatus*);
     /**
-     * Called when a system event occurs.
+     * Called for every event the plugin receives.
      *
-     * Arguments: `plugin_ptr`, flat event (tag + id).
+     * Arguments: `plugin_ptr`, context handle, the event (valid only for
+     * the call).
      */
-    int32_t (*on_event)(void*, struct MalboxEvent);
+    int32_t (*on_event)(void*, const struct MalboxContext*, const struct MalboxEvent*);
 } MalboxPluginVtable;
 
 /**
@@ -303,12 +341,60 @@ typedef struct MalboxPluginMeta {
 } MalboxPluginMeta;
 
 /**
+ * A launch the SDK prepared for a guest plugin's `create_process` callback: what
+ * to run, decided from the daemon's launch spec exactly as the stock launch
+ * helper decides it. Every string is NUL-terminated (UTF-8 on Windows, the
+ * raw bytes elsewhere) and valid only for the call.
+ */
+typedef struct MalboxPreparedLaunch {
+    /**
+     * Absolute path of the executable file to run.
+     */
+    const char *program;
+    /**
+     * The arguments the process receives, `argc` of them; `argv[0]` is the
+     * program as the detonation package named it.
+     */
+    const char *const *argv;
+    /**
+     * Number of entries in `argv`.
+     */
+    uintptr_t argc;
+    /**
+     * Names of the complete environment, `env_count` of them.
+     */
+    const char *const *env_keys;
+    /**
+     * Values matching `env_keys`.
+     */
+    const char *const *env_values;
+    /**
+     * Number of environment variables.
+     */
+    uintptr_t env_count;
+    /**
+     * Absolute working directory.
+     */
+    const char *cwd;
+    /**
+     * The arguments quoted into one command line, for `CreateProcessW`
+     * (Windows); empty elsewhere.
+     */
+    const char *command_line;
+    /**
+     * Whether to create the process stopped, to run once resumed.
+     */
+    bool suspended;
+} MalboxPreparedLaunch;
+
+/**
  * Function-pointer table filled in by a C++ guest plugin and passed to
  * [`malbox_run_guest_plugin`](crate::ffi_runtime::malbox_run_guest_plugin).
  *
- * A `None` callback opts out: lifecycle hooks become successful no-ops,
- * `execute_sample` falls back to the default launcher and `health_check`
- * reports ready.
+ * A `None` callback opts out: lifecycle and event callbacks become
+ * successful no-ops, a missing `create_process` means the plugin does not
+ * create processes, a missing `resume_process` uses the stock resume and
+ * `health_check` reports ready.
  */
 typedef struct MalboxGuestPluginVtable {
     /**
@@ -321,18 +407,40 @@ typedef struct MalboxGuestPluginVtable {
      */
     void *plugin_ptr;
     /**
-     * Called once when the guest runtime starts, with the runtime context.
+     * Called once when the guest runtime starts, with its configuration.
+     *
+     * Arguments: `plugin_ptr`, array of key strings, array of value strings,
+     * number of entries.
      */
-    int32_t (*on_start)(void*, const struct MalboxContext*);
+    int32_t (*on_start)(void*, const char*const *, const char*const *, uintptr_t);
     /**
-     * Called once when the guest runtime shuts down, with the runtime context.
+     * Called once when the guest runtime shuts down.
      */
-    int32_t (*on_stop)(void*, const struct MalboxContext*);
+    int32_t (*on_stop)(void*);
     /**
-     * Launches the sample at the given NUL-terminated path: return `0` to use
-     * the default launcher, `1` if the plugin launched it, anything else on error.
+     * Called for every event the plugin receives.
+     *
+     * Arguments: `plugin_ptr`, context handle, the event (valid only for
+     * the call).
      */
-    int32_t (*execute_sample)(void*, const char*);
+    int32_t (*on_event)(void*, const struct MalboxContext*, const struct MalboxEvent*);
+    /**
+     * Creates the sample process from the launch the SDK prepared (valid
+     * only for the call) and sets the out process id and out suspended;
+     * non-null iff the plugin does the `create_process` job. Return `0`
+     * after creating the process and setting both out parameters, `2` to use
+     * the stock creator, anything else on error.
+     */
+    int32_t (*create_process)(void*,
+                              const struct MalboxContext*,
+                              const struct MalboxPreparedLaunch*,
+                              uint32_t*,
+                              bool*);
+    /**
+     * Resumes a suspended process this plugin created. Return `0` after
+     * resuming it, `2` to use the stock resume, anything else on error.
+     */
+    int32_t (*resume_process)(void*, const struct MalboxContext*, uint32_t);
     /**
      * Called periodically to fill in a [`MalboxHealthStatus`].
      */
@@ -412,37 +520,15 @@ typedef struct MalboxAutoCollectConfig {
 } MalboxAutoCollectConfig;
 
 /**
- * Runtime configuration baked into a guest plugin at build time.
+ * Runtime configuration baked into a guest plugin at build time. The listen
+ * address, directories and TLS credentials come from the embedded
+ * configuration block written into the binary at provisioning.
  *
  * Passed by-value to [`malbox_run_guest_plugin`](crate::ffi_runtime::malbox_run_guest_plugin).
  * All string pointers must be non-null, valid, null-terminated UTF-8 C strings
  * whose storage lives at least for the duration of that call.
  */
 typedef struct MalboxGuestRuntimeConfig {
-    /**
-     * TCP port the guest gRPC server listens on (bound on all IPv4 interfaces).
-     */
-    uint16_t port;
-    /**
-     * Directory where the daemon pushes sample files.
-     */
-    const char *sample_dir;
-    /**
-     * Directory where the plugin writes artifact files for collection.
-     */
-    const char *artifact_dir;
-    /**
-     * Directory backing the disk stash for oversized results.
-     */
-    const char *stash_dir;
-    /**
-     * Directory for log overflow files written when the ring buffer is full.
-     */
-    const char *log_dir;
-    /**
-     * Directory of external log files collected after analysis.
-     */
-    const char *external_log_dir;
     /**
      * Results larger than this many bytes are stashed to disk instead of sent inline.
      */
@@ -460,11 +546,11 @@ typedef struct MalboxGuestRuntimeConfig {
      */
     uint64_t analysis_timeout;
     /**
-     * Auto-collection settings for `artifact_dir`.
+     * Auto-collection settings for the artifact directory.
      */
     struct MalboxAutoCollectConfig auto_collect_artifacts;
     /**
-     * Auto-collection settings for `external_log_dir`.
+     * Auto-collection settings for the external log directory.
      */
     struct MalboxAutoCollectConfig auto_collect_external_logs;
 } MalboxGuestRuntimeConfig;
@@ -522,6 +608,20 @@ extern "C" {
 int32_t malbox_last_error(const char **out_message);
 
 /**
+ * Store `message` as the current thread's last error, so a callback that
+ * returns a non-zero code can say why it failed.
+ *
+ * A null `message` stores a generic "unknown error" message. Invalid UTF-8 is
+ * replaced lossily.
+ *
+ * # Safety
+ *
+ * `message`, if non-null, must point to a NUL-terminated string valid for
+ * reads for the duration of the call.
+ */
+void malbox_set_last_error(const char *message);
+
+/**
  * Clone a Context, incrementing its internal Arc refcount.
  *
  * Returns a heap-allocated `Context` that the caller owns. The caller must
@@ -561,18 +661,39 @@ int32_t malbox_context_emit_progress(const struct MalboxContext *ctx,
                                      const char *message);
 
 /**
- * Emit a flat event back to the daemon.
+ * Publish a custom event into the current detonation; every plugin taking
+ * part receives it as a `Custom` event.
  *
- * The `event` struct carries a tag discriminant and an integer ID.
+ * `kind` names the event (e.g. `window.opened`); `data_json` is its payload
+ * as JSON text, `NULL` meaning JSON `null`.
+ *
+ * Returns `0` on success, `-1` on failure (last error is set), including
+ * invalid JSON and calls outside a detonation.
+ *
+ * # Safety
+ *
+ * - `ctx` must be a valid `*const Context` cast to `*const MalboxContext`, as
+ *   provided by the runtime to plugin callbacks.
+ * - `kind` must point to a valid null-terminated C string.
+ * - `data_json`, if non-null, must point to a valid null-terminated C string.
+ */
+int32_t malbox_context_emit(const struct MalboxContext *ctx,
+                            const char *kind,
+                            const char *data_json);
+
+/**
+ * Add `<plugin>: <text>` to the detonation timeline. Host plugins only,
+ * during a detonation.
  *
  * Returns `0` on success, `-1` on failure (last error is set).
  *
  * # Safety
  *
- * `ctx` must be a valid `*const Context` cast to `*const MalboxContext`, as
- * provided by the runtime to plugin callbacks.
+ * - `ctx` must be a valid `*const Context` cast to `*const MalboxContext`, as
+ *   provided by the runtime to plugin callbacks.
+ * - `text` must point to a valid null-terminated C string.
  */
-int32_t malbox_context_emit_event(const struct MalboxContext *ctx, struct MalboxEvent event);
+int32_t malbox_context_note(const struct MalboxContext *ctx, const char *text);
 
 /**
  * Log a warning message that will be attached to the current task report.
@@ -607,7 +728,7 @@ int32_t malbox_context_warn(const struct MalboxContext *ctx, const char *message
 int32_t malbox_context_mark_collected(const struct MalboxContext *ctx, const char *path);
 
 /**
- * Flush a batch of results to the daemon immediately during `on_task`.
+ * Flush a batch of results to the daemon immediately during `analyze_artifact`.
  *
  * `names`, `datas`, `data_lens`, and `formats` are parallel arrays of length `count`.
  * Each entry describes one result to flush.
@@ -744,7 +865,7 @@ void malbox_log_error(const char *target, const char *message);
  * # Safety
  *
  * - `builder` must be a valid `*mut ResultBuilder` cast to
- *   `*mut MalboxResultBuilder`, as provided by the runtime to the `on_task`
+ *   `*mut MalboxResultBuilder`, as provided by the runtime to the `analyze_artifact`
  *   callback.
  * - `name` must point to a valid null-terminated C string.
  * - If `data_len > 0`, `data` must point to at least `data_len` readable bytes.
@@ -766,7 +887,7 @@ int32_t malbox_result_builder_push_json(struct MalboxResultBuilder *builder,
  * # Safety
  *
  * - `builder` must be a valid `*mut ResultBuilder` cast to
- *   `*mut MalboxResultBuilder`, as provided by the runtime to the `on_task`
+ *   `*mut MalboxResultBuilder`, as provided by the runtime to the `analyze_artifact`
  *   callback.
  * - `name` must point to a valid null-terminated C string.
  * - If `data_len > 0`, `data` must point to at least `data_len` readable bytes.
@@ -789,7 +910,7 @@ int32_t malbox_result_builder_push_bytes(struct MalboxResultBuilder *builder,
  * # Safety
  *
  * - `builder` must be a valid `*mut ResultBuilder` cast to
- *   `*mut MalboxResultBuilder`, as provided by the runtime to the `on_task`
+ *   `*mut MalboxResultBuilder`, as provided by the runtime to the `analyze_artifact`
  *   callback.
  * - `name` and `path` must each point to a valid null-terminated C string.
  */
@@ -825,8 +946,10 @@ int32_t malbox_run_host_plugin(struct MalboxPluginVtable vtable, struct MalboxPl
  * Rust `PluginMeta`, initialises tracing, and blocks until the plugin
  * receives a shutdown signal.
  *
- * Returns `0` on clean shutdown, `-1` on any error (the error message is
- * available via [`malbox_last_error`](crate::error::malbox_last_error)).
+ * Returns `0` on clean shutdown, `-2` when the binary carries no embedded
+ * configuration (an unprovisioned binary or a corrupt block), `-1` on any other
+ * error (the error message is available via
+ * [`malbox_last_error`](crate::error::malbox_last_error)).
  *
  * # Safety
  *
@@ -935,9 +1058,9 @@ const char *malbox_task_get_config_value(const struct MalboxContext *ctx, const 
  * Intended for unit-testing C++ plugin code.  The call sequence is:
  *
  * 1. `on_start(config)`
- * 2. `on_task(ctx)`
+ * 2. `analyze_artifact(ctx)` (a no-op when the slot is null)
  * 3. `health_check()`
- * 4. `on_event(ConfigReloaded)`
+ * 4. `on_event(ctx, ConfigReloaded)`
  * 5. `on_stop()`
  *
  * Returns `0` if every step succeeds, `-1` on the first error (the error

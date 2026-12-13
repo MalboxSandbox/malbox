@@ -19,8 +19,11 @@
 //!
 //! A C++ plugin author:
 //!
-//! 1. Includes `malbox_plugin.hpp` and derives from `malbox::Plugin`.
-//! 2. Overrides the desired handler methods (`on_task`, `on_start`, etc.).
+//! 1. Includes `malbox/plugin.hpp` and derives from `malbox::HostPlugin` or
+//!    `malbox::GuestPlugin`, plus a job mixin (`malbox::AnalyzeArtifact`,
+//!    `malbox::CreateProcess`) for each job the plugin does.
+//! 2. Overrides the desired handler methods (`on_start`, `on_event`, the
+//!    mixins' job methods, etc.).
 //! 3. Uses the `MALBOX_PLUGIN_MAIN` macro to generate `main()`, which calls
 //!    [`malbox_run_host_plugin`](ffi_runtime::malbox_run_host_plugin) or
 //!    [`malbox_run_guest_plugin`](ffi_runtime::malbox_run_guest_plugin).

@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use malbox_plugin_sdk::context::Context;
-use malbox_plugin_sdk::plugin::{HostPlugin, Plugin};
-use malbox_plugin_transport::messages::events::Event;
+use malbox_plugin_sdk::event::Event;
+use malbox_plugin_sdk::plugin::host::{AnalyzeArtifact, HostPlugin};
 
 use crate::error::set_last_error;
 use crate::ffi_callbacks::VtablePlugin;
@@ -46,9 +46,9 @@ fn noop_emitter() -> Arc<dyn malbox_plugin_transport::traits::TransportEmitter +
 /// Intended for unit-testing C++ plugin code.  The call sequence is:
 ///
 /// 1. `on_start(config)`
-/// 2. `on_task(ctx)`
+/// 2. `analyze_artifact(ctx)` (a no-op when the slot is null)
 /// 3. `health_check()`
-/// 4. `on_event(ConfigReloaded)`
+/// 4. `on_event(ctx, ConfigReloaded)`
 /// 5. `on_stop()`
 ///
 /// Returns `0` if every step succeeds, `-1` on the first error (the error
@@ -105,16 +105,16 @@ pub unsafe extern "C" fn malbox_test_run_plugin(
 
     // Create plugin adapter and no-op context
     let plugin = VtablePlugin::new(vtable);
-    let _ctx = Context::test_new(noop_emitter());
+    let event_ctx = Context::test_new(noop_emitter());
 
     // Step 1: on_start
-    if let Err(e) = plugin.on_start(config_map.clone()) {
+    if let Err(e) = plugin.on_start(&config_map) {
         set_last_error(&format!("on_start failed: {e}"));
         return -1;
     }
 
-    // Step 2: on_task -- needs a result channel so push works.
-    // Mirrors the real guest runtime, which wires a ResultSender for on_task.
+    // Step 2: analyze_artifact -- needs a result channel so push works,
+    // as the real runtime wires one for every task.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let ctx_task = Context::test_new_full(
         config.task_id,
@@ -123,11 +123,11 @@ pub unsafe extern "C" fn malbox_test_run_plugin(
         noop_emitter(),
         Some(tx),
     );
-    let on_task_result = plugin.on_task(&ctx_task);
+    let analyze_result = plugin.analyze_artifact(&ctx_task);
     drop(ctx_task);
     while rx.try_recv().is_ok() {}
-    if let Err(e) = on_task_result {
-        set_last_error(&format!("on_task failed: {e}"));
+    if let Err(e) = analyze_result {
+        set_last_error(&format!("analyze_artifact failed: {e}"));
         return -1;
     }
 
@@ -135,7 +135,7 @@ pub unsafe extern "C" fn malbox_test_run_plugin(
     let _status = plugin.health_check();
 
     // Step 4: on_event(ConfigReloaded)
-    if let Err(e) = plugin.on_event(Event::ConfigReloaded) {
+    if let Err(e) = plugin.on_event(&event_ctx, &Event::ConfigReloaded) {
         set_last_error(&format!("on_event failed: {e}"));
         return -1;
     }
@@ -243,7 +243,7 @@ mod tests {
         0
     }
 
-    unsafe extern "C" fn mock_on_task(
+    unsafe extern "C" fn mock_analyze_artifact(
         _plugin: *mut std::ffi::c_void,
         _ctx: *const MalboxContext,
         _builder: *mut MalboxResultBuilder,
@@ -267,10 +267,16 @@ mod tests {
         0
     }
 
-    unsafe extern "C" fn mock_on_event(_plugin: *mut std::ffi::c_void, event: MalboxEvent) -> i32 {
+    unsafe extern "C" fn mock_on_event(
+        _plugin: *mut std::ffi::c_void,
+        ctx: *const MalboxContext,
+        event: *const MalboxEvent,
+    ) -> i32 {
         CALL_EVENT.fetch_add(1, Ordering::SeqCst);
-        // Verify we receive the expected event variant (ConfigReloaded = 11).
-        assert_eq!(event.tag, crate::ffi_events::MalboxEventTag::ConfigReloaded);
+        assert!(!ctx.is_null(), "on_event receives a context");
+        // SAFETY: the adapter passes a live event.
+        let tag = unsafe { (*event).tag };
+        assert_eq!(tag, crate::ffi_events::MalboxEventTag::ConfigReloaded);
         0
     }
 
@@ -289,7 +295,7 @@ mod tests {
         MalboxPluginVtable {
             abi_version: MALBOX_ABI_VERSION,
             on_start: Some(mock_on_start),
-            on_task: Some(mock_on_task),
+            analyze_artifact: Some(mock_analyze_artifact),
             health_check: Some(mock_health_check),
             on_event: Some(mock_on_event),
             on_stop: Some(mock_on_stop),
@@ -317,7 +323,11 @@ mod tests {
 
         assert_eq!(rc, 0, "expected success");
         assert_eq!(CALL_START.load(Ordering::SeqCst), 1, "on_start not called");
-        assert_eq!(CALL_TASK.load(Ordering::SeqCst), 1, "on_task not called");
+        assert_eq!(
+            CALL_TASK.load(Ordering::SeqCst),
+            1,
+            "analyze_artifact not called"
+        );
         assert_eq!(
             CALL_HEALTH.load(Ordering::SeqCst),
             1,
@@ -372,7 +382,7 @@ mod tests {
         let vtable = MalboxPluginVtable {
             abi_version: MALBOX_ABI_VERSION,
             on_start: Some(mock_on_start),
-            on_task: Some(mock_on_task),
+            analyze_artifact: Some(mock_analyze_artifact),
             health_check: Some(mock_health_check),
             on_event: Some(mock_on_event),
             on_stop: Some(mock_on_stop_fail), // will fail
@@ -420,7 +430,7 @@ mod tests {
         };
 
         // We only verify it does not crash (the sample is not read in the
-        // mock on_task callback).
+        // mock analyze_artifact callback).
         // SAFETY: `path` outlives the call; the vtable's callbacks are test mocks.
         let rc = unsafe { malbox_test_run_plugin(full_vtable(), config) };
         assert_eq!(rc, 0);

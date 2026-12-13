@@ -84,7 +84,9 @@ pub struct MalboxAutoCollectConfig {
     pub rule_count: usize,
 }
 
-/// Runtime configuration baked into a guest plugin at build time.
+/// Runtime configuration baked into a guest plugin at build time. The listen
+/// address, directories and TLS credentials come from the embedded
+/// configuration block written into the binary at provisioning.
 ///
 /// Passed by-value to [`malbox_run_guest_plugin`](crate::ffi_runtime::malbox_run_guest_plugin).
 /// All string pointers must be non-null, valid, null-terminated UTF-8 C strings
@@ -92,18 +94,6 @@ pub struct MalboxAutoCollectConfig {
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct MalboxGuestRuntimeConfig {
-    /// TCP port the guest gRPC server listens on (bound on all IPv4 interfaces).
-    pub port: u16,
-    /// Directory where the daemon pushes sample files.
-    pub sample_dir: *const c_char,
-    /// Directory where the plugin writes artifact files for collection.
-    pub artifact_dir: *const c_char,
-    /// Directory backing the disk stash for oversized results.
-    pub stash_dir: *const c_char,
-    /// Directory for log overflow files written when the ring buffer is full.
-    pub log_dir: *const c_char,
-    /// Directory of external log files collected after analysis.
-    pub external_log_dir: *const c_char,
     /// Results larger than this many bytes are stashed to disk instead of sent inline.
     pub stash_threshold_bytes: usize,
     /// Seconds a stashed result may stay un-pulled before it is cleaned up.
@@ -112,10 +102,39 @@ pub struct MalboxGuestRuntimeConfig {
     pub log_filter: *const c_char,
     /// Default analysis timeout in seconds when the daemon does not send one.
     pub analysis_timeout: u64,
-    /// Auto-collection settings for `artifact_dir`.
+    /// Auto-collection settings for the artifact directory.
     pub auto_collect_artifacts: MalboxAutoCollectConfig,
-    /// Auto-collection settings for `external_log_dir`.
+    /// Auto-collection settings for the external log directory.
     pub auto_collect_external_logs: MalboxAutoCollectConfig,
+}
+
+/// A launch the SDK prepared for a guest plugin's `create_process` callback: what
+/// to run, decided from the daemon's launch spec exactly as the stock launch
+/// helper decides it. Every string is NUL-terminated (UTF-8 on Windows, the
+/// raw bytes elsewhere) and valid only for the call.
+#[repr(C)]
+#[derive(Debug)]
+pub struct MalboxPreparedLaunch {
+    /// Absolute path of the executable file to run.
+    pub program: *const c_char,
+    /// The arguments the process receives, `argc` of them; `argv[0]` is the
+    /// program as the detonation package named it.
+    pub argv: *const *const c_char,
+    /// Number of entries in `argv`.
+    pub argc: usize,
+    /// Names of the complete environment, `env_count` of them.
+    pub env_keys: *const *const c_char,
+    /// Values matching `env_keys`.
+    pub env_values: *const *const c_char,
+    /// Number of environment variables.
+    pub env_count: usize,
+    /// Absolute working directory.
+    pub cwd: *const c_char,
+    /// The arguments quoted into one command line, for `CreateProcessW`
+    /// (Windows); empty elsewhere.
+    pub command_line: *const c_char,
+    /// Whether to create the process stopped, to run once resumed.
+    pub suspended: bool,
 }
 
 #[cfg(test)]

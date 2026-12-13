@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #include "../../generated/malbox_plugin.h"
 
@@ -36,10 +38,43 @@ static_assert(static_cast<uint8_t>(ExecutionContext::Sequential)   == 1u);
 static_assert(static_cast<uint8_t>(ExecutionContext::Parallel)     == 2u);
 static_assert(static_cast<uint8_t>(ExecutionContext::Unrestricted) == 3u);
 
-/// Result of execute_sample: did the plugin launch the sample itself?
-enum class LaunchResult : int32_t {
-    UseDefault = 0,
-    Launched   = 1,
+/// The sample's root process, as announced by the daemon.
+struct SampleProcess {
+    /// Process id in the guest.
+    uint32_t    pid;
+    /// Program the process was started from.
+    std::string image;
+    /// Whether the process is still suspended.
+    bool        suspended;
+};
+
+/// What a guest plugin's `create_process` is asked to create, prepared by the SDK from the
+/// daemon's launch spec exactly as the stock launch helper prepares it: the
+/// plugin decides only how the process is created. Strings are UTF-8 on
+/// Windows and the raw bytes elsewhere.
+struct PreparedLaunch {
+    /// Absolute path of the executable file to run.
+    std::string                                      program;
+    /// The arguments the process receives; argv[0] is the program as the
+    /// detonation package named it.
+    std::vector<std::string>                         argv;
+    /// The complete environment, sorted by name.
+    std::vector<std::pair<std::string, std::string>> env;
+    /// Absolute working directory.
+    std::string                                      cwd;
+    /// The arguments quoted into one command line for CreateProcessW
+    /// (Windows); empty elsewhere.
+    std::string                                      command_line;
+    /// Create the process suspended; the daemon resumes it later.
+    bool                                             suspended = false;
+};
+
+/// A process a guest plugin's `create_process` created.
+struct LaunchOutcome {
+    /// Process id in the guest.
+    uint32_t pid;
+    /// Whether the process is still suspended and needs a resume.
+    bool     suspended;
 };
 
 /// Metadata describing a plugin. Mirrors MalboxPluginMeta.

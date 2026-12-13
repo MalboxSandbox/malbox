@@ -97,9 +97,42 @@ pub unsafe extern "C" fn malbox_last_error(out_message: *mut *const c_char) -> i
     })
 }
 
+/// Store `message` as the current thread's last error, so a callback that
+/// returns a non-zero code can say why it failed.
+///
+/// A null `message` stores a generic "unknown error" message. Invalid UTF-8 is
+/// replaced lossily.
+///
+/// # Safety
+///
+/// `message`, if non-null, must point to a NUL-terminated string valid for
+/// reads for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn malbox_set_last_error(message: *const c_char) {
+    if message.is_null() {
+        set_last_error("unknown error");
+        return;
+    }
+    // SAFETY: the caller guarantees a non-null `message` is a NUL-terminated
+    // string readable for the duration of this call.
+    let msg = unsafe { std::ffi::CStr::from_ptr(message) };
+    set_last_error(&msg.to_string_lossy());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_last_error_ffi_stores_message_and_handles_null() {
+        let text = c"boom";
+        // SAFETY: `text` is a NUL-terminated literal.
+        unsafe { malbox_set_last_error(text.as_ptr()) };
+        assert_eq!(last_error_string().as_deref(), Some("boom"));
+        // SAFETY: null is explicitly allowed.
+        unsafe { malbox_set_last_error(std::ptr::null()) };
+        assert_eq!(last_error_string().as_deref(), Some("unknown error"));
+    }
 
     #[test]
     fn test_set_and_get_last_error() {

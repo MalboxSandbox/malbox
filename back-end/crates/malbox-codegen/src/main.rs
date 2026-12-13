@@ -49,7 +49,7 @@ fn run(cli: &Cli) -> Result<(), String> {
     check_declared_api(&manifest, &cli.manifest)?;
     let resolved = ResolvedRuntimeConfig::from_raw(&manifest.runtime);
     resolved
-        .validate(manifest.plugin.plugin_type)
+        .validate()
         .map_err(|e| format!("invalid [runtime] in {}: {e}", cli.manifest.display()))?;
 
     let output = match cli.lang {
@@ -65,7 +65,7 @@ fn run(cli: &Cli) -> Result<(), String> {
 }
 
 /// Reject a `[plugin] api` that differs from the API this SDK implements,
-/// matching the Rust `#[host_plugin]`/`#[guest_plugin]` macros. This also
+/// matching the Rust `#[malbox::handlers]` macro. This also
 /// covers the manifest-level supported-range check, since a C++ build only
 /// links the SDK version it was generated for.
 fn check_declared_api(manifest: &PluginManifest, path: &Path) -> Result<(), String> {
@@ -138,12 +138,6 @@ fn emit_cpp(manifest: &PluginManifest, r: &ResolvedRuntimeConfig) -> String {
          {plugin_meta}\
          \n\
          inline const ::malbox::RuntimeConfig runtime_config{{\n\
-         \x20   .port                   = {port},\n\
-         \x20   .sample_dir             = {sample_dir:?},\n\
-         \x20   .artifact_dir           = {artifact_dir:?},\n\
-         \x20   .stash_dir              = {stash_dir:?},\n\
-         \x20   .log_dir                = {log_dir:?},\n\
-         \x20   .external_log_dir       = {external_log_dir:?},\n\
          \x20   .stash_threshold_bytes  = {threshold},\n\
          \x20   .stash_ttl_secs         = {ttl},\n\
          \x20   .log_filter             = {log_filter:?},\n\
@@ -164,12 +158,6 @@ fn emit_cpp(manifest: &PluginManifest, r: &ResolvedRuntimeConfig) -> String {
          \x20   }},\n\
          }};\n\
          }} // namespace malbox::generated\n",
-        port = r.port,
-        sample_dir = r.sample_dir.to_string_lossy(),
-        artifact_dir = r.artifact_dir.to_string_lossy(),
-        stash_dir = r.stash_dir.to_string_lossy(),
-        log_dir = r.log_dir.to_string_lossy(),
-        external_log_dir = r.external_log_dir.to_string_lossy(),
         threshold = r.stash_threshold_bytes,
         ttl = r.stash_ttl_secs,
         log_filter = r.log_filter,

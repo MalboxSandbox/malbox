@@ -11,9 +11,9 @@ namespace malbox {
 
 /// Abstract base class for a host-side Malbox C++ plugin.
 ///
-/// All methods have default (no-op) implementations. A useful plugin should
-/// at minimum override on_task. Results are pushed via ctx.results().push()
-/// during on_task rather than returned.
+/// Every plugin receives events through on_event. On top of that it does
+/// jobs: derive from a job mixin (AnalyzeArtifact) for each job the plugin
+/// does. All methods have default (no-op) implementations.
 ///
 /// ## Thread Safety
 /// The runtime guarantees that only one callback is active at a time (unless
@@ -22,22 +22,6 @@ namespace malbox {
 /// using the parallel context.
 class HostPlugin : public PluginBase {
 public:
-    // -----------------------------------------------------------------------
-    // Task processing
-    // -----------------------------------------------------------------------
-
-    /// Process a single analysis task.
-    ///
-    /// Push results via ctx.results().push() during execution. The runtime
-    /// sends a final marker automatically once this method returns.
-    virtual void on_task(const Context& ctx) {
-        (void)ctx;
-    }
-
-    // -----------------------------------------------------------------------
-    // Optional lifecycle hooks
-    // -----------------------------------------------------------------------
-
     /// Called once before the plugin begins accepting tasks.
     ///
     /// @param config  Key/value configuration passed at plugin startup.
@@ -48,17 +32,32 @@ public:
     /// Called once after the plugin finishes accepting tasks.
     virtual void on_stop() {}
 
-    // -----------------------------------------------------------------------
-    // Event handling
-    // -----------------------------------------------------------------------
-
-    /// Handle a system event.
+    /// Handle an event: system events (task and plugin lifecycle,
+    /// configuration reloads) and, while the plugin takes part in a
+    /// detonation, the detonation's events.
     ///
-    /// Note: on_event does not receive a Context. Events are system-wide
-    /// notifications not tied to a specific task.
-    virtual void on_event(const Event& event) {
+    /// @param ctx    The detonation task's context for detonation events, a
+    ///               plugin-level context (no task, no results) otherwise.
+    /// @param event  The event; switch on event.tag().
+    virtual void on_event(const Context& ctx, const Event& event) {
+        (void)ctx;
         (void)event;
     }
+};
+
+/// Job mixin: the plugin analyzes artifacts.
+///
+/// Derive a HostPlugin from it too:
+/// `class MyPlugin : public malbox::HostPlugin, public malbox::AnalyzeArtifact`.
+class AnalyzeArtifact {
+public:
+    virtual ~AnalyzeArtifact() = default;
+
+    /// Analyze one artifact.
+    ///
+    /// Push results via ctx.results().push() during execution. The runtime
+    /// sends a final marker automatically once this method returns.
+    virtual void analyze_artifact(const Context& ctx) = 0;
 };
 
 } // namespace malbox

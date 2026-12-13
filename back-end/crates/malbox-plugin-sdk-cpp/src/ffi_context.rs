@@ -6,7 +6,6 @@
 //! cast through the opaque `MalboxContext` enum.
 
 use crate::error::{clear_last_error, result_to_rc, set_last_error};
-use crate::ffi_events::{MalboxEvent, c_event_to_rust};
 use crate::ffi_types::MalboxContext;
 use malbox_plugin_sdk::context::Context;
 use std::ffi::c_char;
@@ -113,27 +112,78 @@ pub unsafe extern "C" fn malbox_context_emit_progress(
     rc
 }
 
-/// Emit a flat event back to the daemon.
+/// Publish a custom event into the current detonation; every plugin taking
+/// part receives it as a `Custom` event.
 ///
-/// The `event` struct carries a tag discriminant and an integer ID.
+/// `kind` names the event (e.g. `window.opened`); `data_json` is its payload
+/// as JSON text, `NULL` meaning JSON `null`.
 ///
-/// Returns `0` on success, `-1` on failure (last error is set).
+/// Returns `0` on success, `-1` on failure (last error is set), including
+/// invalid JSON and calls outside a detonation.
 ///
 /// # Safety
 ///
-/// `ctx` must be a valid `*const Context` cast to `*const MalboxContext`, as
-/// provided by the runtime to plugin callbacks.
+/// - `ctx` must be a valid `*const Context` cast to `*const MalboxContext`, as
+///   provided by the runtime to plugin callbacks.
+/// - `kind` must point to a valid null-terminated C string.
+/// - `data_json`, if non-null, must point to a valid null-terminated C string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn malbox_context_emit_event(
+pub unsafe extern "C" fn malbox_context_emit(
     ctx: *const MalboxContext,
-    event: MalboxEvent,
+    kind: *const c_char,
+    data_json: *const c_char,
 ) -> i32 {
     // SAFETY: forwarded from this function's caller contract on `ctx`.
     let Some(context) = (unsafe { ctx_ref(ctx) }) else {
         return -1;
     };
+    // SAFETY: forwarded from this function's caller contract on `kind`.
+    let Some(kind) = (unsafe { required_str(kind, "kind") }) else {
+        return -1;
+    };
+    let data = if data_json.is_null() {
+        serde_json::Value::Null
+    } else {
+        // SAFETY: non-null, and forwarded from this function's caller contract.
+        let Some(raw) = (unsafe { required_str(data_json, "data_json") }) else {
+            return -1;
+        };
+        match serde_json::from_str(raw) {
+            Ok(v) => v,
+            Err(e) => {
+                set_last_error(&format!("data_json is not valid JSON: {e}"));
+                return -1;
+            }
+        }
+    };
+    let (rc, _) = result_to_rc(context.emit(kind, data));
+    rc
+}
 
-    let (rc, _) = result_to_rc(context.emit_event(c_event_to_rust(event)));
+/// Add `<plugin>: <text>` to the detonation timeline. Host plugins only,
+/// during a detonation.
+///
+/// Returns `0` on success, `-1` on failure (last error is set).
+///
+/// # Safety
+///
+/// - `ctx` must be a valid `*const Context` cast to `*const MalboxContext`, as
+///   provided by the runtime to plugin callbacks.
+/// - `text` must point to a valid null-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn malbox_context_note(
+    ctx: *const MalboxContext,
+    text: *const c_char,
+) -> i32 {
+    // SAFETY: forwarded from this function's caller contract on `ctx`.
+    let Some(context) = (unsafe { ctx_ref(ctx) }) else {
+        return -1;
+    };
+    // SAFETY: forwarded from this function's caller contract on `text`.
+    let Some(text) = (unsafe { required_str(text, "text") }) else {
+        return -1;
+    };
+    let (rc, _) = result_to_rc(context.note(text));
     rc
 }
 
@@ -264,7 +314,7 @@ unsafe fn flush_entry(
     })
 }
 
-/// Flush a batch of results to the daemon immediately during `on_task`.
+/// Flush a batch of results to the daemon immediately during `analyze_artifact`.
 ///
 /// `names`, `datas`, `data_lens`, and `formats` are parallel arrays of length `count`.
 /// Each entry describes one result to flush.
@@ -485,7 +535,6 @@ pub unsafe extern "C" fn malbox_context_drop_artifact(ctx: *const MalboxContext)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ffi_events::MalboxEventTag;
     use crate::ffi_types::MalboxContext;
     use malbox_plugin_sdk::context::Context;
     use std::ffi::CString;
@@ -596,37 +645,61 @@ mod tests {
     }
 
     #[test]
-    fn emit_event_succeeds() {
-        let ctx = Context::test_new(noop_emitter());
-        let event = MalboxEvent {
-            tag: MalboxEventTag::TaskCreated,
-            id: 1,
-        };
-        // SAFETY: the context pointer borrows a live local.
-        let rc = unsafe { malbox_context_emit_event(make_ctx_ptr(&ctx), event) };
-        assert_eq!(rc, 0);
+    fn emit_publishes_a_session_event() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let ctx = Context::test_new_guest_with_tx(noop_emitter(), tx);
+        let kind = CString::new("window.opened").unwrap();
+        let data = CString::new(r#"{"title":"Setup"}"#).unwrap();
+        // SAFETY: context, kind and data pointers borrow live locals.
+        let rc = unsafe { malbox_context_emit(make_ctx_ptr(&ctx), kind.as_ptr(), data.as_ptr()) };
+        assert_eq!(rc, 0, "{:?}", crate::error::last_error_string());
+        let msg = rx.try_recv().expect("session event message");
+        assert_eq!(msg.result_name, "window.opened");
+        assert_eq!(msg.data, br#"{"title":"Setup"}"#);
+
+        // SAFETY: as above; a null payload is JSON null.
+        let rc =
+            unsafe { malbox_context_emit(make_ctx_ptr(&ctx), kind.as_ptr(), std::ptr::null()) };
+        assert_eq!(rc, 0, "{:?}", crate::error::last_error_string());
+        assert_eq!(rx.try_recv().expect("second message").data, b"null");
     }
 
     #[test]
-    fn emit_event_daemon_succeeds() {
-        let ctx = Context::test_new(noop_emitter());
-        let event = MalboxEvent {
-            tag: MalboxEventTag::DaemonShutdown,
-            id: 0,
-        };
-        // SAFETY: the context pointer borrows a live local.
-        let rc = unsafe { malbox_context_emit_event(make_ctx_ptr(&ctx), event) };
-        assert_eq!(rc, 0);
-    }
-
-    #[test]
-    fn emit_event_null_context_returns_minus_one() {
-        let event = MalboxEvent {
-            tag: MalboxEventTag::TaskCreated,
-            id: 0,
-        };
+    fn emit_null_context_returns_minus_one() {
+        let kind = CString::new("x").unwrap();
         // SAFETY: a null context is rejected before any dereference.
-        let rc = unsafe { malbox_context_emit_event(std::ptr::null(), event) };
+        let rc = unsafe { malbox_context_emit(std::ptr::null(), kind.as_ptr(), std::ptr::null()) };
+        assert_eq!(rc, -1);
+    }
+
+    #[test]
+    fn emit_invalid_json_returns_minus_one() {
+        let ctx = Context::test_new(noop_emitter());
+        let kind = CString::new("x").unwrap();
+        let data = CString::new("{not json").unwrap();
+        // SAFETY: context, kind and data pointers borrow live locals.
+        let rc = unsafe { malbox_context_emit(make_ctx_ptr(&ctx), kind.as_ptr(), data.as_ptr()) };
+        assert_eq!(rc, -1);
+        let err = crate::error::last_error_string().expect("error set");
+        assert!(err.contains("data_json is not valid JSON"), "{err}");
+    }
+
+    #[test]
+    fn note_outside_a_detonation_returns_minus_one() {
+        let ctx = Context::test_new(noop_emitter());
+        let text = CString::new("hello").unwrap();
+        // SAFETY: context and text pointers borrow live locals.
+        let rc = unsafe { malbox_context_note(make_ctx_ptr(&ctx), text.as_ptr()) };
+        assert_eq!(rc, -1);
+        let err = crate::error::last_error_string().expect("error set");
+        assert!(err.contains("note is only available"), "{err}");
+    }
+
+    #[test]
+    fn note_null_context_returns_minus_one() {
+        let text = CString::new("hello").unwrap();
+        // SAFETY: a null context is rejected before any dereference.
+        let rc = unsafe { malbox_context_note(std::ptr::null(), text.as_ptr()) };
         assert_eq!(rc, -1);
     }
 
