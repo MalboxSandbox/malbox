@@ -46,7 +46,7 @@ The first failed variant stops the command. Build trees remain under `.build/` i
 
 Cargo builds run `cargo build --release --locked` for `x86_64-pc-windows-gnu` or `x86_64-unknown-linux-musl`, using the plugin's `[build] package` and the build preset's profile, features, and path remapping. CMake builds use the build preset's `[cmake]` settings.
 
-A plugin declaring `[detonation] helper` produces **helper** variants; other guest plugins produce **agent** variants. For helper variants, set [`[build] artifact`](/reference/plugins/manifest#build) to the helper's binary name. Agent variants carry a embedded configuration block for snapshot-specific configuration; helpers do not need that area.
+A plugin declaring `[detonation] helper` produces **helper** variants; other guest plugins produce **agent** variants. For helper variants, set [`[build] artifact`](/reference/plugins/manifest#build) to the helper's binary name. Agent variants carry an embedded configuration block for snapshot-specific configuration; helpers do not need that area.
 
 ## The built-in `default` build preset
 
