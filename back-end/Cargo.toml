@@ -150,3 +150,5 @@ hex = "0.4"
 getrandom = { version = "0.3", features = ["std"] }
 reqwest = { version = "0.13", features = ["json"] }
 iceoryx2 = { version = "=0.9.3", default-features = false, features = ["std"] }
+# OpenAPI 3.2 document of the HTTP API (malbox-http, plus the crates owning its wire types).
+utoipa = { version = "6.0.0", features = ["axum_extras", "uuid", "time", "preserve_order", "preserve_path_order"] }

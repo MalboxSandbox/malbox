@@ -1,0 +1,16 @@
+[package]
+name = "malbox-auth"
+version.workspace = true
+edition = "2024"
+
+[dependencies]
+utoipa.workspace = true
+sha2 = { workspace = true }
+hex = { workspace = true }
+getrandom = { workspace = true }
+thiserror = { workspace = true }
+crc32fast = "1.5.0"
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
+
+[lints]
+workspace = true
