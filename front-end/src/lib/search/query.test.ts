@@ -184,5 +184,8 @@ describe('indicatorQuery', () => {
 		expect(indicatorQuery('hash.sha256', 'ab', 'results')).toBe('sha256:"ab" OR hash.sha256:"ab"');
 		expect(indicatorQuery('network.domain', 'x.net', 'samples')).toBe('network.domain:"x.net"');
 		expect(indicatorQuery('ttp', 'T1055', 'results')).toBe('ttp:"T1055"');
+		const hashesOnly = new Set(['md5', 'sha1', 'sha256', 'sha512']);
+		expect(indicatorQuery('hash.md5', 'ab', 'samples', hashesOnly)).toBe('md5:"ab"');
+		expect(indicatorQuery('network.domain', 'x.net', 'samples', hashesOnly)).toBe('');
 	});
 });

@@ -1,84 +1,58 @@
 import { goto } from '$app/navigation';
-import { browser } from '$app/env';
-
-type User = { id: string; email: string; name: string };
-type AuthState = { user: User | null; isAuthenticated: boolean };
+import * as api from '#lib/api/auth.ts';
+import { setUnauthorizedHandler, type FetchLike } from '#lib/api/client.ts';
+import { isApiError } from '#lib/api/errors.ts';
+import type { Me } from '#lib/api/types.ts';
 
 class AuthStore {
-	private state = $state<AuthState>({
-		user: null,
-		isAuthenticated: false
-	});
+	private current = $state<Me | null>(null);
 
-	get user() {
-		return this.state.user;
+	get user(): Me | null {
+		return this.current;
 	}
 
-	get isAuthenticated() {
-		return this.state.isAuthenticated;
-	}
-
-	async login(email: string, _password: string) {
-		// Mock login - just set a fake user
-		await new Promise((resolve) => setTimeout(resolve, 1000));
-
-		this.state.user = {
-			id: '1',
-			email,
-			name: 'Demo User'
-		};
-		this.state.isAuthenticated = true;
-
-		if (browser) {
-			localStorage.setItem('mockAuth', 'true');
+	/**
+	 * The signed-in user, or `null` without a valid session. A known user is
+	 * cached; `clear` drops it so the next call asks the server again.
+	 */
+	async load(fetchFn: FetchLike): Promise<Me | null> {
+		if (this.current) return this.current;
+		try {
+			this.current = await api.getMe(fetchFn);
+		} catch (err) {
+			if (isApiError(err) && err.status === 401) return null;
+			throw err;
 		}
-
-		goto('/dashboard');
+		return this.current;
 	}
 
-	async register(userData: { name: string; email: string; password: string }) {
-		// Mock register - just set a fake user
-		await new Promise((resolve) => setTimeout(resolve, 1000));
-
-		this.state.user = {
-			id: '1',
-			email: userData.email,
-			name: userData.name
-		};
-		this.state.isAuthenticated = true;
-
-		if (browser) {
-			localStorage.setItem('mockAuth', 'true');
-		}
-
-		goto('/dashboard');
+	async login(username: string, password: string): Promise<Me> {
+		this.current = await api.login(fetch, username, password);
+		return this.current;
 	}
 
-	logout() {
-		this.state.user = null;
-		this.state.isAuthenticated = false;
-
-		if (browser) {
-			localStorage.removeItem('mockAuth');
+	async logout(): Promise<void> {
+		try {
+			await api.logout(fetch);
+		} catch {
+			// The session is dropped locally either way.
 		}
-
-		goto('/auth/login');
+		this.clear();
+		await goto('/auth/login');
 	}
 
-	// Check if user is logged in (from localStorage)
-	checkAuth() {
-		if (!browser) return;
+	can(permission: string): boolean {
+		return this.current?.permissions.includes(permission) ?? false;
+	}
 
-		const isAuth = localStorage.getItem('mockAuth') === 'true';
-		if (isAuth) {
-			this.state.user = {
-				id: '1',
-				email: 'demo@example.com',
-				name: 'Demo User'
-			};
-			this.state.isAuthenticated = true;
-		}
+	clear(): void {
+		this.current = null;
 	}
 }
 
 export const auth = new AuthStore();
+
+setUnauthorizedHandler(() => {
+	auth.clear();
+	void goto('/auth/login');
+});

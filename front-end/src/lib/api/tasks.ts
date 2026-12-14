@@ -11,7 +11,8 @@ import type {
 	CreateTaskFromFileRequest,
 	CreateTaskFromUrlRequest,
 	RescanSampleRequest,
-	ReportOptions
+	ReportOptions,
+	TaskVisibility
 } from './types';
 
 export interface ListTasksParams {
@@ -154,6 +155,18 @@ export async function cancelTask(
 	return requestJson(fetchFn, `/v1/tasks/${id}/cancel`, { method: 'POST' });
 }
 
+export async function setTaskVisibility(
+	fetchFn: FetchLike,
+	taskId: number,
+	visibility: TaskVisibility
+): Promise<Task> {
+	return requestJson<Task>(fetchFn, `/v1/tasks/${taskId}`, {
+		method: 'PATCH',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ visibility })
+	});
+}
+
 export async function lookupSample(
 	fetchFn: FetchLike,
 	hashType: 'md5' | 'sha1' | 'sha256' | 'sha512',
@@ -175,7 +188,7 @@ export async function createTaskFromFile(
 	if (req.priority !== undefined) form.append('priority', String(req.priority));
 	if (req.platform !== undefined) form.append('platform', req.platform);
 	if (req.tags !== undefined) form.append('tags', req.tags);
-	if (req.owner !== undefined) form.append('owner', req.owner);
+	if (req.visibility !== undefined) form.append('visibility', req.visibility);
 	if (req.target_filename !== undefined) form.append('target_filename', req.target_filename);
 	if (req.plugins !== undefined) form.append('plugins', req.plugins);
 	if (req.snapshot_id !== undefined) form.append('snapshot_id', req.snapshot_id);

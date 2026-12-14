@@ -7,6 +7,7 @@ import type {
 	TaskArtifact,
 	TaskTree
 } from '#lib/api/types.ts';
+import { auth } from '#lib/stores/auth.svelte.ts';
 
 /**
  * What kind of file an artifact is, for grouping in the report.
@@ -95,7 +96,10 @@ interface ParentEdge {
 	plugin: string | null;
 }
 
-/** Build the view of one artifact of a run's tree. */
+/**
+ * Build the view of one artifact of a run's tree. Without `artifact:download`
+ * the content link is withheld, so nothing offers a download or preview.
+ */
 export function fromTaskArtifact(a: TaskArtifact, parent?: ParentEdge): ArtifactView {
 	return {
 		id: a.id,
@@ -104,7 +108,7 @@ export function fromTaskArtifact(a: TaskArtifact, parent?: ParentEdge): Artifact
 		type: a.artifact_type,
 		tag: artifactTag(a.name, a.artifact_type),
 		sizeBytes: a.size_bytes,
-		url: a.content_url ?? null,
+		url: auth.can('artifact:download') ? (a.content_url ?? null) : null,
 		sha256: a.sha256,
 		group: groupOf(a.relation),
 		relation: a.relation,

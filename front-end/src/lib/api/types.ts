@@ -27,6 +27,8 @@ export interface Task {
 	timeout: number;
 	priority: number;
 	owner: string | null;
+	owner_id: string | null;
+	visibility: TaskVisibility;
 	machine_id: number | null;
 	plugins: string[];
 	tags: string[] | null;
@@ -375,7 +377,8 @@ export interface CreateTaskFromFileRequest {
 	priority?: number;
 	platform?: Platform;
 	tags?: string;
-	owner?: string;
+	/** Omitted: the server's default visibility applies. */
+	visibility?: TaskVisibility;
 	target_filename?: string;
 	plugins?: string;
 	snapshot_id?: string;
@@ -388,7 +391,8 @@ export interface RescanSampleRequest {
 	priority?: number;
 	platform?: string;
 	tags?: string;
-	owner?: string;
+	/** Omitted: the server's default visibility applies. */
+	visibility?: TaskVisibility;
 	target_filename?: string;
 	plugins?: string;
 	snapshot_id?: string;
@@ -959,4 +963,107 @@ export interface IdentifyDraft {
 	rules?: Record<string, string | null>;
 	magic?: Record<string, string | null>;
 	config?: IdentifyUserConfig | null;
+}
+
+// --- Accounts, credentials and audit
+
+export type TaskVisibility = 'private' | 'instance';
+
+/** The authenticated principal (`GET /v1/auth/me`). */
+export interface Me {
+	id: string;
+	username: string;
+	display_name: string | null;
+	roles: string[];
+	permissions: string[];
+	credential: 'session' | 'api_key';
+	password_change_required: boolean;
+}
+
+export interface ApiKey {
+	id: string;
+	name: string;
+	prefix: string;
+	/** `null`: every permission of the owner. */
+	permissions: string[] | null;
+	created_on: string;
+	expires_on: string | null;
+	last_used_on: string | null;
+}
+
+export interface CreateApiKeyRequest {
+	name: string;
+	permissions?: string[];
+	expires_in_days?: number;
+}
+
+export interface CreatedApiKey {
+	key: ApiKey;
+	token: string;
+}
+
+export interface Session {
+	id: string;
+	created_on: string;
+	last_seen_on: string;
+	expires_on: string;
+	user_agent: string | null;
+	current: boolean;
+}
+
+export interface User {
+	id: string;
+	username: string;
+	display_name: string | null;
+	roles: string[];
+	disabled: boolean;
+	password_change_required: boolean;
+	created_on: string;
+}
+
+export interface CreateUserRequest {
+	username: string;
+	display_name?: string;
+	password: string;
+	roles: string[];
+}
+
+export interface UpdateUserRequest {
+	display_name?: string;
+	roles?: string[];
+	disabled?: boolean;
+}
+
+export interface RoleInfo {
+	name: string;
+	permissions: string[];
+}
+
+export interface RegisterRequest {
+	username: string;
+	display_name?: string;
+	password: string;
+}
+
+/** A self-registration waiting for an administrator. */
+export interface RegistrationRequest {
+	id: string;
+	username: string;
+	display_name: string | null;
+	created_on: string;
+}
+
+export interface AuditEvent {
+	id: number;
+	occurred_on: string;
+	actor: string | null;
+	credential: string;
+	action: string;
+	target: string | null;
+	detail: Record<string, unknown>;
+}
+
+export interface AuditPage {
+	items: AuditEvent[];
+	next_before: number | null;
 }

@@ -20,7 +20,7 @@
 		toSubmissionParams,
 		type SubmissionConfig
 	} from '#lib/submission/config.ts';
-	import type { Platform } from '#lib/api/types.ts';
+	import type { Platform, TaskVisibility } from '#lib/api/types.ts';
 
 	let activeTab = $state<'file' | 'url'>('file');
 	let urlInput = $state('');
@@ -33,6 +33,8 @@
 	let lookupNotFound = $state(false);
 
 	let submissionConfig = $state<SubmissionConfig>(defaultConfig());
+	// Untouched: nothing is sent and the server's default visibility applies.
+	let visibility = $state<TaskVisibility | ''>('');
 	let hostPlugins = $state<string[]>([]);
 
 	onMount(() => {
@@ -94,6 +96,7 @@
 				...(c.tags.length > 0 && { tags: c.tags.join(',') }),
 				...(c.plugins.length > 0 && { plugins: c.plugins.join(',') }),
 				...(c.snapshotId !== null && { snapshot_id: c.snapshotId }),
+				...(visibility !== '' && { visibility }),
 				machine_id: c.machineId ?? undefined,
 				params: toSubmissionParams(c, hostPlugins),
 				priority: c.priority
@@ -279,6 +282,16 @@
 									config={submissionConfig}
 									onApply={(c) => (submissionConfig = c)}
 								/>
+								<select
+									bind:value={visibility}
+									aria-label="Visibility"
+									title="Who can see this submission"
+									class="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] px-3 py-2 text-sm text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+								>
+									<option value="">Default visibility</option>
+									<option value="private">Private</option>
+									<option value="instance">Instance</option>
+								</select>
 								<button
 									class="inline-flex items-center gap-2 rounded-lg bg-[var(--color-accent)] px-6 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--color-accent-hover)] disabled:opacity-50"
 									disabled={submitting}

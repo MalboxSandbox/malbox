@@ -1,15 +1,18 @@
 <script lang="ts">
 	import Input from '#lib/components/ui/Input.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
-	import { auth } from '#lib/stores/auth.svelte.ts';
+	import { register } from '#lib/api/auth.ts';
+	import { isApiError } from '#lib/api/errors.ts';
 
 	let fullName = $state('');
-	let email = $state('');
+	let username = $state('');
 	let password = $state('');
 	let confirmPassword = $state('');
 	let agreeToTerms = $state(false);
 	let loading = $state(false);
+	let submitted = $state(false);
 	let errors = $state<Record<string, string>>({});
+	let error = $state('');
 
 	// Password strength calculation
 	const passwordStrength = $derived(() => {
@@ -42,6 +45,7 @@
 	async function handleRegister(e: Event) {
 		e.preventDefault();
 		errors = {};
+		error = '';
 
 		// Validation
 		if (password !== confirmPassword) {
@@ -59,12 +63,31 @@
 			return;
 		}
 
+		if (loading) return;
 		loading = true;
 
 		try {
-			await auth.register({ name: fullName, email, password });
-		} catch (error) {
-			console.error('Registration failed:', error);
+			await register(fetch, {
+				username: username.trim(),
+				...(fullName.trim() && { display_name: fullName.trim() }),
+				password
+			});
+			submitted = true;
+		} catch (err) {
+			if (isApiError(err) && err.kind === 'validation' && err.fieldErrors) {
+				const f = err.fieldErrors;
+				errors = {
+					...(f.display_name && { fullName: f.display_name.join(', ') }),
+					...(f.username && { username: f.username.join(', ') }),
+					...(f.password && { password: f.password.join(', ') })
+				};
+			} else if (isApiError(err) && err.kind === 'conflict') {
+				errors = { username: 'This username is already taken' };
+			} else if (isApiError(err) && err.kind === 'forbidden') {
+				error = 'Registration is disabled on this instance. Ask an administrator for an account.';
+			} else {
+				error = isApiError(err) ? err.message : 'Registration failed.';
+			}
 		} finally {
 			loading = false;
 		}
@@ -77,86 +100,113 @@
 		<p class="text-[var(--color-text-secondary)]">Get started with your free account today</p>
 	</div>
 
-	<form onsubmit={handleRegister} class="space-y-6">
-		<Input type="text" label="Full Name" placeholder="John Doe" bind:value={fullName} required />
-
-		<Input
-			type="email"
-			label="Email Address"
-			placeholder="name@example.com"
-			bind:value={email}
-			required
-		/>
-
-		<div class="space-y-2">
+	{#if submitted}
+		<div class="space-y-2 text-center" role="status">
+			<p class="text-[var(--color-text-primary)] font-medium">Request sent</p>
+			<p class="text-sm text-[var(--color-text-secondary)]">
+				An administrator must approve your account before you can sign in as
+				<span class="text-[var(--color-text-primary)]">{username.trim().toLowerCase()}</span>.
+			</p>
+		</div>
+	{:else}
+		<form onsubmit={handleRegister} class="space-y-6">
 			<Input
-				type="password"
-				label="Password"
-				placeholder="Create a strong password"
-				bind:value={password}
-				error={errors.password}
+				type="text"
+				label="Full Name"
+				placeholder="John Doe"
+				bind:value={fullName}
+				error={errors.fullName}
 				required
 			/>
 
-			{#if password.length > 0}
-				<div class="space-y-1">
-					<div class="flex justify-between text-xs">
-						<span class="text-[var(--color-text-secondary)]">Password strength</span>
-						<span class="text-[var(--color-text-secondary)]">{strengthLabel()}</span>
-					</div>
-					<div class="h-1 bg-[var(--color-border)] rounded-full overflow-hidden">
-						<div
-							class="h-full transition-all duration-300 {strengthColor()}"
-							style="width: {passwordStrength()}%"
-						></div>
-					</div>
-				</div>
-			{/if}
-		</div>
+			<Input
+				type="text"
+				label="Username"
+				placeholder="lowercase letters, digits, . _ -"
+				bind:value={username}
+				error={errors.username}
+				required
+				autocomplete="username"
+				autocapitalize="none"
+				spellcheck="false"
+			/>
 
-		<Input
-			type="password"
-			label="Confirm Password"
-			placeholder="Re-enter your password"
-			bind:value={confirmPassword}
-			error={errors.confirmPassword}
-			required
-		/>
-
-		<div class="space-y-2">
-			<label class="flex items-start gap-2 cursor-pointer">
-				<input
-					type="checkbox"
-					bind:checked={agreeToTerms}
-					class="w-4 h-4 mt-0.5 bg-[var(--color-bg-card)] border-[var(--color-border)] rounded
-                           text-[var(--color-accent)] focus:ring-[var(--color-accent)] focus:ring-offset-0"
+			<div class="space-y-2">
+				<Input
+					type="password"
+					label="Password"
+					placeholder="At least 12 characters"
+					bind:value={password}
+					error={errors.password}
+					required
+					autocomplete="new-password"
 				/>
-				<span class="text-sm text-[var(--color-text-secondary)]">
-					I agree to the
-					<a
-						href="/terms"
-						class="text-[var(--color-accent)] hover:text-[var(--color-accent-hover)]"
-					>
-						Terms of Service
-					</a>
-					and
-					<a
-						href="/privacy"
-						class="text-[var(--color-accent)] hover:text-[var(--color-accent-hover)]"
-					>
-						Privacy Policy
-					</a>
-				</span>
-			</label>
-			{#if errors.terms}
-				<p class="text-sm text-[var(--color-error)]">{errors.terms}</p>
-			{/if}
-		</div>
 
-		<Button type="submit" {loading} disabled={!agreeToTerms}>
-			{loading ? 'Creating account...' : 'Create Account'}
-		</Button>
-	</form>
+				{#if password.length > 0}
+					<div class="space-y-1">
+						<div class="flex justify-between text-xs">
+							<span class="text-[var(--color-text-secondary)]">Password strength</span>
+							<span class="text-[var(--color-text-secondary)]">{strengthLabel()}</span>
+						</div>
+						<div class="h-1 bg-[var(--color-border)] rounded-full overflow-hidden">
+							<div
+								class="h-full transition-all duration-300 {strengthColor()}"
+								style="width: {passwordStrength()}%"
+							></div>
+						</div>
+					</div>
+				{/if}
+			</div>
+
+			<Input
+				type="password"
+				label="Confirm Password"
+				placeholder="Re-enter your password"
+				bind:value={confirmPassword}
+				error={errors.confirmPassword}
+				required
+				autocomplete="new-password"
+			/>
+
+			<div class="space-y-2">
+				<label class="flex items-start gap-2 cursor-pointer">
+					<input
+						type="checkbox"
+						bind:checked={agreeToTerms}
+						class="w-4 h-4 mt-0.5 bg-[var(--color-bg-card)] border-[var(--color-border)] rounded
+                           text-[var(--color-accent)] focus:ring-[var(--color-accent)] focus:ring-offset-0"
+					/>
+					<span class="text-sm text-[var(--color-text-secondary)]">
+						I agree to the
+						<a
+							href="/terms"
+							class="text-[var(--color-accent)] hover:text-[var(--color-accent-hover)]"
+						>
+							Terms of Service
+						</a>
+						and
+						<a
+							href="/privacy"
+							class="text-[var(--color-accent)] hover:text-[var(--color-accent-hover)]"
+						>
+							Privacy Policy
+						</a>
+					</span>
+				</label>
+				{#if errors.terms}
+					<p class="text-sm text-[var(--color-error)]">{errors.terms}</p>
+				{/if}
+			</div>
+
+			{#if error}
+				<p class="text-sm text-[var(--color-error)]" role="alert">{error}</p>
+			{/if}
+
+			<Button type="submit" {loading} disabled={!agreeToTerms}>
+				{loading ? 'Sending request...' : 'Create Account'}
+			</Button>
+		</form>
+	{/if}
 
 	<div class="relative">
 		<div class="absolute inset-0 flex items-center">
@@ -171,6 +221,7 @@
 
 	<div class="grid grid-cols-2 gap-4">
 		<button
+			type="button"
 			class="flex items-center justify-center gap-2 px-4 py-3
                    bg-[var(--color-bg-card)] border border-[var(--color-border)] rounded-lg
                    hover:bg-[var(--color-bg-tertiary)] transition-all duration-200 group"
@@ -191,6 +242,7 @@
 		</button>
 
 		<button
+			type="button"
 			class="flex items-center justify-center gap-2 px-4 py-3
                    bg-[var(--color-bg-card)] border border-[var(--color-border)] rounded-lg
                    hover:bg-[var(--color-bg-tertiary)] transition-all duration-200 group"

@@ -1,16 +1,10 @@
 <script lang="ts">
 	import '../app.css';
 	import favicon from '#lib/assets/favicon.svg';
-	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { navigating } from '$app/state';
-	import { onMount } from 'svelte';
 	import Toasts from '#lib/components/Toasts.svelte';
 
 	let { children } = $props();
-
-	onMount(() => {
-		auth.checkAuth();
-	});
 </script>
 
 <svelte:head>

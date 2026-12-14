@@ -1,18 +1,8 @@
 import { auth } from '#lib/stores/auth.svelte.ts';
 import { redirect } from '@sveltejs/kit';
-import { browser } from '$app/env';
+import type { PageLoad } from './$types';
 
-export function load() {
-	if (browser) {
-		// Check auth state from localStorage
-		auth.checkAuth();
-
-		if (!auth.isAuthenticated) {
-			throw redirect(302, '/auth/login');
-		} else {
-			throw redirect(302, '/dashboard');
-		}
-	}
-
-	return {};
-}
+export const load: PageLoad = async ({ fetch }) => {
+	const me = await auth.load(fetch);
+	throw redirect(302, me ? '/dashboard' : '/auth/login');
+};

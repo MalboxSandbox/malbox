@@ -307,7 +307,6 @@
 			await createRecipe(fetch, {
 				name: recipeName.trim(),
 				description: recipeDescription.trim() || undefined,
-				author: 'user',
 				scope: recipeScope,
 				tags: recipeTags
 					.split(',')

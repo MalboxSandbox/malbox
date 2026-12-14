@@ -20,6 +20,8 @@
 
 	const isActive = (href: string) => page.url.pathname === href;
 
+	const userName = $derived(auth.user?.display_name ?? auth.user?.username ?? '');
+
 	const samplePage = $derived(reportStore.samplePage);
 	// On a submission the sidebar lists the report's views; the open view's
 	// sections (entries without a link) scroll the page and follow it.
@@ -430,7 +432,7 @@
 				<div
 					class="w-8 h-8 rounded-full bg-[var(--color-accent)] flex items-center justify-center text-white text-xs font-semibold leading-none"
 				>
-					{auth.user?.name?.charAt(0).toUpperCase() || 'U'}
+					{userName.charAt(0).toUpperCase()}
 				</div>
 			</div>
 		{:else}
@@ -438,11 +440,11 @@
 				<div
 					class="w-8 h-8 shrink-0 rounded-full bg-[var(--color-accent)] flex items-center justify-center text-white text-xs font-semibold leading-none"
 				>
-					{auth.user?.name?.charAt(0).toUpperCase() || 'U'}
+					{userName.charAt(0).toUpperCase()}
 				</div>
 				<div class="flex-1 min-w-0">
 					<div class="text-sm font-medium text-[var(--color-text-primary)] truncate">
-						{auth.user?.name || 'User'}
+						{userName}
 					</div>
 				</div>
 				<a

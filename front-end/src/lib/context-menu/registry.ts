@@ -15,6 +15,7 @@ import {
 	setArtifactPriority
 } from '#lib/api/tasks.ts';
 import { isApiError } from '#lib/api/errors.ts';
+import { getRecipe } from '#lib/api/recipes.ts';
 import { indicatorHref, relatedSamplesHref } from '#lib/search/query.ts';
 import { workbenchHref } from '#lib/utils/workbench.ts';
 import type { TaskStatus } from '#lib/api/types.ts';
@@ -179,29 +180,21 @@ function customActionItems(contextType: ContextType): MenuItem[] {
 					break;
 				case 'run-recipe':
 					if (a.recipeId) {
-						fetch(`/v1/recipes/${a.recipeId}`)
-							.then((r) => r.json())
-							.then(
-								async (recipe: {
-									steps: {
-										transform_id: string;
-										params: Record<string, string | number | boolean>;
-									}[];
-								}) => {
-									const steps = recipe.steps.map((s) => ({
-										transformId: s.transform_id,
-										params: s.params,
-										source: 'manual' as const
-									}));
-									const result = await transformStore.pipeline.run(
-										new TextEncoder().encode(ctx.value),
-										steps
-									);
-									const text = new TextDecoder().decode(result.output);
-									await navigator.clipboard.writeText(text);
-									toasts.push({ kind: 'success', message: `${a.name} result copied` });
-								}
-							)
+						getRecipe(fetch, a.recipeId)
+							.then(async (recipe) => {
+								const steps = recipe.steps.map((s) => ({
+									transformId: s.transform_id,
+									params: s.params,
+									source: 'manual' as const
+								}));
+								const result = await transformStore.pipeline.run(
+									new TextEncoder().encode(ctx.value),
+									steps
+								);
+								const text = new TextDecoder().decode(result.output);
+								await navigator.clipboard.writeText(text);
+								toasts.push({ kind: 'success', message: `${a.name} result copied` });
+							})
 							.catch((e) => {
 								toasts.push({
 									kind: 'error',

@@ -22,7 +22,6 @@ export async function createRecipe(
 	recipe: {
 		name: string;
 		description?: string;
-		author: string;
 		scope?: RecipeScope;
 		tags?: string[];
 		steps: RecipeStep[];

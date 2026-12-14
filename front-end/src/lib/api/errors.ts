@@ -2,6 +2,9 @@ export type ApiErrorKind =
 	| 'validation'
 	| 'not_found'
 	| 'conflict'
+	| 'unauthorized'
+	| 'forbidden'
+	| 'rate_limited'
 	| 'server'
 	| 'network'
 	| 'unknown';
@@ -30,6 +33,9 @@ export class ApiError extends Error {
 
 export function kindFromStatus(status: number): ApiErrorKind {
 	if (status === 422) return 'validation';
+	if (status === 401) return 'unauthorized';
+	if (status === 403) return 'forbidden';
+	if (status === 429) return 'rate_limited';
 	if (status === 404) return 'not_found';
 	if (status === 409 || status === 412) return 'conflict';
 	if (status === 502) return 'network';

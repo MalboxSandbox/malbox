@@ -189,14 +189,21 @@ export function detectIndicator(text: string): { kind: string; value: string } |
 /**
  * The query matching an indicator in one index. A file hash also matches the
  * sample itself (its own hash fields), so pivoting on a sample's hash shows
- * the sample and what it produced.
+ * the sample and what it produced. Given the index's searchable `fields`,
+ * clauses on other fields are left out (empty when none is left).
  */
-export function indicatorQuery(kind: string, value: string, index: SearchIndex): string {
-	if (kind === 'ttp') return clause('ttp', value);
+export function indicatorQuery(
+	kind: string,
+	value: string,
+	index: SearchIndex,
+	fields?: ReadonlySet<string>
+): string {
 	const own = kind.startsWith('hash.') ? kind.slice(5) : '';
 	const ownFields = index === 'samples' ? ['md5', 'sha1', 'sha256', 'sha512'] : ['sha256'];
-	if (own && ownFields.includes(own)) return `${clause(own, value)} OR ${clause(kind, value)}`;
-	return clause(kind, value);
+	return [ownFields.includes(own) ? own : '', kind]
+		.filter((f) => f && (!fields || fields.has(f)))
+		.map((f) => clause(f, value))
+		.join(' OR ');
 }
 
 /** Whether a kind has an indicator page: an ontology kind or an ATT&CK technique. */

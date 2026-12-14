@@ -12,7 +12,14 @@
 		truncateMiddle,
 		SIDEBAR_NAME_MAX
 	} from '#lib/api/format.ts';
-	import { cancelTask, getPluginReport, getTask, rescanSample } from '#lib/api/tasks.ts';
+	import {
+		cancelTask,
+		getPluginReport,
+		getTask,
+		rescanSample,
+		setTaskVisibility
+	} from '#lib/api/tasks.ts';
+	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { getSamplePluginReport } from '#lib/api/samples.ts';
 	import { listAvailablePlugins, listPlugins } from '#lib/api/plugins.ts';
 	import { isApiError } from '#lib/api/errors.ts';
@@ -284,6 +291,29 @@
 
 	// ---- actions ----
 	let jobsOpen = $state(false);
+
+	// Only the owner (or a holder of `task:all`) may change who sees a run.
+	const canSetVisibility = $derived(
+		runTask !== null &&
+			auth.can('task:create') &&
+			(runTask.owner_id === auth.user?.id || auth.can('task:all'))
+	);
+	let settingVisibility = $state(false);
+	async function toggleVisibility() {
+		if (!runTask || settingVisibility) return;
+		const next = runTask.visibility === 'private' ? 'instance' : 'private';
+		settingVisibility = true;
+		try {
+			await setTaskVisibility(fetch, runTask.id, next);
+			toasts.push({ kind: 'success', message: `Task #${runTask.id} is now ${next}.` });
+			await invalidate('malbox:sample');
+		} catch (err) {
+			const msg = isApiError(err) ? err.message : 'Visibility change failed.';
+			toasts.push({ kind: 'error', message: msg });
+		} finally {
+			settingVisibility = false;
+		}
+	}
 
 	let canceling = $state(false);
 	async function handleCancel() {
@@ -674,6 +704,28 @@
 				onselect={(id) => selectRun(id)}
 			/>
 			<JobsChip feed={runFeed} bind:open={jobsOpen} />
+			{#if runTask}
+				<span
+					class="rounded px-2 py-0.5 text-xs font-medium {runTask.visibility === 'private'
+						? 'bg-amber-400/10 text-amber-400'
+						: 'bg-emerald-400/10 text-emerald-400'}"
+					title={runTask.visibility === 'private'
+						? 'Visible to its owner only'
+						: 'Visible to every user of this instance'}
+				>
+					{runTask.visibility === 'private' ? 'Private' : 'Instance'}
+				</span>
+				{#if canSetVisibility}
+					<button
+						type="button"
+						disabled={settingVisibility}
+						onclick={toggleVisibility}
+						class={BUTTON}
+					>
+						{runTask.visibility === 'private' ? 'Share with instance' : 'Make private'}
+					</button>
+				{/if}
+			{/if}
 			{#if runOpen}
 				<button type="button" disabled={canceling} onclick={handleCancel} class={BUTTON}>
 					{canceling ? 'Canceling…' : 'Cancel run'}

@@ -2,6 +2,16 @@ import { ApiError, kindFromStatus } from './errors';
 
 export type FetchLike = typeof fetch;
 
+let onUnauthorized: (() => void) | null = null;
+
+/**
+ * Registers the reaction to a 401 from any endpoint outside `/v1/auth/`
+ * (the session ended). A callback keeps this module free of the auth store.
+ */
+export function setUnauthorizedHandler(fn: () => void): void {
+	onUnauthorized = fn;
+}
+
 export interface RequestOptions {
 	method?: string;
 	body?: BodyInit;
@@ -33,6 +43,8 @@ export async function request(
 	}
 
 	if (res.ok) return res;
+
+	if (res.status === 401 && !path.startsWith('/v1/auth/')) onUnauthorized?.();
 
 	const kind = kindFromStatus(res.status);
 	let raw: unknown = null;

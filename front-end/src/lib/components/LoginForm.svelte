@@ -1,13 +1,17 @@
 <script lang="ts">
 	import { createDialog } from '@melt-ui/svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import Input from '#lib/components/ui/Input.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
+	import { isApiError } from '#lib/api/errors.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 
-	let email = $state('');
+	let username = $state('');
 	let password = $state('');
 	let rememberMe = $state(false);
 	let loading = $state(false);
+	let error = $state('');
 
 	// Forgot password dialog
 	const {
@@ -18,14 +22,31 @@
 	let resetEmail = $state('');
 	let resetLoading = $state(false);
 
+	/** `?next=` when it is a path of this application, never another origin. */
+	function nextPath(): string | null {
+		const next = page.url.searchParams.get('next');
+		return next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')
+			? next
+			: null;
+	}
+
 	async function handleLogin(e: Event) {
 		e.preventDefault();
+		if (loading) return;
 		loading = true;
+		error = '';
 
 		try {
-			await auth.login(email, password);
-		} catch (error) {
-			console.error('Login failed:', error);
+			await auth.login(username.trim(), password);
+			await goto(nextPath() ?? '/dashboard');
+		} catch (err) {
+			if (isApiError(err) && err.kind === 'unauthorized') {
+				error = 'Invalid username or password';
+			} else if (isApiError(err) && err.kind === 'rate_limited') {
+				error = 'Too many attempts, try again later';
+			} else {
+				error = isApiError(err) ? err.message : 'Sign in failed.';
+			}
 		} finally {
 			loading = false;
 		}
@@ -52,11 +73,14 @@
 
 	<form onsubmit={handleLogin} class="space-y-6">
 		<Input
-			type="email"
-			label="Email Address"
-			placeholder="name@example.com"
-			bind:value={email}
+			type="text"
+			label="Username"
+			placeholder="username"
+			bind:value={username}
 			required
+			autocomplete="username"
+			autocapitalize="none"
+			spellcheck="false"
 		/>
 
 		<div class="space-y-2">
@@ -66,6 +90,7 @@
 				placeholder="••••••••"
 				bind:value={password}
 				required
+				autocomplete="current-password"
 			/>
 
 			<div class="flex items-center justify-between">
@@ -89,6 +114,10 @@
 			</div>
 		</div>
 
+		{#if error}
+			<p class="text-sm text-[var(--color-error)]" role="alert">{error}</p>
+		{/if}
+
 		<Button type="submit" {loading}>
 			{loading ? 'Signing in...' : 'Sign In'}
 		</Button>
@@ -107,6 +136,7 @@
 
 	<div class="grid grid-cols-2 gap-4">
 		<button
+			type="button"
 			class="flex items-center justify-center gap-2 px-4 py-3
                    bg-[var(--color-bg-card)] border border-[var(--color-border)] rounded-lg
                    hover:bg-[var(--color-bg-tertiary)] transition-all duration-200 group"
@@ -127,6 +157,7 @@
 		</button>
 
 		<button
+			type="button"
 			class="flex items-center justify-center gap-2 px-4 py-3
                    bg-[var(--color-bg-card)] border border-[var(--color-border)] rounded-lg
                    hover:bg-[var(--color-bg-tertiary)] transition-all duration-200 group"
