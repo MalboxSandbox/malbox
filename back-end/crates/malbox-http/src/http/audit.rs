@@ -73,7 +73,10 @@ struct AuditEventDto {
     /// `auth.password_changed`, `api_key.created`, `api_key.revoked`,
     /// `session.revoked`, `user.created`, `user.updated`, `user.password_reset`,
     /// `registration.requested`, `registration.approved`,
-    /// `registration.rejected` or `task.visibility_changed`.
+    /// `registration.rejected`, `task.visibility_changed`,
+    /// `registry.refreshed`, `plugin.installed`, `plugin.install_failed`,
+    /// `plugin.updated`, `plugin.update_failed`, `plugin.removed` or
+    /// `plugin.remove_failed`.
     action: String,
     /// What the action applied to, as `<kind>:<id>` (for example
     /// `user:<uuid>`, `api_key:<uuid>`, `registration:<uuid>`); `null` when the

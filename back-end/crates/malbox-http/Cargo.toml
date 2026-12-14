@@ -15,6 +15,9 @@ malbox-identify = { path = "../malbox-identify" }
 malbox-config = { path = "../malbox-config" }
 malbox-resources = { path = "../malbox-resources" }
 malbox-plugin-internal = { path = "../malbox-plugin-internal" }
+malbox-plugin-registry = { path = "../malbox-plugin-registry" }
+malbox-installer = { path = "../malbox-installer" }
+semver = { workspace = true }
 malbox-plugin-sdk = { path = "../malbox-plugin-sdk" }
 malbox-plugin-transport = { path = "../malbox-plugin-transport" }
 malbox-scheduler = { path = "../malbox-scheduler" }

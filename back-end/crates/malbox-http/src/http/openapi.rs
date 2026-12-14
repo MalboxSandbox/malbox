@@ -25,7 +25,8 @@ use utoipa::openapi::{Components, Content, OpenApiVersion, Ref, RefOr};
 use utoipa::{OpenApi, PartialSchema, ToSchema};
 
 use super::auth::routes::{Access, RouteAccess, Routes};
-use super::{api_router, audit, auth, events, identify, images, machines, plugins, recipes};
+use super::{api_router, audit, auth, events, identify, images, machines, marketplace};
+use super::{plugins, recipes};
 use super::{registrations, samples, search, tasks, transforms, users};
 
 /// Security scheme of an API key sent as `Authorization: Bearer <token>`.
@@ -106,6 +107,7 @@ impl ToSchema for UnprocessableBody {}
         (name = "snapshots", description = "Machine snapshots."),
         (name = "images", description = "Machine images."),
         (name = "plugins", description = "Installed and available plugins."),
+        (name = "marketplace", description = "Plugin registries, and installing, updating and removing plugins."),
         (name = "recipes", description = "Recipes: saved chains of transform steps."),
         (name = "transforms", description = "Custom transforms that recipe steps can use."),
         (name = "identify", description = "File identification sources and configuration."),
@@ -157,6 +159,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         .merge_from(machines::ApiDoc::openapi())
         .merge_from(images::ApiDoc::openapi())
         .merge_from(plugins::ApiDoc::openapi())
+        .merge_from(marketplace::ApiDoc::openapi())
         .merge_from(recipes::ApiDoc::openapi())
         .merge_from(transforms::ApiDoc::openapi())
         .merge_from(identify::ApiDoc::openapi());

@@ -38,7 +38,7 @@ pub(crate) fn routes() -> Routes {
 #[derive(utoipa::ToSchema)]
 #[schema(rename_all = "lowercase")]
 #[expect(dead_code, reason = "OpenAPI mirror of `PluginTypeConfig`")]
-enum PluginType {
+pub(super) enum PluginType {
     /// Runs as a process on the analysis host.
     Host,
     /// Runs inside a guest analysis machine.

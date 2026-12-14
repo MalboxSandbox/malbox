@@ -18,7 +18,8 @@ use std::str::FromStr;
     `identify:manage`: change identification sources and run test identifications. \
     `machine:manage`: manage images, machines and snapshots. \
     `user:manage`: administer user accounts and registration requests. \
-    `audit:read`: read the audit log.")]
+    `audit:read`: read the audit log. \
+    `plugin:manage`: install, update and remove plugins, which can build and run code on the daemon host.")]
 #[non_exhaustive]
 pub enum Permission {
     /// List and read tasks, samples, reports and search results.
@@ -60,11 +61,14 @@ pub enum Permission {
     /// Read the audit log.
     #[schema(rename = "audit:read")]
     AuditRead,
+    /// Install, update and remove plugins and refresh registries.
+    #[schema(rename = "plugin:manage")]
+    PluginManage,
 }
 
 impl Permission {
     /// Every permission, in declaration order.
-    pub const ALL: [Permission; 13] = [
+    pub const ALL: [Permission; 14] = [
         Permission::TaskRead,
         Permission::TaskCreate,
         Permission::TaskControl,
@@ -78,6 +82,7 @@ impl Permission {
         Permission::MachineManage,
         Permission::UserManage,
         Permission::AuditRead,
+        Permission::PluginManage,
     ];
 
     /// The wire string of the permission, e.g. `task:read`.
@@ -96,6 +101,7 @@ impl Permission {
             Permission::MachineManage => "machine:manage",
             Permission::UserManage => "user:manage",
             Permission::AuditRead => "audit:read",
+            Permission::PluginManage => "plugin:manage",
         }
     }
 

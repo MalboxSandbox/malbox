@@ -5632,6 +5632,849 @@
         ]
       }
     },
+    "/v1/marketplace/registries": {
+      "get": {
+        "tags": [
+          "marketplace"
+        ],
+        "summary": "List plugin registries",
+        "description": "Returns every configured registry as last fetched, with the number of\nplugins it lists and the problems that keep it, or some of its files, from\nloading. A registry that never loaded is listed with its problems and no\nplugins.",
+        "operationId": "list_registries",
+        "responses": {
+          "200": {
+            "description": "Every configured registry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MarketplaceRegistry"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The registry cache could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/v1/marketplace/registries/refresh": {
+      "post": {
+        "tags": [
+          "marketplace"
+        ],
+        "summary": "Refresh plugin registries",
+        "description": "Fetches the configured git registries, or only `registry`, and reports\nwhat each now uses. A registry that fails to fetch keeps its previous\ncopy and reports why. A registry whose branch was rewound is refused\nunless `reset` is set. Needs `plugin:manage`.",
+        "operationId": "refresh_registries",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshRegistriesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What happened to each registry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RegistryRefresh"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `plugin:manage`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`registry` is not configured.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body has an unknown or wrongly typed field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "plugin:manage"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "plugin:manage"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/marketplace/plugins": {
+      "get": {
+        "tags": [
+          "marketplace"
+        ],
+        "summary": "List marketplace plugins",
+        "description": "Returns the plugins the registries list, as last fetched, with the\nrelease an install would pick and how each is installed here. A plugin\nlisted by several registries appears once per registry.",
+        "operationId": "list_marketplace_plugins",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Case-insensitive search over name, description, categories and keywords.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "Only `host` or `guest` plugins.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PluginType"
+            }
+          },
+          {
+            "name": "registry",
+            "in": "query",
+            "description": "Only plugins of this registry.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The matching plugins, by registry and name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MarketplacePlugin"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The query has an unknown parameter or `type` is not `host` or `guest`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The registry cache or the lockfile could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/v1/marketplace/plugins/{registry}/{name}": {
+      "get": {
+        "tags": [
+          "marketplace"
+        ],
+        "summary": "Get a marketplace plugin",
+        "description": "Returns one plugin of a registry with every release and its\ndependencies, each with why the installed plugins do not satisfy it.",
+        "operationId": "get_marketplace_plugin",
+        "parameters": [
+          {
+            "name": "registry",
+            "in": "path",
+            "description": "Registry name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Plugin name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The plugin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplacePluginDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The registry is not configured or not loaded, or does not list the plugin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The registry cache or the lockfile could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/v1/marketplace/install": {
+      "post": {
+        "tags": [
+          "marketplace"
+        ],
+        "summary": "Install a plugin",
+        "description": "Starts installing a plugin from a registry, a GitHub `owner/repo`, or a\ndirectory on the daemon host, and returns the operation at once. Follow it\nwith `GET /v1/marketplace/operations/{id}/events`. Registries are fetched\nfirst when older than `[plugins] registry_refresh_secs`. Source builds run\nthe plugin's build on the daemon host. The daemon loads the plugin when\nthe operation succeeds. Needs `plugin:manage`.",
+        "operationId": "install_plugin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallPluginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The operation was accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginOperation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `plugin:manage`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another operation on this plugin is in progress.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is invalid or does not combine with the others: `plugin` (not a specifier, or a local path with other options), `release` (more than one of `release`, `branch` and `rev`, or a version given twice), `strategy` (`prebuilt` with a branch or commit), `path` (without `owner/repo`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "plugin:manage"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "plugin:manage"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/marketplace/update": {
+      "post": {
+        "tags": [
+          "marketplace"
+        ],
+        "summary": "Update a plugin",
+        "description": "Starts updating an installed plugin from where it was installed and\nreturns the operation at once. A plugin already up to date finishes\nwithout change unless `force` is set. Needs `plugin:manage`.",
+        "operationId": "update_plugin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePluginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The operation was accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginOperation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `plugin:manage`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The plugin is not installed through the marketplace or the CLI.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another operation on this plugin is in progress.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`plugin` is not a valid plugin name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "plugin:manage"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "plugin:manage"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/marketplace/remove": {
+      "post": {
+        "tags": [
+          "marketplace"
+        ],
+        "summary": "Remove a plugin",
+        "description": "Starts removing an installed plugin and returns the operation at once.\nThe daemon unloads the plugin when the operation succeeds. Needs\n`plugin:manage`.",
+        "operationId": "remove_plugin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemovePluginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The operation was accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginOperation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `plugin:manage`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No plugin of this name is installed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another operation on this plugin is in progress.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`plugin` is not a valid plugin name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "plugin:manage"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "plugin:manage"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/marketplace/operations": {
+      "get": {
+        "tags": [
+          "marketplace"
+        ],
+        "summary": "List plugin operations",
+        "description": "Returns the recent plugin operations of this daemon run, newest first,\nwithout their events. Needs `plugin:manage`.",
+        "operationId": "list_plugin_operations",
+        "responses": {
+          "200": {
+            "description": "Recent operations, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PluginOperation"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `plugin:manage`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "plugin:manage"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "plugin:manage"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/marketplace/operations/{id}": {
+      "get": {
+        "tags": [
+          "marketplace"
+        ],
+        "summary": "Get a plugin operation",
+        "description": "Returns one plugin operation with its events so far. Needs\n`plugin:manage`.",
+        "operationId": "get_plugin_operation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Operation ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginOperation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`id` is not a UUID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `plugin:manage`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No recent operation has this ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "plugin:manage"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "plugin:manage"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/marketplace/operations/{id}/events": {
+      "get": {
+        "tags": [
+          "marketplace"
+        ],
+        "summary": "Follow a plugin operation",
+        "description": "Opens a [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html)\nstream of the operation's events: first every event so far, then each new\none. Each event is named after its `type`. The stream ends after\n`finished`, at once when the operation has finished already. It also ends\nwhen the daemon shuts down or the client falls too far behind; read\n`GET /v1/marketplace/operations/{id}` then. Idle streams carry a\nkeep-alive comment every 15 seconds. Needs `plugin:manage`.",
+        "operationId": "stream_plugin_operation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Operation ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The operation's events.",
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "$ref": "#/components/schemas/PluginOperationEvent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`id` is not a UUID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `plugin:manage`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No recent operation has this ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "plugin:manage"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "plugin:manage"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/recipes": {
       "get": {
         "tags": [
@@ -7819,7 +8662,7 @@
           },
           "action": {
             "type": "string",
-            "description": "What happened: `auth.login`, `auth.login_failed`, `auth.logout`,\n`auth.password_changed`, `api_key.created`, `api_key.revoked`,\n`session.revoked`, `user.created`, `user.updated`, `user.password_reset`,\n`registration.requested`, `registration.approved`,\n`registration.rejected` or `task.visibility_changed`."
+            "description": "What happened: `auth.login`, `auth.login_failed`, `auth.logout`,\n`auth.password_changed`, `api_key.created`, `api_key.revoked`,\n`session.revoked`, `user.created`, `user.updated`, `user.password_reset`,\n`registration.requested`, `registration.approved`,\n`registration.rejected`, `task.visibility_changed`,\n`registry.refreshed`, `plugin.installed`, `plugin.install_failed`,\n`plugin.updated`, `plugin.update_failed`, `plugin.removed` or\n`plugin.remove_failed`."
           },
           "target": {
             "type": [
@@ -9040,6 +9883,132 @@
         },
         "additionalProperties": false
       },
+      "InstallMethod": {
+        "type": "string",
+        "description": "Whether a plugin was installed prebuilt or built from source.",
+        "enum": [
+          "prebuilt",
+          "source"
+        ]
+      },
+      "InstallPluginRequest": {
+        "type": "object",
+        "description": "What to install.",
+        "required": [
+          "plugin"
+        ],
+        "properties": {
+          "plugin": {
+            "type": "string",
+            "description": "`name`, `name@version`, `owner/repo`, `owner/repo@version`, or an\nabsolute path on the daemon host."
+          },
+          "registry": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Registry to look the name up in, when several list it."
+          },
+          "release": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Release version."
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Build the head of this branch."
+          },
+          "rev": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Build this commit (40 hex digits)."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Subdirectory of an `owner/repo` holding the plugin."
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/InstallStrategy",
+            "description": "Prebuilt or source."
+          },
+          "pre": {
+            "type": "boolean",
+            "description": "Consider pre-releases."
+          },
+          "ignore_api": {
+            "type": "boolean",
+            "description": "Install a plugin targeting an unsupported plugin API."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Replace an existing installation."
+          }
+        },
+        "additionalProperties": false
+      },
+      "InstallSource": {
+        "type": "string",
+        "description": "How an installed plugin was located.",
+        "enum": [
+          "registry",
+          "direct",
+          "local"
+        ]
+      },
+      "InstallStrategy": {
+        "type": "string",
+        "description": "Prebuilt or source.",
+        "enum": [
+          "auto",
+          "prebuilt",
+          "source"
+        ]
+      },
+      "InstalledPluginState": {
+        "type": "object",
+        "description": "How a marketplace plugin is installed on this daemon.",
+        "required": [
+          "version",
+          "pin",
+          "source",
+          "method"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Installed version, branch or commit."
+          },
+          "pin": {
+            "type": "string",
+            "description": "What the install tracks, e.g. `v1.2.0` or `branch main`."
+          },
+          "source": {
+            "$ref": "#/components/schemas/InstallSource",
+            "description": "How it was located."
+          },
+          "registry": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Registry it was installed from."
+          },
+          "method": {
+            "$ref": "#/components/schemas/InstallMethod",
+            "description": "Prebuilt or built from source."
+          }
+        }
+      },
       "JobChanged": {
         "type": "object",
         "description": "A job's state changed, including a retry moving it back to `ready`.",
@@ -9481,6 +10450,285 @@
         },
         "additionalProperties": false
       },
+      "MarketplaceDependency": {
+        "type": "object",
+        "description": "A plugin another plugin needs.",
+        "required": [
+          "name",
+          "version"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Required plugin."
+          },
+          "version": {
+            "type": "string",
+            "description": "Version requirement."
+          },
+          "unmet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the installed plugins do not satisfy it; `null` when they do."
+          }
+        }
+      },
+      "MarketplacePlugin": {
+        "type": "object",
+        "description": "A plugin listed by a registry.",
+        "required": [
+          "registry",
+          "name",
+          "description",
+          "plugin_type",
+          "official",
+          "authors",
+          "categories",
+          "keywords",
+          "repository",
+          "update_available"
+        ],
+        "properties": {
+          "registry": {
+            "type": "string",
+            "description": "Registry listing it."
+          },
+          "name": {
+            "type": "string",
+            "description": "Plugin name."
+          },
+          "description": {
+            "type": "string",
+            "description": "Short description."
+          },
+          "plugin_type": {
+            "$ref": "#/components/schemas/PluginType",
+            "description": "Where it runs."
+          },
+          "official": {
+            "type": "boolean",
+            "description": "Maintained by the registry's owner."
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Authors."
+          },
+          "license": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SPDX license identifier."
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Categories."
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Search keywords."
+          },
+          "homepage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Project homepage."
+          },
+          "repository": {
+            "type": "string",
+            "description": "GitHub `owner/repo` of its sources."
+          },
+          "latest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MarketplaceRelease",
+                "description": "The release an install picks: the newest stable one this daemon\nsupports, else the newest stable one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "installed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InstalledPluginState",
+                "description": "How it is installed, when it is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "update_available": {
+            "type": "boolean",
+            "description": "Whether a newer compatible release than the installed one exists."
+          }
+        }
+      },
+      "MarketplacePluginDetail": {
+        "type": "object",
+        "description": "A registry plugin with all its releases.",
+        "required": [
+          "plugin",
+          "releases",
+          "requires"
+        ],
+        "properties": {
+          "plugin": {
+            "$ref": "#/components/schemas/MarketplacePlugin",
+            "description": "The plugin."
+          },
+          "releases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketplaceRelease"
+            },
+            "description": "Its releases, newest first."
+          },
+          "requires": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketplaceDependency"
+            },
+            "description": "Plugins it needs."
+          }
+        }
+      },
+      "MarketplaceRegistry": {
+        "type": "object",
+        "description": "A configured plugin registry.",
+        "required": [
+          "name",
+          "kind",
+          "location",
+          "plugins",
+          "problems"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Configured name."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`git` or `path`."
+          },
+          "location": {
+            "type": "string",
+            "description": "Git URL or directory."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What a git registry follows: `branch <name>` or `rev <sha>`."
+          },
+          "rev": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Fetched commit of a git registry."
+          },
+          "fetched_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When a git registry was last fetched (RFC 3339)."
+          },
+          "plugins": {
+            "type": "integer",
+            "description": "Plugins it lists.",
+            "minimum": 0
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Why it is missing, stale or incomplete."
+          }
+        }
+      },
+      "MarketplaceRelease": {
+        "type": "object",
+        "description": "One published release.",
+        "required": [
+          "version",
+          "api",
+          "runtime",
+          "provenance",
+          "compatible",
+          "targets",
+          "installable"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Release version."
+          },
+          "api": {
+            "type": "string",
+            "description": "Plugin API it targets, as `MAJOR.MINOR`."
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/PluginRuntime",
+            "description": "What executes it."
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/Provenance",
+            "description": "How its archives were built."
+          },
+          "yanked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it was withdrawn; a yanked release is never installed."
+          },
+          "compatible": {
+            "type": "boolean",
+            "description": "Whether this daemon supports its plugin API."
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Targets of its archives: `any`, `linux-x64`, `windows-x64`."
+          },
+          "installable": {
+            "type": "boolean",
+            "description": "Whether a prebuilt archive fits this daemon host; otherwise an\ninstall builds from source."
+          },
+          "capabilities": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReleaseCapabilities",
+                "description": "Capabilities a WASM release is granted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "OkResponse": {
         "type": "object",
         "description": "A successful check.",
@@ -9522,7 +10770,7 @@
       },
       "Permission": {
         "type": "string",
-        "description": "A permission name. `task:read`: list and read tasks, samples, reports, search and the event stream. `task:create`: submit samples and change the visibility of your own tasks. `task:control`: cancel, rescan and reprioritize tasks you own. `task:all`: see and change every task regardless of owner and visibility. `artifact:download`: download artifact content. `search:admin`: administer the search index. `recipe:write`: create recipes and change your own. `recipe:manage`: read, change and delete every recipe. `transform:manage`: create, change and delete transforms. `identify:manage`: change identification sources and run test identifications. `machine:manage`: manage images, machines and snapshots. `user:manage`: administer user accounts and registration requests. `audit:read`: read the audit log.",
+        "description": "A permission name. `task:read`: list and read tasks, samples, reports, search and the event stream. `task:create`: submit samples and change the visibility of your own tasks. `task:control`: cancel, rescan and reprioritize tasks you own. `task:all`: see and change every task regardless of owner and visibility. `artifact:download`: download artifact content. `search:admin`: administer the search index. `recipe:write`: create recipes and change your own. `recipe:manage`: read, change and delete every recipe. `transform:manage`: create, change and delete transforms. `identify:manage`: change identification sources and run test identifications. `machine:manage`: manage images, machines and snapshots. `user:manage`: administer user accounts and registration requests. `audit:read`: read the audit log. `plugin:manage`: install, update and remove plugins, which can build and run code on the daemon host.",
         "enum": [
           "task:read",
           "task:create",
@@ -9536,7 +10784,8 @@
           "identify:manage",
           "machine:manage",
           "user:manage",
-          "audit:read"
+          "audit:read",
+          "plugin:manage"
         ]
       },
       "PluginInfo": {
@@ -9635,6 +10884,292 @@
           }
         }
       },
+      "PluginOperation": {
+        "type": "object",
+        "description": "A plugin operation.",
+        "required": [
+          "id",
+          "kind",
+          "plugin",
+          "status",
+          "requested_by",
+          "started_at",
+          "events"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Operation ID."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PluginOperationKind",
+            "description": "What the operation does."
+          },
+          "plugin": {
+            "type": "string",
+            "description": "Plugin specifier or name the operation was asked for."
+          },
+          "status": {
+            "$ref": "#/components/schemas/PluginOperationStatus",
+            "description": "Where the operation is."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Version installed, updated to, or removed, once finished."
+          },
+          "requested_by": {
+            "type": "string",
+            "description": "Username of who started it."
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was accepted (RFC 3339)."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it finished (RFC 3339)."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginOperationEvent"
+            },
+            "description": "Its events so far, oldest first; empty in lists."
+          }
+        }
+      },
+      "PluginOperationEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A step began.",
+            "required": [
+              "step",
+              "type"
+            ],
+            "properties": {
+              "step": {
+                "type": "string",
+                "description": "Step label."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "step_started"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A step finished.",
+            "required": [
+              "step",
+              "detail",
+              "type"
+            ],
+            "properties": {
+              "step": {
+                "type": "string",
+                "description": "Step label."
+              },
+              "detail": {
+                "type": "string",
+                "description": "What the step produced; may be empty."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "step_completed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A step failed.",
+            "required": [
+              "step",
+              "error",
+              "type"
+            ],
+            "properties": {
+              "step": {
+                "type": "string",
+                "description": "Step label."
+              },
+              "error": {
+                "type": "string",
+                "description": "Why."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "step_failed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A source build compiled `done` of `total` units (`total` 0 when unknown).",
+            "required": [
+              "done",
+              "total",
+              "label",
+              "type"
+            ],
+            "properties": {
+              "done": {
+                "type": "integer",
+                "description": "Units compiled.",
+                "minimum": 0
+              },
+              "total": {
+                "type": "integer",
+                "description": "Units to compile; 0 when unknown.",
+                "minimum": 0
+              },
+              "label": {
+                "type": "string",
+                "description": "What is being built."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "build_progress"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A line of build tool output.",
+            "required": [
+              "line",
+              "type"
+            ],
+            "properties": {
+              "line": {
+                "type": "string",
+                "description": "The line."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "build_output"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Bytes of a download arrived; sent per MiB and at the end.",
+            "required": [
+              "done",
+              "label",
+              "type"
+            ],
+            "properties": {
+              "done": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Bytes received.",
+                "minimum": 0
+              },
+              "total": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Bytes expected, when known.",
+                "minimum": 0
+              },
+              "label": {
+                "type": "string",
+                "description": "What is being downloaded."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "download_progress"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The operation ended; always the last event.",
+            "required": [
+              "status",
+              "type"
+            ],
+            "properties": {
+              "status": {
+                "$ref": "#/components/schemas/PluginOperationStatus",
+                "description": "`succeeded` or `failed`."
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why it failed."
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Version installed, updated to, or removed."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "finished"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "One progress event of an operation; the server-sent event of\n`GET /v1/marketplace/operations/{id}/events` is named after `type`."
+      },
+      "PluginOperationKind": {
+        "type": "string",
+        "description": "What an operation does.",
+        "enum": [
+          "install",
+          "update",
+          "remove"
+        ]
+      },
+      "PluginOperationStatus": {
+        "type": "string",
+        "description": "Where an operation is.",
+        "enum": [
+          "queued",
+          "running",
+          "succeeded",
+          "failed"
+        ]
+      },
       "PluginProgress": {
         "type": "object",
         "description": "Latest progress one plugin reported for a running job.",
@@ -9708,6 +11243,15 @@
           }
         }
       },
+      "PluginRuntime": {
+        "type": "string",
+        "description": "What executes a release.",
+        "enum": [
+          "native",
+          "python",
+          "wasm"
+        ]
+      },
       "PluginState": {
         "type": "string",
         "description": "How long a plugin process lives.",
@@ -9744,6 +11288,14 @@
             "description": "The priority that was set."
           }
         }
+      },
+      "Provenance": {
+        "type": "string",
+        "description": "How the registry knows where a release's archives were built.",
+        "enum": [
+          "malbox-release-workflow",
+          "none"
+        ]
       },
       "ProvisionMachineRequest": {
         "type": "object",
@@ -10034,6 +11586,24 @@
           "shared"
         ]
       },
+      "RefreshRegistriesRequest": {
+        "type": "object",
+        "description": "Which registries to refresh.",
+        "properties": {
+          "registry": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only this registry; every git registry when omitted."
+          },
+          "reset": {
+            "type": "boolean",
+            "description": "Accept a registry whose branch no longer contains the revision\nfetched before."
+          }
+        },
+        "additionalProperties": false
+      },
       "RegisterImageRequest": {
         "type": "object",
         "description": "An image file to register.",
@@ -10167,6 +11737,40 @@
           }
         }
       },
+      "RegistryRefresh": {
+        "type": "object",
+        "description": "What a refresh did to one registry.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Registry name."
+          },
+          "previous": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Commit in use before."
+          },
+          "rev": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Commit in use now; `null` for a local directory or a failed first fetch."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the fetch failed; the previous copy stays in use."
+          }
+        }
+      },
       "ReindexResponse": {
         "type": "object",
         "description": "Body of a `202` reply to `POST /v1/search/reindex`.",
@@ -10180,6 +11784,66 @@
             "description": "Position in the index update queue the rebuild is complete at, or `0`\nwhen nothing was queued."
           }
         }
+      },
+      "ReleaseCapabilities": {
+        "type": "object",
+        "description": "The capabilities a WASM release is granted on install.",
+        "required": [
+          "sample",
+          "egress",
+          "secrets",
+          "rate"
+        ],
+        "properties": {
+          "sample": {
+            "type": "boolean",
+            "description": "Whether the plugin may read the sample bytes."
+          },
+          "egress": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`host:port` destinations the plugin may reach."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of the secrets the plugin may use."
+          },
+          "rate": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Request rate limits as `N/unit`."
+          },
+          "memory_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Linear-memory request in MiB.",
+            "minimum": 0
+          }
+        }
+      },
+      "RemovePluginRequest": {
+        "type": "object",
+        "description": "What to remove.",
+        "required": [
+          "plugin"
+        ],
+        "properties": {
+          "plugin": {
+            "type": "string",
+            "description": "Installed plugin name."
+          }
+        },
+        "additionalProperties": false
       },
       "ReportBody": {
         "type": "object",
@@ -12694,6 +14358,32 @@
           }
         ]
       },
+      "UpdatePluginRequest": {
+        "type": "object",
+        "description": "What to update.",
+        "required": [
+          "plugin"
+        ],
+        "properties": {
+          "plugin": {
+            "type": "string",
+            "description": "Installed plugin name."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Reinstall even when up to date."
+          },
+          "pre": {
+            "type": "boolean",
+            "description": "Consider pre-releases."
+          },
+          "ignore_api": {
+            "type": "boolean",
+            "description": "Accept a release targeting an unsupported plugin API."
+          }
+        },
+        "additionalProperties": false
+      },
       "UpdateRecipeRequest": {
         "type": "object",
         "description": "Changes to a recipe. Omitted or `null` fields keep their current value.",
@@ -13050,6 +14740,10 @@
     {
       "name": "plugins",
       "description": "Installed and available plugins."
+    },
+    {
+      "name": "marketplace",
+      "description": "Plugin registries, and installing, updating and removing plugins."
     },
     {
       "name": "recipes",
