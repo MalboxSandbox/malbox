@@ -51,6 +51,10 @@
       mingwMcfgthreads = pkgs.pkgsCross.mingw-msvcrt-x86_64.windows.mcfgthreads;
       mingwCc = pkgs.pkgsCross.mingw-msvcrt-x86_64.stdenv.cc;
 
+      # Static musl guest plugins: cc-rs C code (e.g. aws-lc-sys) must be compiled
+      # against musl, not the shell's glibc headers.
+      muslCc = pkgs.pkgsCross.musl64.stdenv.cc;
+
       rustToolchain = pkgs.rust-bin.stable.latest.default.override {
         extensions = [
           "rust-src"
@@ -173,6 +177,9 @@
         CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS = "-L native=${mingwCrt}/lib -L native=${mingwPthreadsWin}/lib -L native=${mingwPthreads}/lib -L native=${mingwMcfgthreads}/lib";
         MINGW_LIB_PATH = "${mingwCrt}/lib:${mingwMcfgthreads}/lib:${mingwPthreadsWin}/lib";
         MINGW_INCLUDE_PATH = "${mingwMcfgthreads.dev}/include";
+        CC_x86_64_unknown_linux_musl = "${muslCc}/bin/${muslCc.targetPrefix}gcc";
+        CXX_x86_64_unknown_linux_musl = "${muslCc}/bin/${muslCc.targetPrefix}g++";
+        AR_x86_64_unknown_linux_musl = "${muslCc.bintools}/bin/${muslCc.targetPrefix}ar";
       };
 
       frontendPackages = with pkgs; [
