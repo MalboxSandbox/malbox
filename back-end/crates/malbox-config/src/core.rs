@@ -1,8 +1,9 @@
 use crate::{
-    Environment, LogLevel, PathConfig, blob_storage::StorageConfig, guest::GuestConfig,
-    guest_access::GuestAccessConfig, identify::IdentifyConfig, images::ImagesConfig,
-    machinery::MachineryConfig, machines::MachineConfig, orchestration::OrchestrationConfig,
-    plugins::PluginsConfig, providers::ProvidersConfig, search::SearchConfig,
+    Environment, LogLevel, PathConfig, auth::AuthConfig, blob_storage::StorageConfig,
+    guest::GuestConfig, guest_access::GuestAccessConfig, identify::IdentifyConfig,
+    images::ImagesConfig, machinery::MachineryConfig, machines::MachineConfig,
+    orchestration::OrchestrationConfig, plugins::PluginsConfig, providers::ProvidersConfig,
+    search::SearchConfig,
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +51,9 @@ pub struct Config {
     #[serde(default)]
     /// Search backend selection and settings.
     pub search: SearchConfig,
+    #[serde(default)]
+    /// Sessions, cookies and default task visibility.
+    pub auth: AuthConfig,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     /// Declaratively defined analysis machines.
     pub machines: Vec<MachineConfig>,
@@ -85,6 +89,7 @@ impl Config {
             images: None,
             storage: StorageConfig::default(),
             search: SearchConfig::default(),
+            auth: AuthConfig::default(),
             guest_access: None,
             plugins: PluginsConfig::default(),
             orchestration: OrchestrationConfig::default(),

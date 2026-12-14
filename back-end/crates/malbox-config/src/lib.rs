@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 use tokio::sync::OnceCell;
 use tracing::debug;
+/// Sessions, cookies and default task visibility (`[auth]`).
+pub mod auth;
 
 /// Blob store (`[storage]`) for samples, artifacts and reports.
 pub mod blob_storage;
@@ -39,6 +41,7 @@ pub mod storage;
 /// Shared enums such as platform, environment, and log level.
 pub mod types;
 
+pub use auth::{AuthConfig, DefaultVisibility, validate_auth};
 pub use blob_storage::{S3StorageConfig, StorageBackendKind, StorageConfig, validate_storage};
 pub use cli::CliConfig;
 pub use core::Config;
