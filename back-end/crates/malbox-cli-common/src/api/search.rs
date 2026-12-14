@@ -38,7 +38,7 @@ impl ApiClient {
     /// daemon answers with an error status.
     pub async fn search_capabilities(&self) -> Result<SearchCapabilitiesInfo> {
         let response = self
-            .client
+            .client()?
             .get(self.url("/v1/search/capabilities"))
             .send()
             .await?;
@@ -55,7 +55,7 @@ impl ApiClient {
     /// daemon answers with an error status.
     pub async fn search_reindex(&self) -> Result<ReindexInfo> {
         let response = self
-            .client
+            .client()?
             .post(self.url("/v1/search/reindex"))
             .send()
             .await?;

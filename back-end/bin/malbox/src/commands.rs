@@ -3,6 +3,7 @@ use malbox_cli_common::context::Context;
 use malbox_cli_common::error::Result;
 use malbox_cli_common::types::OutputFormat;
 
+pub(crate) mod auth;
 pub(crate) mod completion;
 pub(crate) mod connector;
 pub(crate) mod daemon;
@@ -10,6 +11,7 @@ pub(crate) mod image;
 pub(crate) mod machine;
 pub(crate) mod plugin;
 pub(crate) mod task;
+pub(crate) mod user;
 
 #[derive(Parser)]
 #[command(
@@ -46,6 +48,10 @@ pub(crate) enum Commands {
     Machine(machine::MachineCommand),
     /// View analysis plugins
     Plugin(plugin::PluginCommand),
+    /// Inspect the CLI's credentials
+    Auth(auth::AuthCommand),
+    /// Manage user accounts
+    User(user::UserCommand),
     /// Manage the malbox daemon
     Daemon(daemon::DaemonCommand),
     /// Develop connectors
@@ -63,6 +69,8 @@ impl Command for Cli {
             Commands::Image(cmd) => cmd.execute(ctx).await,
             Commands::Machine(cmd) => cmd.execute(ctx).await,
             Commands::Plugin(cmd) => cmd.execute(ctx).await,
+            Commands::Auth(cmd) => cmd.execute(ctx).await,
+            Commands::User(cmd) => cmd.execute(ctx).await,
             Commands::Daemon(cmd) => cmd.execute(ctx).await,
             Commands::Connector(cmd) => cmd.execute(ctx).await,
             Commands::Completion(cmd) => cmd.execute(ctx).await,

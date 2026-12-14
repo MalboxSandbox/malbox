@@ -119,7 +119,7 @@ impl ApiClient {
     /// response cannot be decoded, and [`CliError::Api`](crate::error::CliError::Api) if
     /// the daemon answers with an error status.
     pub async fn list_machines(&self) -> Result<Vec<Machine>> {
-        let response = self.client.get(self.url("/v1/machines")).send().await?;
+        let response = self.client()?.get(self.url("/v1/machines")).send().await?;
         let response = self.check_response(response).await?;
         Ok(response.json().await?)
     }
@@ -133,7 +133,7 @@ impl ApiClient {
     /// the daemon answers with an error status.
     pub async fn get_machine(&self, id: i32) -> Result<Machine> {
         let response = self
-            .client
+            .client()?
             .get(self.url(&format!("/v1/machines/{id}")))
             .send()
             .await?;
@@ -182,7 +182,7 @@ impl ApiClient {
     /// the daemon answers with an error status.
     pub async fn list_snapshots(&self, machine_id: i32) -> Result<Vec<MachineSnapshot>> {
         let response = self
-            .client
+            .client()?
             .get(self.url(&format!("/v1/machines/{machine_id}/snapshots")))
             .send()
             .await?;
@@ -203,7 +203,7 @@ impl ApiClient {
         request: ProvisionRequest,
     ) -> Result<ProvisionResponse> {
         let response = self
-            .client
+            .client()?
             .post(self.url(&format!("/v1/machines/{machine_id}/provision")))
             .json(&request)
             .send()
@@ -221,7 +221,7 @@ impl ApiClient {
     /// the daemon answers with an error status.
     pub async fn delete_snapshot(&self, machine_id: i32, snapshot_name: &str) -> Result<()> {
         let response = self
-            .client
+            .client()?
             .delete(self.url(&format!(
                 "/v1/machines/{machine_id}/snapshots/{snapshot_name}"
             )))
@@ -240,7 +240,7 @@ impl ApiClient {
     /// the daemon answers with an error status.
     pub async fn list_provision_runs(&self, machine_id: i32) -> Result<Vec<ProvisionRunResponse>> {
         let response = self
-            .client
+            .client()?
             .get(self.url(&format!("/v1/machines/{machine_id}/provisions")))
             .send()
             .await?;

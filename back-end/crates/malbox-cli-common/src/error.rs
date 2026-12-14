@@ -36,6 +36,18 @@ pub enum CliError {
     /// The daemon API answered with a non-success status; holds status and message.
     #[error("API error: {0}")]
     Api(String),
+    /// The daemon did not accept the request's credential (or none was sent).
+    #[error(
+        "not authenticated: set MALBOX_TOKEN or api.token_file in cli.toml to an API key \
+         (create one in the web UI)"
+    )]
+    Unauthenticated,
+    /// The API token could not be loaded; reported by the first API request.
+    #[error("cannot use the API token: {0}")]
+    Token(String),
+    /// The credential is valid but lacks the permission for this request.
+    #[error("permission denied: {0}")]
+    Forbidden(String),
     /// The HTTP request could not be sent or its body could not be read.
     #[error("HTTP error: {0}")]
     Http(#[from] reqwest::Error),

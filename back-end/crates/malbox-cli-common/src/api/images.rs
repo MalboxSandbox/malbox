@@ -40,10 +40,10 @@ pub struct Image {
     pub path: Option<String>,
     /// Whether the image file currently exists on disk.
     pub available: Option<bool>,
-    /// Registration timestamp.
-    pub created_at: Option<serde_json::Value>,
-    /// Last modification timestamp.
-    pub updated_at: Option<serde_json::Value>,
+    /// Registration timestamp (RFC 3339, UTC).
+    pub created_at: Option<String>,
+    /// Last modification timestamp (RFC 3339, UTC).
+    pub updated_at: Option<String>,
 }
 
 impl ApiClient {
@@ -56,7 +56,7 @@ impl ApiClient {
     /// the daemon answers with an error status.
     pub async fn register_image(&self, request: RegisterImageRequest) -> Result<Image> {
         let response = self
-            .client
+            .client()?
             .post(self.url("/v1/images"))
             .json(&request)
             .send()
@@ -73,7 +73,7 @@ impl ApiClient {
     /// response cannot be decoded, and [`CliError::Api`](crate::error::CliError::Api) if
     /// the daemon answers with an error status.
     pub async fn list_images(&self) -> Result<Vec<Image>> {
-        let response = self.client.get(self.url("/v1/images")).send().await?;
+        let response = self.client()?.get(self.url("/v1/images")).send().await?;
         let response = self.check_response(response).await?;
         Ok(response.json().await?)
     }
@@ -87,7 +87,7 @@ impl ApiClient {
     /// the daemon answers with an error status.
     pub async fn get_image(&self, name: &str) -> Result<Image> {
         let response = self
-            .client
+            .client()?
             .get(self.url(&format!("/v1/images/{name}")))
             .send()
             .await?;
@@ -104,7 +104,7 @@ impl ApiClient {
     /// the daemon answers with an error status.
     pub async fn delete_image(&self, name: &str) -> Result<()> {
         let response = self
-            .client
+            .client()?
             .delete(self.url(&format!("/v1/images/{name}")))
             .send()
             .await?;

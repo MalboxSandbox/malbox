@@ -4,6 +4,7 @@ use malbox_cli_common::api::ApiClient;
 use malbox_cli_common::api::tasks::{ArtifactInfo, SubmitTaskRequest, TaskTree};
 use malbox_cli_common::context::Context;
 use malbox_cli_common::error::{CliError, Result};
+use malbox_cli_common::types::TaskVisibility;
 use malbox_cli_common::utils::format::{self, Detail, Table, styled_status};
 use malbox_cli_common::utils::progress::Spinner;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -85,9 +86,9 @@ struct SubmitArgs {
     /// Tags for the task
     #[arg(long, num_args = 1..)]
     tags: Option<Vec<String>>,
-    /// Task owner
-    #[arg(long)]
-    owner: Option<String>,
+    /// Who may see the task (default: the daemon's configured default)
+    #[arg(long, value_enum)]
+    visibility: Option<TaskVisibility>,
     /// Guest platform; with --snapshot-id the task runs on a machine
     #[arg(long, value_parser = ["linux", "windows"])]
     platform: Option<String>,
@@ -239,6 +240,7 @@ async fn get(ctx: &Context, args: GetArgs) -> Result<()> {
         .field("Timeout", format!("{}s", task.timeout))
         .field("Priority", task.priority)
         .field_opt("Owner", task.owner.as_deref())
+        .field("Visibility", &task.visibility)
         .field_opt("Machine", task.machine_id)
         .field_opt("Tags", tags_display)
         .field("Artifacts", task.artifact_count)
@@ -486,7 +488,7 @@ async fn submit(api: &ApiClient, args: SubmitArgs) -> Result<()> {
             timeout: args.timeout,
             priority: args.priority,
             tags: args.tags,
-            owner: args.owner,
+            visibility: args.visibility,
             platform: args.platform,
             snapshot_id: args.snapshot_id.map(|id| id.to_string()),
             machine_id: args.machine_id,

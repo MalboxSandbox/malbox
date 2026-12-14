@@ -383,6 +383,15 @@ fn print_summary(manifest: &Manifest, manifest_path: &std::path::Path) {
         ("malbox", manifest.cli.path.display().to_string()),
         ("front-end", manifest.frontend.path.display().to_string()),
         ("config", "~/.config/malbox/malbox.toml".to_string()),
+        (
+            "CLI token",
+            "~/.config/malbox/secrets/cli-token (created on first daemon start)".to_string(),
+        ),
+        (
+            "admin password",
+            "~/.config/malbox/secrets/initial-admin-password (created on first daemon start)"
+                .to_string(),
+        ),
         ("manifest", manifest_path.display().to_string()),
     ];
     let max_label = paths.iter().map(|(l, _)| l.len()).max().unwrap_or(0);

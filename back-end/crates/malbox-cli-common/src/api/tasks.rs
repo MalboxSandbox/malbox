@@ -2,6 +2,7 @@
 
 use super::ApiClient;
 use crate::error::{CliError, Result};
+use crate::types::TaskVisibility;
 use reqwest::multipart;
 use serde::Deserialize;
 use std::path::Path;
@@ -32,6 +33,8 @@ pub struct TaskInfo {
     pub tags: Option<Vec<String>>,
     /// Submitting user, if recorded.
     pub owner: Option<String>,
+    /// Who may see the task: `private` or `instance`.
+    pub visibility: String,
     /// Machine the task ran on, once assigned.
     pub machine_id: Option<i32>,
     /// Creation timestamp.
@@ -180,8 +183,8 @@ pub struct SubmitTaskRequest {
     pub priority: Option<i64>,
     /// Free-form tags to attach.
     pub tags: Option<Vec<String>>,
-    /// Submitting user.
-    pub owner: Option<String>,
+    /// Who may see the task; the daemon's default applies when absent.
+    pub visibility: Option<TaskVisibility>,
     /// `linux` or `windows`. With `snapshot_id`, the task runs on a machine.
     pub platform: Option<String>,
     /// Machine snapshot UUID to analyse on.
@@ -206,7 +209,7 @@ impl ApiClient {
     /// Returns [`CliError::Http`] if the request fails or the response cannot be
     /// decoded, and [`CliError::Api`] if the daemon answers with an error status.
     pub async fn list_tasks(&self) -> Result<Vec<TaskInfo>> {
-        let response = self.client.get(self.url("/v1/tasks")).send().await?;
+        let response = self.client()?.get(self.url("/v1/tasks")).send().await?;
         let response = self.check_response(response).await?;
         let page: PaginatedTasks = response.json().await?;
         Ok(page.items)
@@ -220,7 +223,7 @@ impl ApiClient {
     /// decoded, and [`CliError::Api`] if the daemon answers with an error status.
     pub async fn get_task(&self, task_id: i32) -> Result<TaskInfo> {
         let response = self
-            .client
+            .client()?
             .get(self.url(&format!("/v1/tasks/{task_id}")))
             .send()
             .await?;
@@ -236,7 +239,7 @@ impl ApiClient {
     /// decoded, and [`CliError::Api`] if the daemon answers with an error status.
     pub async fn cancel_task(&self, task_id: i32) -> Result<()> {
         let response = self
-            .client
+            .client()?
             .post(self.url(&format!("/v1/tasks/{task_id}/cancel")))
             .send()
             .await?;
@@ -252,7 +255,7 @@ impl ApiClient {
     /// decoded, and [`CliError::Api`] if the daemon answers with an error status.
     pub async fn get_task_tree(&self, task_id: i32) -> Result<TaskTree> {
         let response = self
-            .client
+            .client()?
             .get(self.url(&format!("/v1/tasks/{task_id}/tree")))
             .send()
             .await?;
@@ -268,7 +271,7 @@ impl ApiClient {
     /// decoded, and [`CliError::Api`] if the daemon answers with an error status.
     pub async fn get_artifact_content(&self, task_id: i32, artifact_id: i64) -> Result<Vec<u8>> {
         let response = self
-            .client
+            .client()?
             .get(self.url(&format!(
                 "/v1/tasks/{task_id}/artifacts/{artifact_id}/content"
             )))
@@ -308,8 +311,8 @@ impl ApiClient {
         if let Some(tags) = request.tags {
             form = form.text("tags", tags.join(","));
         }
-        if let Some(owner) = request.owner {
-            form = form.text("owner", owner);
+        if let Some(visibility) = request.visibility {
+            form = form.text("visibility", visibility.as_str());
         }
         if let Some(platform) = request.platform {
             form = form.text("platform", platform);
@@ -334,7 +337,7 @@ impl ApiClient {
         }
 
         let response = self
-            .client
+            .client()?
             .post(self.url("/v1/tasks"))
             .multipart(form)
             .send()

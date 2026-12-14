@@ -40,7 +40,7 @@ impl ApiClient {
         if let Some(t) = plugin_type {
             url = format!("{url}?type={t}");
         }
-        let response = self.client.get(&url).send().await?;
+        let response = self.client()?.get(&url).send().await?;
         let response = self.check_response(response).await?;
         Ok(response.json().await?)
     }
