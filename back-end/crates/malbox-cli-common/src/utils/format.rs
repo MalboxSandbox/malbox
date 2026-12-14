@@ -121,17 +121,13 @@ pub fn terminal_width() -> usize {
 
 /// Shortens `s` to `max_width` visible columns, ending in `...`.
 ///
-/// Strings already fitting, or widths below 4, are returned unchanged.
+/// ANSI styling is kept. Strings already fitting, or widths below 4, are
+/// returned unchanged.
 pub fn truncate(s: &str, max_width: usize) -> String {
     if max_width < 4 {
         return s.to_string();
     }
-    let visible = console::measure_text_width(s);
-    if visible <= max_width {
-        return s.to_string();
-    }
-    let stripped = console::strip_ansi_codes(s);
-    format!("{}...", &stripped[..max_width - 3])
+    console::truncate_str(s, max_width, "...").into_owned()
 }
 
 /// Prints the malbox name and tagline banner to stdout.
@@ -520,4 +516,37 @@ pub fn fuzzy_select(prompt: &str, items: &[String]) -> Option<usize> {
         .interact_opt()
         .ok()
         .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truncate;
+
+    #[test]
+    fn truncate_keeps_fitting_strings() {
+        assert_eq!(truncate("short", 60), "short");
+        assert_eq!(truncate("longer than three", 3), "longer than three");
+    }
+
+    #[test]
+    fn truncate_counts_characters_not_bytes() {
+        let out = truncate(&"é".repeat(70), 60);
+        assert_eq!(out, format!("{}...", "é".repeat(57)));
+    }
+
+    #[test]
+    fn truncate_counts_wide_characters_as_two_columns() {
+        let out = truncate(&"漢".repeat(50), 60);
+        assert!(out.ends_with("..."), "{out}");
+        assert!(console::measure_text_width(&out) <= 60, "{out}");
+    }
+
+    #[test]
+    fn truncate_keeps_ansi_styling() {
+        let styled = format!("\u{1b}[31m{}\u{1b}[0m", "x".repeat(80));
+        let out = truncate(&styled, 20);
+        assert!(out.starts_with("\u{1b}[31m"), "{out:?}");
+        assert!(out.contains("\u{1b}[0m"), "{out:?}");
+        assert_eq!(console::measure_text_width(&out), 20, "{out:?}");
+    }
 }
