@@ -1,0 +1,35 @@
+---
+title: "Auth API overview"
+sidebarTitle: "Overview"
+description: "Which credential each Malbox authentication, account, registration and audit endpoint accepts, and how the endpoints fit together."
+icon: "book-open"
+keywords: ["authentication", "RBAC", "users", "roles", "API keys", "sessions", "registrations", "audit", "HTTP API"]
+---
+
+The Auth API signs you in, reports what a credential may do, manages your own API keys and sessions, and lets administrators manage users, approve registrations and read the audit log. For accounts, roles and the matching web UI procedures, see [Accounts and access](/reference/configuration/auth). For credentials and error format in general, see the [HTTP API overview](/reference/api/overview).
+
+## Credentials
+
+| Endpoints | Credential |
+|-----------|------------|
+| [Log in](/reference/api/auth/login), [request an account](/reference/api/registrations/register) | None. |
+| [Get your identity](/reference/api/auth/get-me), [log out](/reference/api/auth/logout) | Any credential, also while your password must change. |
+| [Change your password](/reference/api/auth/change-password) | A browser session, also while your password must change. |
+| Your [API keys](/reference/api/api-keys/list-api-keys) and [sessions](/reference/api/sessions/list-sessions) | A browser session. API keys are refused, even an administrator's. |
+| [List roles](/reference/api/roles/list-roles) | Any credential. |
+| [Users](/reference/api/users/list-users) and [registrations](/reference/api/registrations/list-registrations) | `user:manage`, from a session or an API key. |
+| [Audit log](/reference/api/audit/list-audit-events) | `audit:read`. |
+
+## Common tasks
+
+<AccordionGroup>
+  <Accordion title="Check what an API key may do">
+    Call [`GET /v1/auth/me`](/reference/api/auth/get-me) with the key. `credential` is `api_key`, and `permissions` lists the key's effective permissions: its restriction intersected with your current roles.
+  </Accordion>
+  <Accordion title="Remove a user's access">
+    [Disable the account](/reference/api/users/update-user) with `{"disabled": true}`. Its sessions end immediately and its API keys stop working. To keep the account but end its access, [revoke its API keys](/reference/api/users/revoke-user-api-key) and [sessions](/reference/api/users/revoke-user-sessions) instead.
+  </Accordion>
+  <Accordion title="Approve an account request">
+    With `[auth] allow_registration = true`, anyone can [request an account](/reference/api/registrations/register). [List the pending requests](/reference/api/registrations/list-registrations), then [approve](/reference/api/registrations/approve-registration) one with the roles to grant, or [reject](/reference/api/registrations/reject-registration) it. See [Self-registration](/reference/configuration/auth#self-registration).
+  </Accordion>
+</AccordionGroup>

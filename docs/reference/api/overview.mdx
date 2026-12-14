@@ -1,0 +1,77 @@
+---
+title: "HTTP API overview"
+sidebarTitle: "Overview"
+description: "Base URL, authentication, permissions, and error format of the Malbox daemon's HTTP API, and the OpenAPI document the endpoint reference is generated from."
+icon: "book-open"
+keywords: ["HTTP API", "REST", "OpenAPI", "authentication", "API keys", "errors"]
+---
+
+The Malbox daemon serves a JSON HTTP API under `/v1`. The web UI and the `malbox` CLI use the same API. Each endpoint in this section has its own page with its parameters, request body, responses and required permission.
+
+The pages are generated from the API's [OpenAPI 3.2 document](/openapi.json), which is built from the daemon's source code. Your daemon serves the same document for its own version at `GET /openapi.json`, without credentials. To generate a client or import the API into a tool such as Postman, use that URL or this file.
+
+## Base URL
+
+The daemon listens on the `host` and `port` of the [`[http]` section](/reference/configuration/http) of `malbox.toml`, over HTTPS when `tls_enabled` is set. The examples in this reference use `http://localhost:8080`.
+
+```bash
+curl http://localhost:8080/healthz
+```
+
+## Authentication
+
+Every endpoint except `GET /healthz`, `POST /v1/auth/login` and `POST /v1/auth/register` needs a credential. Without a valid one, the API answers `401`.
+
+<Tabs>
+  <Tab title="API key">
+    Scripts and the CLI send an API key in the `Authorization` header:
+
+    ```bash
+    curl -H "Authorization: Bearer $MALBOX_TOKEN" http://localhost:8080/v1/auth/me
+    ```
+
+    Create keys on the **Automation** page of the web UI. A key acts as you, holds at most your permissions, and can be restricted further and given an expiry. See [API keys](/reference/configuration/auth#api-keys).
+  </Tab>
+  <Tab title="Browser session">
+    The web UI signs in with `POST /v1/auth/login` and receives a session cookie. Cookie-authenticated writes must come from the API's own origin: the browser sends `Sec-Fetch-Site: same-origin`, or an `Origin` that matches `Host`. Allowing an origin in [`cors_origins`](/reference/configuration/http#cors) does not enable sessions from it.
+  </Tab>
+</Tabs>
+
+A Bearer token takes precedence over a session cookie and never falls back to it when invalid.
+
+Some endpoints manage your own credentials: your API keys, your sessions and your password. They need a browser session and refuse API keys, even an administrator's. Their pages list only the session cookie under **Authorization**.
+
+## Permissions
+
+Most endpoints need a permission, which your [roles](/reference/configuration/auth#roles-and-permissions) grant. An endpoint's page lists it under **Scopes**, for example `task:read`. A request without it answers `403`.
+
+The permission is not always enough. Tasks you cannot see answer `404`, and changing a task also requires that you own it or hold `task:all`. See [Task visibility](/reference/configuration/auth#task-visibility).
+
+While your account must change its password, a browser session can only sign in, sign out, read its identity and change the password. Other endpoints answer `403`.
+
+## Errors
+
+Errors return a JSON body with the reason:
+
+```json
+{ "error": "Authentication required" }
+```
+
+Validation failures (`422`) list the messages for each invalid field instead:
+
+```json
+{ "errors": { "password": ["password must be at least 12 characters"] } }
+```
+
+| Status | Meaning |
+|--------|---------|
+| `400` | The request is malformed. |
+| `401` | The credential is missing, invalid, expired or revoked, or the account is disabled. |
+| `403` | The credential lacks the permission, the endpoint needs a browser session, a cookie write came from another origin, or the account must change its password. |
+| `404` | The resource does not exist or is not visible to you. |
+| `409` | The request conflicts with the current state, such as canceling a finished task. |
+| `412` | An `If-Match` precondition does not hold. |
+| `413` | An upload exceeds [`max_upload_size`](/reference/configuration/http#upload-size). |
+| `422` | A field is invalid. |
+| `429` | Too many failed attempts. Retry after the number of seconds in the `Retry-After` header. |
+| `503` | A dependency, such as the search backend or blob storage, is unreachable. |
