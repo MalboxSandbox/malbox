@@ -142,14 +142,13 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
         .map_err(|e| DaemonError::Internal(format!("Failed to start orchestrator: {e}")))?
     };
 
-    let plugin_reload_join = start_plugin_reload(
-        config,
+    let plugin_reload_join = Some(start_plugin_reload(
         &db,
         &registry,
         &plugin_manager,
         &orchestrator,
         &shutdown_token,
-    );
+    ));
 
     // Start HTTP server (this blocks until shutdown — no init span here;
     // per-request spans come from `tower_http::TraceLayer` inside `serve`).
@@ -517,29 +516,26 @@ fn init_plugin_manager(
     )))
 }
 
-/// When `plugins.watch` is set, starts a task that applies plugin directory
-/// changes until shutdown: rescans changed plugins, lets the plugin manager
-/// start, restart or stop persistent instances (never interrupting a running
-/// task), rebuilds the scheduler's routing table so new plugins are
-/// routed and removed ones are not, and deletes the stored data of
-/// uninstalled plugins.
+/// Starts a task that applies plugin directory changes until shutdown:
+/// those the watcher sees when `plugins.watch` is set, and those requested
+/// after a plugin was installed, updated or removed through the API. It
+/// rescans changed plugins, lets the plugin manager start, restart or stop
+/// persistent instances (never interrupting a running task), rebuilds the
+/// scheduler's routing table so new plugins are routed and removed ones are
+/// not, and deletes the stored data of uninstalled plugins.
 fn start_plugin_reload(
-    config: &Config,
     db: &PgPool,
     registry: &Arc<PluginRegistry>,
     manager: &Arc<PluginManager>,
     orchestrator: &OrchestratorHandle,
     shutdown_token: &CancellationToken,
-) -> Option<JoinHandle<()>> {
-    if !config.plugins.watch {
-        return None;
-    }
+) -> JoinHandle<()> {
     let db = db.clone();
     let registry = Arc::clone(registry);
     let manager = Arc::clone(manager);
     let orchestrator = orchestrator.clone();
     let token = shutdown_token.child_token();
-    Some(tokio::spawn(async move {
+    tokio::spawn(async move {
         let mut deferred = 0;
         loop {
             // A retry tick can cut a settle wait short; applying whatever is
@@ -584,7 +580,7 @@ fn start_plugin_reload(
                 }
             }
         }
-    }))
+    })
 }
 
 /// Deletes the key/value store and rate windows of each removed plugin that

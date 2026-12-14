@@ -11,15 +11,15 @@ use error::{RegistryError, ScanError};
 use scanner::Scanner;
 use settings::RegistrySettings;
 use snapshot::{PluginSnapshot, PluginSnapshotInner};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use types::PluginId;
-use watcher::Watcher;
+use watcher::{Pending, Watcher};
 
 /// Quiet period [`PluginRegistry::changed`] waits for after the last
-/// filesystem event, so a plugin directory that is still being copied is
-/// rescanned once it is complete.
+/// change, so a plugin directory that is still being copied is rescanned
+/// once it is complete.
 const SETTLE: Duration = Duration::from_millis(500);
 
 /// Tracks what changed during an `apply_pending()` call.
@@ -55,6 +55,9 @@ impl RegistryDiff {
 pub struct PluginRegistry {
     scanner: Scanner,
     watcher: Option<Watcher>,
+    /// Plugin directories to rescan, marked by the watcher and by
+    /// [`PluginRegistry::request_rescan`].
+    pending: Arc<Pending>,
     current: ArcSwap<PluginSnapshotInner>,
 }
 
@@ -71,8 +74,8 @@ impl std::fmt::Debug for PluginRegistry {
 impl PluginRegistry {
     /// Create the registry and scan for existing plugins, resolving each
     /// against `settings`. The directory is not watched: the plugin set
-    /// stays fixed, [`changed`](Self::changed) never completes and
-    /// [`apply_pending`](Self::apply_pending) is a no-op.
+    /// changes only for directories passed to
+    /// [`request_rescan`](Self::request_rescan).
     ///
     /// # Errors
     ///
@@ -82,7 +85,7 @@ impl PluginRegistry {
         plugin_dir: PathBuf,
         settings: Arc<RegistrySettings>,
     ) -> Result<Self, RegistryError> {
-        Self::scan(plugin_dir, settings, None)
+        Self::scan(plugin_dir, settings, None, Arc::default())
     }
 
     /// Create the registry, scan for existing plugins, and watch the directory
@@ -103,14 +106,16 @@ impl PluginRegistry {
             return Err(ScanError::DirectoryNotFound(plugin_dir).into());
         }
         // Watch before scanning so nothing changed during the scan is missed.
-        let watcher = Watcher::start(&plugin_dir)?;
-        Self::scan(plugin_dir, settings, Some(watcher))
+        let pending = Arc::new(Pending::default());
+        let watcher = Watcher::start(&plugin_dir, Arc::clone(&pending))?;
+        Self::scan(plugin_dir, settings, Some(watcher), pending)
     }
 
     fn scan(
         plugin_dir: PathBuf,
         settings: Arc<RegistrySettings>,
         watcher: Option<Watcher>,
+        pending: Arc<Pending>,
     ) -> Result<Self, RegistryError> {
         let scanner = Scanner::new(plugin_dir, settings);
         let entries = scanner.scan_all()?;
@@ -124,8 +129,19 @@ impl PluginRegistry {
         Ok(Self {
             scanner,
             watcher,
+            pending,
             current: ArcSwap::from_pointee(snapshot),
         })
+    }
+
+    /// Rescan the plugin directory `dir` with the next
+    /// [`apply_pending`](Self::apply_pending), whether or not the directory
+    /// is watched; used after a plugin was installed, updated or removed.
+    /// Ignored unless `dir` is a direct child of the plugin directory.
+    pub fn request_rescan(&self, dir: &Path) {
+        if dir.parent() == Some(self.scanner.plugin_dir()) {
+            self.pending.mark(dir.to_path_buf());
+        }
     }
 
     /// Get the current plugin snapshot. Cheap (Arc clone).
@@ -133,22 +149,20 @@ impl PluginRegistry {
         PluginSnapshot::from_inner(self.current.load_full())
     }
 
-    /// Wait until the plugin directory changed and then stayed quiet for a
-    /// short settle period. Never completes when the registry is not watching.
+    /// Wait until a plugin directory changed (seen by the watcher, or passed
+    /// to [`request_rescan`](Self::request_rescan)) and then stayed quiet for
+    /// a short settle period.
     pub async fn changed(&self) {
-        let Some(watcher) = &self.watcher else {
-            return std::future::pending().await;
-        };
-        watcher.activity().await;
-        while tokio::time::timeout(SETTLE, watcher.activity())
+        self.pending.activity().await;
+        while tokio::time::timeout(SETTLE, self.pending.activity())
             .await
             .is_ok()
         {}
     }
 
     /// Rescan every plugin directory that changed since the last call and
-    /// publish a new snapshot. Returns a diff of what changed; always empty
-    /// when the registry is not watching.
+    /// publish a new snapshot. Returns a diff of what changed; empty when
+    /// nothing did.
     ///
     /// A directory whose `plugin.toml` is gone removes the plugin it held. A
     /// directory without a manifest that held no plugin is ignored until its
@@ -158,10 +172,7 @@ impl PluginRegistry {
     /// plugin from another directory, leaves the previous entry in place. Both
     /// are reported in [`RegistryDiff::errors`].
     pub fn apply_pending(&self) -> RegistryDiff {
-        let Some(watcher) = &self.watcher else {
-            return RegistryDiff::default();
-        };
-        let dirs = watcher.drain_pending();
+        let dirs = self.pending.drain();
         if dirs.is_empty() {
             return RegistryDiff::default();
         }
@@ -405,15 +416,33 @@ execution = "parallel"
     }
 
     #[tokio::test]
-    async fn unwatched_registry_ignores_changes() {
+    async fn unwatched_registry_rescans_on_request_only() {
         let tmp = TempDir::new().unwrap();
         let registry = PluginRegistry::new(tmp.path().to_path_buf(), Arc::default()).unwrap();
 
-        create_plugin(tmp.path(), "ignored");
+        create_plugin(tmp.path(), "requested");
         let changed = tokio::time::timeout(Duration::from_millis(800), registry.changed()).await;
-        assert!(changed.is_err());
+        assert!(changed.is_err(), "nothing pending");
         assert!(registry.apply_pending().is_empty());
         assert!(registry.snapshot().is_empty());
+
+        // Only direct children of the plugin directory are rescanned.
+        registry.request_rescan(tmp.path());
+        registry.request_rescan(&tmp.path().join("requested/nested"));
+        assert!(registry.apply_pending().is_empty());
+
+        registry.request_rescan(&tmp.path().join("requested"));
+        tokio::time::timeout(Duration::from_secs(5), registry.changed())
+            .await
+            .unwrap();
+        let diff = registry.apply_pending();
+        assert_eq!(diff.added, vec![PluginId::new("requested")]);
+        assert!(
+            registry
+                .snapshot()
+                .get(&PluginId::new("requested"))
+                .is_some()
+        );
     }
 
     #[test]

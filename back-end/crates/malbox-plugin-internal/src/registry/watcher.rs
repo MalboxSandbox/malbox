@@ -1,5 +1,5 @@
-//! Filesystem watcher that records which plugin directories changed so the
-//! registry can rescan them.
+//! The plugin directories waiting to be rescanned, and the filesystem
+//! watcher that marks them.
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as NotifyWatcher};
 use std::collections::HashSet;
@@ -10,23 +10,48 @@ use tracing::error;
 
 use super::error::WatcherError;
 
-/// Filesystem watcher that monitors the plugin directory for changes.
+/// Plugin directories marked dirty since the registry last rescanned, by the
+/// watcher or by an explicit rescan request.
 ///
-/// Every relevant event marks the top-level plugin subdirectory it touched as
-/// dirty; the registry later rescans each dirty directory as a whole, so the
-/// order and kind of individual events do not matter.
+/// The registry rescans each dirty directory as a whole, so the order and
+/// kind of individual changes do not matter.
+#[derive(Debug, Default)]
+pub(crate) struct Pending {
+    dirty: Mutex<HashSet<PathBuf>>,
+    activity: Notify,
+}
+
+impl Pending {
+    /// Mark the plugin directory `dir` dirty and wake [`Pending::activity`].
+    pub(crate) fn mark(&self, dir: PathBuf) {
+        self.dirty
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(dir);
+        self.activity.notify_one();
+    }
+
+    /// Wait until a directory is marked. A mark made while nobody was
+    /// waiting completes the next call immediately.
+    pub(crate) async fn activity(&self) {
+        self.activity.notified().await;
+    }
+
+    /// Take every plugin directory marked since the last call.
+    pub(crate) fn drain(&self) -> Vec<PathBuf> {
+        let mut dirty = self.dirty.lock().unwrap_or_else(PoisonError::into_inner);
+        dirty.drain().collect()
+    }
+}
+
+/// Filesystem watcher that marks the top-level plugin subdirectory every
+/// relevant event touched in [`Pending`].
 pub(crate) struct Watcher {
     _backend: RecommendedWatcher,
-    dirty: Arc<Mutex<HashSet<PathBuf>>>,
-    activity: Arc<Notify>,
 }
 
 impl Watcher {
-    pub(crate) fn start(plugin_dir: &Path) -> Result<Self, WatcherError> {
-        let dirty: Arc<Mutex<HashSet<PathBuf>>> = Arc::new(Mutex::new(HashSet::new()));
-        let activity = Arc::new(Notify::new());
-        let dirty_clone = Arc::clone(&dirty);
-        let activity_clone = Arc::clone(&activity);
+    pub(crate) fn start(plugin_dir: &Path, pending: Arc<Pending>) -> Result<Self, WatcherError> {
         let plugin_dir_owned = plugin_dir.to_path_buf();
 
         let mut watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
@@ -45,40 +70,16 @@ impl Watcher {
                 return;
             }
 
-            let mut marked = false;
-            {
-                let mut dirty = dirty_clone.lock().unwrap_or_else(PoisonError::into_inner);
-                for path in &event.paths {
-                    if let Some(plugin_subdir) = resolve_plugin_dir(path, &plugin_dir_owned) {
-                        dirty.insert(plugin_subdir);
-                        marked = true;
-                    }
+            for path in &event.paths {
+                if let Some(plugin_subdir) = resolve_plugin_dir(path, &plugin_dir_owned) {
+                    pending.mark(plugin_subdir);
                 }
-            }
-            if marked {
-                activity_clone.notify_one();
             }
         })?;
 
         watcher.watch(plugin_dir, RecursiveMode::Recursive)?;
 
-        Ok(Self {
-            _backend: watcher,
-            dirty,
-            activity,
-        })
-    }
-
-    /// Wait until the watcher records a change. A change recorded while
-    /// nobody was waiting completes the next call immediately.
-    pub(crate) async fn activity(&self) {
-        self.activity.notified().await;
-    }
-
-    /// Take every plugin directory marked dirty since the last call.
-    pub(crate) fn drain_pending(&self) -> Vec<PathBuf> {
-        let mut dirty = self.dirty.lock().unwrap_or_else(PoisonError::into_inner);
-        dirty.drain().collect()
+        Ok(Self { _backend: watcher })
     }
 }
 
@@ -108,18 +109,23 @@ mod tests {
     use std::time::Duration;
     use tempfile::TempDir;
 
+    fn watch(dir: &Path) -> (Watcher, Arc<Pending>) {
+        let pending = Arc::new(Pending::default());
+        let watcher = Watcher::start(dir, Arc::clone(&pending)).unwrap();
+        (watcher, pending)
+    }
+
     #[test]
     fn drain_pending_empty_initially() {
         let tmp = TempDir::new().unwrap();
-        let watcher = Watcher::start(tmp.path()).unwrap();
-        let changes = watcher.drain_pending();
-        assert_eq!(changes, Vec::<PathBuf>::new());
+        let (_watcher, pending) = watch(tmp.path());
+        assert_eq!(pending.drain(), Vec::<PathBuf>::new());
     }
 
     #[test]
     fn detects_new_directory() {
         let tmp = TempDir::new().unwrap();
-        let watcher = Watcher::start(tmp.path()).unwrap();
+        let (_watcher, pending) = watch(tmp.path());
 
         let plugin_dir = tmp.path().join("new-plugin");
         std::fs::create_dir_all(&plugin_dir).unwrap();
@@ -127,22 +133,21 @@ mod tests {
 
         thread::sleep(Duration::from_millis(800));
 
-        let changes = watcher.drain_pending();
-        assert_eq!(changes, vec![plugin_dir]);
+        assert_eq!(pending.drain(), vec![plugin_dir]);
     }
 
     #[test]
     fn drain_clears_pending() {
         let tmp = TempDir::new().unwrap();
-        let watcher = Watcher::start(tmp.path()).unwrap();
+        let (_watcher, pending) = watch(tmp.path());
 
         std::fs::create_dir_all(tmp.path().join("plugin-x")).unwrap();
         thread::sleep(Duration::from_millis(800));
 
-        let first = watcher.drain_pending();
+        let first = pending.drain();
         assert_ne!(first, Vec::<PathBuf>::new());
 
-        let second = watcher.drain_pending();
+        let second = pending.drain();
         assert_eq!(second, Vec::<PathBuf>::new());
     }
 
