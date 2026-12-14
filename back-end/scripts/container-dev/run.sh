@@ -58,6 +58,8 @@ MALBOX_BIN=$STATE/bin/malbox
 PIDFILE=$STATE/malboxd.pid
 LOG=$STATE/malboxd.log
 PGDATA=$STATE/pg
+# Admin API key the daemon writes on first start (its XDG_CONFIG_HOME, see daemon_start).
+TOKEN_FILE=$STATE/xdg/config/malbox/secrets/cli-token
 
 case $ENGINE in
 podman)
@@ -87,8 +89,13 @@ require() {
     done
 }
 
-malbox() { "$MALBOX_BIN" --api-url "$API" "$@"; }
-api() { curl -sf "$API$1"; }
+malbox() {
+    local MALBOX_TOKEN
+    MALBOX_TOKEN="$(cat "$TOKEN_FILE")"
+    export MALBOX_TOKEN
+    "$MALBOX_BIN" --api-url "$API" "$@"
+}
+api() { curl -sf -H "Authorization: Bearer $(cat "$TOKEN_FILE")" "$API$1"; }
 psql_q() { psql -h 127.0.0.1 -p "$PG_PORT" -U postgres -tAc "$@"; }
 
 # --- engine -----------------------------------------------------------------
