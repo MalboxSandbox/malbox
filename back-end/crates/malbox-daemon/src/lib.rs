@@ -115,7 +115,8 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
 
     let plugin_manager = init_plugin_manager(config, &db, &registry, &ipc, &pki, &shutdown_token)?;
 
-    warn_missing_soft_deps(config);
+    warn_missing_soft_deps(config).await;
+    start_registry_refresh(config, &shutdown_token);
 
     let blobs = init_blob_store(config).await?;
 
@@ -583,6 +584,43 @@ fn start_plugin_reload(
     })
 }
 
+/// When `plugins.registry_refresh_secs` is not 0, starts a task that fetches
+/// the configured git registries right away and then every
+/// `registry_refresh_secs` until shutdown. A failed fetch keeps the previous
+/// copy and is logged; a rolled-back registry is resolved by an operator
+/// with `malbox daemon plugin registry update --reset`.
+fn start_registry_refresh(config: &Config, shutdown_token: &CancellationToken) {
+    use malbox_plugin_registry::registries::{Rollback, refresh};
+    let secs = config.plugins.registry_refresh_secs;
+    if secs == 0 {
+        return;
+    }
+    let sources = config.plugins.effective_registries();
+    let cache_dir = config.plugins.registry_cache_dir.clone();
+    let token = shutdown_token.child_token();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(secs));
+        interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                () = token.cancelled() => break,
+                _ = interval.tick() => {}
+            }
+            for report in refresh(&sources, &cache_dir, None, Rollback::Reject).await {
+                match (&report.error, &report.previous, &report.rev) {
+                    (Some(error), _, _) => {
+                        warn!(registry = %report.name, %error, "Plugin registry not refreshed");
+                    }
+                    (None, previous, Some(rev)) if previous.as_ref() != Some(rev) => {
+                        info!(registry = %report.name, %rev, "Plugin registry refreshed");
+                    }
+                    _ => {}
+                }
+            }
+        }
+    });
+}
+
 /// Deletes the key/value store and rate windows of each removed plugin that
 /// was uninstalled: its directory no longer holds a `plugin.toml` and no
 /// other directory registers its name. A plugin removed because its
@@ -652,15 +690,26 @@ async fn reconcile_machines(machine_pool: &MachinePool, config: &Config) -> erro
     Ok(())
 }
 
-/// Logs a warning for each unmet optional plugin dependency and each unreadable
-/// lockfile or cached metadata file (read-only, no network calls).
-fn warn_missing_soft_deps(config: &Config) {
-    let cache_dir = config.plugins.registry.as_ref().map_or_else(
-        || malbox_config::RegistryConfig::default().cache_dir,
-        |r| r.cache_dir.clone(),
-    );
+/// Logs a warning for each unmet optional plugin dependency, each installed
+/// plugin version its registry has yanked, and an unreadable lockfile, judged
+/// by the registries as last fetched (read-only, no network calls).
+async fn warn_missing_soft_deps(config: &Config) {
+    use malbox_plugin_registry::registries::{RefreshMode, RegistrySet};
+    let registries = match RegistrySet::open(
+        &config.plugins.effective_registries(),
+        &config.plugins.registry_cache_dir,
+        RefreshMode::Offline,
+    )
+    .await
+    {
+        Ok(registries) => registries,
+        Err(e) => {
+            tracing::debug!("plugin registries unavailable, dependencies not checked: {e}");
+            return;
+        }
+    };
     let issues =
-        malbox_plugin_registry::deps::check_startup_deps(&config.plugins.directory, &cache_dir);
+        malbox_plugin_registry::deps::check_startup_deps(&config.plugins.directory, &registries);
     for issue in &issues {
         tracing::warn!("{issue}");
     }

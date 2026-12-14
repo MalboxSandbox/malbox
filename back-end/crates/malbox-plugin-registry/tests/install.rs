@@ -2,9 +2,14 @@
 
 use malbox_installer::progress::NullObserver;
 use malbox_plugin_registry::RegistryError;
-use malbox_plugin_registry::install::{StageChecks, validate_extracted_plugin};
-use malbox_plugin_registry::resolve::{ApiCheck, SourceRef};
+use malbox_plugin_registry::install::{StageChecks, resolve_plugin, validate_extracted_plugin};
+use malbox_plugin_registry::registries::RegistrySet;
+use malbox_plugin_registry::resolve::{
+    ApiCheck, InstallStrategy, RefSelector, ResolveContext, ResolveOptions, SourceRef,
+    SpecifierSource, parse_specifier,
+};
 use malbox_plugin_registry::source::{build_from_source, install_from_local};
+use malbox_plugin_registry::target::Target;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use tempfile::TempDir;
@@ -60,6 +65,103 @@ fn write_script_plugin(dir: &Path, version: &str, api: Option<&str>) {
     )
     .expect("write plugin.toml");
     std::fs::write(dir.join("main.py"), "#!/usr/bin/env python3\n").expect("write main.py");
+}
+
+/// Write a prebuilt guest plugin `agent` (no build system) with the extra
+/// manifest `tail` and one file per name in `binaries`.
+fn write_guest_plugin(dir: &Path, tail: &str, binaries: &[&str]) {
+    std::fs::create_dir_all(dir).expect("create plugin dir");
+    std::fs::write(
+        dir.join("plugin.toml"),
+        format!(
+            "[plugin]\nname = \"agent\"\nversion = \"0.1.0\"\ntype = \"guest\"\napi = \"3.0\"\n\n[runtime]\nstate = \"ephemeral\"\nexecution = \"exclusive\"\n{tail}"
+        ),
+    )
+    .expect("write plugin.toml");
+    for binary in binaries {
+        std::fs::write(dir.join(binary), binary).expect("write binary");
+    }
+}
+
+/// Install the guest plugin in `source` and list the installed files.
+async fn install_guest(tmp: &TempDir, source: &Path) -> Result<Vec<String>, RegistryError> {
+    let plugins_dir = tmp.path().join("plugins");
+    let installed = install_from_local(
+        source,
+        "agent",
+        &plugins_dir,
+        &StageChecks::default(),
+        &NullObserver,
+    )
+    .await?;
+    let mut files: Vec<String> = std::fs::read_dir(installed.plugin_dir)
+        .expect("read plugin dir")
+        .map(|entry| {
+            entry
+                .expect("dir entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name != malbox_plugin_manifest::PINS_FILE)
+        .collect();
+    files.sort();
+    Ok(files)
+}
+
+#[tokio::test]
+async fn prebuilt_guest_directory_may_hold_one_platform() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("agent");
+    write_guest_plugin(&source, "", &["agent.exe"]);
+    let files = install_guest(&tmp, &source).await.unwrap();
+    assert_eq!(files, ["agent.exe", "plugin.toml"]);
+}
+
+#[tokio::test]
+async fn build_artifact_name_does_not_rename_the_entry_point() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("agent");
+    write_guest_plugin(
+        &source,
+        "\n[build]\nartifact = \"agent-bin\"\n",
+        &["agent", "agent.exe"],
+    );
+    let files = install_guest(&tmp, &source).await.unwrap();
+    assert_eq!(files, ["agent", "agent.exe", "plugin.toml"]);
+}
+
+#[tokio::test]
+async fn owner_repo_subdirectory_names_the_plugin() {
+    let registries = RegistrySet::default();
+    let ctx = ResolveContext {
+        registries: &registries,
+        host: Some(Target::LinuxX64),
+        allow_direct: true,
+        require_verified: false,
+    };
+    let resolve = async |path: Option<&str>| {
+        let mut specifier = parse_specifier("example/monorepo").expect("specifier parses");
+        specifier.selector = RefSelector::Branch("main".into());
+        if let SpecifierSource::Direct { subdir, .. } = &mut specifier.source {
+            *subdir = path.map(str::to_string);
+        }
+        resolve_plugin(&specifier, &ctx, ResolveOptions::default()).await
+    };
+
+    assert_eq!(resolve(None).await.unwrap().name, "monorepo");
+    let resolved = resolve(Some("plugins/file-info")).await.unwrap();
+    assert_eq!(resolved.name, "file-info");
+    assert!(
+        matches!(
+            &resolved.strategy,
+            InstallStrategy::Source { subdir: Some(dir), .. } if dir == "plugins/file-info"
+        ),
+        "{:?}",
+        resolved.strategy
+    );
+    let err = resolve(Some("plugins/file.info")).await.unwrap_err();
+    assert!(matches!(err, RegistryError::InvalidSpecifier(_)), "{err}");
 }
 
 /// Install a compatible `py-plugin` 1.0.0 and return the plugins directory.
@@ -121,8 +223,8 @@ async fn ignore_api_installs_incompatible_plugin() {
     let future = tmp.path().join("future");
     write_script_plugin(&future, "2.0.0", Some("99.0"));
     let checks = StageChecks {
-        expected_version: None,
         api_check: ApiCheck::Enforce,
+        ..StageChecks::default()
     };
     let err = install_from_local(&future, "py-plugin", &plugins_dir, &checks, &NullObserver)
         .await
@@ -134,8 +236,8 @@ async fn ignore_api_installs_incompatible_plugin() {
     assert!(err.to_string().contains("99.0"), "{err}");
 
     let checks = StageChecks {
-        expected_version: None,
         api_check: ApiCheck::Ignore,
+        ..StageChecks::default()
     };
     let installed = install_from_local(&future, "py-plugin", &plugins_dir, &checks, &NullObserver)
         .await
@@ -156,6 +258,7 @@ async fn release_version_must_match_manifest() {
     let checks = StageChecks {
         expected_version: Some("1.2.0".into()),
         api_check: ApiCheck::Ignore,
+        ..StageChecks::default()
     };
     let err = install_from_local(
         &mislabeled,
@@ -215,6 +318,7 @@ async fn git_source_installs_prebuilt_wasm_component() {
     let outcome = build_from_source(
         repo.to_str().unwrap(),
         &SourceRef::Named("main".into()),
+        None,
         "wasm-plugin",
         &plugins_dir,
         &StageChecks::default(),
@@ -233,5 +337,51 @@ async fn git_source_installs_prebuilt_wasm_component() {
         40,
         "commit recorded: {:?}",
         outcome.commit
+    );
+}
+
+#[tokio::test]
+async fn git_source_installs_the_plugin_of_a_subdirectory() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("repo");
+    write_script_plugin(&repo.join("plugins/x"), "1.0.0", Some("3.0"));
+    std::fs::write(repo.join("README.md"), "a monorepo\n").unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+
+    let plugins_dir = tmp.path().join("plugins");
+    let build = |subdir: Option<&'static str>| {
+        let (repo, plugins_dir) = (repo.clone(), plugins_dir.clone());
+        async move {
+            build_from_source(
+                repo.to_str().unwrap(),
+                &SourceRef::Named("main".into()),
+                subdir,
+                "py-plugin",
+                &plugins_dir,
+                &StageChecks::default(),
+                &NullObserver,
+            )
+            .await
+        }
+    };
+    let outcome = build(Some("plugins/x")).await.expect("installs");
+    assert_eq!(outcome.installed.plugin_dir, plugins_dir.join("py-plugin"));
+    assert!(plugins_dir.join("py-plugin/main.py").is_file());
+    assert!(!plugins_dir.join("py-plugin/README.md").exists());
+    assert_eq!(outcome.commit.len(), 40, "{:?}", outcome.commit);
+
+    for outside in ["../x", "/etc", "plugins/../.."] {
+        let err = build(Some(outside)).await.unwrap_err();
+        assert!(
+            matches!(err, RegistryError::InvalidSpecifier(_)),
+            "{outside}: {err}"
+        );
+    }
+    let err = build(None).await.unwrap_err();
+    assert!(
+        err.to_string().contains("plugin.toml"),
+        "the repository root holds no plugin: {err}"
     );
 }

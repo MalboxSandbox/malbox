@@ -3,8 +3,9 @@
 use malbox_plugin_manifest::api::ApiVersion;
 use malbox_plugin_registry::RegistryError;
 use malbox_plugin_registry::lockfile::{
-    InstallMethod, InstallSource, LockedPlugin, Lockfile, PinKind,
+    InstallMethod, InstallSource, LockedAsset, LockedPlugin, LockedRegistry, Lockfile, PinKind,
 };
+use malbox_plugin_registry::target::Target;
 use std::collections::HashMap;
 use tempfile::TempDir;
 
@@ -17,8 +18,15 @@ fn sample_lockfile() -> Lockfile {
             repository: "malbox-plugins/yara-scanner".to_string(),
             source: InstallSource::Registry,
             install_method: InstallMethod::Prebuilt,
-            asset: Some("yara-scanner-v0.1.0-x86_64-linux.tar.gz".to_string()),
-            checksum: Some("sha256:abc123".to_string()),
+            registry: Some(LockedRegistry {
+                name: "official".to_string(),
+                rev: Some("c".repeat(40)),
+            }),
+            subdir: Some("plugins/yara-scanner".to_string()),
+            assets: vec![LockedAsset {
+                target: Target::WindowsX64,
+                sha256: "ab".repeat(32),
+            }],
             installed_at: "2026-06-07T12:00:00Z".to_string(),
             pin: PinKind::Release,
             commit: None,
@@ -42,9 +50,12 @@ fn round_trip() {
     let written: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&lockfile_path).unwrap()).unwrap();
     assert_eq!(
-        written["schema_version"], 3,
-        "lockfiles are always written as schema 3"
+        written["schema_version"], 4,
+        "lockfiles are always written as schema 4"
     );
+    let entry = &written["plugins"]["yara-scanner"];
+    assert_eq!(entry["registry"]["name"], "official");
+    assert_eq!(entry["assets"][0]["target"], "windows-x64");
     assert_eq!(loaded.plugins.len(), 1);
 
     let plugin = &loaded.plugins["yara-scanner"];
@@ -55,9 +66,12 @@ fn round_trip() {
     assert!(matches!(plugin.source, InstallSource::Registry));
     assert!(matches!(plugin.install_method, InstallMethod::Prebuilt));
     assert_eq!(
-        plugin.asset.as_deref(),
-        Some("yara-scanner-v0.1.0-x86_64-linux.tar.gz")
+        plugin.registry.as_ref().and_then(|r| r.rev.clone()),
+        Some("c".repeat(40))
     );
+    assert_eq!(plugin.subdir.as_deref(), Some("plugins/yara-scanner"));
+    assert_eq!(plugin.assets.len(), 1);
+    assert_eq!(plugin.assets[0].sha256, "ab".repeat(32));
 }
 
 #[test]
@@ -98,8 +112,9 @@ fn insert_and_remove() {
             repository: "user/test-plugin".to_string(),
             source: InstallSource::Direct,
             install_method: InstallMethod::Prebuilt,
-            asset: Some("test-plugin-v1.0.0-x86_64-linux.tar.gz".to_string()),
-            checksum: None,
+            registry: None,
+            subdir: None,
+            assets: Vec::new(),
             installed_at: "2026-06-07T14:00:00Z".to_string(),
             pin: PinKind::Release,
             commit: None,
@@ -136,8 +151,9 @@ fn branch_pin_round_trips() {
             repository: "user/dev-plugin".to_string(),
             source: InstallSource::Direct,
             install_method: InstallMethod::Source,
-            asset: None,
-            checksum: None,
+            registry: None,
+            subdir: None,
+            assets: Vec::new(),
             installed_at: "2026-07-07T12:00:00Z".to_string(),
             pin: PinKind::Branch {
                 name: "main".to_string(),
@@ -150,6 +166,10 @@ fn branch_pin_round_trips() {
     );
     Lockfile { plugins }.write(&path).unwrap();
 
+    let written = std::fs::read_to_string(&path).unwrap();
+    for absent in ["registry", "subdir", "assets"] {
+        assert!(!written.contains(absent), "{absent} is written: {written}");
+    }
     let loaded = Lockfile::load(&path).unwrap();
     let plugin = &loaded.plugins["dev-plugin"];
     assert!(matches!(&plugin.pin, PinKind::Branch { name } if name == "main"));
@@ -160,7 +180,7 @@ fn branch_pin_round_trips() {
 fn other_schema_versions_are_rejected() {
     // The entry layout may differ too; the schema check must win over the
     // parse error.
-    for found in [2, 4] {
+    for found in [3, 5] {
         let json = format!(
             r#"{{ "schema_version": {found}, "plugins": {{ "x": {{ "other_layout": true }} }} }}"#
         );
@@ -172,7 +192,7 @@ fn other_schema_versions_are_rejected() {
         assert!(
             matches!(
                 err,
-                RegistryError::UnsupportedSchema { found: f, supported: 3, .. } if f == found
+                RegistryError::UnsupportedSchema { found: f, supported: 4, .. } if f == found
             ),
             "{err}"
         );

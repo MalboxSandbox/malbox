@@ -1,15 +1,14 @@
-use crate::client::RegistryClient;
+use crate::catalog::{PluginRecord, ReleasePolicy};
 use crate::error::{RegistryError, Result};
-use crate::index::PluginMetadata;
 use crate::install::{ExistingInstall, install_resolved_plugin, load_manifest};
 use crate::lockfile::{InstallMethod, InstallSource, LockedPlugin, Lockfile, PinKind};
 use crate::resolve::{
-    ApiCheck, Platform, PluginSpecifier, RefSelector, RequestedStrategy, ResolveOptions,
-    SpecifierSource,
+    ApiCheck, InstallContext, PluginSpecifier, RefSelector, RequestedStrategy, ResolveContext,
+    ResolveOptions, SpecifierSource,
 };
 use malbox_installer::Channel;
 use malbox_installer::github::GitHubClient;
-use malbox_installer::progress::NullObserver;
+use malbox_installer::progress::ProgressObserver;
 use malbox_plugin_manifest::Capabilities;
 use std::path::Path;
 
@@ -115,43 +114,61 @@ pub struct UpdateCheck {
     pub latest: String,
 }
 
+/// The GitHub owner and repository a lockfile entry was installed from.
+fn owner_repo(locked: &LockedPlugin) -> Result<(&str, &str)> {
+    locked
+        .repository
+        .split_once('/')
+        .ok_or_else(|| RegistryError::GitHub(format!("invalid repository: {}", locked.repository)))
+}
+
 /// Determine whether a tracked plugin has an available update, keyed on its
 /// recorded pin. Does not install anything.
 ///
-/// For release pins, `metadata` (registry plugins only) narrows the latest
-/// release to the newest one on `options.channel` with a compatible plugin
-/// API, unless the API check is ignored.
+/// A release-pinned registry plugin is checked against `record`, its entry in
+/// the registry it was installed from: the newest release on
+/// `options.channel` that `policy` admits and whose plugin API this host
+/// supports (any API when the check is ignored). No network is used for it.
+/// A release-pinned `owner/repo` install asks GitHub for the latest release.
 ///
 /// # Errors
 ///
-/// Returns [`RegistryError::GitHub`] for a malformed repository,
+/// Returns [`RegistryError::Lockfile`] for a release-pinned registry plugin
+/// without `record`, [`RegistryError::GitHub`] for a malformed repository,
 /// [`RegistryError::NoCompatibleRelease`] when the registry lists releases but
 /// none is compatible, and network or GitHub errors from the release or
 /// branch-head lookup.
 pub async fn check_for_update(
     locked: &LockedPlugin,
-    metadata: Option<&PluginMetadata>,
+    record: Option<&PluginRecord>,
+    policy: ReleasePolicy,
     options: UpdateOptions,
 ) -> Result<UpdateCheck> {
     let force = options.mode == UpdateMode::Force;
 
-    let (owner, repo) = locked.repository.split_once('/').ok_or_else(|| {
-        RegistryError::GitHub(format!("invalid repository: {}", locked.repository))
-    })?;
-    let clone_url = format!("https://github.com/{owner}/{repo}.git");
-
     match &locked.pin {
         PinKind::Release => {
-            let latest = match (options.api_check, metadata) {
-                (ApiCheck::Enforce, Some(meta)) => meta
-                    .compatible_release(options.channel)?
-                    .version
-                    .to_string(),
-                _ => GitHubClient::new(owner, repo)?
-                    .latest_release(options.channel)
-                    .await?
-                    .version()
-                    .to_string(),
+            let latest = match (locked.source, record) {
+                (InstallSource::Registry, None) => {
+                    return Err(RegistryError::Lockfile(
+                        "a registry plugin's lockfile entry names no registry; reinstall it"
+                            .to_string(),
+                    ));
+                }
+                (InstallSource::Registry, Some(record)) => match options.api_check {
+                    ApiCheck::Enforce => record.compatible_release(options.channel, policy)?,
+                    ApiCheck::Ignore => record.newest_release(options.channel, policy)?,
+                }
+                .version
+                .to_string(),
+                _ => {
+                    let (owner, repo) = owner_repo(locked)?;
+                    GitHubClient::new(owner, repo)?
+                        .latest_release(options.channel)
+                        .await?
+                        .version()
+                        .to_string()
+                }
             };
             let should_update = force || needs_update(&locked.version, &latest);
             Ok(UpdateCheck {
@@ -161,6 +178,8 @@ pub async fn check_for_update(
             })
         }
         PinKind::Branch { name } => {
+            let (owner, repo) = owner_repo(locked)?;
+            let clone_url = format!("https://github.com/{owner}/{repo}.git");
             let head = crate::source::remote_branch_head(&clone_url, name).await?;
             let changed = locked.commit.as_deref() != Some(head.as_str());
             Ok(UpdateCheck {
@@ -202,40 +221,43 @@ pub fn release_selector(installed: &str, latest: &str) -> RefSelector {
     }
 }
 
-/// Check plugin `name` for an update and reinstall it from the same source and
-/// install method when one is available or `options.mode` forces it.
+/// Check plugin `name` for an update and reinstall it from the same source,
+/// registry and install method when one is available or `options.mode`
+/// forces it. The caller holds the [install lock](crate::lock).
 ///
 /// # Errors
 ///
 /// Returns [`RegistryError::NotInstalled`] if `name` is not in the lockfile,
 /// [`RegistryError::InvalidPlugin`] for local installs that need reinstalling,
-/// and any error from fetching registry metadata, [`check_for_update`],
-/// resolution or installation (including API compatibility failures).
+/// [`RegistryError::UnknownRegistry`] or [`RegistryError::PluginNotFound`]
+/// when the registry the plugin came from no longer lists it, and any error
+/// from [`check_for_update`], resolution or installation (including API
+/// compatibility failures).
 pub async fn update_plugin(
     name: &str,
     lockfile: &Lockfile,
-    registry_client: &RegistryClient,
-    plugins_dir: &Path,
-    platform: &Platform,
+    rctx: &ResolveContext<'_>,
+    ictx: &InstallContext<'_>,
     options: UpdateOptions,
+    observer: &dyn ProgressObserver,
 ) -> Result<UpdateOutcome> {
     let locked = lockfile
         .plugins
         .get(name)
         .ok_or_else(|| RegistryError::NotInstalled(name.to_string()))?;
+    let registry = locked.registry.as_ref().map(|r| r.name.clone());
 
-    let (owner, repo) = locked.repository.split_once('/').ok_or_else(|| {
-        RegistryError::GitHub(format!("invalid repository: {}", locked.repository))
-    })?;
-
-    let metadata = match (&locked.source, &locked.pin) {
-        (InstallSource::Registry, PinKind::Release) => {
-            Some(registry_client.fetch_plugin_metadata(name).await?)
+    let record = match (locked.source, &locked.pin, &registry) {
+        (InstallSource::Registry, PinKind::Release, Some(registry)) => {
+            Some(rctx.registries.find(name, Some(registry))?.1)
         }
         _ => None,
     };
+    let policy = ReleasePolicy {
+        require_verified: rctx.require_verified,
+    };
 
-    let check = check_for_update(locked, metadata.as_ref(), options).await?;
+    let check = check_for_update(locked, record, policy, options).await?;
     if !check.should_update {
         return Ok(UpdateOutcome {
             name: name.to_string(),
@@ -254,12 +276,17 @@ pub async fn update_plugin(
     let specifier = PluginSpecifier {
         name: name.to_string(),
         selector: check.selector,
+        registry,
         source: match locked.source {
             InstallSource::Registry => SpecifierSource::Registry,
-            InstallSource::Direct => SpecifierSource::Direct {
-                owner: owner.to_string(),
-                repo: repo.to_string(),
-            },
+            InstallSource::Direct => {
+                let (owner, repo) = owner_repo(locked)?;
+                SpecifierSource::Direct {
+                    owner: owner.to_string(),
+                    repo: repo.to_string(),
+                    subdir: locked.subdir.clone(),
+                }
+            }
             // The CLI skips local plugins before calling update; defensive guard.
             InstallSource::Local => {
                 return Err(RegistryError::InvalidPlugin {
@@ -276,20 +303,18 @@ pub async fn update_plugin(
         channel: options.channel,
         api_check: options.api_check,
     };
-    let resolved =
-        crate::install::resolve_plugin(&specifier, registry_client, platform, resolve_options)
-            .await?;
+    let resolved = crate::install::resolve_plugin(&specifier, rctx, resolve_options).await?;
     let old_version = locked.version.clone();
     let new_version = resolved.version.clone();
-    let install_dir = plugins_dir.join(name);
+    let install_dir = ictx.plugins_dir.join(name);
     let before = installed_capabilities(&install_dir);
 
     install_resolved_plugin(
         resolved,
-        plugins_dir,
+        ictx,
         ExistingInstall::Replace,
         options.api_check,
-        &NullObserver,
+        observer,
     )
     .await?;
 

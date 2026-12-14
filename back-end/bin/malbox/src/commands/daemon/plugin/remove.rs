@@ -1,4 +1,4 @@
-use super::load_plugin_config;
+use super::{hold_install_lock, load_plugin_config};
 use clap::Parser;
 use malbox_cli_common::command::Command;
 use malbox_cli_common::context::Context;
@@ -14,8 +14,9 @@ pub(crate) struct RemoveCommand {
 
 impl Command for RemoveCommand {
     async fn execute(self, _ctx: &Context) -> Result<()> {
-        let (plugins_config, _) = load_plugin_config().await?;
+        let plugins_config = load_plugin_config().await?;
         let plugins_dir = &plugins_config.directory;
+        let _lock = hold_install_lock(plugins_dir)?;
 
         let lockfile_path = Lockfile::lockfile_path(plugins_dir);
         let lockfile =

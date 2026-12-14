@@ -1,4 +1,7 @@
-use super::{ReleaseFlags, api_label, confirm_reinstall, load_plugin_config};
+use super::{
+    RegistryFlags, ReleaseFlags, api_label, confirm_reinstall, contexts, failed, hold_install_lock,
+    load_plugin_config, open_registries,
+};
 use crate::utils::install_renderer::InstallRenderer;
 use clap::Parser;
 use malbox_cli_common::command::Command;
@@ -6,13 +9,14 @@ use malbox_cli_common::context::Context;
 use malbox_cli_common::error::{CliError, Result};
 use malbox_cli_common::utils::format::Brand;
 use malbox_installer::Channel;
-use malbox_plugin_registry::client::RegistryClient;
 use malbox_plugin_registry::deps::{UnmetDependency, UnmetReason};
 use malbox_plugin_registry::install::{ExistingInstall, install_resolved_plugin, resolve_plugin};
+use malbox_plugin_registry::registries::RegistrySet;
 use malbox_plugin_registry::resolve::{
-    InstallStrategy, Platform, RefSelector, RequestedStrategy, ResolveOptions, SpecifierSource,
+    InstallStrategy, RefSelector, RequestedStrategy, ResolveOptions, SpecifierSource,
     parse_specifier, resolve_selector,
 };
+use malbox_plugin_registry::target::Target;
 
 #[derive(Parser)]
 pub(crate) struct InstallCommand {
@@ -39,12 +43,19 @@ pub(crate) struct InstallCommand {
     #[arg(long, value_name = "SHA", conflicts_with_all = ["release", "branch", "prebuilt"])]
     rev: Option<String>,
 
+    /// Subdirectory of the repository holding the plugin; owner/repo installs only
+    #[arg(long, value_name = "DIR")]
+    path: Option<String>,
+
     /// Overwrite existing installation
     #[arg(long)]
     force: bool,
 
     #[command(flatten)]
     release_flags: ReleaseFlags,
+
+    #[command(flatten)]
+    registry_flags: RegistryFlags,
 }
 
 /// Where the plugin artifact comes from; drives step list, header and summary.
@@ -68,13 +79,12 @@ impl InstallMethod {
             // Local steps stream in from install_from_local (build or copy);
             // no fixed pending list, since we do not know which until it runs.
             Self::Local => {}
-            Self::Source => renderer.add_pending_steps(&[
-                "Cloning repository",
-                "Detecting build system",
-                "Building release binary",
-                "Validating plugin manifest",
-                "Installing to plugins directory",
-            ]),
+            // Build step names depend on the plugin kind and target, and
+            // steps reported later are appended in order, so only the fixed
+            // leading steps are pre-listed.
+            Self::Source => {
+                renderer.add_pending_steps(&["Cloning repository", "Detecting build system"]);
+            }
             Self::Prebuilt => renderer.add_pending_steps(&[
                 "Downloading asset",
                 "Extracting archive",
@@ -121,7 +131,33 @@ impl InstallCommand {
             self.branch.clone(),
             self.rev.clone(),
         )
-        .map_err(|e| CliError::CommandFailed(e.to_string()))?;
+        .map_err(failed)?;
+
+        match (&mut specifier.source, &self.path) {
+            (SpecifierSource::Direct { subdir, .. }, path) => subdir.clone_from(path),
+            (_, Some(_)) => {
+                return Err(CliError::CommandFailed(
+                    "--path only applies to owner/repo".into(),
+                ));
+            }
+            (_, None) => {}
+        }
+        match specifier.source {
+            SpecifierSource::Registry => {
+                specifier.registry.clone_from(&self.registry_flags.registry);
+            }
+            _ if self.registry_flags.registry.is_some() => {
+                return Err(CliError::CommandFailed(
+                    "--registry only applies to registry plugin names".into(),
+                ));
+            }
+            SpecifierSource::Direct { .. } if self.registry_flags.offline.offline => {
+                return Err(CliError::CommandFailed(
+                    "--offline does not apply to owner/repo, which always contacts GitHub".into(),
+                ));
+            }
+            _ => {}
+        }
 
         let is_source_ref = matches!(
             specifier.selector,
@@ -140,47 +176,49 @@ impl InstallCommand {
 
 impl Command for InstallCommand {
     async fn execute(self, ctx: &Context) -> Result<()> {
-        let (plugins_config, registry_config) = load_plugin_config().await?;
+        let plugins_config = load_plugin_config().await?;
         let plugins_dir = &plugins_config.directory;
-        let platform = Platform::current();
 
-        let mut specifier =
-            parse_specifier(&self.plugin).map_err(|e| CliError::CommandFailed(e.to_string()))?;
+        let mut specifier = parse_specifier(&self.plugin).map_err(failed)?;
 
         let is_local = matches!(specifier.source, SpecifierSource::Local { .. });
         let strategy = self.requested_strategy(&mut specifier)?;
-
-        let client = RegistryClient::new(
-            &registry_config.repository,
-            registry_config.cache_dir.clone(),
-        )
-        .map_err(|e| CliError::CommandFailed(e.to_string()))?;
 
         if is_local {
             println!("  \u{25b8} Reading local plugin...");
         } else {
             println!("  \u{25b8} Fetching plugin metadata...");
         }
+        // Only a registry lookup reads the registries.
+        let registries = if matches!(specifier.source, SpecifierSource::Registry) {
+            let mode = self.registry_flags.offline.mode(&plugins_config);
+            open_registries(&plugins_config, mode).await?
+        } else {
+            RegistrySet::default()
+        };
+        let (resolve_ctx, install_ctx) = contexts(&plugins_config, &registries);
 
         let options = ResolveOptions {
             strategy,
             channel: self.release_flags.channel(),
             api_check: self.release_flags.api_check(),
         };
-        let resolved = resolve_plugin(&specifier, &client, &platform, options)
+        let resolved = resolve_plugin(&specifier, &resolve_ctx, options)
             .await
-            .map_err(|e| CliError::CommandFailed(e.to_string()))?;
+            .map_err(failed)?;
 
         if matches!(strategy, RequestedStrategy::PrebuiltWithFallback)
             && matches!(resolved.strategy, InstallStrategy::Source { .. })
         {
-            warn_no_prebuilt(&specifier.name, &platform);
+            warn_no_prebuilt(&resolved.name);
             if !ctx.yes && !confirm_build_from_source()? {
                 println!("  Installation cancelled.");
                 return Ok(());
             }
         }
 
+        // Ask before taking the lock: a concurrent install that lands in
+        // between surfaces as an "already installed" error, not a stalled prompt.
         let installed = plugins_dir.join(&resolved.name).exists();
         let force = if installed {
             if !(self.force
@@ -198,6 +236,7 @@ impl Command for InstallCommand {
         } else {
             self.force
         };
+        let _lock = hold_install_lock(plugins_dir)?;
 
         let method = if is_local {
             InstallMethod::Local
@@ -217,13 +256,13 @@ impl Command for InstallCommand {
         };
         let outcome = install_resolved_plugin(
             resolved,
-            plugins_dir,
+            &install_ctx,
             existing,
             options.api_check,
             &renderer,
         )
         .await
-        .map_err(|e| CliError::CommandFailed(e.to_string()))?;
+        .map_err(failed)?;
 
         let method = method.summary();
         renderer.finish_line(&format!(
@@ -266,12 +305,12 @@ fn print_unmet_deps(unmet_deps: &[UnmetDependency]) {
     }
 }
 
-fn warn_no_prebuilt(name: &str, platform: &Platform) {
+fn warn_no_prebuilt(name: &str) {
     println!(
         "  {} No prebuilt asset for {} on {}",
         Brand::warning().apply_to("\u{26a0}"),
         name,
-        platform.asset_suffix()
+        Target::host().map_or("this host", Target::as_str)
     );
 }
 

@@ -1,4 +1,5 @@
 use crate::error::{RegistryError, Result};
+use crate::target::Target;
 use malbox_plugin_manifest::api::ApiVersion;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -45,17 +46,22 @@ pub struct LockedPlugin {
     pub source: InstallSource,
     /// Whether a prebuilt asset or a source build was installed.
     pub install_method: InstallMethod,
-    /// Name of the downloaded release asset for prebuilt installs.
-    pub asset: Option<String>,
-    /// `sha256:<hex>` digest of the downloaded asset for prebuilt installs.
-    /// `None` for source and local installs, which `commit` and `path`
-    /// identify instead.
-    pub checksum: Option<String>,
+    /// Registry the plugin was installed from; updates stay on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<LockedRegistry>,
+    /// Subdirectory of the repository holding the plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subdir: Option<String>,
+    /// The downloaded archives of a prebuilt install. Empty for source and
+    /// local installs, which `commit` and `path` identify instead.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assets: Vec<LockedAsset>,
     /// RFC 3339 timestamp of the installation.
     pub installed_at: String,
     /// Ref the install tracks; drives update behaviour.
     pub pin: PinKind,
-    /// Commit SHA built for source installs.
+    /// Commit SHA that was built for source installs, or that a registry
+    /// release was built from.
     pub commit: Option<String>,
     /// Source directory for local installs.
     pub path: Option<String>,
@@ -67,8 +73,27 @@ pub struct LockedPlugin {
     pub datasets: BTreeMap<String, String>,
 }
 
+/// The registry a plugin was installed from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockedRegistry {
+    /// Configured registry name.
+    pub name: String,
+    /// Registry revision the release was read from; `None` for registries
+    /// that are local directories.
+    pub rev: Option<String>,
+}
+
+/// One downloaded archive of a prebuilt install.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockedAsset {
+    /// What the archive runs on.
+    pub target: Target,
+    /// SHA-256 of the archive as lowercase hex.
+    pub sha256: String,
+}
+
 /// Where an installed plugin came from.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[expect(
     clippy::exhaustive_enums,
@@ -84,7 +109,7 @@ pub enum InstallSource {
 }
 
 /// Whether the plugin was installed from a prebuilt asset or built from source.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum InstallMethod {
@@ -136,7 +161,7 @@ fn short_commit(sha: &str) -> &str {
 
 impl Lockfile {
     /// The only lockfile schema version this build reads and writes.
-    pub const SCHEMA_VERSION: u32 = 3;
+    pub const SCHEMA_VERSION: u32 = 4;
 
     /// Lockfile with no plugins.
     #[must_use]

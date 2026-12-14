@@ -1,6 +1,6 @@
-use crate::client::Cache;
-use crate::index::{Dependency, PluginMetadata};
+use crate::catalog::Dependency;
 use crate::lockfile::{InstallSource, Lockfile, PinKind};
+use crate::registries::RegistrySet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -101,8 +101,16 @@ pub enum StartupDepIssue {
         /// The unmet dependency.
         dependency: UnmetDependency,
     },
-    /// The lockfile or a cached metadata file could not be read or parsed, so
-    /// its dependencies were not checked.
+    /// The installed version of a registry plugin was withdrawn.
+    Yanked {
+        /// Installed plugin.
+        plugin: String,
+        /// Installed version.
+        version: String,
+        /// Why the release was withdrawn.
+        reason: String,
+    },
+    /// The lockfile could not be read or parsed, so nothing was checked.
     Unreadable {
         /// File that could not be used.
         path: PathBuf,
@@ -117,6 +125,14 @@ impl fmt::Display for StartupDepIssue {
             Self::Unmet { plugin, dependency } => {
                 write!(f, "plugin '{plugin}' requires {dependency}")
             }
+            Self::Yanked {
+                plugin,
+                version,
+                reason,
+            } => write!(
+                f,
+                "{plugin} {version} was yanked from its registry: {reason}"
+            ),
             Self::Unreadable { path, reason } => write!(
                 f,
                 "cannot check plugin dependencies using {}: {reason}",
@@ -126,11 +142,12 @@ impl fmt::Display for StartupDepIssue {
     }
 }
 
-/// Unmet registry dependencies of installed plugins, using only cached
-/// metadata (no network). Plugins with no cached metadata are skipped;
-/// unreadable lockfiles and metadata are reported as issues. Sorted by plugin.
+/// Unmet registry dependencies and yanked versions of installed registry
+/// plugins, judged by the loaded `registries` (no network). A plugin whose
+/// registry is not loaded, or no longer lists it, is skipped; an unreadable
+/// lockfile is reported as the only issue. Sorted by plugin.
 #[must_use]
-pub fn check_startup_deps(plugins_dir: &Path, cache_dir: &Path) -> Vec<StartupDepIssue> {
+pub fn check_startup_deps(plugins_dir: &Path, registries: &RegistrySet) -> Vec<StartupDepIssue> {
     let lockfile_path = Lockfile::lockfile_path(plugins_dir);
     let lockfile = match Lockfile::load(&lockfile_path) {
         Ok(lockfile) => lockfile,
@@ -142,39 +159,35 @@ pub fn check_startup_deps(plugins_dir: &Path, cache_dir: &Path) -> Vec<StartupDe
         }
     };
 
-    let cache = Cache::new(cache_dir.to_path_buf());
-    let mut registry_plugins: Vec<&String> = lockfile
+    let mut registry_plugins: Vec<_> = lockfile
         .plugins
         .iter()
-        .filter(|(_, plugin)| matches!(plugin.source, InstallSource::Registry))
-        .map(|(name, _)| name)
+        .filter(|(_, plugin)| plugin.source == InstallSource::Registry)
         .collect();
-    registry_plugins.sort();
+    registry_plugins.sort_by_key(|(name, _)| name.as_str());
 
     let mut issues = Vec::new();
-    for name in registry_plugins {
-        let key = format!("plugins/{name}.json");
-        let unreadable = |reason: String| StartupDepIssue::Unreadable {
-            path: cache_dir.join(&key),
-            reason,
+    for (name, locked) in registry_plugins {
+        let Some(record) = locked
+            .registry
+            .as_ref()
+            .and_then(|registry| registries.get(&registry.name))
+            .and_then(|registry| registry.catalog.plugins.get(name))
+        else {
+            continue;
         };
-        let bytes = match cache.read(&key) {
-            Ok(Some((bytes, _))) => bytes,
-            Ok(None) => continue,
-            Err(e) => {
-                issues.push(unreadable(e.to_string()));
-                continue;
-            }
-        };
-        let metadata = match PluginMetadata::from_json(&bytes, name) {
-            Ok(metadata) => metadata,
-            Err(e) => {
-                issues.push(unreadable(e.to_string()));
-                continue;
-            }
-        };
+        if locked.pin == PinKind::Release
+            && let Ok(version) = semver::Version::parse(&locked.version)
+            && let Some(reason) = record.release(&version).and_then(|r| r.yanked.clone())
+        {
+            issues.push(StartupDepIssue::Yanked {
+                plugin: name.clone(),
+                version: locked.version.clone(),
+                reason,
+            });
+        }
         issues.extend(
-            check_soft_deps(&metadata.requires, &lockfile)
+            check_soft_deps(&record.requires, &lockfile)
                 .into_iter()
                 .map(|dependency| StartupDepIssue::Unmet {
                     plugin: name.clone(),

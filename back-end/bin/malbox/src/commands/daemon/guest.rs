@@ -16,6 +16,7 @@ use std::path::PathBuf;
     after_help = "Examples:\n  \
                   malbox daemon guest profile default --platform windows --plugins scanner\n  \
                   malbox daemon guest build --source ./my-agent --build-preset hardened --count 4\n  \
+                  malbox daemon guest build yara-scanner --build-preset hardened\n  \
                   malbox daemon guest validate ./my-agent.exe --build-preset hardened\n  \
                   malbox daemon guest variants my-agent"
 )]
@@ -38,10 +39,13 @@ enum GuestCommands {
 }
 
 #[derive(Args)]
+#[command(group(clap::ArgGroup::new("from").required(true).args(["plugin", "source"])))]
 struct BuildArgs {
+    /// Installed guest plugin to build from its recorded source commit
+    plugin: Option<String>,
     /// Guest plugin source directory (with plugin.toml)
     #[arg(long)]
-    source: PathBuf,
+    source: Option<PathBuf>,
     /// Build preset [default: `[guest] default_build_preset`]
     #[arg(long)]
     build_preset: Option<String>,
@@ -187,18 +191,76 @@ fn preset_error(e: &malbox_build_preset::PresetError) -> CliError {
     CliError::CommandFailed(e.to_string())
 }
 
+/// Check the sources of the installed plugin `name` out into `dest`, at the
+/// commit its lockfile entry records; returns the plugin's source directory.
+async fn installed_plugin_source(
+    name: &str,
+    dest: &std::path::Path,
+    renderer: &InstallRenderer,
+) -> Result<PathBuf> {
+    use crate::commands::daemon::plugin::{failed, load_plugin_config};
+    use malbox_plugin_registry::lockfile::Lockfile;
+    use malbox_plugin_registry::resolve::SourceRef;
+
+    let plugins = load_plugin_config().await?;
+    let lockfile = Lockfile::load(&Lockfile::lockfile_path(&plugins.directory)).map_err(failed)?;
+    let locked = lockfile.plugins.get(name).ok_or_else(|| {
+        CliError::CommandFailed(format!("plugin '{name}' is not installed or not tracked"))
+    })?;
+    let commit = locked
+        .commit
+        .as_ref()
+        .filter(|commit| !commit.is_empty() && !locked.repository.is_empty())
+        .ok_or_else(|| {
+            CliError::CommandFailed(format!(
+                "{name} has no recorded source commit; pass --source <dir>"
+            ))
+        })?;
+    malbox_plugin_registry::source::checkout(
+        &format!("https://github.com/{}.git", locked.repository),
+        &SourceRef::Commit(commit.clone()),
+        dest,
+        name,
+        renderer,
+    )
+    .await
+    .map_err(failed)?;
+    Ok(match &locked.subdir {
+        Some(subdir) => dest.join(subdir),
+        None => dest.to_path_buf(),
+    })
+}
+
 async fn build(args: BuildArgs) -> Result<()> {
     let guest = load_guest_config().await?;
     let presets = PresetStore::new(&guest.build_presets_dir);
     let name = args.build_preset.unwrap_or(guest.default_build_preset);
     let preset = presets.load(&name).map_err(|e| preset_error(&e))?;
     let store = VariantStore::new(&guest.variants_dir);
+    let what = match (&args.plugin, &args.source) {
+        (Some(plugin), _) => plugin.clone(),
+        (None, Some(source)) => source.display().to_string(),
+        (None, None) => String::new(),
+    };
     let renderer = InstallRenderer::new(format!(
-        "\u{27d0} Building guest variants of {} with build preset {name}",
-        args.source.display()
+        "\u{27d0} Building guest variants of {what} with build preset {name}"
     ));
+    // Keeps the checkout of an installed plugin's sources for the build.
+    let checkout;
+    let source = match (args.source, &args.plugin) {
+        (Some(source), _) => source,
+        (None, Some(plugin)) => {
+            checkout = tempfile::tempdir()?;
+            installed_plugin_source(plugin, checkout.path(), &renderer).await?
+        }
+        (None, None) => {
+            return Err(CliError::CommandFailed(
+                "name an installed plugin or pass --source <dir>".into(),
+            ));
+        }
+    };
     let variants = malbox_plugin_registry::variants::build_variants(
-        &args.source,
+        &source,
         &preset,
         presets.dir(),
         &args.platform,
@@ -207,7 +269,7 @@ async fn build(args: BuildArgs) -> Result<()> {
         &renderer,
     )
     .await
-    .map_err(|e| CliError::CommandFailed(e.to_string()))?;
+    .map_err(crate::commands::daemon::plugin::failed)?;
     renderer.finish_line(&format!(
         "{} variants stored in {}",
         variants.len(),

@@ -83,12 +83,12 @@ fn tarball_asset_name_must_match_manifest() {
     let dir = tmp.path().join("py-hello");
     write_script_plugin(&dir, &PLUGIN_API.to_string());
 
-    let good = pack(&dir, "py-hello-v0.3.0-x86_64-linux.tar.gz");
+    let good = pack(&dir, "py-hello-0.3.0-any.tar.gz");
     let report = verify_plugin(&good);
     assert!(report.is_ok(), "{:?}", report.problems);
     assert!(report.compatible);
 
-    let stale = pack(&dir, "py-hello-v0.2.0-x86_64-linux.tar.gz");
+    let stale = pack(&dir, "py-hello-0.2.0-any.tar.gz");
     let report = verify_plugin(&stale);
     assert!(report.compatible);
     assert_eq!(report.problems.len(), 1, "{:?}", report.problems);

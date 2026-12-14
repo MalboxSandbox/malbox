@@ -13,7 +13,7 @@ pub(crate) struct ListCommand;
 
 impl Command for ListCommand {
     async fn execute(self, _ctx: &Context) -> Result<()> {
-        let (plugins_config, _) = load_plugin_config().await?;
+        let plugins_config = load_plugin_config().await?;
         let plugins_dir = &plugins_config.directory;
         let lockfile_path = Lockfile::lockfile_path(plugins_dir);
         let lockfile = Lockfile::load(&lockfile_path)
@@ -48,10 +48,17 @@ impl Command for ListCommand {
                 "?".into()
             };
 
-            let source = match plugin.source {
-                malbox_plugin_registry::lockfile::InstallSource::Registry => "registry",
-                malbox_plugin_registry::lockfile::InstallSource::Direct => "direct",
-                malbox_plugin_registry::lockfile::InstallSource::Local => "local",
+            let source = match (plugin.source, &plugin.registry) {
+                (malbox_plugin_registry::lockfile::InstallSource::Registry, Some(registry)) => {
+                    format!("registry:{}", registry.name)
+                }
+                (malbox_plugin_registry::lockfile::InstallSource::Registry, None) => {
+                    "registry".to_string()
+                }
+                (malbox_plugin_registry::lockfile::InstallSource::Direct, _) => {
+                    "direct".to_string()
+                }
+                (malbox_plugin_registry::lockfile::InstallSource::Local, _) => "local".to_string(),
             };
 
             if plugin.api.is_some_and(|api| check_compatible(api).is_err()) {

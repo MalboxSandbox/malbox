@@ -44,7 +44,8 @@ pub struct PluginManifest {
     /// How the plugin takes part in a detonation.
     #[serde(default)]
     pub detonation: DetonationConfig,
-    /// Guest only: how `malbox daemon guest build` builds build preset variants.
+    /// How the plugin is built from source: by `malbox daemon plugin package`,
+    /// source installs and, for guest plugins, `malbox daemon guest build`.
     #[serde(default)]
     pub build: Option<BuildConfig>,
 }
@@ -456,29 +457,29 @@ impl std::fmt::Display for DetonatorCapability {
 /// Guest platforms a `[detonation] helper` may be supplied for.
 const HELPER_PLATFORMS: [&str; 2] = ["windows-x64", "linux-x64"];
 
-/// `[build]` table of a guest plugin: what build preset builds compile.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// `[build]` table: what a source build of the plugin compiles.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildConfig {
     /// Cargo package to build (`cargo build -p`).
     #[serde(default)]
     pub package: Option<String>,
-    /// Built binary name without `.exe`; default `[plugin] binary`, else the
-    /// plugin name.
+    /// Built binary name without `.exe` (for a WASM plugin, the built
+    /// component's file stem); default `[plugin] binary`, else the plugin
+    /// name.
     #[serde(default)]
     pub artifact: Option<String>,
-    /// Guest platforms to build for (`windows-x64`, `linux-x64`).
-    #[serde(default = "all_platforms")]
-    pub platforms: Vec<String>,
+    /// Guest plugins only: guest platforms to build for (`windows-x64`,
+    /// `linux-x64`); both when unset.
+    #[serde(default)]
+    pub platforms: Option<Vec<String>>,
 }
 
-impl Default for BuildConfig {
-    fn default() -> Self {
-        Self {
-            package: None,
-            artifact: None,
-            platforms: all_platforms(),
-        }
+impl BuildConfig {
+    /// Guest platforms to build for: `platforms`, else every guest platform.
+    #[must_use]
+    pub fn guest_platforms(&self) -> Vec<String> {
+        self.platforms.clone().unwrap_or_else(all_platforms)
     }
 }
 
@@ -635,11 +636,25 @@ fn validate_build(manifest: &PluginManifest) -> Result<(), ManifestError> {
     let Some(build) = &manifest.build else {
         return Ok(());
     };
+    let Some(platforms) = build.platforms.as_deref() else {
+        return Ok(());
+    };
     if manifest.plugin.plugin_type != PluginTypeConfig::Guest {
-        return Err(invalid("[build] is only valid for guest plugins"));
+        return Err(invalid("[build] platforms is only valid for guest plugins"));
     }
-    if let Some(platform) = build
-        .platforms
+    if platforms.is_empty() {
+        return Err(invalid("[build] platforms must name at least one platform"));
+    }
+    if let Some((_, platform)) = platforms
+        .iter()
+        .enumerate()
+        .find(|&(i, p)| platforms[..i].contains(p))
+    {
+        return Err(invalid(format!(
+            "[build] platforms lists '{platform}' twice"
+        )));
+    }
+    if let Some(platform) = platforms
         .iter()
         .find(|p| !HELPER_PLATFORMS.contains(&p.as_str()))
     {

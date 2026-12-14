@@ -997,17 +997,37 @@ fn wasm_plugins_reject_detonation() {
 }
 
 #[test]
-fn build_table_is_for_guest_plugins_with_known_platforms() {
+fn build_platforms_are_for_guest_plugins_and_known() {
     let m = parse_str("\n[build]\npackage = \"agent\"\n", GUEST_HEAD).unwrap();
     let build = m.build.unwrap();
     assert_eq!(build.package.as_deref(), Some("agent"));
-    assert_eq!(build.platforms, ["windows-x64", "linux-x64"]);
+    assert_eq!(build.platforms, None);
+    assert_eq!(build.guest_platforms(), ["windows-x64", "linux-x64"]);
+    let m = parse_str("\n[build]\nplatforms = [\"linux-x64\"]\n", GUEST_HEAD).unwrap();
+    assert_eq!(m.build.unwrap().guest_platforms(), ["linux-x64"]);
+    let m = parse_str("\n[build]\nartifact = \"tool\"\n", HOST_HEAD).unwrap();
+    assert_eq!(m.build.unwrap().artifact.as_deref(), Some("tool"));
     assert_invalid(
-        parse_str("\n[build]\n", HOST_HEAD),
-        "[build] is only valid for guest plugins",
+        parse_str("\n[build]\nplatforms = [\"linux-x64\"]\n", HOST_HEAD),
+        "[build] platforms is only valid for guest plugins",
     );
     assert_invalid(
         parse_str("\n[build]\nplatforms = [\"macos-arm64\"]\n", GUEST_HEAD),
         "[build] platforms: unknown platform 'macos-arm64'",
+    );
+}
+
+#[test]
+fn build_platforms_must_be_non_empty_and_distinct() {
+    assert_invalid(
+        parse_str("\n[build]\nplatforms = []\n", GUEST_HEAD),
+        "[build] platforms must name at least one platform",
+    );
+    assert_invalid(
+        parse_str(
+            "\n[build]\nplatforms = [\"linux-x64\", \"windows-x64\", \"linux-x64\"]\n",
+            GUEST_HEAD,
+        ),
+        "[build] platforms lists 'linux-x64' twice",
     );
 }

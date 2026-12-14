@@ -1,14 +1,18 @@
-use super::{ReleaseFlags, confirm_reinstall, load_plugin_config};
+use super::{
+    OfflineFlag, ReleaseFlags, confirm_reinstall, contexts, failed, hold_install_lock,
+    load_plugin_config, open_registries,
+};
+use crate::utils::install_renderer::InstallRenderer;
 use clap::Parser;
 use malbox_cli_common::command::Command;
 use malbox_cli_common::context::Context;
 use malbox_cli_common::error::{CliError, Result};
-use malbox_plugin_registry::client::RegistryClient;
-use malbox_plugin_registry::lockfile::{Lockfile, PinKind};
-use malbox_plugin_registry::resolve::Platform;
+use malbox_installer::ProgressObserver;
+use malbox_plugin_registry::lockfile::{LockedPlugin, Lockfile, PinKind};
 use malbox_plugin_registry::update::{
     CapabilityChange, UpdateMode, UpdateOptions, UpdateOutcome, update_plugin,
 };
+use std::sync::LazyLock;
 
 #[derive(Parser)]
 pub(crate) struct UpdateCommand {
@@ -21,30 +25,41 @@ pub(crate) struct UpdateCommand {
 
     #[command(flatten)]
     release_flags: ReleaseFlags,
+
+    #[command(flatten)]
+    offline: OfflineFlag,
 }
 
 impl Command for UpdateCommand {
     async fn execute(self, ctx: &Context) -> Result<()> {
-        let (plugins_config, registry_config) = load_plugin_config().await?;
+        let plugins_config = load_plugin_config().await?;
         let plugins_dir = &plugins_config.directory;
-        let platform = Platform::current();
+        let mut lock = Some(hold_install_lock(plugins_dir)?);
 
         let lockfile_path = Lockfile::lockfile_path(plugins_dir);
-        let lockfile =
-            Lockfile::load(&lockfile_path).map_err(|e| CliError::CommandFailed(e.to_string()))?;
+        let lockfile = Lockfile::load(&lockfile_path).map_err(failed)?;
 
         if lockfile.plugins.is_empty() {
             println!("  No tracked plugins to update.");
             return Ok(());
         }
 
-        let client = RegistryClient::new(
-            &registry_config.repository,
-            registry_config.cache_dir.clone(),
-        )
-        .map_err(|e| CliError::CommandFailed(e.to_string()))?;
-
         println!("  \u{25b8} Checking for updates...\n");
+        let registries =
+            open_registries(&plugins_config, self.offline.mode(&plugins_config)).await?;
+        let (resolve_ctx, install_ctx) = contexts(&plugins_config, &registries);
+        let update = async |name: &str, lockfile: &Lockfile, options: UpdateOptions| {
+            let renderer = UpdateRenderer::new(name);
+            update_plugin(
+                name,
+                lockfile,
+                &resolve_ctx,
+                &install_ctx,
+                options,
+                &renderer,
+            )
+            .await
+        };
 
         let plugin_names = self.target_names(&lockfile)?;
 
@@ -60,7 +75,7 @@ impl Command for UpdateCommand {
                 continue;
             }
             let options = self.update_options();
-            match update_plugin(name, &lockfile, &client, plugins_dir, &platform, options).await {
+            match update(name, &lockfile, options).await {
                 Ok(outcome) if outcome.updated => {
                     println!(
                         "  {:<20} {} \u{2192} {}   updated",
@@ -71,34 +86,28 @@ impl Command for UpdateCommand {
                 }
                 Ok(outcome) => {
                     // Up to date. For a single-target run, offer to reinstall.
-                    let locked = &lockfile.plugins[name];
-                    let prompt = if matches!(locked.pin, PinKind::Commit) {
-                        format!(
-                            "{} is pinned to {}. Rebuild the same commit? ",
-                            name,
-                            locked.pin.label(&locked.version)
-                        )
-                    } else {
-                        format!(
-                            "{} is up to date ({}). Reinstall? ",
-                            name, outcome.old_version
-                        )
-                    };
-
-                    if is_single && (self.force || ctx.yes || confirm_reinstall(&prompt)) {
-                        match update_plugin(
-                            name,
-                            &lockfile,
-                            &client,
-                            plugins_dir,
-                            &platform,
-                            UpdateOptions {
-                                mode: UpdateMode::Force,
-                                ..options
-                            },
-                        )
-                        .await
-                        {
+                    let reinstall = is_single
+                        && (self.force || ctx.yes || {
+                            // Never hold the install lock while waiting on the user.
+                            drop(lock.take());
+                            confirm_reinstall(&reinstall_prompt(
+                                name,
+                                &lockfile.plugins[name],
+                                &outcome.old_version,
+                            ))
+                        });
+                    if reinstall {
+                        let _relock = match lock {
+                            Some(_) => None,
+                            None => Some(hold_install_lock(plugins_dir)?),
+                        };
+                        // Another operation may have run while unlocked.
+                        let current = Lockfile::load(&lockfile_path).map_err(failed)?;
+                        let forced = UpdateOptions {
+                            mode: UpdateMode::Force,
+                            ..options
+                        };
+                        match update(name, &current, forced).await {
                             Ok(o2) => {
                                 println!(
                                     "  {:<20} {} \u{2192} {}   reinstalled",
@@ -155,6 +164,58 @@ impl UpdateCommand {
             channel: self.release_flags.channel(),
             api_check: self.release_flags.api_check(),
         }
+    }
+}
+
+/// Progress of one plugin's update, drawn from the first step on: a plugin
+/// that is up to date prints nothing.
+struct UpdateRenderer {
+    renderer: LazyLock<InstallRenderer, Box<dyn FnOnce() -> InstallRenderer + Send>>,
+}
+
+impl UpdateRenderer {
+    fn new(name: &str) -> Self {
+        let header = format!("\u{27d0} Updating {name}");
+        Self {
+            renderer: LazyLock::new(Box::new(move || InstallRenderer::new(header))),
+        }
+    }
+
+    fn renderer(&self) -> &InstallRenderer {
+        &self.renderer
+    }
+}
+
+impl ProgressObserver for UpdateRenderer {
+    fn step_started(&self, step: &str) {
+        self.renderer().step_started(step);
+    }
+    fn step_completed(&self, step: &str, detail: &str) {
+        self.renderer().step_completed(step, detail);
+    }
+    fn step_failed(&self, step: &str, error: &str) {
+        self.renderer().step_failed(step, error);
+    }
+    fn build_progress(&self, compiled: usize, total: usize, crate_name: &str) {
+        self.renderer().build_progress(compiled, total, crate_name);
+    }
+    fn build_output(&self, line: &str) {
+        self.renderer().build_output(line);
+    }
+    fn download_progress(&self, done: u64, total: Option<u64>, label: &str) {
+        self.renderer().download_progress(done, total, label);
+    }
+}
+
+/// Question asked before reinstalling an up-to-date plugin.
+fn reinstall_prompt(name: &str, locked: &LockedPlugin, current: &str) -> String {
+    if matches!(locked.pin, PinKind::Commit) {
+        format!(
+            "{name} is pinned to {}. Rebuild the same commit? ",
+            locked.pin.label(&locked.version)
+        )
+    } else {
+        format!("{name} is up to date ({current}). Reinstall? ")
     }
 }
 

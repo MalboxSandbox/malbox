@@ -1,22 +1,30 @@
-use crate::client::RegistryClient;
+use crate::catalog::{
+    PluginRecord, Provenance, ReleaseCapabilities, ReleasePolicy, ReleaseRecord, is_plain_subdir,
+};
 use crate::deps::{UnmetDependency, check_soft_deps};
+use crate::download::{FileUrls, PinnedAsset, fetch_pinned};
 use crate::error::{RegistryError, Result};
-use crate::index::PluginMetadata;
-use crate::lockfile::{InstallMethod, InstallSource, LockedPlugin, Lockfile, PinKind};
+use crate::lockfile::{
+    InstallMethod, InstallSource, LockedAsset, LockedPlugin, LockedRegistry, Lockfile, PinKind,
+};
 use crate::resolve::{
-    ApiCheck, InstallStrategy, Platform, PluginSpecifier, RefSelector, RequestedStrategy,
-    ResolveOptions, ResolvedPlugin, SourceRef, SpecifierSource, find_matching_asset,
+    ApiCheck, InstallContext, InstallStrategy, PluginSpecifier, RefSelector, RequestedStrategy,
+    ResolveContext, ResolveOptions, ResolvedPlugin, SourceRef, SpecifierSource,
+    find_matching_asset,
 };
 use crate::source;
+use crate::target::Target;
 use malbox_installer::github::{GitHubClient, Release, ReleaseAsset};
 use malbox_installer::progress::ProgressObserver;
 use malbox_plugin_manifest::api::{ApiVersion, check_compatible};
-use malbox_plugin_manifest::binary::{parse_plugin_manifest, resolve_plugin_api};
-use malbox_plugin_manifest::{Capabilities, ManifestError, Pins, PluginManifest};
+use malbox_plugin_manifest::binary::{PluginApiError, parse_plugin_manifest, resolve_plugin_api};
+use malbox_plugin_manifest::{Capabilities, ManifestError, Pins, PluginManifest, PluginTypeConfig};
 use std::path::{Path, PathBuf};
 
 /// Progress step listing the capabilities a WASM plugin is granted.
 const GRANT_STEP: &str = "Granting capabilities";
+const DOWNLOAD_STEP: &str = "Downloading asset";
+const EXTRACT_STEP: &str = "Extracting archive";
 
 /// What to do when the plugin's target directory already exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,121 +72,60 @@ pub struct InstalledPlugin {
 /// installed copy.
 #[derive(Debug, Clone, Default)]
 pub struct StageChecks {
-    /// Version the release tag promises; the manifest `[plugin] version` must
+    /// Version the release promises; the manifest `[plugin] version` must
     /// match it. `None` for branch, commit and local installs.
     pub expected_version: Option<String>,
+    /// Name the registry lists the plugin under; the manifest `[plugin]
+    /// name` must equal it. `None` for direct and local installs.
+    pub expected_name: Option<String>,
+    /// Capabilities the registry release declares; the manifest's
+    /// `[capabilities]` must equal them. `None` when the release lists none.
+    pub expected_capabilities: Option<ReleaseCapabilities>,
     /// Whether an incompatible or unreadable plugin API is rejected.
     pub api_check: ApiCheck,
-}
-
-/// Resolve `specifier` to a concrete source and install it into `plugins_dir`.
-///
-/// # Errors
-///
-/// Returns any error from [`resolve_plugin`] or [`install_resolved_plugin`].
-pub async fn resolve_and_install(
-    specifier: &PluginSpecifier,
-    registry_client: &RegistryClient,
-    plugins_dir: &Path,
-    platform: &Platform,
-    options: ResolveOptions,
-    existing: ExistingInstall,
-    observer: &dyn ProgressObserver,
-) -> Result<InstallOutcome> {
-    let resolved = resolve_plugin(specifier, registry_client, platform, options).await?;
-    install_resolved_plugin(resolved, plugins_dir, existing, options.api_check, observer).await
 }
 
 /// Resolve a specifier to a concrete install strategy, version and pin without
 /// installing anything.
 ///
-/// For registry plugins whose metadata lists releases, the latest-release
-/// selector picks the newest release on `options.channel` whose plugin API
-/// this host supports, unless the API check is ignored.
+/// A registry plugin's release is picked from the registry's release files:
+/// the newest one on `options.channel` that is not yanked, is verified when
+/// `ctx.require_verified` asks for it, and whose plugin API this host
+/// supports (unless the API check is ignored). No network is used for it.
 ///
 /// # Errors
 ///
 /// Returns [`RegistryError::InvalidPlugin`] or a manifest error for a bad local
-/// directory, [`RegistryError::PluginNotFound`] for an unknown registry name,
-/// [`RegistryError::NoCompatibleRelease`] when no listed release is compatible,
-/// [`RegistryError::IncompatibleApi`] when an explicitly requested release is
-/// listed with an incompatible API, [`RegistryError::NoPlatformAsset`] when a
-/// prebuilt-only install has no asset, and network/GitHub errors from the
-/// registry or release lookups.
+/// directory; for registry plugins [`RegistryError::PluginNotFound`],
+/// [`RegistryError::UnknownRegistry`], [`RegistryError::AmbiguousPlugin`],
+/// [`RegistryError::NoReleases`], [`RegistryError::NoCompatibleRelease`], and
+/// for an explicitly requested release [`RegistryError::ReleaseNotFound`],
+/// [`RegistryError::Yanked`], [`RegistryError::UnverifiedBuild`] or
+/// [`RegistryError::IncompatibleApi`]; [`RegistryError::DirectDisabled`] for an
+/// `owner/repo` specifier when those are switched off, and GitHub errors from
+/// its release lookup; [`RegistryError::NoPlatformAsset`] when a prebuilt-only
+/// install has no archive for this host.
 pub async fn resolve_plugin(
     specifier: &PluginSpecifier,
-    registry_client: &RegistryClient,
-    platform: &Platform,
+    ctx: &ResolveContext<'_>,
     options: ResolveOptions,
 ) -> Result<ResolvedPlugin> {
-    let (owner, repo, metadata, source) = match &specifier.source {
-        SpecifierSource::Local { path } => return resolve_local(path, options.api_check),
-        SpecifierSource::Registry => {
-            let index = registry_client.fetch_index().await?;
-            let entry = index
-                .find(&specifier.name)
-                .ok_or_else(|| RegistryError::PluginNotFound(specifier.name.clone()))?;
-
-            let (owner, repo) = entry.repository.split_once('/').ok_or_else(|| {
-                RegistryError::GitHub(format!("invalid repository: {}", entry.repository))
-            })?;
-
-            let meta = registry_client
-                .fetch_plugin_metadata(&specifier.name)
-                .await?;
-
-            (
-                owner.to_string(),
-                repo.to_string(),
-                Some(meta),
-                InstallSource::Registry,
-            )
-        }
-        SpecifierSource::Direct { owner, repo } => {
-            (owner.clone(), repo.clone(), None, InstallSource::Direct)
-        }
-    };
-
-    let clone_url = format!("https://github.com/{owner}/{repo}.git");
-
-    let (install_strategy, version, pin) = match &specifier.selector {
-        RefSelector::Branch(name) => (
-            InstallStrategy::Source {
-                clone_url,
-                source_ref: SourceRef::Named(name.clone()),
-            },
-            name.clone(),
-            PinKind::Branch { name: name.clone() },
-        ),
-        RefSelector::Commit(sha) => (
-            InstallStrategy::Source {
-                clone_url,
-                source_ref: SourceRef::Commit(sha.clone()),
-            },
-            sha.clone(),
-            PinKind::Commit,
-        ),
-        RefSelector::LatestRelease | RefSelector::Release(_) => {
-            let release = ReleaseTarget {
-                owner: &owner,
-                repo: &repo,
-                metadata: metadata.as_ref(),
+    match &specifier.source {
+        SpecifierSource::Local { path } => resolve_local(path, options.api_check),
+        SpecifierSource::Registry => resolve_registry(specifier, ctx, options),
+        SpecifierSource::Direct {
+            owner,
+            repo,
+            subdir,
+        } => {
+            let direct = Direct {
+                owner,
+                repo,
+                subdir: subdir.as_deref(),
             };
-            let (strat, version) =
-                resolve_release(specifier, &release, clone_url, platform, options).await?;
-            (strat, version, PinKind::Release)
+            resolve_direct(specifier, &direct, ctx, options).await
         }
-    };
-
-    Ok(ResolvedPlugin {
-        name: specifier.name.clone(),
-        version,
-        repository: format!("{owner}/{repo}"),
-        source,
-        metadata,
-        strategy: install_strategy,
-        pin,
-    })
+    }
 }
 
 /// Resolve a local plugin directory using the name and version from its manifest.
@@ -188,8 +135,11 @@ fn resolve_local(path: &Path, api_check: ApiCheck) -> Result<ResolvedPlugin> {
         name: manifest.plugin.name,
         version: manifest.plugin.version,
         repository: String::new(),
+        subdir: None,
         source: InstallSource::Local,
-        metadata: None,
+        registry: None,
+        record: None,
+        release: None,
         strategy: InstallStrategy::Local {
             path: path.to_path_buf(),
         },
@@ -197,162 +147,346 @@ fn resolve_local(path: &Path, api_check: ApiCheck) -> Result<ResolvedPlugin> {
     })
 }
 
-/// GitHub repository and registry metadata a release is picked from.
-struct ReleaseTarget<'a> {
+/// The strategy a release selector resolves to under `requested`: the
+/// prebuilt one when there is something to download, a source build when
+/// asked for or as the fallback.
+fn release_strategy(
+    requested: RequestedStrategy,
+    prebuilt: Option<InstallStrategy>,
+    from_source: InstallStrategy,
+    no_asset: impl FnOnce() -> RegistryError,
+) -> Result<InstallStrategy> {
+    match (requested, prebuilt) {
+        (RequestedStrategy::SourceOnly, _) | (RequestedStrategy::PrebuiltWithFallback, None) => {
+            Ok(from_source)
+        }
+        (RequestedStrategy::PrebuiltOnly, None) => Err(no_asset()),
+        (RequestedStrategy::PrebuiltOnly | RequestedStrategy::PrebuiltWithFallback, Some(p)) => {
+            Ok(p)
+        }
+    }
+}
+
+/// The release of `record` an explicit `name@version` asks for.
+fn explicit_release<'a>(
+    record: &'a PluginRecord,
+    version: &str,
+    ctx: &ResolveContext<'_>,
+    api_check: ApiCheck,
+) -> Result<&'a ReleaseRecord> {
+    let plugin = || record.name.clone();
+    let parsed = semver::Version::parse(Release::version_from_tag(version)).map_err(|e| {
+        RegistryError::InvalidSpecifier(format!("'{version}' is not a release version: {e}"))
+    })?;
+    let version = parsed.to_string();
+    let release = record
+        .release(&parsed)
+        .ok_or_else(|| RegistryError::ReleaseNotFound {
+            plugin: plugin(),
+            version: version.clone(),
+        })?;
+    if let Some(reason) = &release.yanked {
+        return Err(RegistryError::Yanked {
+            plugin: plugin(),
+            version,
+            reason: reason.clone(),
+        });
+    }
+    if ctx.require_verified && release.provenance == Provenance::None {
+        return Err(RegistryError::UnverifiedBuild {
+            plugin: plugin(),
+            version,
+        });
+    }
+    if api_check == ApiCheck::Enforce {
+        check_compatible(release.api).map_err(|source| RegistryError::IncompatibleApi {
+            plugin: plugin(),
+            version,
+            source,
+        })?;
+    }
+    Ok(release)
+}
+
+/// Resolve a plugin name through the loaded registries.
+fn resolve_registry(
+    specifier: &PluginSpecifier,
+    ctx: &ResolveContext<'_>,
+    options: ResolveOptions,
+) -> Result<ResolvedPlugin> {
+    let (registry, record) = ctx
+        .registries
+        .find(&specifier.name, specifier.registry.as_deref())?;
+    let policy = ReleasePolicy {
+        require_verified: ctx.require_verified,
+    };
+    let from_source = |source_ref| InstallStrategy::Source {
+        clone_url: format!("https://github.com/{}.git", record.repository),
+        source_ref,
+        subdir: record.path.clone(),
+    };
+
+    let (strategy, version, pin, release) = match &specifier.selector {
+        RefSelector::Branch(name) => (
+            from_source(SourceRef::Named(name.clone())),
+            name.clone(),
+            PinKind::Branch { name: name.clone() },
+            None,
+        ),
+        RefSelector::Commit(sha) => (
+            from_source(SourceRef::Commit(sha.clone())),
+            sha.clone(),
+            PinKind::Commit,
+            None,
+        ),
+        selector @ (RefSelector::LatestRelease | RefSelector::Release(_)) => {
+            let release = match (selector, options.api_check) {
+                (RefSelector::Release(version), api_check) => {
+                    explicit_release(record, version, ctx, api_check)?
+                }
+                (_, ApiCheck::Enforce) => record.compatible_release(options.channel, policy)?,
+                (_, ApiCheck::Ignore) => record.newest_release(options.channel, policy)?,
+            };
+            let assets: Vec<PinnedAsset> = release
+                .prebuilt_assets(record.plugin_type, ctx.host)
+                .into_iter()
+                .map(PinnedAsset::from)
+                .collect();
+            let prebuilt = (!assets.is_empty()).then(|| InstallStrategy::Pinned {
+                assets,
+                allow_file_urls: registry.is_local(),
+            });
+            let strategy = release_strategy(
+                options.strategy,
+                prebuilt,
+                from_source(SourceRef::Commit(release.commit.clone())),
+                || RegistryError::NoPlatformAsset {
+                    plugin: record.name.clone(),
+                    platform: match record.plugin_type {
+                        PluginTypeConfig::Guest => "guest".to_string(),
+                        PluginTypeConfig::Host => host_label(ctx.host),
+                    },
+                },
+            )?;
+            (
+                strategy,
+                release.version.to_string(),
+                PinKind::Release,
+                Some(release.clone()),
+            )
+        }
+    };
+
+    Ok(ResolvedPlugin {
+        name: record.name.clone(),
+        version,
+        repository: record.repository.clone(),
+        subdir: record.path.clone(),
+        source: InstallSource::Registry,
+        registry: Some(LockedRegistry {
+            name: registry.name.clone(),
+            rev: registry.rev.clone(),
+        }),
+        record: Some(record.clone()),
+        release,
+        strategy,
+        pin,
+    })
+}
+
+/// Name of the host target in messages.
+fn host_label(host: Option<Target>) -> String {
+    host.map_or_else(|| "this host".to_string(), |host| host.to_string())
+}
+
+/// A repository given as `owner/repo`.
+struct Direct<'a> {
     owner: &'a str,
     repo: &'a str,
-    /// Registry metadata; `None` for direct installs.
-    metadata: Option<&'a PluginMetadata>,
+    subdir: Option<&'a str>,
 }
 
-/// Pick the release for a release selector and choose prebuilt vs source per
-/// `options.strategy`, returning the strategy and the tag-derived version.
-async fn resolve_release(
+/// The assets of `release` an install of `plugin` downloads on `host`: the
+/// platform-independent archive or else the host's first, then the archives
+/// of the other guest platforms. Empty when the release has no archive for
+/// this host.
+fn direct_assets(
+    release: &Release,
+    plugin: &str,
+    host: Option<Target>,
+) -> Vec<(Target, ReleaseAsset)> {
+    let asset = |target| find_matching_asset(release, plugin, target).cloned();
+    let Some(primary) = [Some(Target::Any), host]
+        .into_iter()
+        .flatten()
+        .find_map(|target| asset(target).map(|a| (target, a)))
+    else {
+        return Vec::new();
+    };
+    let primary_target = primary.0;
+    let mut assets = vec![primary];
+    assets.extend(
+        [Target::LinuxX64, Target::WindowsX64]
+            .into_iter()
+            .filter(|target| *target != primary_target)
+            .filter_map(|target| asset(target).map(|a| (target, a))),
+    );
+    assets
+}
+
+/// Resolve an `owner/repo` specifier through the repository's GitHub releases.
+async fn resolve_direct(
     specifier: &PluginSpecifier,
-    target: &ReleaseTarget<'_>,
-    clone_url: String,
-    platform: &Platform,
+    direct: &Direct<'_>,
+    ctx: &ResolveContext<'_>,
     options: ResolveOptions,
-) -> Result<(InstallStrategy, String)> {
-    let gh = GitHubClient::new(target.owner, target.repo)?;
-    let release = match (&specifier.selector, options.api_check, target.metadata) {
-        (RefSelector::Release(v), ApiCheck::Enforce, Some(meta)) => {
-            meta.check_release_api(Release::version_from_tag(v))?;
-            gh.release_for_version(v).await?
-        }
-        (RefSelector::Release(v), _, _) => gh.release_for_version(v).await?,
-        (_, ApiCheck::Enforce, Some(meta)) => {
-            let listed = meta.compatible_release(options.channel)?;
-            gh.release_for_version(&listed.version.to_string()).await?
-        }
-        _ => gh.latest_release(options.channel).await?,
+) -> Result<ResolvedPlugin> {
+    if !ctx.allow_direct {
+        return Err(RegistryError::DirectDisabled);
+    }
+    if let Some(subdir) = direct.subdir
+        && !is_plain_subdir(subdir)
+    {
+        return Err(RegistryError::InvalidSpecifier(format!(
+            "plugin path '{subdir}' must be a relative path inside the repository"
+        )));
+    }
+    let name = specifier.install_name()?;
+    let Direct {
+        owner,
+        repo,
+        subdir,
+    } = *direct;
+    let from_source = |source_ref| InstallStrategy::Source {
+        clone_url: format!("https://github.com/{owner}/{repo}.git"),
+        source_ref,
+        subdir: subdir.map(str::to_string),
     };
 
-    let strat = match options.strategy {
-        RequestedStrategy::SourceOnly => InstallStrategy::Source {
-            clone_url,
-            source_ref: SourceRef::Named(release.tag_name),
-        },
-        RequestedStrategy::PrebuiltOnly => {
-            let asset = find_matching_asset(&release, &specifier.name, platform)
-                .ok_or_else(|| RegistryError::NoPlatformAsset {
-                    plugin: specifier.name.clone(),
-                    platform: platform.asset_suffix(),
-                })?
-                .clone();
-            InstallStrategy::Prebuilt { release, asset }
-        }
-        RequestedStrategy::PrebuiltWithFallback => {
-            match find_matching_asset(&release, &specifier.name, platform).cloned() {
-                Some(asset) => InstallStrategy::Prebuilt { release, asset },
-                None => InstallStrategy::Source {
-                    clone_url,
-                    source_ref: SourceRef::Named(release.tag_name.clone()),
-                },
-            }
+    let (strategy, version, pin) = match &specifier.selector {
+        RefSelector::Branch(name) => (
+            from_source(SourceRef::Named(name.clone())),
+            name.clone(),
+            PinKind::Branch { name: name.clone() },
+        ),
+        RefSelector::Commit(sha) => (
+            from_source(SourceRef::Commit(sha.clone())),
+            sha.clone(),
+            PinKind::Commit,
+        ),
+        selector @ (RefSelector::LatestRelease | RefSelector::Release(_)) => {
+            let gh = GitHubClient::new(owner, repo)?;
+            let release = match selector {
+                RefSelector::Release(version) => gh.release_for_version(version).await?,
+                _ => gh.latest_release(options.channel).await?,
+            };
+            let version = release.version().to_string();
+            let source = from_source(SourceRef::Named(release.tag_name.clone()));
+            let assets = direct_assets(&release, &name, ctx.host);
+            let prebuilt =
+                (!assets.is_empty()).then_some(InstallStrategy::GitHubRelease { release, assets });
+            let strategy = release_strategy(options.strategy, prebuilt, source, || {
+                RegistryError::NoPlatformAsset {
+                    plugin: name.clone(),
+                    platform: host_label(ctx.host),
+                }
+            })?;
+            (strategy, version, PinKind::Release)
         }
     };
 
-    let version = Release::version_from_tag(match &strat {
-        InstallStrategy::Prebuilt { release, .. } => release.tag_name.as_str(),
-        InstallStrategy::Source { source_ref, .. } => match source_ref {
-            SourceRef::Named(r) => r.as_str(),
-            SourceRef::Commit(c) => c.as_str(),
-        },
-        InstallStrategy::Local { .. } => unreachable!("local handled above"),
+    Ok(ResolvedPlugin {
+        name,
+        version,
+        repository: format!("{owner}/{repo}"),
+        subdir: subdir.map(str::to_string),
+        source: InstallSource::Direct,
+        registry: None,
+        record: None,
+        release: None,
+        strategy,
+        pin,
     })
-    .to_string();
-
-    Ok((strat, version))
 }
 
-/// Install an already-resolved plugin into `plugins_dir` and record it in the lockfile.
+/// What an install strategy put into the plugins directory.
+struct Fetched {
+    installed: InstalledPlugin,
+    method: InstallMethod,
+    /// Commit a source build checked out, or a registry release was built from.
+    commit: Option<String>,
+    /// The archives a prebuilt install downloaded.
+    assets: Vec<LockedAsset>,
+}
+
+/// Install an already-resolved plugin into `ctx.plugins_dir` and record it in
+/// the lockfile. The caller holds the [install lock](crate::lock).
 ///
-/// The fetched or built plugin is staged and checked (manifest, release tag
-/// vs manifest version, and plugin API unless `api_check` is
-/// [`ApiCheck::Ignore`]) before it replaces any existing installation, so a
-/// failed check leaves the existing installation untouched.
+/// The fetched or built plugin is staged and checked (manifest, name and
+/// capabilities against the registry, release vs manifest version, and
+/// plugin API unless `api_check` is [`ApiCheck::Ignore`]) before it replaces
+/// any existing installation, so a failed check leaves the existing
+/// installation untouched.
 ///
 /// # Errors
 ///
 /// Returns [`RegistryError::AlreadyInstalled`] if the target exists and `existing`
-/// is [`ExistingInstall::Reject`]; [`RegistryError::VersionMismatch`],
-/// [`RegistryError::IncompatibleApi`] or [`RegistryError::PluginApi`] when the
-/// staged plugin fails its checks; otherwise download, checksum, extraction,
-/// build, manifest validation, filesystem and lockfile errors.
+/// is [`ExistingInstall::Reject`]; [`RegistryError::ChecksumMismatch`] when a
+/// registry archive does not match its pinned size and SHA-256;
+/// [`RegistryError::InvalidPlugin`] when the archives of a release disagree or
+/// the plugin is not the one the registry lists;
+/// [`RegistryError::VersionMismatch`], [`RegistryError::IncompatibleApi`] or
+/// [`RegistryError::PluginApi`] when the staged plugin fails its checks;
+/// otherwise download, extraction, build, manifest validation, filesystem and
+/// lockfile errors.
 pub async fn install_resolved_plugin(
     resolved: ResolvedPlugin,
-    plugins_dir: &Path,
+    ctx: &InstallContext<'_>,
     existing: ExistingInstall,
     api_check: ApiCheck,
     observer: &dyn ProgressObserver,
 ) -> Result<InstallOutcome> {
+    let plugins_dir = ctx.plugins_dir;
     let dest = plugins_dir.join(&resolved.name);
     if dest.exists() && existing == ExistingInstall::Reject {
         return Err(RegistryError::AlreadyInstalled(resolved.name.clone()));
     }
 
-    let pin = resolved.pin.clone();
     let checks = StageChecks {
-        expected_version: (pin == PinKind::Release).then(|| resolved.version.clone()),
+        expected_version: (resolved.pin == PinKind::Release).then(|| resolved.version.clone()),
+        expected_name: (resolved.source == InstallSource::Registry).then(|| resolved.name.clone()),
+        expected_capabilities: resolved
+            .release
+            .as_ref()
+            .and_then(|release| release.capabilities.clone()),
         api_check,
     };
+
+    let fetched = fetch(&resolved, ctx, &checks, observer).await?;
+    let Fetched {
+        installed,
+        method,
+        commit,
+        assets,
+    } = fetched;
 
     let local_path = match &resolved.strategy {
         InstallStrategy::Local { path } => Some(path.to_string_lossy().to_string()),
         _ => None,
     };
-
-    let (installed, commit, checksum) = match &resolved.strategy {
-        InstallStrategy::Prebuilt { release, asset } => {
-            let prebuilt =
-                install_prebuilt(&resolved, release, asset, plugins_dir, &checks, observer).await?;
-            (prebuilt.installed, None, Some(prebuilt.checksum))
-        }
-        InstallStrategy::Source {
-            clone_url,
-            source_ref,
-        } => {
-            let outcome = source::build_from_source(
-                clone_url,
-                source_ref,
-                &resolved.name,
-                plugins_dir,
-                &checks,
-                observer,
-            )
-            .await?;
-            (outcome.installed, Some(outcome.commit), None)
-        }
-        InstallStrategy::Local { path } => {
-            let installed =
-                source::install_from_local(path, &resolved.name, plugins_dir, &checks, observer)
-                    .await?;
-            (installed, None, None)
-        }
-    };
-
-    let (install_method, asset_name) = match &resolved.strategy {
-        InstallStrategy::Prebuilt { asset, .. } => {
-            (InstallMethod::Prebuilt, Some(asset.name.clone()))
-        }
-        InstallStrategy::Source { .. } | InstallStrategy::Local { .. } => {
-            (InstallMethod::Source, None)
-        }
-    };
-
     let lockfile = record_install(
         plugins_dir,
-        &resolved,
+        &resolved.name,
         LockedPlugin {
             version: resolved.version.clone(),
             repository: resolved.repository.clone(),
-            source: resolved.source.clone(),
-            install_method,
-            asset: asset_name,
-            checksum,
+            source: resolved.source,
+            install_method: method,
+            registry: resolved.registry.clone(),
+            subdir: resolved.subdir.clone(),
+            assets,
             installed_at: chrono::Utc::now().to_rfc3339(),
-            pin,
+            pin: resolved.pin.clone(),
             commit,
             path: local_path,
             api: installed.api,
@@ -360,10 +494,9 @@ pub async fn install_resolved_plugin(
         },
     )?;
 
-    let unmet_deps = resolved
-        .metadata
-        .as_ref()
-        .map_or_else(Vec::new, |meta| check_soft_deps(&meta.requires, &lockfile));
+    let unmet_deps = resolved.record.as_ref().map_or_else(Vec::new, |record| {
+        check_soft_deps(&record.requires, &lockfile)
+    });
 
     Ok(InstallOutcome {
         name: resolved.name,
@@ -375,81 +508,344 @@ pub async fn install_resolved_plugin(
     })
 }
 
-/// Insert `entry` for the resolved plugin into the lockfile and persist it.
-fn record_install(
-    plugins_dir: &Path,
+/// Fetch or build the plugin as its strategy says, check it against
+/// `checks`, and move it into the plugins directory.
+async fn fetch(
     resolved: &ResolvedPlugin,
-    entry: LockedPlugin,
-) -> Result<Lockfile> {
+    ctx: &InstallContext<'_>,
+    checks: &StageChecks,
+    observer: &dyn ProgressObserver,
+) -> Result<Fetched> {
+    let plugins_dir = ctx.plugins_dir;
+    Ok(match &resolved.strategy {
+        InstallStrategy::Pinned {
+            assets,
+            allow_file_urls,
+        } => {
+            let file_urls = if *allow_file_urls {
+                FileUrls::Allow
+            } else {
+                FileUrls::Refuse
+            };
+            let installed =
+                install_pinned(resolved, assets, file_urls, ctx, checks, observer).await?;
+            Fetched {
+                installed,
+                method: InstallMethod::Prebuilt,
+                commit: resolved.release.as_ref().map(|r| r.commit.clone()),
+                assets: assets
+                    .iter()
+                    .map(|asset| LockedAsset {
+                        target: asset.target,
+                        sha256: asset.sha256.clone(),
+                    })
+                    .collect(),
+            }
+        }
+        InstallStrategy::GitHubRelease { release, assets } => {
+            install_github(resolved, release, assets, plugins_dir, checks, observer).await?
+        }
+        InstallStrategy::Source {
+            clone_url,
+            source_ref,
+            subdir,
+        } => {
+            let outcome = source::build_from_source(
+                clone_url,
+                source_ref,
+                subdir.as_deref(),
+                &resolved.name,
+                plugins_dir,
+                checks,
+                observer,
+            )
+            .await?;
+            Fetched {
+                installed: outcome.installed,
+                method: InstallMethod::Source,
+                commit: Some(outcome.commit),
+                assets: Vec::new(),
+            }
+        }
+        InstallStrategy::Local { path } => Fetched {
+            installed: source::install_from_local(
+                path,
+                &resolved.name,
+                plugins_dir,
+                checks,
+                observer,
+            )
+            .await?,
+            method: InstallMethod::Source,
+            commit: None,
+            assets: Vec::new(),
+        },
+    })
+}
+
+/// Insert `entry` for plugin `name` into the lockfile and persist it.
+fn record_install(plugins_dir: &Path, name: &str, entry: LockedPlugin) -> Result<Lockfile> {
     let lockfile_path = Lockfile::lockfile_path(plugins_dir);
     let mut lockfile = Lockfile::load(&lockfile_path)?;
-    lockfile.plugins.insert(resolved.name.clone(), entry);
+    lockfile.plugins.insert(name.to_string(), entry);
     lockfile.write(&lockfile_path)?;
     Ok(lockfile)
 }
 
-/// A prebuilt asset installed by [`install_prebuilt`].
-struct PrebuiltInstall {
-    /// The installed plugin directory.
-    installed: InstalledPlugin,
-    /// `sha256:<hex>` digest of the downloaded archive.
-    checksum: String,
+/// Run `work` as the progress step `step`.
+fn in_step<T>(
+    observer: &dyn ProgressObserver,
+    step: &str,
+    work: impl FnOnce() -> Result<(T, String)>,
+) -> Result<T> {
+    observer.step_started(step);
+    match work() {
+        Ok((value, detail)) => {
+            observer.step_completed(step, &detail);
+            Ok(value)
+        }
+        Err(e) => {
+            observer.step_failed(step, &e.to_string());
+            Err(e)
+        }
+    }
 }
 
-/// Download, verify and extract a prebuilt release asset, check it, then move
-/// it into the plugins directory.
-async fn install_prebuilt(
+/// Download and verify the pinned archives of a registry release, stage them
+/// as one plugin directory, check it, then move it into the plugins directory.
+async fn install_pinned(
+    resolved: &ResolvedPlugin,
+    assets: &[PinnedAsset],
+    file_urls: FileUrls,
+    ctx: &InstallContext<'_>,
+    checks: &StageChecks,
+    observer: &dyn ProgressObserver,
+) -> Result<InstalledPlugin> {
+    observer.step_started(DOWNLOAD_STEP);
+    let mut archives = Vec::with_capacity(assets.len());
+    let mut size = 0_usize;
+    for asset in assets {
+        let bytes = fetch_pinned(asset, ctx.asset_mirror, file_urls, observer)
+            .await
+            .inspect_err(|e| observer.step_failed(DOWNLOAD_STEP, &e.to_string()))?;
+        size = size.saturating_add(bytes.len());
+        archives.push((asset.target, bytes));
+    }
+    observer.step_completed(DOWNLOAD_STEP, &format_megabytes(size));
+
+    let staging = in_step(observer, EXTRACT_STEP, || {
+        let staging = stage_archives(&archives, &resolved.name, ctx.plugins_dir)?;
+        Ok((staging, String::new()))
+    })?;
+    staging.install(ctx.plugins_dir, checks, observer).await
+}
+
+/// Download the release assets of an `owner/repo` install (checked against
+/// their `.sha256` sidecars when published), stage and check them, then move
+/// the plugin into the plugins directory. Only a guest plugin takes the
+/// archives of the other platforms.
+async fn install_github(
     resolved: &ResolvedPlugin,
     release: &Release,
-    asset: &ReleaseAsset,
+    assets: &[(Target, ReleaseAsset)],
     plugins_dir: &Path,
     checks: &StageChecks,
     observer: &dyn ProgressObserver,
-) -> Result<PrebuiltInstall> {
+) -> Result<Fetched> {
     let (owner, repo) = resolved
         .repository
         .split_once('/')
         .ok_or_else(|| RegistryError::GitHub("invalid repository".into()))?;
-
     let gh = GitHubClient::new(owner, repo)?;
-
-    observer.step_started("Downloading asset");
-    let download = gh
-        .download_verified(release, &asset.browser_download_url, &mut |done, total| {
+    let Some(((primary_target, primary), others)) = assets.split_first() else {
+        return Err(RegistryError::NoPlatformAsset {
+            plugin: resolved.name.clone(),
+            platform: host_label(Target::host()),
+        });
+    };
+    let download = async |asset: &ReleaseAsset| {
+        gh.download_verified(release, &asset.browser_download_url, &mut |done, total| {
             observer.download_progress(done, total, "plugin archive");
         })
-        .await?;
-    observer.step_completed("Downloading asset", &format_megabytes(download.bytes.len()));
+        .await
+    };
 
-    std::fs::create_dir_all(plugins_dir)?;
+    observer.step_started(DOWNLOAD_STEP);
+    let first = download(primary)
+        .await
+        .inspect_err(|e| observer.step_failed(DOWNLOAD_STEP, &e.to_string()))?;
+    observer.step_completed(DOWNLOAD_STEP, &format_megabytes(first.bytes.len()));
+    let mut locked = vec![LockedAsset {
+        target: *primary_target,
+        sha256: first.sha256,
+    }];
 
-    observer.step_started("Extracting archive");
-    let extract_dir = tempfile::tempdir_in(plugins_dir)?;
-    extract_tarball(&download.bytes, extract_dir.path())?;
-    let extracted = find_extracted_subdir(extract_dir.path())?;
-    // Stage under the plugin's own name: the entry point falls back to the
-    // directory name, so checks must see the directory as it will be installed.
-    let staging = tempfile::tempdir_in(plugins_dir)?;
-    let staged = staging.path().join(&resolved.name);
-    std::fs::rename(&extracted, &staged)?;
-    observer.step_completed("Extracting archive", "");
+    let mut staging = in_step(observer, EXTRACT_STEP, || {
+        let staging = Staging::new(&first.bytes, &resolved.name, plugins_dir)?;
+        Ok((staging, String::new()))
+    })?;
+    let is_guest = load_manifest(&staging.staged, checks.api_check)
+        .is_ok_and(|manifest| manifest.plugin.plugin_type == PluginTypeConfig::Guest);
+    if is_guest {
+        for (target, asset) in others {
+            let step = format!("Downloading {target} asset");
+            observer.step_started(&step);
+            let merged = match download(asset).await {
+                Ok(other) => staging.merge(&other.bytes).map(|()| other.sha256),
+                Err(e) => Err(e.into()),
+            };
+            let sha256 = merged.inspect_err(|e| observer.step_failed(&step, &e.to_string()))?;
+            observer.step_completed(&step, "");
+            locked.push(LockedAsset {
+                target: *target,
+                sha256,
+            });
+        }
+    }
 
-    observer.step_started("Validating plugin manifest");
-    let verified = verify_staged_plugin(&staged, checks)
-        .inspect_err(|e| observer.step_failed("Validating plugin manifest", &e.to_string()))?;
-    observer.step_completed("Validating plugin manifest", "");
-    let pins = prepare_staged(&staged, &verified, observer).await?;
-
-    observer.step_started("Installing to plugins directory");
-    let dest = plugins_dir.join(&resolved.name);
-    replace_installed(&staged, &dest, staging.path())
-        .inspect_err(|e| observer.step_failed("Installing to plugins directory", &e.to_string()))?;
-    observer.step_completed("Installing to plugins directory", "");
-
-    Ok(PrebuiltInstall {
-        installed: verified.into_installed(dest, pins),
-        checksum: format!("sha256:{}", download.sha256),
+    Ok(Fetched {
+        installed: staging.install(plugins_dir, checks, observer).await?,
+        method: InstallMethod::Prebuilt,
+        commit: None,
+        assets: locked,
     })
+}
+
+/// The archives of one release being put together as one plugin directory,
+/// inside a temporary directory of the plugins directory.
+pub(crate) struct Staging {
+    tmp: tempfile::TempDir,
+    /// The plugin directory, named after the plugin: the entry point falls
+    /// back to the directory name, so checks must see the directory as it
+    /// will be installed.
+    staged: PathBuf,
+    /// Archives extracted so far.
+    extracted: usize,
+}
+
+impl Staging {
+    /// Extract the first archive of plugin `name`.
+    fn new(bytes: &[u8], name: &str, plugins_dir: &Path) -> Result<Self> {
+        std::fs::create_dir_all(plugins_dir)?;
+        let tmp = tempfile::tempdir_in(plugins_dir)?;
+        let staged = tmp.path().join(name);
+        let mut staging = Self {
+            tmp,
+            staged,
+            extracted: 0,
+        };
+        let extracted = staging.extract(bytes)?;
+        // Later archives are merged into this one: a symlink in it would let
+        // them write outside the plugins directory.
+        archive_files(&extracted, Path::new(""), &mut Vec::new())?;
+        std::fs::rename(extracted, &staging.staged)?;
+        Ok(staging)
+    }
+
+    /// Unpack an archive into a directory of its own; returns its plugin
+    /// directory.
+    fn extract(&mut self, bytes: &[u8]) -> Result<PathBuf> {
+        let dir = self.tmp.path().join(format!(".extract-{}", self.extracted));
+        self.extracted = self.extracted.saturating_add(1);
+        std::fs::create_dir(&dir)?;
+        extract_tarball(bytes, &dir)?;
+        find_extracted_subdir(&dir)
+    }
+
+    /// Add the files of a further archive of the same release. Its
+    /// `plugin.toml` must be the staged one byte for byte, and no other file
+    /// may differ from one already staged.
+    fn merge(&mut self, bytes: &[u8]) -> Result<()> {
+        let extracted = self.extract(bytes)?;
+        let disagree = |file: &Path| RegistryError::InvalidPlugin {
+            path: self.staged.clone(),
+            reason: format!("archives of one release disagree on {}", file.display()),
+        };
+        let manifest = Path::new("plugin.toml");
+        if !extracted.join(manifest).is_file() {
+            return Err(disagree(manifest));
+        }
+        let mut files = Vec::new();
+        archive_files(&extracted, Path::new(""), &mut files)?;
+        for file in files {
+            let (from, to) = (extracted.join(&file), self.staged.join(&file));
+            match std::fs::symlink_metadata(&to) {
+                Ok(meta) => {
+                    if !meta.is_file() || std::fs::read(&from)? != std::fs::read(&to)? {
+                        return Err(disagree(&file));
+                    }
+                    continue;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::rename(&from, &to)?;
+        }
+        Ok(())
+    }
+
+    /// Check the staged plugin, prepare it, and move it into `plugins_dir`.
+    async fn install(
+        self,
+        plugins_dir: &Path,
+        checks: &StageChecks,
+        observer: &dyn ProgressObserver,
+    ) -> Result<InstalledPlugin> {
+        let verified = in_step(observer, "Validating plugin manifest", || {
+            Ok((verify_staged_plugin(&self.staged, checks)?, String::new()))
+        })?;
+        let pins = prepare_staged(&self.staged, &verified, observer).await?;
+        let dest = plugins_dir.join(self.staged.file_name().unwrap_or_default());
+        in_step(observer, "Installing to plugins directory", || {
+            replace_installed(&self.staged, &dest, self.tmp.path())?;
+            Ok(((), String::new()))
+        })?;
+        Ok(verified.into_installed(dest, pins))
+    }
+}
+
+/// Regular files under `dir`, as paths relative to it. Anything that is
+/// neither a file nor a directory is refused.
+fn archive_files(dir: &Path, relative: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in std::fs::read_dir(dir.join(relative))? {
+        let entry = entry?;
+        let path = relative.join(entry.file_name());
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            archive_files(dir, &path, files)?;
+        } else if file_type.is_file() {
+            files.push(path);
+        } else {
+            return Err(RegistryError::InvalidPlugin {
+                path: dir.join(&path),
+                reason: "archives may only hold regular files and directories".into(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Stage the archives of one release (one per target) of plugin `name` as a
+/// single plugin directory inside a temporary directory of `plugins_dir`.
+pub(crate) fn stage_archives(
+    archives: &[(Target, Vec<u8>)],
+    name: &str,
+    plugins_dir: &Path,
+) -> Result<Staging> {
+    let Some(((_, first), others)) = archives.split_first() else {
+        return Err(RegistryError::InvalidPlugin {
+            path: plugins_dir.join(name),
+            reason: "the release has no archive to install".into(),
+        });
+    };
+    let mut staging = Staging::new(first, name, plugins_dir)?;
+    for (_, bytes) in others {
+        staging.merge(bytes)?;
+    }
+    Ok(staging)
 }
 
 /// Format a byte count as mebibytes with one decimal, e.g. `"3.2 MB"`.
@@ -555,6 +951,12 @@ impl VerifiedPlugin {
         &self.manifest
     }
 
+    /// Plugin API the staged plugin targets; `None` only when the check was
+    /// skipped and the API could not be read.
+    pub(crate) fn api(&self) -> Option<ApiVersion> {
+        self.api
+    }
+
     /// Describe the plugin once it has been moved to `plugin_dir`.
     pub(crate) fn into_installed(self, plugin_dir: PathBuf, pins: Pins) -> InstalledPlugin {
         InstalledPlugin {
@@ -585,10 +987,31 @@ pub(crate) async fn prepare_staged(
 }
 
 /// Check a staged plugin directory before it is installed: manifest validity,
-/// the release tag vs manifest version, and the plugin API.
+/// the name and capabilities the registry lists, the release vs manifest
+/// version, and the plugin API.
 pub(crate) fn verify_staged_plugin(dir: &Path, checks: &StageChecks) -> Result<VerifiedPlugin> {
     let manifest = load_manifest(dir, checks.api_check)?;
     let plugin = &manifest.plugin;
+    let invalid = |reason: String| RegistryError::InvalidPlugin {
+        path: dir.to_path_buf(),
+        reason,
+    };
+
+    if let Some(expected) = &checks.expected_name
+        && *expected != plugin.name
+    {
+        return Err(invalid(format!(
+            "archive holds plugin '{}', expected '{expected}'",
+            plugin.name
+        )));
+    }
+    if let Some(expected) = &checks.expected_capabilities
+        && *expected != ReleaseCapabilities::from(&manifest.capabilities)
+    {
+        return Err(invalid(
+            "capabilities differ from the registry entry".to_string(),
+        ));
+    }
 
     if let Some(expected) = &checks.expected_version
         && !same_version(expected, &plugin.version)
@@ -600,7 +1023,7 @@ pub(crate) fn verify_staged_plugin(dir: &Path, checks: &StageChecks) -> Result<V
         });
     }
 
-    let resolved = resolve_plugin_api(manifest.plugin.api, &manifest.entry_point(dir));
+    let resolved = staged_api(&manifest, dir)?;
     let api = match (checks.api_check, resolved) {
         (ApiCheck::Enforce, Err(source)) => {
             return Err(RegistryError::PluginApi {
@@ -609,17 +1032,69 @@ pub(crate) fn verify_staged_plugin(dir: &Path, checks: &StageChecks) -> Result<V
             });
         }
         (ApiCheck::Enforce, Ok(resolved)) => {
-            check_compatible(resolved.api).map_err(|source| RegistryError::IncompatibleApi {
+            check_compatible(resolved).map_err(|source| RegistryError::IncompatibleApi {
                 plugin: plugin.name.clone(),
                 version: plugin.version.clone(),
                 source,
             })?;
-            Some(resolved.api)
+            Some(resolved)
         }
-        (ApiCheck::Ignore, resolved) => resolved.ok().map(|r| r.api),
+        (ApiCheck::Ignore, resolved) => resolved.ok(),
     };
 
     Ok(VerifiedPlugin { manifest, api })
+}
+
+/// The plugin API of the staged plugin in `dir`.
+///
+/// A guest plugin directory may hold a binary per platform (`<name>` and
+/// `<name>.exe`): each one present is read, and they must agree. A helper
+/// plugin has no main binary; its manifest declares the API.
+fn staged_api(
+    manifest: &PluginManifest,
+    dir: &Path,
+) -> Result<std::result::Result<ApiVersion, PluginApiError>> {
+    let declared = manifest.plugin.api;
+    let entry_point = manifest.entry_point(dir);
+    if manifest.plugin.plugin_type != PluginTypeConfig::Guest {
+        return Ok(resolve_plugin_api(declared, &entry_point).map(|r| r.api));
+    }
+    if !manifest.detonation.helper.is_empty()
+        && let Some(api) = declared
+    {
+        return Ok(Ok(api));
+    }
+    let linux = if entry_point.extension().is_some_and(|ext| ext == "exe") {
+        entry_point.with_extension("")
+    } else {
+        entry_point.clone()
+    };
+    let mut windows = linux.clone().into_os_string();
+    windows.push(".exe");
+    let binaries: Vec<PathBuf> = [linux, PathBuf::from(windows)]
+        .into_iter()
+        .filter(|path| path.is_file())
+        .collect();
+    let Some((first, rest)) = binaries.split_first() else {
+        return Ok(resolve_plugin_api(declared, &entry_point).map(|r| r.api));
+    };
+    let api = match resolve_plugin_api(declared, first) {
+        Ok(resolved) => resolved.api,
+        Err(e) => return Ok(Err(e)),
+    };
+    for other in rest {
+        match resolve_plugin_api(declared, other) {
+            Ok(resolved) if resolved.api == api => {}
+            Ok(_) => {
+                return Err(RegistryError::InvalidPlugin {
+                    path: dir.to_path_buf(),
+                    reason: "guest binaries target different plugin APIs".into(),
+                });
+            }
+            Err(e) => return Ok(Err(e)),
+        }
+    }
+    Ok(Ok(api))
 }
 
 /// Whether two version strings name the same version: semver precedence when

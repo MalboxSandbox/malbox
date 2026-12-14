@@ -183,7 +183,6 @@ impl TestCommand {
             Some(dir) => dir.clone(),
             None => load_plugin_config()
                 .await?
-                .0
                 .wasm
                 .secrets_dir
                 .unwrap_or_else(|| paths.config_dir.join("secrets")),

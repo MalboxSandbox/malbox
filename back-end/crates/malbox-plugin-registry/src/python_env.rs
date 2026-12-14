@@ -99,18 +99,32 @@ async fn create(plugin_dir: &Path, plugin: &str, python: &PythonConfig) -> Resul
     .await?;
 
     let interpreter = PythonConfig::interpreter(plugin_dir);
-    let mut args = vec![
+    let pip_install = [
         OsStr::new("pip"),
         OsStr::new("install"),
         OsStr::new("--quiet"),
         OsStr::new("--python"),
         interpreter.as_os_str(),
-        wheel.as_os_str(),
     ];
-    if let Some(req) = &requirements {
-        args.extend([OsStr::new("-r"), req.as_os_str()]);
-    }
+    // The SDK wheel is local and unhashed, so it is installed apart from a
+    // hash-locked requirements file, which admits nothing unhashed.
+    let mut args = pip_install.to_vec();
+    args.push(wheel.as_os_str());
     run_uv(&uv, plugin, args).await?;
+    if let Some(req) = &requirements {
+        let mut args = pip_install.to_vec();
+        let text = std::fs::read_to_string(req).map_err(|e| {
+            failed(
+                plugin,
+                format!("cannot read requirements file {}: {e}", req.display()),
+            )
+        })?;
+        if text.contains("--hash=") {
+            args.push(OsStr::new("--require-hashes"));
+        }
+        args.extend([OsStr::new("-r"), req.as_os_str()]);
+        run_uv(&uv, plugin, args).await?;
+    }
     Ok(format!(
         "{} with {}",
         venv.file_name().and_then(OsStr::to_str).unwrap_or(".venv"),

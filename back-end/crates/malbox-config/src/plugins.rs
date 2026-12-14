@@ -18,8 +18,31 @@ pub struct PluginsConfig {
     pub watch: bool,
 
     #[serde(default)]
-    /// Remote plugin registry; `None` disables registry installs.
-    pub registry: Option<RegistryConfig>,
+    /// Plugin registries, in lookup order. `None` uses the official
+    /// registry; an empty list disables registry installs.
+    pub registries: Option<Vec<RegistrySourceConfig>>,
+
+    #[serde(default = "default_cache_dir")]
+    /// Directory holding the fetched copies of git registries.
+    pub registry_cache_dir: PathBuf,
+
+    #[serde(default = "default_registry_refresh_secs")]
+    /// Seconds after which a fetched registry is fetched again; 0 fetches
+    /// only on an explicit update.
+    pub registry_refresh_secs: u64,
+
+    #[serde(default = "default_true")]
+    /// Allow installing straight from a GitHub `owner/repo`.
+    pub allow_direct: bool,
+
+    #[serde(default)]
+    /// Only install registry releases built by the shared release workflow.
+    pub require_verified_build: bool,
+
+    #[serde(default)]
+    /// Where release archives are looked up by SHA-256 before their own URL:
+    /// a directory or an `http(s)` base URL.
+    pub asset_mirror: Option<String>,
 
     #[serde(default)]
     /// Pool settings applied to every host plugin.
@@ -34,17 +57,49 @@ pub struct PluginsConfig {
     pub overrides: BTreeMap<String, PluginOverride>,
 }
 
-/// Remote plugin registry location and local cache.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// `[[plugins.registries]]`: one plugin registry, a git repository or a
+/// local directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RegistryConfig {
-    #[serde(default = "default_registry_repo")]
-    /// GitHub `owner/repo` hosting the registry index.
-    pub repository: String,
+pub struct RegistrySourceConfig {
+    /// Name the registry is referred to by (`--registry <name>`).
+    pub name: String,
+    /// Git URL of the registry repository; exclusive with `path`.
+    #[serde(default)]
+    pub git: Option<String>,
+    /// Branch to follow; `main` when neither `branch` nor `rev` is set.
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// Commit to pin the registry to, 40 lowercase hex digits.
+    #[serde(default)]
+    pub rev: Option<String>,
+    /// Local registry directory; exclusive with `git`.
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+}
 
-    #[serde(default = "default_cache_dir")]
-    /// Local directory caching downloaded registry data.
-    pub cache_dir: PathBuf,
+impl RegistrySourceConfig {
+    /// The official malbox plugin registry.
+    #[must_use]
+    pub fn official() -> Self {
+        Self {
+            name: "official".to_string(),
+            git: Some("https://github.com/MalboxSandbox/malbox-plugin-registry".to_string()),
+            branch: None,
+            rev: None,
+            path: None,
+        }
+    }
+}
+
+impl PluginsConfig {
+    /// The registries to use: the configured ones, else the official one.
+    #[must_use]
+    pub fn effective_registries(&self) -> Vec<RegistrySourceConfig> {
+        self.registries
+            .clone()
+            .unwrap_or_else(|| vec![RegistrySourceConfig::official()])
+    }
 }
 
 /// `[plugins.defaults]`: settings for host plugins without an override.
@@ -109,8 +164,12 @@ fn default_watch() -> bool {
     true
 }
 
-fn default_registry_repo() -> String {
-    "MalboxSandbox/malbox-plugin-registry".to_string()
+fn default_true() -> bool {
+    true
+}
+
+fn default_registry_refresh_secs() -> u64 {
+    21_600
 }
 
 fn default_cache_dir() -> PathBuf {
@@ -125,19 +184,15 @@ impl Default for PluginsConfig {
         Self {
             directory: default_directory(),
             watch: true,
-            registry: None,
+            registries: None,
+            registry_cache_dir: default_cache_dir(),
+            registry_refresh_secs: default_registry_refresh_secs(),
+            allow_direct: true,
+            require_verified_build: false,
+            asset_mirror: None,
             defaults: PluginDefaults::default(),
             wasm: WasmConfig::default(),
             overrides: BTreeMap::new(),
-        }
-    }
-}
-
-impl Default for RegistryConfig {
-    fn default() -> Self {
-        Self {
-            repository: default_registry_repo(),
-            cache_dir: default_cache_dir(),
         }
     }
 }
@@ -159,15 +214,84 @@ fn invalid(field: impl Into<String>, message: impl Into<String>) -> ConfigError 
     }
 }
 
-/// Checks the `[plugins]` defaults, WASM limits and overrides for consistency.
+fn is_lower_hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// `[[plugins.registries]]` and `asset_mirror` rules.
+fn validate_registries(cfg: &PluginsConfig) -> Result<(), ConfigError> {
+    let mut seen = std::collections::BTreeSet::new();
+    for source in cfg.registries.iter().flatten() {
+        let name = source.name.as_str();
+        let field = format!("plugins.registries.{name}");
+        let fail = |message: &str| Err(invalid(field.clone(), message));
+        let mut chars = name.chars();
+        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+        if !chars.next().is_some_and(plain) || !chars.all(|c| plain(c) || c == '_' || c == '-') {
+            return fail("name must match ^[a-z0-9][a-z0-9_-]*$");
+        }
+        if !seen.insert(name) {
+            return fail("registry names must be unique");
+        }
+        match (&source.git, &source.path) {
+            (Some(_), Some(_)) | (None, None) => {
+                return fail("set exactly one of git and path");
+            }
+            (Some(git), None) => {
+                if !["https://", "ssh://", "git@", "file://"]
+                    .iter()
+                    .any(|scheme| git.starts_with(scheme))
+                {
+                    return fail("git must start with https://, ssh://, git@ or file://");
+                }
+                if source.branch.is_some() && source.rev.is_some() {
+                    return fail("set at most one of branch and rev");
+                }
+                if source
+                    .rev
+                    .as_ref()
+                    .is_some_and(|rev| !is_lower_hex(rev, 40))
+                {
+                    return fail("rev must be a full commit: 40 lowercase hex digits");
+                }
+            }
+            (None, Some(path)) => {
+                if source.branch.is_some() || source.rev.is_some() {
+                    return fail("branch and rev only apply to git registries");
+                }
+                if !path.is_absolute() {
+                    return fail("path must be absolute");
+                }
+            }
+        }
+    }
+    if let Some(mirror) = &cfg.asset_mirror
+        && !(mirror.starts_with("http://")
+            || mirror.starts_with("https://")
+            || std::path::Path::new(mirror).is_absolute())
+    {
+        return Err(invalid(
+            "plugins.asset_mirror",
+            "must be an absolute path or an http(s) URL",
+        ));
+    }
+    Ok(())
+}
+
+/// Checks the `[plugins]` registries, defaults, WASM limits and overrides
+/// for consistency.
 ///
 /// # Errors
 ///
-/// Returns [`ConfigError::InvalidValue`] when `instances_max` is 0 or below
+/// Returns [`ConfigError::InvalidValue`] when a registry is misconfigured
+/// (bad or duplicate name, not exactly one of `git` and `path`, a `branch`
+/// or `rev` that does not apply, a relative `path`), `asset_mirror` is
+/// neither an absolute path nor an `http(s)` URL, `instances_max` is 0 or below
 /// `instances_min` (in the defaults or an override's effective values),
 /// `wasm.memory_mb` is below 16, or an override has a malformed name or
 /// egress entry.
 pub fn validate_plugins(cfg: &PluginsConfig) -> Result<(), ConfigError> {
+    validate_registries(cfg)?;
     let defaults = &cfg.defaults;
     if defaults.instances_max < 1 {
         return Err(invalid(
@@ -269,7 +393,87 @@ egress = []
         assert_eq!(cfg.overrides["quiet"].egress.as_deref(), Some(&[][..]));
         validate_plugins(&cfg).unwrap();
         assert!(toml::from_str::<PluginsConfig>("[wasm]\nbogus = 1").is_err());
+        assert!(
+            toml::from_str::<PluginsConfig>("[registry]\nrepository = \"o/r\"").is_err(),
+            "the single-registry table was replaced by [[plugins.registries]]"
+        );
+        let cfg: PluginsConfig = toml::from_str(
+            "registry_refresh_secs = 0\n[[registries]]\nname = \"team\"\ngit = \"https://example.com/r.git\"\nbranch = \"stable\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.registry_refresh_secs, 0);
+        assert_eq!(
+            cfg.effective_registries()[0].branch.as_deref(),
+            Some("stable")
+        );
+        validate_plugins(&cfg).unwrap();
         assert!(toml::from_str::<PluginsConfig>("[containers]\nmemory_mb = 1").is_err());
+    }
+
+    #[test]
+    fn registries_are_validated() {
+        let git = |name: &str| RegistrySourceConfig {
+            name: name.into(),
+            ..RegistrySourceConfig::official()
+        };
+        let with = |sources: Vec<RegistrySourceConfig>| PluginsConfig {
+            registries: Some(sources),
+            ..PluginsConfig::default()
+        };
+        assert_eq!(
+            PluginsConfig::default().effective_registries(),
+            [RegistrySourceConfig::official()]
+        );
+        assert_eq!(with(Vec::new()).effective_registries(), []);
+        validate_plugins(&with(vec![git("official"), git("team_2")])).unwrap();
+
+        assert_eq!(field_of(&with(vec![git("Bad")])), "plugins.registries.Bad");
+        assert_eq!(
+            field_of(&with(vec![git("a"), git("a")])),
+            "plugins.registries.a"
+        );
+        let both = RegistrySourceConfig {
+            path: Some("/srv/registry".into()),
+            ..git("both")
+        };
+        assert_eq!(field_of(&with(vec![both])), "plugins.registries.both");
+        let short_rev = RegistrySourceConfig {
+            rev: Some("abc123".into()),
+            ..git("pinned")
+        };
+        assert_eq!(
+            field_of(&with(vec![short_rev])),
+            "plugins.registries.pinned"
+        );
+        let http = RegistrySourceConfig {
+            git: Some("http://example.com/r.git".into()),
+            ..git("plain")
+        };
+        assert_eq!(field_of(&with(vec![http])), "plugins.registries.plain");
+        let local = |path: &str, branch: Option<&str>| RegistrySourceConfig {
+            name: "local".into(),
+            git: None,
+            branch: branch.map(Into::into),
+            rev: None,
+            path: Some(path.into()),
+        };
+        validate_plugins(&with(vec![local("/srv/registry", None)])).unwrap();
+        assert_eq!(
+            field_of(&with(vec![local("registry", None)])),
+            "plugins.registries.local"
+        );
+        assert_eq!(
+            field_of(&with(vec![local("/srv/registry", Some("main"))])),
+            "plugins.registries.local"
+        );
+
+        let mirror = |m: &str| PluginsConfig {
+            asset_mirror: Some(m.into()),
+            ..PluginsConfig::default()
+        };
+        validate_plugins(&mirror("/srv/mirror")).unwrap();
+        validate_plugins(&mirror("https://mirror.example/assets")).unwrap();
+        assert_eq!(field_of(&mirror("mirror")), "plugins.asset_mirror");
     }
 
     #[test]

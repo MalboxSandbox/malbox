@@ -4,6 +4,7 @@ version.workspace = true
 edition = "2024"
 
 [dependencies]
+malbox-config = { path = "../malbox-config" }
 malbox-installer = { path = "../malbox-installer" }
 malbox-plugin-manifest = { path = "../malbox-plugin-manifest", features = ["binary"] }
 malbox-plugin-transport = { path = "../malbox-plugin-transport" }

@@ -1,6 +1,6 @@
 use crate::error::Result;
 use crate::install::{extract_tarball, find_extracted_subdir, same_version};
-use malbox_installer::github::Release;
+use crate::target::Target;
 use malbox_plugin_manifest::api::{ApiVersion, check_compatible};
 use malbox_plugin_manifest::binary::{PluginApiSource, parse_plugin_manifest, resolve_plugin_api};
 use malbox_plugin_manifest::{ManifestError, PluginManifest};
@@ -37,8 +37,8 @@ impl VerifyReport {
     }
 }
 
-/// Verify a plugin directory or a release tarball
-/// (`<plugin>-<tag>-<arch>-<os>.tar.gz`) without installing it.
+/// Verify a plugin directory or a release archive
+/// (`<plugin>-<version>-<target>.tar.gz`) without installing it.
 ///
 /// Validates the manifest, resolves the plugin API (from the binary's info
 /// record or the manifest declaration), checks it against this malbox, and for
@@ -87,7 +87,7 @@ fn verify_tarball(path: &Path, asset: &str, report: &mut VerifyReport) -> Result
     check_api(&manifest, &extracted, report);
     if !asset_matches(asset, &manifest.plugin.name, &manifest.plugin.version) {
         report.problems.push(format!(
-            "asset name '{asset}' does not match plugin.toml: expected {}-v{}-<arch>-<os>.tar.gz",
+            "asset name '{asset}' does not match plugin.toml: expected {}-{}-<target>.tar.gz",
             manifest.plugin.name, manifest.plugin.version
         ));
     }
@@ -167,7 +167,7 @@ fn serialize_api_source<S: Serializer>(
         .serialize(serializer)
 }
 
-/// Whether `asset` is `<name>-<tag>-<arch>-<os>.tar.gz` with a tag naming `version`.
+/// Whether `asset` is `<name>-<version>-<target>.tar.gz` for a known target.
 fn asset_matches(asset: &str, name: &str, version: &str) -> bool {
     let Some(rest) = asset
         .strip_prefix(name)
@@ -176,14 +176,11 @@ fn asset_matches(asset: &str, name: &str, version: &str) -> bool {
     else {
         return false;
     };
-    // Neither arch nor os contains '-', while a pre-release tag may.
-    let Some((rest, os)) = rest.rsplit_once('-') else {
-        return false;
-    };
-    let Some((tag, arch)) = rest.rsplit_once('-') else {
-        return false;
-    };
-    !os.is_empty() && !arch.is_empty() && same_version(Release::version_from_tag(tag), version)
+    Target::ALL.iter().any(|target| {
+        rest.strip_suffix(target.as_str())
+            .and_then(|rest| rest.strip_suffix('-'))
+            .is_some_and(|asset_version| same_version(asset_version, version))
+    })
 }
 
 #[cfg(test)]
@@ -192,28 +189,40 @@ mod tests {
 
     #[test]
     fn asset_names() {
+        for target in ["any", "linux-x64", "windows-x64"] {
+            assert!(asset_matches(
+                &format!("yara-scanner-1.2.0-{target}.tar.gz"),
+                "yara-scanner",
+                "1.2.0"
+            ));
+        }
         assert!(asset_matches(
-            "yara-scanner-v1.2.0-x86_64-linux.tar.gz",
-            "yara-scanner",
-            "1.2.0"
-        ));
-        assert!(asset_matches(
-            "yara-scanner-v1.2.0-rc.1-x86_64-linux.tar.gz",
+            "yara-scanner-1.2.0-rc.1-linux-x64.tar.gz",
             "yara-scanner",
             "1.2.0-rc.1"
         ));
         assert!(!asset_matches(
-            "yara-scanner-v1.2.0-rc.1-x86_64-linux.tar.gz",
+            "yara-scanner-1.2.0-rc.1-linux-x64.tar.gz",
             "yara-scanner",
             "1.2.0"
         ));
         assert!(!asset_matches(
-            "yara-v1.2.0-x86_64-linux.tar.gz",
+            "yara-1.2.0-linux-x64.tar.gz",
             "yara-scanner",
             "1.2.0"
         ));
         assert!(!asset_matches(
-            "yara-scanner-v1.2.0.tar.gz",
+            "yara-scanner-1.2.0.tar.gz",
+            "yara-scanner",
+            "1.2.0"
+        ));
+        assert!(!asset_matches(
+            "yara-scanner-1.2.0-macos-arm64.tar.gz",
+            "yara-scanner",
+            "1.2.0"
+        ));
+        assert!(!asset_matches(
+            "yara-scanner-v1.2.0-x86_64-linux.tar.gz",
             "yara-scanner",
             "1.2.0"
         ));

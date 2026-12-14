@@ -9,11 +9,19 @@ mod verify;
 use clap::{Args, Parser, Subcommand};
 use malbox_cli_common::command::Command;
 use malbox_cli_common::context::Context;
+use malbox_cli_common::error::CliError;
 use malbox_cli_common::error::Result;
-use malbox_config::{PluginsConfig, RegistryConfig};
+use malbox_cli_common::utils::format::Brand;
+use malbox_config::PluginsConfig;
 use malbox_installer::Channel;
 use malbox_plugin_manifest::api::{ApiVersion, check_compatible};
-use malbox_plugin_registry::resolve::ApiCheck;
+use malbox_plugin_registry::RegistryError;
+use malbox_plugin_registry::lock::{self, InstallLock};
+use malbox_plugin_registry::registries::{RefreshMode, RegistrySet};
+use malbox_plugin_registry::resolve::{ApiCheck, InstallContext, ResolveContext};
+use malbox_plugin_registry::target::Target;
+use std::path::Path;
+use std::time::Duration;
 
 #[derive(Parser)]
 #[command(about = "Manage installed plugins on this host")]
@@ -36,7 +44,7 @@ enum PluginCommands {
     Info(info::InfoCommand),
     /// Update installed plugins to their latest versions
     Update(update::UpdateCommand),
-    /// Check a plugin directory or release tarball against this malbox's plugin API
+    /// Check a plugin directory or release archive against this malbox's plugin API
     Verify(verify::VerifyCommand),
 }
 
@@ -86,6 +94,96 @@ impl ReleaseFlags {
     }
 }
 
+/// `--offline`, for commands that read the plugin registries.
+#[derive(Args)]
+pub(crate) struct OfflineFlag {
+    /// Use the registries as last fetched; never fetch them
+    #[arg(long)]
+    pub(crate) offline: bool,
+}
+
+impl OfflineFlag {
+    /// When the registries are fetched before they are read.
+    pub(crate) fn mode(&self, cfg: &PluginsConfig) -> RefreshMode {
+        if self.offline {
+            RefreshMode::Offline
+        } else {
+            refresh_mode(cfg)
+        }
+    }
+}
+
+/// Registry flags of commands that look one plugin up.
+#[derive(Args)]
+pub(crate) struct RegistryFlags {
+    /// Registry to look the plugin up in, when several list it
+    #[arg(long, value_name = "NAME")]
+    pub(crate) registry: Option<String>,
+
+    #[command(flatten)]
+    pub(crate) offline: OfflineFlag,
+}
+
+/// The configured refresh policy: fetch registries older than
+/// `registry_refresh_secs`, or with it at 0 only those never fetched.
+pub(crate) fn refresh_mode(cfg: &PluginsConfig) -> RefreshMode {
+    RefreshMode::IfStale(match cfg.registry_refresh_secs {
+        0 => Duration::MAX,
+        secs => Duration::from_secs(secs),
+    })
+}
+
+/// `CliError` of a registry failure.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "used as `map_err(failed)`, which passes the error by value"
+)]
+pub(crate) fn failed(e: RegistryError) -> CliError {
+    CliError::CommandFailed(e.to_string())
+}
+
+/// Load the configured registries, fetching them as `mode` asks, and print
+/// why any of them is missing, stale or incomplete.
+pub(crate) async fn open_registries(cfg: &PluginsConfig, mode: RefreshMode) -> Result<RegistrySet> {
+    let set = RegistrySet::open(&cfg.effective_registries(), &cfg.registry_cache_dir, mode)
+        .await
+        .map_err(failed)?;
+    let warn = Brand::warning();
+    for warning in &set.warnings {
+        eprintln!("  {} {warning}", warn.apply_to("\u{26a0}"));
+    }
+    Ok(set)
+}
+
+/// What installs and updates resolve against and install into.
+pub(crate) fn contexts<'a>(
+    cfg: &'a PluginsConfig,
+    set: &'a RegistrySet,
+) -> (ResolveContext<'a>, InstallContext<'a>) {
+    (
+        ResolveContext {
+            registries: set,
+            host: Target::host(),
+            allow_direct: cfg.allow_direct,
+            require_verified: cfg.require_verified_build,
+        },
+        InstallContext {
+            plugins_dir: &cfg.directory,
+            asset_mirror: cfg.asset_mirror.as_deref(),
+        },
+    )
+}
+
+/// Take the install lock of `plugins_dir`, saying so when another plugin
+/// operation (a CLI command or the daemon) holds it.
+pub(crate) fn hold_install_lock(plugins_dir: &Path) -> Result<InstallLock> {
+    if let Some(held) = lock::try_acquire(plugins_dir).map_err(failed)? {
+        return Ok(held);
+    }
+    println!("  \u{25b8} Waiting for another plugin operation...");
+    lock::acquire(plugins_dir).map_err(failed)
+}
+
 /// Display label for a recorded plugin API: the version, flagged when this
 /// malbox cannot load it, or `unknown` when none was recorded.
 pub(crate) fn api_label(api: Option<ApiVersion>) -> String {
@@ -112,15 +210,11 @@ pub(crate) fn confirm_reinstall(prompt: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) async fn load_plugin_config() -> Result<(PluginsConfig, RegistryConfig)> {
+/// The `[plugins]` configuration; the defaults when no configuration exists.
+pub(crate) async fn load_plugin_config() -> Result<PluginsConfig> {
     match malbox_config::load_config().await {
-        Ok(config) => {
-            let registry = config.plugins.registry.clone().unwrap_or_default();
-            Ok((config.plugins.clone(), registry))
-        }
-        Err(malbox_config::ConfigError::NotFound) => {
-            Ok((PluginsConfig::default(), RegistryConfig::default()))
-        }
+        Ok(config) => Ok(config.plugins.clone()),
+        Err(malbox_config::ConfigError::NotFound) => Ok(PluginsConfig::default()),
         Err(e) => Err(e.into()),
     }
 }

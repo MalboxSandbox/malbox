@@ -1,9 +1,12 @@
-use crate::error::{RegistryError, Result};
-use crate::index::PluginMetadata;
-use crate::lockfile::InstallSource;
+use crate::catalog::{PluginRecord, ReleaseRecord};
+use crate::download::PinnedAsset;
+use crate::error::{RegistryError, Result, validate_plugin_name};
+use crate::lockfile::{InstallSource, LockedRegistry};
+use crate::registries::RegistrySet;
+use crate::target::Target;
 use malbox_installer::Channel;
 use malbox_installer::github::{Release, ReleaseAsset};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Which ref of a plugin repository the user asked for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -39,13 +42,42 @@ pub struct PluginSpecifier {
     pub selector: RefSelector,
     /// Where to look the plugin up.
     pub source: SpecifierSource,
+    /// Registry to look the name up in (`--registry`); every registry when
+    /// `None`. Only read for [`SpecifierSource::Registry`].
+    pub registry: Option<String>,
+}
+
+impl PluginSpecifier {
+    /// Name the plugin is installed under. For `owner/repo` with a
+    /// subdirectory (a monorepo holds several plugins) it is the
+    /// subdirectory's last component, else [`Self::name`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError::InvalidSpecifier`] when that component is not
+    /// a valid plugin name.
+    pub fn install_name(&self) -> Result<String> {
+        let SpecifierSource::Direct {
+            subdir: Some(subdir),
+            ..
+        } = &self.source
+        else {
+            return Ok(self.name.clone());
+        };
+        let Some(last) = Path::new(subdir).file_name() else {
+            return Ok(self.name.clone());
+        };
+        let name = last.to_string_lossy().into_owned();
+        validate_plugin_name(&name)?;
+        Ok(name)
+    }
 }
 
 /// Where a specifier points.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum SpecifierSource {
-    /// Look up the name in the plugin registry.
+    /// Look up the name in the configured plugin registries.
     Registry,
     /// A GitHub repository given directly as `owner/repo`.
     Direct {
@@ -53,6 +85,9 @@ pub enum SpecifierSource {
         owner: String,
         /// GitHub repository name.
         repo: String,
+        /// Subdirectory of the repository holding the plugin (`--path`);
+        /// applies to source builds.
+        subdir: Option<String>,
     },
     /// A plugin directory on the local filesystem.
     Local {
@@ -61,30 +96,29 @@ pub enum SpecifierSource {
     },
 }
 
-/// Target platform used to pick prebuilt release assets.
-#[derive(Debug, Clone)]
-pub struct Platform {
-    /// CPU architecture, as in `std::env::consts::ARCH`.
-    pub arch: String,
-    /// Operating system, as in `std::env::consts::OS`.
-    pub os: String,
+/// What a registry lookup is resolved against.
+#[derive(Debug, Clone, Copy)]
+pub struct ResolveContext<'a> {
+    /// The loaded registries.
+    pub registries: &'a RegistrySet,
+    /// Target host plugins run on; `None` on an unsupported host, which
+    /// installs only platform-independent and source builds.
+    pub host: Option<Target>,
+    /// Whether `owner/repo` specifiers are accepted.
+    pub allow_direct: bool,
+    /// Only pick registry releases built by the shared release workflow.
+    pub require_verified: bool,
 }
 
-impl Platform {
-    /// Platform of the running binary.
-    #[must_use]
-    pub fn current() -> Self {
-        Self {
-            arch: std::env::consts::ARCH.to_string(),
-            os: std::env::consts::OS.to_string(),
-        }
-    }
-
-    /// Asset name suffix `<arch>-<os>` used in release tarball names.
-    #[must_use]
-    pub fn asset_suffix(&self) -> String {
-        format!("{}-{}", self.arch, self.os)
-    }
+/// Where a resolved plugin is installed and what its archives are fetched
+/// through.
+#[derive(Debug, Clone, Copy)]
+pub struct InstallContext<'a> {
+    /// Directory plugins are installed into.
+    pub plugins_dir: &'a Path,
+    /// Mirror tried before a registry archive's own URL: a directory or an
+    /// `http(s)` base URL holding archives named by their SHA-256.
+    pub asset_mirror: Option<&'a str>,
 }
 
 /// A specifier resolved to a concrete version, source and install strategy.
@@ -96,10 +130,16 @@ pub struct ResolvedPlugin {
     pub version: String,
     /// GitHub `owner/repo`; empty for local installs.
     pub repository: String,
+    /// Subdirectory of the repository holding the plugin.
+    pub subdir: Option<String>,
     /// How the plugin was located.
     pub source: InstallSource,
-    /// Registry metadata, present only for registry installs.
-    pub metadata: Option<PluginMetadata>,
+    /// Registry the plugin was found in and its revision; registry installs only.
+    pub registry: Option<LockedRegistry>,
+    /// The plugin's registry record; registry installs only.
+    pub record: Option<PluginRecord>,
+    /// The registry release that was picked; registry release pins only.
+    pub release: Option<ReleaseRecord>,
     /// How the plugin will be installed.
     pub strategy: InstallStrategy,
     /// Ref the installation will track.
@@ -110,12 +150,22 @@ pub struct ResolvedPlugin {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum InstallStrategy {
-    /// Download a prebuilt release asset.
-    Prebuilt {
-        /// Release the asset belongs to.
+    /// Download the checksum-pinned archives of a registry release.
+    Pinned {
+        /// One archive for a host plugin, one per guest platform for a
+        /// guest plugin.
+        assets: Vec<PinnedAsset>,
+        /// Whether `file://` archive URLs are accepted (registries that are
+        /// local directories).
+        allow_file_urls: bool,
+    },
+    /// Download release assets of a repository given as `owner/repo`.
+    GitHubRelease {
+        /// Release the assets belong to.
         release: Release,
-        /// Asset matching the current platform.
-        asset: ReleaseAsset,
+        /// The asset for this host first, then those of the other guest
+        /// platforms, which only a guest plugin installs.
+        assets: Vec<(Target, ReleaseAsset)>,
     },
     /// Clone and build from source.
     Source {
@@ -123,6 +173,8 @@ pub enum InstallStrategy {
         clone_url: String,
         /// Ref to check out.
         source_ref: SourceRef,
+        /// Subdirectory of the repository holding the plugin.
+        subdir: Option<String>,
     },
     /// Build or copy from a local directory.
     Local {
@@ -185,7 +237,7 @@ impl Default for ResolveOptions {
 /// # Errors
 ///
 /// Returns [`RegistryError::InvalidSpecifier`] for empty input, an empty version
-/// after `@`, an empty name, or an empty owner or repo.
+/// after `@`, an empty or unsafe name, or an empty owner or repo.
 pub fn parse_specifier(input: &str) -> Result<PluginSpecifier> {
     if input.is_empty() {
         return Err(RegistryError::InvalidSpecifier(input.to_string()));
@@ -213,6 +265,7 @@ pub fn parse_specifier(input: &str) -> Result<PluginSpecifier> {
             name,
             selector: RefSelector::LatestRelease,
             source: SpecifierSource::Local { path: expanded },
+            registry: None,
         });
     }
 
@@ -234,12 +287,14 @@ pub fn parse_specifier(input: &str) -> Result<PluginSpecifier> {
             SpecifierSource::Direct {
                 owner: owner.to_string(),
                 repo: repo.to_string(),
+                subdir: None,
             },
             repo.to_string(),
         )
     } else {
         (SpecifierSource::Registry, name_part.to_string())
     };
+    validate_plugin_name(&name)?;
 
     let selector = match version {
         Some(v) => RefSelector::Release(v),
@@ -250,6 +305,7 @@ pub fn parse_specifier(input: &str) -> Result<PluginSpecifier> {
         name,
         selector,
         source,
+        registry: None,
     })
 }
 
@@ -291,18 +347,17 @@ pub fn resolve_selector(
     }
 }
 
-/// Find the release asset named `<plugin>-<tag>-<arch>-<os>.tar.gz`.
+/// Find the release asset named `<plugin>-<version>-<target>.tar.gz`, the
+/// version being the release tag without its `v`.
 #[must_use]
 pub fn find_matching_asset<'a>(
     release: &'a Release,
     plugin_name: &str,
-    platform: &Platform,
+    target: Target,
 ) -> Option<&'a ReleaseAsset> {
     let expected = format!(
-        "{}-{}-{}.tar.gz",
-        plugin_name,
-        release.tag_name,
-        platform.asset_suffix()
+        "{plugin_name}-{}-{target}.tar.gz",
+        Release::version_from_tag(&release.tag_name)
     );
     release.assets.iter().find(|a| a.name == expected)
 }

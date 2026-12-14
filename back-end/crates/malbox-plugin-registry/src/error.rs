@@ -1,6 +1,6 @@
 //! Registry error type and plugin name validation.
 
-use crate::index::ReleaseInfo;
+use crate::catalog::ReleaseInfo;
 use malbox_plugin_manifest::api::{ApiVersion, IncompatibleApi, PLUGIN_API};
 use malbox_plugin_manifest::binary::PluginApiError;
 use std::ops::RangeInclusive;
@@ -74,6 +74,10 @@ pub enum RegistryError {
     /// GitHub or the registry returned an error or unexpected data.
     #[error("github error: {0}")]
     GitHub(String),
+
+    /// A release asset's URL answered 404.
+    #[error("release asset {0} not found")]
+    AssetNotFound(String),
 
     /// A downloaded asset did not match its published checksum.
     #[error("checksum mismatch for asset '{0}'")]
@@ -209,6 +213,80 @@ pub enum RegistryError {
     /// A build preset, hook or the variant store failed.
     #[error(transparent)]
     BuildPreset(#[from] malbox_build_preset::PresetError),
+
+    /// A `git` command on a registry's local copy failed or timed out.
+    #[error("{context}: {stderr}")]
+    Git {
+        /// What was being done.
+        context: String,
+        /// What git reported.
+        stderr: String,
+    },
+
+    /// A registry's branch no longer contains the revision fetched before.
+    #[error(
+        "registry '{registry}' was rolled back: {to} does not contain the previously fetched {from}; run malbox daemon plugin registry update --reset to accept it"
+    )]
+    RegistryRollback {
+        /// Registry that moved backwards.
+        registry: String,
+        /// Revision fetched before.
+        from: String,
+        /// Revision the branch points at now.
+        to: String,
+    },
+
+    /// The named registry is not configured, or it could not be loaded.
+    #[error("registry '{0}' is not configured or could not be loaded")]
+    UnknownRegistry(String),
+
+    /// Several registries list the plugin and none was named.
+    #[error(
+        "plugin '{plugin}' exists in several registries ({}); pass --registry <name>",
+        .registries.join(", ")
+    )]
+    AmbiguousPlugin {
+        /// Plugin that was looked up.
+        plugin: String,
+        /// Registries listing it.
+        registries: Vec<String>,
+    },
+
+    /// The registry lists no such release of the plugin.
+    #[error("the registry lists no release {version} of plugin '{plugin}'")]
+    ReleaseNotFound {
+        /// Plugin whose releases were searched.
+        plugin: String,
+        /// Version that was asked for.
+        version: String,
+    },
+
+    /// The requested release was withdrawn.
+    #[error("release {version} of plugin '{plugin}' was yanked: {reason}")]
+    Yanked {
+        /// Plugin the release belongs to.
+        plugin: String,
+        /// Yanked version.
+        version: String,
+        /// Why it was withdrawn.
+        reason: String,
+    },
+
+    /// The requested release was not built by the shared release workflow,
+    /// and the configuration only allows such builds.
+    #[error(
+        "release {version} of plugin '{plugin}' has no verified build, and [plugins] require_verified_build is set"
+    )]
+    UnverifiedBuild {
+        /// Plugin the release belongs to.
+        plugin: String,
+        /// Unverified version.
+        version: String,
+    },
+
+    /// Installing straight from a repository is switched off.
+    #[error("installing from owner/repo is disabled by [plugins] allow_direct")]
+    DirectDisabled,
 }
 
 /// Result alias using [`RegistryError`].
@@ -225,7 +303,7 @@ fn no_compatible_hint(newest: Option<&ReleaseInfo>) -> String {
             "; the newest release, {} (plugin API {}), was built against an older SDK: ask the plugin maintainer for a rebuild, or pass --ignore-api to install it anyway",
             release.version, release.api
         ),
-        None => "; only pre-releases are published: pass --pre to consider them".to_string(),
+        None => "; no stable release is eligible: pass --pre to consider pre-releases (yanked releases, and unverified ones under require_verified_build, are never picked)".to_string(),
     }
 }
 

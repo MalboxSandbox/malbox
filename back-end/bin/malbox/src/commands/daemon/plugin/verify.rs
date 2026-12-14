@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 #[derive(Parser)]
 pub(crate) struct VerifyCommand {
-    /// Plugin directory or release tarball (`<plugin>-<tag>-<arch>-<os>.tar.gz`)
+    /// Plugin directory or release archive (`<plugin>-<version>-<target>.tar.gz`)
     path: PathBuf,
 }
 

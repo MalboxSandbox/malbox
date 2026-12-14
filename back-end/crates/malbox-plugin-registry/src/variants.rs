@@ -6,6 +6,7 @@
 
 use crate::error::{RegistryError, Result};
 use crate::source::{BuildSystem, check_tool, detect_build_system, run_streaming};
+use crate::target::Target;
 use malbox_build_preset::{
     HookStage, HookVars, Preset, Variant, VariantKind, VariantMeta, VariantStore, run_hooks,
     validate, variant_id,
@@ -20,12 +21,11 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 /// Rust target of a guest platform.
-fn rust_target(platform: &str) -> Option<&'static str> {
-    match platform {
-        "windows-x64" => Some("x86_64-pc-windows-gnu"),
-        "linux-x64" => Some("x86_64-unknown-linux-musl"),
-        _ => None,
-    }
+fn guest_triple(platform: &str) -> Option<&'static str> {
+    platform
+        .parse::<Target>()
+        .ok()
+        .and_then(Target::guest_triple)
 }
 
 /// What every variant of one build shares.
@@ -80,16 +80,17 @@ pub async fn build_variants(
 ) -> Result<Vec<Variant>> {
     let job = Job::prepare(source, preset, presets_dir, store).await?;
     let plugin = job.manifest.plugin.name.clone();
+    let declared = job.build.guest_platforms();
     let platforms = if platforms.is_empty() {
-        job.build.platforms.as_slice()
+        declared.as_slice()
     } else {
         platforms
     };
     for platform in platforms {
-        if !job.build.platforms.contains(platform) || rust_target(platform).is_none() {
+        if !declared.contains(platform) || guest_triple(platform).is_none() {
             return Err(job.fail(format!(
                 "platform {platform} is not in [build] platforms ({})",
-                job.build.platforms.join(", ")
+                declared.join(", ")
             )));
         }
     }
@@ -325,7 +326,7 @@ impl<'a> Job<'a> {
     }
 
     fn target(&self, platform: &str) -> Result<&'static str> {
-        rust_target(platform).ok_or_else(|| self.fail(format!("unknown platform {platform}")))
+        guest_triple(platform).ok_or_else(|| self.fail(format!("unknown platform {platform}")))
     }
 
     /// `cargo build` one variant; returns the built executable.
@@ -449,7 +450,7 @@ impl<'a> Job<'a> {
 }
 
 /// The executable of `artifact` in a cargo JSON message line.
-fn executable(line: &str, artifact: &str) -> Option<PathBuf> {
+pub(crate) fn executable(line: &str, artifact: &str) -> Option<PathBuf> {
     let msg: serde_json::Value = serde_json::from_str(line).ok()?;
     if msg.get("reason")?.as_str()? != "compiler-artifact"
         || msg.get("target")?.get("name")?.as_str()? != artifact
@@ -681,12 +682,5 @@ mod tests {
                 EmbeddedConfigError::MarkerAmbiguous { count: 2 }
             )
         );
-    }
-
-    #[test]
-    fn platforms_map_to_rust_targets() {
-        assert_eq!(rust_target("windows-x64"), Some("x86_64-pc-windows-gnu"));
-        assert_eq!(rust_target("linux-x64"), Some("x86_64-unknown-linux-musl"));
-        assert_eq!(rust_target("macos-arm64"), None);
     }
 }

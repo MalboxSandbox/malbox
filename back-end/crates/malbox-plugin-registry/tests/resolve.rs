@@ -2,8 +2,9 @@
 
 use malbox_installer::github::{Release, ReleaseAsset};
 use malbox_plugin_registry::resolve::{
-    Platform, RefSelector, SpecifierSource, find_matching_asset, parse_specifier,
+    RefSelector, SpecifierSource, find_matching_asset, parse_specifier,
 };
+use malbox_plugin_registry::target::Target;
 
 #[test]
 fn parse_registry_name() {
@@ -26,10 +27,16 @@ fn parse_direct_owner_repo() {
     let spec = parse_specifier("someuser/my-plugin").unwrap();
     assert_eq!(spec.name, "my-plugin");
     assert!(matches!(spec.selector, RefSelector::LatestRelease));
+    assert_eq!(spec.registry, None);
     match &spec.source {
-        SpecifierSource::Direct { owner, repo } => {
+        SpecifierSource::Direct {
+            owner,
+            repo,
+            subdir,
+        } => {
             assert_eq!(owner, "someuser");
             assert_eq!(repo, "my-plugin");
+            assert_eq!(*subdir, None);
         }
         _ => panic!("expected Direct source"),
     }
@@ -41,7 +48,7 @@ fn parse_direct_with_version() {
     assert_eq!(spec.name, "my-plugin");
     assert!(matches!(&spec.selector, RefSelector::Release(v) if v == "2.0.0"));
     match &spec.source {
-        SpecifierSource::Direct { owner, repo } => {
+        SpecifierSource::Direct { owner, repo, .. } => {
             assert_eq!(owner, "someuser");
             assert_eq!(repo, "my-plugin");
         }
@@ -55,84 +62,50 @@ fn parse_empty_is_error() {
 }
 
 #[test]
-fn current_platform_is_valid() {
-    let p = Platform::current();
-    assert_ne!(p.arch, "");
-    assert_ne!(p.os, "");
-}
-
-#[test]
-fn platform_asset_suffix() {
-    let p = Platform {
-        arch: "x86_64".into(),
-        os: "linux".into(),
-    };
-    assert_eq!(p.asset_suffix(), "x86_64-linux");
+fn unsafe_names_are_rejected() {
+    for bad in ["owner/repo/extra", "owner/..", "na me", "owner/re po@1.0.0"] {
+        assert!(
+            matches!(
+                parse_specifier(bad),
+                Err(RegistryError::InvalidSpecifier(_))
+            ),
+            "{bad} accepted"
+        );
+    }
 }
 
 fn sample_release() -> Release {
+    let asset = |name: &str, size: u64| ReleaseAsset {
+        name: name.to_string(),
+        browser_download_url: format!("https://example.com/{name}"),
+        size,
+    };
     Release {
         tag_name: "v0.1.0".to_string(),
         name: Some("v0.1.0".to_string()),
         body: None,
         assets: vec![
-            ReleaseAsset {
-                name: "yara-scanner-v0.1.0-x86_64-linux.tar.gz".to_string(),
-                browser_download_url: "https://example.com/yara-scanner-v0.1.0-x86_64-linux.tar.gz"
-                    .to_string(),
-                size: 5_000_000,
-            },
-            ReleaseAsset {
-                name: "yara-scanner-v0.1.0-x86_64-linux.tar.gz.sha256".to_string(),
-                browser_download_url:
-                    "https://example.com/yara-scanner-v0.1.0-x86_64-linux.tar.gz.sha256".to_string(),
-                size: 64,
-            },
-            ReleaseAsset {
-                name: "yara-scanner-v0.1.0-aarch64-linux.tar.gz".to_string(),
-                browser_download_url:
-                    "https://example.com/yara-scanner-v0.1.0-aarch64-linux.tar.gz".to_string(),
-                size: 4_800_000,
-            },
+            asset("yara-scanner-0.1.0-linux-x64.tar.gz", 5_000_000),
+            asset("yara-scanner-0.1.0-linux-x64.tar.gz.sha256", 64),
+            asset("yara-scanner-0.1.0-windows-x64.tar.gz", 4_800_000),
         ],
     }
 }
 
 #[test]
-fn find_asset_matching_platform() {
+fn find_asset_matching_target() {
     let release = sample_release();
-    let platform = Platform {
-        arch: "x86_64".into(),
-        os: "linux".into(),
-    };
-    let asset = find_matching_asset(&release, "yara-scanner", &platform);
-    assert!(asset.is_some());
-    assert_eq!(
-        asset.unwrap().name,
-        "yara-scanner-v0.1.0-x86_64-linux.tar.gz"
-    );
+    let asset = find_matching_asset(&release, "yara-scanner", Target::LinuxX64).unwrap();
+    assert_eq!(asset.name, "yara-scanner-0.1.0-linux-x64.tar.gz");
+    let asset = find_matching_asset(&release, "yara-scanner", Target::WindowsX64).unwrap();
+    assert_eq!(asset.name, "yara-scanner-0.1.0-windows-x64.tar.gz");
 }
 
 #[test]
-fn find_asset_wrong_platform() {
+fn find_asset_missing_target_or_other_plugin() {
     let release = sample_release();
-    let platform = Platform {
-        arch: "riscv64".into(),
-        os: "linux".into(),
-    };
-    let asset = find_matching_asset(&release, "yara-scanner", &platform);
-    assert!(asset.is_none());
-}
-
-#[test]
-fn find_asset_skips_checksum_files() {
-    let release = sample_release();
-    let platform = Platform {
-        arch: "x86_64".into(),
-        os: "linux".into(),
-    };
-    let asset = find_matching_asset(&release, "yara-scanner", &platform).unwrap();
-    assert!(!asset.name.ends_with(".sha256"));
+    assert!(find_matching_asset(&release, "yara-scanner", Target::Any).is_none());
+    assert!(find_matching_asset(&release, "yara", Target::LinuxX64).is_none());
 }
 
 use malbox_plugin_registry::resolve::RequestedStrategy;

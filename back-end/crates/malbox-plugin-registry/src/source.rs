@@ -1,10 +1,17 @@
+use crate::build::{
+    BuildOptions, PackageKind, build_target, package_kind, package_targets, staged_artifact,
+};
+use crate::catalog::is_plain_subdir;
 use crate::error::{RegistryError, Result};
 use crate::install::{
     InstalledPlugin, StageChecks, load_manifest, prepare_staged, replace_installed,
     verify_staged_plugin,
 };
 use crate::resolve::SourceRef;
+use crate::target::Target;
 use malbox_installer::progress::ProgressObserver;
+use malbox_plugin_manifest::PluginManifest;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::process::Stdio;
@@ -53,20 +60,6 @@ pub fn check_tool(name: &str) -> Result<PathBuf> {
     which::which(name).map_err(|_| RegistryError::ToolNotFound(name.to_string()))
 }
 
-fn validate_toolchain(build_system: BuildSystem) -> Result<()> {
-    check_tool("git")?;
-    match build_system {
-        BuildSystem::Cargo => {
-            check_tool("cargo")?;
-        }
-        BuildSystem::CMake => {
-            check_tool("cmake")?;
-        }
-        BuildSystem::Python => {}
-    }
-    Ok(())
-}
-
 /// Result of building and installing a plugin from a git source.
 #[derive(Debug)]
 pub struct SourceBuildOutcome {
@@ -76,89 +69,116 @@ pub struct SourceBuildOutcome {
     pub commit: String,
 }
 
-/// Clone `clone_url` at `source_ref`, build it (a WASM plugin's committed
-/// component is staged as is), check the result against `checks`, and install
-/// it into `plugins_dir/<plugin_name>`.
+/// Check `clone_url` out at `source_ref` into the empty directory `dest`,
+/// without history.
 ///
 /// # Errors
 ///
-/// Returns [`RegistryError::BuildFailed`] if a git step or the build fails or no
-/// build system is detected, [`RegistryError::ToolNotFound`] for a missing
-/// toolchain, check failures (version mismatch, incompatible or unreadable
-/// plugin API), and I/O or manifest errors while staging the result.
+/// Returns [`RegistryError::ToolNotFound`] when git is missing and
+/// [`RegistryError::BuildFailed`] when a git step fails.
+pub async fn checkout(
+    clone_url: &str,
+    source_ref: &SourceRef,
+    dest: &Path,
+    plugin_name: &str,
+    observer: &dyn ProgressObserver,
+) -> Result<()> {
+    const STEP: &str = "Cloning repository";
+    observer.step_started(STEP);
+    let cloned: Result<()> = async {
+        check_tool("git")?;
+        match source_ref {
+            SourceRef::Named(git_ref) => {
+                run_command_streaming(
+                    "git",
+                    &["clone", "--depth", "1", "--branch", git_ref, clone_url, "."],
+                    dest,
+                    plugin_name,
+                    "git clone failed",
+                    observer,
+                )
+                .await?;
+            }
+            SourceRef::Commit(sha) => {
+                // GitHub allows fetching a reachable commit by its full SHA. Do a
+                // shallow init + fetch + checkout so we never download full history.
+                for (args, ctx) in [
+                    (vec!["init", "-q"], "git init failed"),
+                    (
+                        vec!["remote", "add", "origin", clone_url],
+                        "git remote add failed",
+                    ),
+                    (
+                        vec!["fetch", "--depth", "1", "origin", sha.as_str()],
+                        "git fetch failed (for --rev, pass the full 40-char commit SHA)",
+                    ),
+                    (vec!["checkout", "-q", "FETCH_HEAD"], "git checkout failed"),
+                ] {
+                    run_command_streaming("git", &args, dest, plugin_name, ctx, observer).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+    .await;
+    match &cloned {
+        Ok(()) => observer.step_completed(STEP, ""),
+        Err(e) => observer.step_failed(STEP, &e.to_string()),
+    }
+    cloned
+}
+
+/// Clone `clone_url` at `source_ref`, build the plugin in its `subdir` (the
+/// repository root when `None`), check the result against `checks`, and
+/// install it into `plugins_dir/<plugin_name>`.
+///
+/// # Errors
+///
+/// Returns [`RegistryError::InvalidSpecifier`] for a `subdir` that leaves the
+/// repository, [`RegistryError::BuildFailed`] if a git step or the build
+/// fails, [`RegistryError::ToolNotFound`] for a missing toolchain, check
+/// failures (version mismatch, incompatible or unreadable plugin API), and
+/// I/O or manifest errors while staging the result.
 pub async fn build_from_source(
     clone_url: &str,
     source_ref: &SourceRef,
+    subdir: Option<&str>,
     plugin_name: &str,
     plugins_dir: &Path,
     checks: &StageChecks,
     observer: &dyn ProgressObserver,
 ) -> Result<SourceBuildOutcome> {
-    let clone_dir = tempfile::tempdir()?;
-
-    observer.step_started("Cloning repository");
-    match source_ref {
-        SourceRef::Named(git_ref) => {
-            run_command_streaming(
-                "git",
-                &["clone", "--depth", "1", "--branch", git_ref, clone_url, "."],
-                clone_dir.path(),
-                plugin_name,
-                "git clone failed",
-                observer,
-            )
-            .await
-            .inspect_err(|e| observer.step_failed("Cloning repository", &e.to_string()))?;
-        }
-        SourceRef::Commit(sha) => {
-            // GitHub allows fetching a reachable commit by its full SHA. Do a
-            // shallow init + fetch + checkout so we never download full history.
-            for (args, ctx) in [
-                (vec!["init", "-q"], "git init failed"),
-                (
-                    vec!["remote", "add", "origin", clone_url],
-                    "git remote add failed",
-                ),
-                (
-                    vec!["fetch", "--depth", "1", "origin", sha.as_str()],
-                    "git fetch failed (for --rev, pass the full 40-char commit SHA)",
-                ),
-                (vec!["checkout", "-q", "FETCH_HEAD"], "git checkout failed"),
-            ] {
-                run_command_streaming("git", &args, clone_dir.path(), plugin_name, ctx, observer)
-                    .await
-                    .inspect_err(|e| observer.step_failed("Cloning repository", &e.to_string()))?;
-            }
-        }
+    if let Some(subdir) = subdir
+        && !is_plain_subdir(subdir)
+    {
+        return Err(RegistryError::InvalidSpecifier(format!(
+            "plugin path '{subdir}' must be a relative path inside the repository"
+        )));
     }
-    observer.step_completed("Cloning repository", "");
-
-    observer.step_started("Detecting build system");
-    let manifest = load_manifest(clone_dir.path(), checks.api_check)
-        .inspect_err(|e| observer.step_failed("Detecting build system", &e.to_string()))?;
-    let installed = if manifest.is_wasm() {
-        // The committed component is the artifact; see `install_from_local`.
-        observer.step_completed("Detecting build system", "prebuilt component");
-        copy_prebuilt_local(clone_dir.path(), plugin_name, plugins_dir, checks, observer).await?
-    } else {
-        let build_system = detect_build_system(clone_dir.path())
-            .inspect_err(|e| observer.step_failed("Detecting build system", &e.to_string()))?;
-        validate_toolchain(build_system)
-            .inspect_err(|e| observer.step_failed("Detecting build system", &e.to_string()))?;
-        observer.step_completed("Detecting build system", &format!("{build_system:?}"));
-
-        // git source builds use the plugin name as the binary name (unchanged).
-        build_and_stage(
-            clone_dir.path(),
-            build_system,
-            plugin_name,
-            plugin_name,
-            plugins_dir,
-            checks,
-            observer,
-        )
-        .await?
+    let clone_dir = tempfile::tempdir()?;
+    checkout(
+        clone_url,
+        source_ref,
+        clone_dir.path(),
+        plugin_name,
+        observer,
+    )
+    .await?;
+    let source_dir = match subdir {
+        Some(subdir) => clone_dir.path().join(subdir),
+        None => clone_dir.path().to_path_buf(),
     };
+
+    let manifest = detect(&source_dir, checks, observer)?;
+    let installed = build_and_stage(
+        &source_dir,
+        &manifest,
+        plugin_name,
+        plugins_dir,
+        checks,
+        observer,
+    )
+    .await?;
 
     let commit = capture_head_commit(clone_dir.path())
         .await
@@ -167,94 +187,56 @@ pub async fn build_from_source(
     Ok(SourceBuildOutcome { installed, commit })
 }
 
-/// Build a prepared source directory, check the staged result against
-/// `checks`, and install it into `plugins_dir/<name>`; a failed check leaves
-/// any existing installation untouched. The caller has already detected and
-/// validated the toolchain. `binary` is the expected artifact name (the plugin
-/// name for git builds, or the manifest's `binary` override for local builds).
+/// Read the manifest of `source_dir` and report what it builds into.
+fn detect(
+    source_dir: &Path,
+    checks: &StageChecks,
+    observer: &dyn ProgressObserver,
+) -> Result<PluginManifest> {
+    const STEP: &str = "Detecting build system";
+    observer.step_started(STEP);
+    match load_manifest(source_dir, checks.api_check) {
+        Ok(manifest) => {
+            observer.step_completed(STEP, package_kind(&manifest, source_dir).as_str());
+            Ok(manifest)
+        }
+        Err(e) => {
+            observer.step_failed(STEP, &e.to_string());
+            Err(e)
+        }
+    }
+}
+
+/// Build every target of the plugin in `source_dir` (in place, reusing the
+/// caller's build cache) into one staged directory, check it against
+/// `checks`, and install it into `plugins_dir/<plugin_name>`; a failed check
+/// leaves any existing installation untouched.
 async fn build_and_stage(
     source_dir: &Path,
-    build_system: BuildSystem,
+    manifest: &PluginManifest,
     plugin_name: &str,
-    binary: &str,
     plugins_dir: &Path,
     checks: &StageChecks,
     observer: &dyn ProgressObserver,
 ) -> Result<InstalledPlugin> {
-    match build_system {
-        BuildSystem::Cargo => {
-            observer.step_started("Building release binary");
-            run_cargo_build(source_dir, plugin_name, observer)
-                .await
-                .inspect_err(|e| observer.step_failed("Building release binary", &e.to_string()))?;
-            observer.step_completed("Building release binary", "");
-        }
-        BuildSystem::CMake => {
-            observer.step_started("Configuring build");
-            run_command_streaming(
-                "cmake",
-                &["-B", "build", "-DCMAKE_BUILD_TYPE=Release"],
-                source_dir,
-                plugin_name,
-                "cmake configure failed",
-                observer,
-            )
-            .await
-            .inspect_err(|e| observer.step_failed("Configuring build", &e.to_string()))?;
-            observer.step_completed("Configuring build", "");
-            observer.step_started("Building release binary");
-            run_cmake_build(source_dir, plugin_name, observer)
-                .await
-                .inspect_err(|e| observer.step_failed("Building release binary", &e.to_string()))?;
-            observer.step_completed("Building release binary", "");
-        }
-        BuildSystem::Python => {
-            observer.step_started("Copying source files");
-            observer.step_completed("Copying source files", "");
-        }
-    }
-
+    let kind = package_kind(manifest, source_dir);
     std::fs::create_dir_all(plugins_dir)?;
     let staging = tempfile::tempdir_in(plugins_dir)?;
     let staging_plugin = staging.path().join(plugin_name);
-    std::fs::create_dir_all(&staging_plugin)?;
 
-    let manifest_src = source_dir.join("plugin.toml");
-    if !manifest_src.exists() {
-        return Err(RegistryError::BuildFailed {
-            plugin: plugin_name.to_string(),
-            reason: "plugin.toml not found in source root".into(),
-        });
-    }
-    std::fs::copy(&manifest_src, staging_plugin.join("plugin.toml"))?;
-
-    match build_system {
-        BuildSystem::Cargo => {
-            let built = find_cargo_binary(source_dir, binary).ok_or_else(|| {
-                RegistryError::BuildFailed {
-                    plugin: plugin_name.to_string(),
-                    reason: format!(
-                        "binary '{binary}' not found in target/release/ or target/<triple>/release/"
-                    ),
-                }
-            })?;
-            std::fs::copy(&built, staging_plugin.join(binary))?;
-            set_executable(&staging_plugin.join(binary))?;
-        }
-        BuildSystem::CMake => {
-            let built = source_dir.join("build").join(binary);
-            if !built.exists() {
-                return Err(RegistryError::BuildFailed {
-                    plugin: plugin_name.to_string(),
-                    reason: format!("binary '{binary}' not found in build/"),
-                });
-            }
-            std::fs::copy(&built, staging_plugin.join(binary))?;
-            set_executable(&staging_plugin.join(binary))?;
-        }
-        BuildSystem::Python => {
-            copy_dir_contents(source_dir, &staging_plugin)?;
-        }
+    let cpp_sdk = BTreeMap::new();
+    let opts = BuildOptions { cpp_sdk: &cpp_sdk };
+    for target in source_targets(source_dir, manifest, kind)? {
+        build_target(
+            source_dir,
+            manifest,
+            kind,
+            target,
+            &staging_plugin,
+            &opts,
+            observer,
+        )
+        .await?;
     }
 
     observer.step_started("Validating plugin manifest");
@@ -272,7 +254,35 @@ async fn build_and_stage(
     Ok(verified.into_installed(dest, pins))
 }
 
-// Task 2: Streaming command execution
+/// The targets of the plugin in `source_dir` to stage: every one of `kind`,
+/// except that a guest plugin directory with nothing to build (an unpacked
+/// release, say) stages only the platforms it holds a binary for.
+fn source_targets(
+    source_dir: &Path,
+    manifest: &PluginManifest,
+    kind: PackageKind,
+) -> Result<Vec<Target>> {
+    let targets = package_targets(manifest, kind)?;
+    let prebuilt = matches!(kind, PackageKind::GuestAgent | PackageKind::GuestHelper)
+        && !matches!(
+            detect_build_system(source_dir),
+            Ok(BuildSystem::Cargo | BuildSystem::CMake)
+        );
+    if !prebuilt {
+        return Ok(targets);
+    }
+    let present: Vec<Target> = targets
+        .iter()
+        .copied()
+        .filter(|&target| {
+            matches!(&staged_artifact(manifest, kind, target),
+                Ok(Some(file)) if source_dir.join(file).is_file())
+        })
+        .collect();
+    // With no binary at all, every target is attempted so the error names
+    // what is missing.
+    Ok(if present.is_empty() { targets } else { present })
+}
 
 async fn run_command_streaming(
     program: &str,
@@ -300,6 +310,7 @@ pub(crate) async fn run_streaming(
     on_stdout: &mut (dyn FnMut(&str) + Send),
 ) -> Result<ExitStatus> {
     let mut child = command
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -341,225 +352,44 @@ pub(crate) async fn run_streaming(
     Ok(status)
 }
 
-// Task 3: Cargo and CMake build runners
-
-async fn run_cargo_build(
-    cwd: &Path,
-    plugin_name: &str,
-    observer: &dyn ProgressObserver,
-) -> Result<ExitStatus> {
-    let total = count_cargo_packages(cwd).await.unwrap_or(0);
-
-    // `--locked` forbids a fresh resolve: a missing or stale plugin lockfile
-    // fails the install instead of silently picking a newer (mismatched)
-    // iceoryx2 than the daemon. Plugins built this way must commit Cargo.lock.
-    let mut child = tokio::process::Command::new("cargo")
-        .args(["build", "--release", "--locked", "--message-format=json"])
-        .current_dir(cwd)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-
-    let stdout = child.stdout.take().expect("stdout is piped");
-    let stderr = child.stderr.take().expect("stderr is piped");
-
-    let mut stdout_reader = BufReader::new(stdout).lines();
-    let mut stderr_reader = BufReader::new(stderr).lines();
-
-    let mut compiled = 0usize;
-    let mut stderr_buf = String::new();
-
-    loop {
-        tokio::select! {
-            line = stdout_reader.next_line() => {
-                match line? {
-                    Some(line) => {
-                        if let Some(_name) = parse_cargo_artifact(&line) {
-                            compiled += 1;
-                            let display = compiled.min(total);
-                            let label = if total > 0 {
-                                format!("{display}/{total} crates")
-                            } else {
-                                format!("{compiled} crates")
-                            };
-                            observer.build_progress(compiled, total, &label);
-                        }
-                    }
-                    None => break,
-                }
-            }
-            line = stderr_reader.next_line() => {
-                match line? {
-                    Some(line) => {
-                        stderr_buf.push_str(&line);
-                        stderr_buf.push('\n');
-                        observer.build_output(&line);
-                    }
-                    None => break,
-                }
-            }
-        }
-    }
-
-    while let Some(line) = stdout_reader.next_line().await? {
-        if let Some(_name) = parse_cargo_artifact(&line) {
-            compiled += 1;
-            let label = if total > 0 {
-                format!("{compiled}/{total} crates")
-            } else {
-                format!("{compiled} crates")
-            };
-            observer.build_progress(compiled, total, &label);
-        }
-    }
-    while let Some(line) = stderr_reader.next_line().await? {
-        stderr_buf.push_str(&line);
-        stderr_buf.push('\n');
-        observer.build_output(&line);
-    }
-
-    let status = child.wait().await?;
-
-    if !status.success() {
-        return Err(RegistryError::BuildFailed {
-            plugin: plugin_name.to_string(),
-            reason: format!("cargo build failed: {stderr_buf}"),
-        });
-    }
-    Ok(status)
-}
-
-async fn count_cargo_packages(cwd: &Path) -> Result<usize> {
-    let output = tokio::process::Command::new("cargo")
-        .args(["metadata", "--format-version=1"])
-        .current_dir(cwd)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .await?;
-
-    if !output.status.success() {
-        return Ok(0);
-    }
-
-    let val: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    let count = val
-        .get("packages")
-        .and_then(|p| p.as_array())
-        .map_or(0, Vec::len);
-    Ok(count)
-}
-
-async fn run_cmake_build(
-    cwd: &Path,
-    plugin_name: &str,
-    observer: &dyn ProgressObserver,
-) -> Result<ExitStatus> {
-    let mut child = tokio::process::Command::new("cmake")
-        .args(["--build", "build"])
-        .current_dir(cwd)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-
-    let stdout = child.stdout.take().expect("stdout is piped");
-    let stderr = child.stderr.take().expect("stderr is piped");
-
-    let mut stdout_reader = BufReader::new(stdout).lines();
-    let mut stderr_reader = BufReader::new(stderr).lines();
-
-    let mut stderr_buf = String::new();
-
-    loop {
-        tokio::select! {
-            line = stdout_reader.next_line() => {
-                match line? {
-                    Some(line) => {
-                        if let Some(pct) = parse_cmake_progress(&line) {
-                            observer.build_progress(pct, 100, "");
-                        }
-                        observer.build_output(&line);
-                    }
-                    None => break,
-                }
-            }
-            line = stderr_reader.next_line() => {
-                match line? {
-                    Some(line) => {
-                        stderr_buf.push_str(&line);
-                        stderr_buf.push('\n');
-                        observer.build_output(&line);
-                    }
-                    None => break,
-                }
-            }
-        }
-    }
-
-    while let Some(line) = stdout_reader.next_line().await? {
-        if let Some(pct) = parse_cmake_progress(&line) {
-            observer.build_progress(pct, 100, "");
-        }
-        observer.build_output(&line);
-    }
-    while let Some(line) = stderr_reader.next_line().await? {
-        stderr_buf.push_str(&line);
-        stderr_buf.push('\n');
-        observer.build_output(&line);
-    }
-
-    let status = child.wait().await?;
-
-    if !status.success() {
-        return Err(RegistryError::BuildFailed {
-            plugin: plugin_name.to_string(),
-            reason: format!("cmake build failed: {stderr_buf}"),
-        });
-    }
-    Ok(status)
-}
-
-/// Locate a release binary under `target/`. A `build.target` in the user's
-/// cargo config (as in this workspace, which pins the host triple because guest
-/// plugins cross-compile) moves artifacts from `target/release/` to
-/// `target/<triple>/release/`; check the plain path first, then any triple
-/// subdirectory, newest first.
-fn find_cargo_binary(source_dir: &Path, binary: &str) -> Option<PathBuf> {
-    let target = source_dir.join("target");
-    let plain = target.join("release").join(binary);
-    if plain.exists() {
-        return Some(plain);
-    }
-    let mut candidates: Vec<PathBuf> = std::fs::read_dir(&target)
-        .ok()?
-        .flatten()
-        .map(|e| e.path().join("release").join(binary))
-        .filter(|p| p.exists())
-        .collect();
-    candidates.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
-    candidates.pop()
-}
-
-fn set_executable(path: &Path) -> Result<()> {
+pub(crate) fn set_executable(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let perms = std::fs::Permissions::from_mode(0o755);
     std::fs::set_permissions(path, perms)?;
     Ok(())
 }
 
-fn copy_dir_contents(src: &Path, dst: &Path) -> Result<()> {
+/// Directories of a source tree that never belong to an installed plugin.
+const SKIPPED_DIRS: [&str; 9] = [
+    ".git",
+    "__pycache__",
+    "target",
+    ".venv",
+    "malbox-data",
+    "node_modules",
+    "dist",
+    ".ruff_cache",
+    ".pytest_cache",
+];
+
+/// Copy the contents of `src` into `dst`, leaving out [`SKIPPED_DIRS`].
+/// Symlinks are refused: followed, they would copy files from outside the
+/// plugin into it.
+pub(crate) fn copy_dir_contents(src: &Path, dst: &Path) -> Result<()> {
     for entry in std::fs::read_dir(src)? {
         let entry = entry?;
         let target = dst.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if name_str == ".git"
-                || name_str == "__pycache__"
-                || name_str == "target"
-                || name_str == ".venv"
-                || name_str == "malbox-data"
-                || name_str == "node_modules"
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            return Err(RegistryError::InvalidPlugin {
+                path: entry.path(),
+                reason: "symlinks are not supported in plugin directories".into(),
+            });
+        }
+        if file_type.is_dir() {
+            if SKIPPED_DIRS
+                .iter()
+                .any(|skipped| entry.file_name() == *skipped)
             {
                 continue;
             }
@@ -624,10 +454,10 @@ pub async fn remote_branch_head(clone_url: &str, branch: &str) -> Result<String>
     Ok(sha)
 }
 
-/// Install a plugin from a local directory. If a build system is present, build
-/// in place (reusing the caller's build cache) and stage the artifact; otherwise
-/// treat the directory as an already-built plugin and copy it. The staged copy
-/// is checked against `checks` before it replaces any existing installation.
+/// Install a plugin from a local directory: build it in place (reusing the
+/// caller's build cache) when it has something to build, else copy it as an
+/// already-built plugin. The staged copy is checked against `checks` before
+/// it replaces any existing installation.
 ///
 /// # Errors
 ///
@@ -648,67 +478,6 @@ pub async fn install_from_local(
             reason: "not a directory".into(),
         });
     }
-    let manifest = load_manifest(path, checks.api_check)?;
-    let binary = manifest
-        .plugin
-        .binary
-        .clone()
-        .unwrap_or_else(|| plugin_name.to_string());
-
-    observer.step_started("Detecting build system");
-    if manifest.is_wasm() {
-        // The component is the artifact: a WASM plugin's directory may hold
-        // its Cargo sources, which build a native binary, not the component.
-        observer.step_completed("Detecting build system", "prebuilt component");
-        return copy_prebuilt_local(path, plugin_name, plugins_dir, checks, observer).await;
-    }
-    if let Ok(build_system) = detect_build_system(path) {
-        validate_toolchain(build_system)
-            .inspect_err(|e| observer.step_failed("Detecting build system", &e.to_string()))?;
-        observer.step_completed("Detecting build system", &format!("{build_system:?}"));
-        build_and_stage(
-            path,
-            build_system,
-            plugin_name,
-            &binary,
-            plugins_dir,
-            checks,
-            observer,
-        )
-        .await
-    } else {
-        observer.step_completed("Detecting build system", "prebuilt");
-        copy_prebuilt_local(path, plugin_name, plugins_dir, checks, observer).await
-    }
-}
-
-/// Install an already-built plugin directory by copying it wholesale. Used when a
-/// local directory has no recognized build system (a shipped or air-gapped
-/// plugin). Copies into a staging directory, checks it, then installs it.
-async fn copy_prebuilt_local(
-    path: &Path,
-    plugin_name: &str,
-    plugins_dir: &Path,
-    checks: &StageChecks,
-    observer: &dyn ProgressObserver,
-) -> Result<InstalledPlugin> {
-    std::fs::create_dir_all(plugins_dir)?;
-    let staging = tempfile::tempdir_in(plugins_dir)?;
-    let staging_plugin = staging.path().join(plugin_name);
-    std::fs::create_dir_all(&staging_plugin)?;
-    copy_dir_contents(path, &staging_plugin)?;
-
-    observer.step_started("Validating plugin manifest");
-    let verified = verify_staged_plugin(&staging_plugin, checks)
-        .inspect_err(|e| observer.step_failed("Validating plugin manifest", &e.to_string()))?;
-    observer.step_completed("Validating plugin manifest", "");
-    let pins = prepare_staged(&staging_plugin, &verified, observer).await?;
-
-    observer.step_started("Installing to plugins directory");
-    let dest = plugins_dir.join(plugin_name);
-    replace_installed(&staging_plugin, &dest, staging.path())
-        .inspect_err(|e| observer.step_failed("Installing to plugins directory", &e.to_string()))?;
-    observer.step_completed("Installing to plugins directory", "");
-
-    Ok(verified.into_installed(dest, pins))
+    let manifest = detect(path, checks, observer)?;
+    build_and_stage(path, &manifest, plugin_name, plugins_dir, checks, observer).await
 }
