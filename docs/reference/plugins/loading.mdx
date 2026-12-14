@@ -1,15 +1,13 @@
 ---
 title: "Plugin loading and registry"
 sidebarTitle: "Loading and registry"
-description: "Configure plugin discovery, file watching, safe reloads and the registry index and download cache used by host-local plugin installation."
+description: "Configure plugin discovery, file watching, safe reloads, the plugin registries used by plugin installation, and how release archives are fetched and checked."
 icon: "refresh-cw"
 ---
 
-Malbox loads plugins from the daemon's configured directory. The `[plugins]` table controls discovery and watching; `[plugins.registry]` chooses the index and cache used by [`malbox daemon plugin`](/reference/cli/malbox-daemon#plugin).
+Malbox loads plugins from the daemon's configured directory. The `[plugins]` table controls discovery and watching, and `[[plugins.registries]]` lists the registries used by [`malbox daemon plugin`](/reference/cli/malbox-daemon#plugin) and the web marketplace.
 
 ## Directory and watching
-
-`malbox daemon plugin` reads its registry settings from the `[plugins.registry]` section of the daemon configuration. When the section is omitted, the official registry is used.
 
 ```toml
 [plugins]
@@ -17,12 +15,6 @@ Malbox loads plugins from the daemon's configured directory. The `[plugins]` tab
 directory = "~/.config/malbox/plugins"
 # Reload plugins when files change in `directory`.
 watch = true
-
-[plugins.registry]
-# GitHub repository hosting the registry index (owner/repo).
-repository = "MalboxSandbox/malbox-plugin-registry"
-# Local cache directory for downloaded index data and assets.
-cache_dir = "~/.cache/malbox/registry"
 ```
 
 | Field | Type | Default | Description |
@@ -36,11 +28,73 @@ With `watch = true`, the daemon reloads a plugin's directory shortly after its f
 - **Removed plugins** are no longer selected for new analyses.
 - **Changed plugins**: ephemeral plugins use the new version on their next run, and persistent plugins restart with it.
 
-Reloads never interrupt a running analysis: a persistent plugin that is busy finishes its current job before it stops or restarts. If a changed `plugin.toml` fails to parse, the daemon keeps the previous version and logs a warning. Hidden files and `__pycache__` directories are ignored. With `watch = false`, the daemon loads plugins only at startup.
+Reloads never interrupt a running analysis: a persistent plugin that is busy finishes its current job before it stops or restarts. If a changed `plugin.toml` fails to parse, the daemon keeps the previous version and logs a warning. Hidden files and `__pycache__` directories are ignored.
 
-## Registry fields
+With `watch = false`, the daemon loads plugins at startup. Plugins installed, updated or removed through the daemon's marketplace API are still loaded or unloaded right away; plugins changed on disk by other means need a restart.
+
+## Registries
+
+A registry is a catalog of plugins and their releases. Each release lists one archive per target with its SHA-256 and size, and Malbox rejects an archive that does not match. When `[[plugins.registries]]` is omitted, Malbox uses the official registry, `https://github.com/MalboxSandbox/malbox-plugin-registry` (branch `main`), under the name `official`.
+
+```toml
+[plugins]
+registry_cache_dir = "~/.cache/malbox/registry"
+registry_refresh_secs = 21600
+
+# Listing registries replaces the official default; list it too to keep it.
+[[plugins.registries]]
+name = "official"
+git = "https://github.com/MalboxSandbox/malbox-plugin-registry"
+
+[[plugins.registries]]
+name = "acme"
+git = "git@github.com:acme-corp/malbox-registry.git"
+rev = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b"
+
+[[plugins.registries]]
+name = "local"
+path = "/srv/malbox/registry"
+```
+
+An empty list (`registries = []`) disables registry installs.
+
+### Registry fields
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `repository` | `string` | `MalboxSandbox/malbox-plugin-registry` | `owner/repo` of the registry index on GitHub. Point this at a fork or private mirror to use a different registry. |
-| `cache_dir` | `path` | Platform cache dir under `malbox/registry` | Where registry index data and downloaded assets are cached. |
+| `name` | `string` | - | Required. Lowercase letters, digits, `-` and `_`, starting with a letter or digit. Unique among registries. |
+| `git` | `string` | - | Git repository URL starting with `https://`, `ssh://`, `git@` or `file://`. |
+| `branch` | `string` | `main` | Branch to follow. Only with `git`. |
+| `rev` | `string` | - | Full 40-character commit to stay on. Only with `git`; not with `branch`. |
+| `path` | `path` | - | Absolute path to a registry directory on this host. |
+
+Set exactly one of `git` and `path`. A `path` registry is read as it is on disk each time, and its releases may point at `file://` archives; a `git` registry's releases may not.
+
+### Settings
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `registries` | `array` | the official registry | Registries in lookup order. See [Registry fields](#registry-fields). |
+| `registry_cache_dir` | `path` | Platform cache dir under `malbox/registry` | Where fetched copies of git registries are kept. |
+| `registry_refresh_secs` | `integer` | `21600` | Fetch a git registry again when its copy is older than this. The daemon also refreshes them on this interval. `0` fetches only a registry never fetched, or on `malbox daemon plugin registry update`. |
+| `allow_direct` | `bool` | `true` | Allow installing straight from a GitHub `owner/repo`, outside any registry. |
+| `require_verified_build` | `bool` | `false` | Only install registry releases built and attested by the shared Malbox release workflow. |
+| `asset_mirror` | `string` | - | Absolute directory path or `http(s)://` base URL where archives are looked up as `<sha256>` before their own URL. Fill one with [`malbox daemon plugin registry mirror`](/reference/cli/malbox-daemon#plugin-registry). |
+
+### Fetching and rollback protection
+
+Commands that read registries fetch stale git registries first; pass `--offline` to use the copies already fetched. When a git registry cannot be fetched, Malbox warns and uses its last copy.
+
+A branch registry may only move forward. If the branch no longer contains the commit fetched before (for example after a force-push), the fetch fails with a rollback error and the previous copy stays in use. After checking that the change is intended, accept it with:
+
+```bash
+malbox daemon plugin registry update <name> --reset
+```
+
+### Plugins in several registries
+
+Each install records the registry it came from, and updates stay on it. When more than one registry lists a plugin name, `install` and `info` fail until you choose one with `--registry <name>`:
+
+```bash
+malbox daemon plugin install yara-scanner --registry acme
+```

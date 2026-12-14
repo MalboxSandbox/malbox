@@ -271,7 +271,7 @@ If the guest profile names a build preset, the daemon stages a [helper variant](
 
 ## `[build]`
 
-Guest plugins only. Optional. Tells [`malbox daemon guest build`](/reference/guest-plugins/build-presets#building-variants) how to build the plugin's variants with a build preset. Without it, every default below applies.
+Optional. Tells [`malbox daemon plugin package`](/reference/cli/malbox-daemon#plugin-package), source installs and [`malbox daemon guest build`](/reference/guest-plugins/build-presets#building-variants) how to build the plugin. Without it, every default below applies.
 
 ```toml
 [build]
@@ -283,10 +283,10 @@ platforms = ["windows-x64"]
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `package` | `string` | none | Cargo package to build (`cargo build -p`). Without it, no `-p` is passed. |
-| `artifact` | `string` | `[plugin] binary`, else the plugin name | Name of the built binary, without `.exe`. |
-| `platforms` | `string[]` | `["windows-x64", "linux-x64"]` | Guest platforms to build for when `--platform` is not given. Each must be `windows-x64` or `linux-x64`. |
+| `artifact` | `string` | `[plugin] binary`, else the plugin name | Name of the built binary, without `.exe`. For a WASM plugin, the built `.wasm` file's stem. |
+| `platforms` | `string[]` | `["windows-x64", "linux-x64"]` | Guest plugins only. Guest platforms to build and package. Each must be `windows-x64` or `linux-x64`. |
 
-A host plugin with `[build]` is rejected with `[build] is only valid for guest plugins`.
+A non-guest plugin that sets `platforms` is rejected with `[build] platforms is only valid for guest plugins`.
 
 ## `[scope]`
 
