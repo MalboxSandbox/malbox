@@ -29,10 +29,19 @@ Plugin outputs that are not reports and not pushed as artifacts are stored as `o
 | State | Meaning |
 |-------|---------|
 | `stored` | Kept, not analysed. |
-| `dropped` | Analysis was requested, but a limit prevented it. `drop_reason` says which one. |
+| `dropped` | A limit prevented analysis, or prevented storing the content. `drop_reason` says which one. |
 | `pending` | Analysed; jobs are being planned. |
 | `running` | Has unfinished jobs. |
 | `done` | All jobs finished. |
 | `canceled` | Canceled by a user, a deadline, or a canceled parent. |
 
-`drop_reason` is one of `too_large`, `max_depth`, `max_artifacts`, `max_total_bytes`, `max_artifacts_per_job`, or `filtered`. See [per-task limits](/reference/orchestration/settings#per-task-limits) for the limits behind them.
+`drop_reason` is one of:
+
+| Reason | Meaning |
+|--------|---------|
+| `too_large` | The artifact exceeds the maximum size for analysis. |
+| `max_depth` | The artifact is deeper below the root than the task allows. |
+| `max_artifacts` | The task already analyses its maximum number of artifacts. |
+| `max_total_bytes` | Storing the content would exceed the task's byte budget. The artifact is recorded without content. |
+
+Outputs beyond `max_artifacts_per_job` never become artifacts: they are discarded and counted in the job's error message. See [per-task limits](/reference/orchestration/settings#per-task-limits) for the limits behind these reasons.

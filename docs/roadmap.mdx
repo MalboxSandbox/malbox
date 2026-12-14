@@ -1,6 +1,7 @@
 ---
 title: "Roadmap"
 description: "See what we're building, what's in progress, and where Malbox is headed."
+keywords: ["roadmap", "features", "authentication", "access control"]
 ---
 
 Malbox is under active development. This is a broad overview, not an exhaustive list - priorities may shift as we learn from users and the community.
@@ -36,6 +37,9 @@ Malbox is under active development. This is a broad overview, not an exhaustive 
       <Card title="Search and correlation" icon="search">
         Search samples, tasks, and plugin results with one query language, and find related samples from any indicator of compromise.
       </Card>
+      <Card title="Accounts and access" icon="shield-check" href="/reference/configuration/auth">
+        User accounts, cumulative roles, scoped API keys, browser sessions, task visibility and an audit log.
+      </Card>
     </Columns>
   </Step>
 
@@ -47,9 +51,6 @@ Malbox is under active development. This is a broad overview, not an exhaustive 
     <Columns cols={2}>
       <Card title="Plugin marketplace" icon="store">
         Central registry for discovering, sharing, and installing community-built analysis plugins.
-      </Card>
-      <Card title="User & permission management" icon="shield-check">
-        Authentication, role-based access control, and scoped permissions across analyses, machines, and plugins.
       </Card>
       <Card title="Cloud machinery providers" icon="cloud">
         Native VM provider integrations for AWS EC2 and Azure to run analysis environments in the cloud.

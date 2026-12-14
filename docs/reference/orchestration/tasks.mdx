@@ -2,6 +2,7 @@
 title: "Tasks"
 description: "Reference for task statuses, completion fields, the task-wide verdict, and analysis limits"
 icon: "list-todo"
+keywords: ["tasks", "status", "visibility", "ownership", "limits"]
 ---
 
 This page lists task statuses, completion fields, and limits. See [Task completion](/orchestration/overview#task-completion) for the conceptual overview, and the [Artifacts](/reference/results/artifacts) and [Jobs](/reference/orchestration/jobs) references for the files and work within a task.
@@ -22,11 +23,22 @@ A task finishes when no jobs remain queued or running. A completed task can incl
 
 | Field | Meaning |
 |-------|---------|
+| `owner` | Submitter's username. |
+| `owner_id` | Submitter's user ID; absent on tasks created before accounts existed. |
+| `visibility` | `private` or `instance`; see [Task visibility](#task-visibility). |
 | `error_count` | Number of failed jobs, excluding task connectors. |
 | `artifact_count` | Number of analysed artifacts. |
 | `partial` | True when an artifact was canceled or dropped, or a detonation was skipped for budget. |
 
 The task verdict is the most severe classification reported on any artifact in the tree. The verdict records which artifact it came from.
+
+## Task visibility
+
+A `private` task is visible to its owner and users with `task:all`. An `instance` task is visible to every user with `task:read`. Visibility does not give other users permission to change your task.
+
+Set `visibility` when you [submit](/reference/orchestration/submission-parameters#visibility), or change it with `PATCH /v1/tasks/{id}`. Changing visibility requires `task:create` and ownership, or `task:all` in place of ownership. Tasks created before accounts existed have no owner and remain `instance`; they cannot be made private.
+
+See [Accounts and access](/reference/configuration/auth#task-visibility) for sample access and [Task API](/reference/api/tasks#authentication) for action permissions.
 
 ## Limits
 

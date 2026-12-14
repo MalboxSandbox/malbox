@@ -92,6 +92,15 @@
               "machines/provisioning",
               "machines/sandbox-fingerprints"
             ]
+          },
+          {
+            "group": "Authentication",
+            "icon": "lock",
+            "pages": [
+              "authentication/overview",
+              "authentication/api-keys",
+              "authentication/task-visibility"
+            ]
           }
         ]
       },
@@ -222,6 +231,7 @@
             "icon": "settings",
             "pages": [
               "reference/configuration/http",
+              "reference/configuration/auth",
               "reference/configuration/database",
               "reference/configuration/storage"
             ]

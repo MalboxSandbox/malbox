@@ -45,6 +45,8 @@ key_path = "/etc/malbox/tls/privkey.pem"
 
 An empty `cors_origins` list sends no CORS headers, so only pages served from the API's own origin (such as the front-end served from `web_dir`) can call it. List an origin when the front-end runs elsewhere, for example the Vite dev server. Every entry must be a valid origin, otherwise the daemon refuses to start.
 
+Pages on another origin cannot use a login session; they authenticate with an [API key](/reference/configuration/auth#api-keys).
+
 ### Upload size
 
 A sample upload larger than `max_upload_size` is rejected with `413 Payload Too Large`. Setting it to `0` rejects every upload.

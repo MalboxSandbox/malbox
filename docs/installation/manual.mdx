@@ -150,7 +150,39 @@ Search and blob storage work without configuration: search runs on PostgreSQL an
 malbox daemon start
 ```
 
-The daemon starts the HTTP API on `http://127.0.0.1:8080` by default.
+The daemon serves the web UI and HTTP API on `http://127.0.0.1:8080` by default.
+
+## Sign in for the first time
+
+Prerequisite: the daemon is running. On a database without users, it creates the `admin` account and writes its initial password and a CLI API key under `~/.config/malbox/secrets/`.
+
+<Steps>
+  <Step title="Read the initial password">
+    As the host user running the daemon:
+
+    ```bash
+    cat ~/.config/malbox/secrets/initial-admin-password
+    ```
+
+    If you use a custom configuration directory, use the path shown in the daemon's startup log.
+  </Step>
+  <Step title="Sign in and choose a new password">
+    Open `http://127.0.0.1:8080/auth/login` and sign in as `admin` with the initial password. On **Change password**, enter that password as **Current password**, choose and confirm a new password of 12 to 128 characters, and select **Change password**. The UI then opens the dashboard.
+  </Step>
+  <Step title="Check local CLI access">
+    With the same host user and default local CLI configuration, run:
+
+    ```bash
+    malbox auth whoami
+    ```
+
+    The CLI reads `~/.config/malbox/secrets/cli-token` automatically. Check that the output identifies `admin`.
+  </Step>
+</Steps>
+
+<Warning>
+The bootstrap CLI key grants full administrative access. Keep both credential files readable only by the daemon's host user. Configure HTTPS before exposing Malbox over a network; see [Accounts and access](/reference/configuration/auth). Use a personal API key for [remote CLI access](/reference/cli/malbox#use-a-remote-daemon), not a copy of the bootstrap key.
+</Warning>
 
 ## Optional: systemd service
 

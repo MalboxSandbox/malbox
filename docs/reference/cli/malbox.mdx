@@ -1,6 +1,7 @@
 ---
 title: "malbox"
 description: "CLI reference for the malbox command-line tool"
+keywords: ["cli", "authentication", "API keys", "users", "whoami", "tasks"]
 icon: "square-terminal"
 ---
 
@@ -19,11 +20,58 @@ These flags are available on every subcommand.
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--format` | `text` \| `json` | `text` | Output format |
-| `--api-url` | `string` | From `cli.toml` | Override the API base URL |
+| `--api-url` | `string` | From `cli.toml` | Override the API base URL. Only `MALBOX_TOKEN` is sent to it (see [Authentication](#authentication)) |
 | `-v`, `--verbose` | - | `false` | Enable verbose output (sets log level to DEBUG) |
 | `-y`, `--yes` | - | `false` | Skip confirmation prompts |
 
 The API URL defaults to the value in `~/.config/malbox/cli.toml`. If no config file exists, it falls back to `http://127.0.0.1:8080`.
+
+## Authentication
+
+Commands that call the daemon send an [API key](/reference/configuration/auth#api-keys), not your account password or browser session. The CLI takes it from, in order:
+
+1. The `MALBOX_TOKEN` environment variable.
+2. The file named by `api.token_file` in `cli.toml`.
+3. `~/.config/malbox/secrets/cli-token`, the administrator key the daemon writes on its [first start](/reference/configuration/auth#first-start).
+
+The token files (2 and 3) hold keys for the daemon configured in `cli.toml`, so they are only read when the API URL comes from there. With `--api-url`, the CLI sends only `MALBOX_TOKEN`, so the local administrator key never goes to another host. A token file that is empty or contains only whitespace counts as no key. If the token cannot be loaded (for example, `api.token_file` names a missing file), commands that call the API fail with `cannot use the API token`; commands that don't call it, such as `completion`, still run.
+
+Without a key, or with one the daemon rejects, commands fail with `not authenticated`. A key that lacks the permission for a command fails with `permission denied`.
+
+### Use a remote daemon
+
+Prerequisites: an account on the remote daemon and an HTTPS URL for it. Complete any required password change in the web UI before creating a key.
+
+<Steps>
+  <Step title="Create your API key">
+    Sign in to the remote web UI, open **Automation**, and select **Create key**. Give the key a name and, optionally, an expiry and permission restrictions. Copy the token when it appears; it is shown only once.
+  </Step>
+  <Step title="Supply the key to the CLI">
+    Save the token in a file readable only by you (`chmod 600`). For a one-off URL override, load that file into `MALBOX_TOKEN`:
+
+    ```bash
+    MALBOX_TOKEN="$(cat /path/to/remote-api-key)" \
+      malbox --api-url https://malbox.example.com auth whoami
+    ```
+
+    For a persistent connection, set both fields in `~/.config/malbox/cli.toml` and omit `--api-url`:
+
+    ```toml
+    [api]
+    url = "https://malbox.example.com"
+    token_file = "/path/to/remote-api-key"
+    ```
+
+    Unset `MALBOX_TOKEN` if you want the CLI to use `token_file`, since the environment variable takes precedence.
+  </Step>
+  <Step title="Check your identity">
+    Run `malbox auth whoami` for the persistent connection. Check that the username and roles match the account you intend to use before submitting samples or administering users.
+  </Step>
+</Steps>
+
+<Warning>
+Do not copy the daemon's bootstrap administrator key to other users or hosts. Create a key for your own account instead. Use HTTPS for remote connections so your API key does not travel in clear text.
+</Warning>
 
 ## task
 
@@ -43,7 +91,7 @@ malbox task submit <file> [options]
 | `--timeout` | `integer` | No | `300` | Detonation timeout in seconds, used when the submission names a platform, snapshot, or machine |
 | `--priority` | `integer` | No | `1` | Task priority (higher = more urgent) |
 | `--tags` | `string[]` | No | - | Tags for the task (accepts multiple values) |
-| `--owner` | `string` | No | - | Task owner |
+| `--visibility` | `private` \| `instance` | No | daemon default | Who besides you sees the task. See [Task visibility](/reference/configuration/auth#task-visibility). |
 | `--platform` | `linux` \| `windows` | No | - | Detonate on a machine of this platform |
 | `--snapshot-id` | `uuid` | No | - | Detonate on this machine snapshot |
 | `--machine-id` | `integer` | No | - | Detonate on this machine |
@@ -250,6 +298,74 @@ malbox image delete <name>
 |----------|------|----------|-------------|
 | `name` | `string` | Yes | Image name |
 
+## auth
+
+### auth whoami
+
+Show the username, optional display name, roles and credential the CLI authenticates with. The output also reports when a password change is required. This command uses the same [token selection](#authentication) as other API commands; it does not sign you in or change the saved key.
+
+```bash
+malbox auth whoami
+```
+
+## user
+
+Administer accounts. These commands need the `user:manage` permission. See [Roles and permissions](/reference/configuration/auth#roles-and-permissions).
+
+### user list
+
+List users with their roles and state.
+
+```bash
+malbox user list
+```
+
+### user create
+
+Create a user. The command prompts for the password twice; use 12 to 128 characters. Give the temporary password to the user securely. They must sign in to the web UI and change it before continuing.
+
+```bash
+malbox user create <username> --role <role> [--role <role>...] [--display-name <name>]
+```
+
+| Argument / Flag | Type | Required | Description |
+|-----------------|------|----------|-------------|
+| `username` | `string` | Yes | Login name: 2 to 32 lowercase letters, digits, `.`, `_` or `-`, starting with a letter or digit |
+| `--role` | `viewer` \| `submitter` \| `analyst` \| `operator` \| `admin` | Yes | Role to grant (repeatable) |
+| `--display-name` | `string` | No | Name shown in the web UI |
+
+### user set-roles
+
+Replace a user's roles.
+
+```bash
+malbox user set-roles <username> --role <role> [--role <role>...]
+```
+
+### user disable
+
+Disable a user. Their sessions end and their API keys stop working.
+
+```bash
+malbox user disable <username>
+```
+
+### user enable
+
+Re-enable a disabled user.
+
+```bash
+malbox user enable <username>
+```
+
+### user reset-password
+
+Set a new password for a user. The command prompts for it twice. The user's sessions end, their API keys are revoked, and they must change the password at the next login.
+
+```bash
+malbox user reset-password <username>
+```
+
 ## plugin
 
 View analysis plugins registered with the running daemon. To install, update, or remove plugins on the host, use [`malbox daemon plugin`](/reference/cli/malbox-daemon#plugin).
@@ -327,7 +443,13 @@ The `malbox` CLI reads its configuration from `~/.config/malbox/cli.toml`:
 ```toml
 [api]
 url = "http://127.0.0.1:8080"
+# token_file = "/path/to/api-key"
 ```
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `url` | `http://127.0.0.1:8080` | Base URL of the daemon API |
+| `token_file` | `~/.config/malbox/secrets/cli-token` | File holding the [API key](#authentication) to send. A leading `~/` expands to your home directory; a relative path is resolved against `~/.config/malbox`. Not read when `--api-url` is given. |
 
 This file is created automatically by [`malbox daemon config init`](/reference/cli/malbox-daemon#config-init).
 
@@ -335,4 +457,5 @@ This file is created automatically by [`malbox daemon config init`](/reference/c
 
 | Variable | Description |
 |----------|-------------|
+| `MALBOX_TOKEN` | API key to send. Takes precedence over `api.token_file` and the default token file, and is the only key sent when `--api-url` is given. |
 | `RUST_LOG` | Override the log level filter. Takes precedence over `--verbose`. Uses standard [`tracing_subscriber::EnvFilter`](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html) syntax. |

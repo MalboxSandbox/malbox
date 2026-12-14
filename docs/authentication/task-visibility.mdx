@@ -1,0 +1,24 @@
+---
+title: "Sharing tasks"
+sidebarTitle: "Sharing tasks"
+description: "Control who can see the samples you submit and the results of their analysis"
+icon: "eye"
+keywords: ["authentication", "visibility", "sharing", "private", "tasks", "permissions"]
+---
+
+Every task belongs to the person who submitted it. Its **visibility** decides who else can see it:
+
+| Visibility | Who can see the task |
+|------------|----------------------|
+| `private` | You, and administrators |
+| `instance` | Everyone with an account |
+
+New tasks are private unless your administrator changes the [default](/reference/configuration/auth#auth). You can choose the visibility when you submit a sample, and change it later from the sample page.
+
+## What sharing allows
+
+Sharing a task lets others read it: its reports, artifacts and search results. It doesn't let them cancel, rescan or otherwise change your analysis.
+
+A task someone can't see behaves as if it doesn't exist. This also applies to search, and to samples: you can see a sample only if one of your visible tasks contains it, not just because you know its hash.
+
+See [task visibility](/reference/configuration/auth#task-visibility) in the reference for the exact rules.

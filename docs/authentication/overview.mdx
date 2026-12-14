@@ -1,0 +1,41 @@
+---
+title: "Accounts and roles"
+sidebarTitle: "Accounts and roles"
+description: "How people sign in to Malbox, what each role lets them do, and how administrators add users"
+icon: "users"
+keywords: ["authentication", "accounts", "users", "roles", "sign in", "registration"]
+---
+
+Everyone who uses Malbox signs in with their own account, whether through the web UI, the CLI or a script. What an account can do depends on its **roles**.
+
+## The first account
+
+On its first start, Malbox creates an `admin` account with a generated password and an API key for the CLI. The installation guides show how to [sign in for the first time](/installation/automatic#sign-in-for-the-first-time). You then create accounts for everyone else.
+
+## Roles
+
+Each role includes everything the one above it can do:
+
+| Role | Can |
+|------|-----|
+| `viewer` | Browse tasks, reports and search results |
+| `submitter` | Also submit samples |
+| `analyst` | Also cancel and rescan their own analyses, download artifacts, and write recipes |
+| `operator` | Also manage machines, images, transforms and identification rules |
+| `admin` | Everything, including managing users and reading the audit log |
+
+Give people the smallest role they need. The [permission reference](/reference/configuration/auth#roles-and-permissions) lists exactly what each role grants.
+
+## Add users
+
+Administrators create accounts in **Settings → Users**, or with `malbox user create`. A new user gets a temporary password and chooses their own at their first sign-in.
+
+To let people request accounts themselves, turn on [self-registration](/reference/configuration/auth#self-registration). Each request waits in **Settings → Users** until an administrator approves it and picks its roles.
+
+Accounts are disabled rather than deleted, which signs the user out everywhere.
+
+## Your account
+
+In **Settings → Account** you can change your password and see where you're signed in. If you spot a session you don't recognise, you can end it there.
+
+Malbox also records sign-ins, account changes and key changes in an audit log, which administrators read in **Settings → Audit log**.

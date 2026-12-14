@@ -114,7 +114,39 @@ Otherwise, start it manually:
 malbox daemon start
 ```
 
-The daemon serves the HTTP API on `http://127.0.0.1:8080` by default.
+The daemon serves the web UI and HTTP API on `http://127.0.0.1:8080` by default.
+
+## Sign in for the first time
+
+Prerequisite: the daemon is running. On a database without users, its first start creates the `admin` account and writes credentials under `~/.config/malbox/secrets/`.
+
+<Steps>
+  <Step title="Read the initial password">
+    On the daemon host, as the user running the daemon:
+
+    ```bash
+    cat ~/.config/malbox/secrets/initial-admin-password
+    ```
+
+    Startup logs show the credential file paths, not the secrets themselves.
+  </Step>
+  <Step title="Sign in and change your password">
+    Open `http://127.0.0.1:8080/auth/login` and sign in as `admin` with the initial password. The UI requires a password change before you can continue. Enter the initial password as **Current password**, choose a new password of 12 to 128 characters, confirm it, and select **Change password**. You then reach the dashboard.
+  </Step>
+  <Step title="Check local CLI access">
+    Run the CLI as the same host user:
+
+    ```bash
+    malbox auth whoami
+    ```
+
+    With the default local configuration, the CLI automatically reads `~/.config/malbox/secrets/cli-token`. The output identifies `admin` and its credential.
+  </Step>
+</Steps>
+
+<Warning>
+The bootstrap CLI key grants full administrative access. Keep the secrets private to the daemon's host user. Before exposing Malbox over a network, configure HTTPS and review [Accounts and access](/reference/configuration/auth). For another machine, create your own API key and follow [remote CLI authentication](/reference/cli/malbox#use-a-remote-daemon).
+</Warning>
 
 ## What gets installed
 

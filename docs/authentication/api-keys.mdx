@@ -1,0 +1,43 @@
+---
+title: "API keys"
+sidebarTitle: "API keys"
+description: "Create API keys so scripts, integrations and the Malbox CLI can act on your behalf"
+icon: "key-round"
+keywords: ["authentication", "api keys", "tokens", "automation", "cli", "scripts"]
+---
+
+Scripts and integrations can't sign in through a browser, so they use an **API key** instead. A key acts as you: it can never do more than your account can.
+
+## Create a key
+
+<Steps>
+  <Step title="Open Automation">
+    Sign in to the web UI and open the **Automation** page, then select **Create key**.
+  </Step>
+  <Step title="Limit what it can do">
+    Give the key a name, and restrict it to the permissions the script actually needs. For example, a script that submits samples and reads their results only needs `task:create` and `task:read`.
+  </Step>
+  <Step title="Copy the token">
+    Optionally set an expiry, then select **Create**. Copy the token right away: Malbox shows it only once.
+  </Step>
+</Steps>
+
+## Use a key
+
+Send the token in the `Authorization` header:
+
+```bash
+curl -H "Authorization: Bearer $MALBOX_TOKEN" http://127.0.0.1:8080/v1/tasks
+```
+
+The CLI reads its key from `MALBOX_TOKEN` or from the key file the daemon created on first start. Run `malbox auth whoami` to check which account it uses.
+
+## Keep keys safe
+
+- Treat a key like a password, and keep it out of source code.
+- Use one key per script, so you can revoke one without breaking the others.
+- Revoke keys you no longer need on the **Automation** page.
+
+If an administrator resets your password, all your keys are revoked, and you need to create new ones.
+
+See the [API key reference](/reference/configuration/auth#api-keys) and the [HTTP API](/reference/api/overview) for the details.

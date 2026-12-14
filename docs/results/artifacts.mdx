@@ -3,6 +3,7 @@ title: "Artifacts and outputs"
 sidebarTitle: "Artifacts"
 description: "How Malbox represents files in a task, stores their content, and tracks their relationships, with options for inspecting and analysing them"
 icon: "files"
+keywords: ["artifacts", "outputs", "download", "rescan", "promote", "permissions"]
 ---
 
 An **artifact** is a file associated with a Malbox [task](/orchestration/overview#planning-and-execution). The submitted sample is the root artifact. Files produced during analysis, such as extracted payloads, dropped files, memory dumps, and logs, become child artifacts. You can inspect their relationships, download stored content, and choose which files to analyse further.
@@ -75,7 +76,7 @@ See [Artifact states](/reference/results/artifacts#artifact-states) for each sta
 
 ## Per-artifact control
 
-You can inspect and manage individual artifacts through the [CLI](/reference/cli/malbox#task) or [HTTP API](/reference/api/tasks#tasks-artifacts-and-jobs):
+You can inspect and manage individual artifacts through the [CLI](/reference/cli/malbox#task) or [HTTP API](/reference/api/tasks#endpoints):
 
 - **Inspect.** `GET /v1/tasks/{id}/tree` returns the task's artifacts, parent-child links, and [jobs](/orchestration/overview#jobs), including progress reported by running plugins.
 - **Download.** Use `GET /v1/tasks/{id}/artifacts/{artifact_id}/content` to retrieve an artifact whose content was stored.
@@ -86,4 +87,8 @@ You can inspect and manage individual artifacts through the [CLI](/reference/cli
 
 Rescan when you want the new analysis to remain part of the existing task. Promote when you want a separate task for that file.
 
-See the [Task API](/reference/api/tasks) for endpoints, request bodies, status codes, and report retrieval options. [Events](/reference/api/tasks#events) explains how to follow analysis progress.
+You can inspect artifacts only in tasks you can see. Downloading content also requires `artifact:download`. Canceling, reprioritizing, and rescanning require `task:control`; promotion requires `task:create`. All four changes require you to own the source task or hold `task:all`, even when it is shared with the instance.
+
+A promoted task belongs to you and inherits the source task's visibility unless you explicitly choose another. See [Task visibility](/reference/configuration/auth#task-visibility).
+
+See the [Task API](/reference/api/tasks) for endpoints, request bodies, status codes, and report retrieval options. [Events](/reference/api/events/stream-events) explains how to follow analysis progress.
