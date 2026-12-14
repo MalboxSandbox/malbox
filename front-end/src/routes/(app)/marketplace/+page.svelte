@@ -1,175 +1,144 @@
 <script lang="ts">
+	import { invalidate } from '$app/navigation';
 	import PluginCard from '#lib/components/PluginCard.svelte';
-	import type { MarketplaceItem, MarketplaceFilter } from '#lib/types/marketplace.ts';
+	import InstallDialog from '#lib/components/marketplace/InstallDialog.svelte';
+	import OperationProgress from '#lib/components/marketplace/OperationProgress.svelte';
+	import { refreshRegistries } from '#lib/api/marketplace.ts';
+	import { outcomeToast, type OperationOutcome } from '#lib/api/operations.ts';
+	import { isApiError } from '#lib/api/errors.ts';
+	import { auth } from '#lib/stores/auth.svelte.ts';
+	import { toasts } from '#lib/stores/toasts.svelte.ts';
+	import type { MarketplacePlugin, PluginOperation, PluginType } from '#lib/api/types.ts';
+	import type { PageData } from './$types';
 
-	// State
+	let { data }: { data: PageData } = $props();
+
+	type Tab = 'all' | PluginType;
+	const tabs: { id: Tab; label: string }[] = [
+		{ id: 'all', label: 'All' },
+		{ id: 'host', label: 'Host' },
+		{ id: 'guest', label: 'Guest' }
+	];
+
 	let searchQuery = $state('');
-	let activeFilter = $state<MarketplaceFilter>('all');
+	let activeTab = $state<Tab>('all');
+	let refreshing = $state(false);
+	let installOpen = $state(false);
+	let operations = $state<PluginOperation[]>([]);
 
-	// Mock data
-	const officialItems: MarketplaceItem[] = [
-		{
-			id: '1',
-			name: 'Another Plugin',
-			type: 'plugin',
-			author: 'ProductName',
-			description:
-				'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore...',
-			rating: 4,
-			avatarColor: 'blue',
-			isOfficial: true
-		},
-		{
-			id: '2',
-			name: 'Another Plugin',
-			type: 'module',
-			author: 'ProductName',
-			description:
-				'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore...',
-			rating: 5,
-			avatarColor: 'red',
-			isOfficial: true
-		},
-		{
-			id: '3',
-			name: 'Another Plugin',
-			type: 'plugin',
-			author: 'ProductName',
-			description:
-				'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore...',
-			rating: 3,
-			avatarColor: 'blue',
-			isOfficial: true
-		}
-	];
+	const canManage = $derived(auth.can('plugin:manage'));
+	const problems = $derived(
+		data.registries.flatMap((r) => r.problems.map((p) => `${r.name}: ${p}`))
+	);
 
-	const communityItems: MarketplaceItem[] = [
-		{
-			id: '4',
-			name: 'Community Plugin',
-			type: 'plugin',
-			author: 'CommunityDev',
-			description:
-				'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore...',
-			rating: 4,
-			avatarColor: 'red',
-			isOfficial: false
-		},
-		{
-			id: '5',
-			name: 'Community Module',
-			type: 'module',
-			author: 'CommunityDev',
-			description:
-				'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore...',
-			rating: 4,
-			avatarColor: 'blue',
-			isOfficial: false
-		},
-		{
-			id: '6',
-			name: 'Community Plugin',
-			type: 'plugin',
-			author: 'CommunityDev',
-			description:
-				'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore...',
-			rating: 5,
-			avatarColor: 'red',
-			isOfficial: false
-		}
-	];
+	function matches(p: MarketplacePlugin, query: string): boolean {
+		if (!query) return true;
+		return [p.name, p.description, ...p.keywords, ...p.categories].some((s) =>
+			s.toLowerCase().includes(query)
+		);
+	}
 
-	// Filtered items
-	const filteredOfficial = $derived(() => {
-		let filtered = officialItems;
-		if (activeFilter === 'modules') filtered = filtered.filter((i) => i.type === 'module');
-		if (activeFilter === 'plugins') filtered = filtered.filter((i) => i.type === 'plugin');
-		if (searchQuery.trim()) {
-			const query = searchQuery.toLowerCase();
-			filtered = filtered.filter(
-				(i) =>
-					i.name.toLowerCase().includes(query) ||
-					i.author.toLowerCase().includes(query) ||
-					i.description.toLowerCase().includes(query)
-			);
-		}
-		return filtered;
+	const filtered = $derived.by(() => {
+		const query = searchQuery.trim().toLowerCase();
+		return data.plugins.filter(
+			(p) => (activeTab === 'all' || p.plugin_type === activeTab) && matches(p, query)
+		);
 	});
-
-	const filteredCommunity = $derived(() => {
-		let filtered = communityItems;
-		if (activeFilter === 'modules') filtered = filtered.filter((i) => i.type === 'module');
-		if (activeFilter === 'plugins') filtered = filtered.filter((i) => i.type === 'plugin');
-		if (searchQuery.trim()) {
-			const query = searchQuery.toLowerCase();
-			filtered = filtered.filter(
-				(i) =>
-					i.name.toLowerCase().includes(query) ||
-					i.author.toLowerCase().includes(query) ||
-					i.description.toLowerCase().includes(query)
-			);
+	const sections = $derived([
+		{
+			title: 'Official',
+			subtitle: "Plugins maintained by their registry's owner",
+			items: filtered.filter((p) => p.official)
+		},
+		{
+			title: 'Community',
+			subtitle: 'Plugins published by the community',
+			items: filtered.filter((p) => !p.official)
 		}
-		return filtered;
-	});
+	]);
+
+	async function handleRefresh() {
+		if (refreshing) return;
+		refreshing = true;
+		try {
+			const reports = await refreshRegistries(fetch);
+			const failed = reports.filter((r) => r.error !== null);
+			for (const r of failed) {
+				toasts.push({ kind: 'error', message: `Registry ${r.name}: ${r.error}` });
+			}
+			if (failed.length === 0) toasts.push({ kind: 'success', message: 'Registries refreshed.' });
+			await invalidate('malbox:marketplace');
+		} catch (err) {
+			const msg = isApiError(err) ? err.message : 'Refresh failed.';
+			toasts.push({ kind: 'error', message: msg });
+		} finally {
+			refreshing = false;
+		}
+	}
+
+	async function handleDone(op: PluginOperation, outcome: OperationOutcome) {
+		toasts.push(outcomeToast(op, outcome));
+		await Promise.all([invalidate('malbox:marketplace'), invalidate('malbox:plugins')]);
+	}
+
+	const BUTTON =
+		'rounded-lg px-4 py-2 text-sm font-medium transition-colors hover:opacity-90 disabled:opacity-50';
 </script>
 
 <div class="max-w-7xl mx-auto space-y-8">
-	<!-- Header -->
-	<div class="flex items-center justify-between">
+	<div class="flex flex-wrap items-center justify-between gap-4">
 		<h1 class="text-[var(--color-text-primary)] text-3xl font-semibold">Marketplace</h1>
 
-		<div class="flex items-center gap-3">
-			<!-- Filter Tabs -->
+		<div class="flex flex-wrap items-center gap-3">
 			<div class="flex items-center bg-[var(--color-bg-tertiary)] rounded-xl p-1.5">
-				<button
-					onclick={() => (activeFilter = 'all')}
-					class="px-5 py-2.5 rounded-lg text-sm font-medium transition-colors {activeFilter ===
-					'all'
-						? 'bg-[var(--color-tab-active)] text-[var(--color-text-primary)]'
-						: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
-				>
-					All
-				</button>
-				<button
-					onclick={() => (activeFilter = 'modules')}
-					class="px-5 py-2.5 rounded-lg text-sm font-medium transition-colors {activeFilter ===
-					'modules'
-						? 'bg-[var(--color-tab-active)] text-[var(--color-text-primary)]'
-						: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
-				>
-					Modules
-				</button>
-				<button
-					onclick={() => (activeFilter = 'plugins')}
-					class="px-5 py-2.5 rounded-lg text-sm font-medium transition-colors {activeFilter ===
-					'plugins'
-						? 'bg-[var(--color-tab-active)] text-[var(--color-text-primary)]'
-						: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
-				>
-					Plugins
-				</button>
+				{#each tabs as tab (tab.id)}
+					<button
+						onclick={() => (activeTab = tab.id)}
+						class="px-5 py-2.5 rounded-lg text-sm font-medium transition-colors {activeTab ===
+						tab.id
+							? 'bg-[var(--color-tab-active)] text-[var(--color-text-primary)]'
+							: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
+					>
+						{tab.label}
+					</button>
+				{/each}
 			</div>
 
-			<!-- Filters Button -->
-			<button
-				class="px-6 py-3.5 bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] text-[var(--color-text-primary)] text-sm font-medium rounded-xl transition-colors"
-			>
-				Filters
-			</button>
+			{#if canManage}
+				<button
+					onclick={handleRefresh}
+					disabled={refreshing}
+					class="{BUTTON} bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)]"
+				>
+					{refreshing ? 'Refreshing…' : 'Refresh registries'}
+				</button>
+				<button
+					onclick={() => (installOpen = true)}
+					class="{BUTTON} bg-[var(--color-accent)] text-white"
+				>
+					Install from repository
+				</button>
+			{/if}
 		</div>
 	</div>
 
+	{#if operations.length > 0}
+		<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+			{#each operations as op (op.id)}
+				<OperationProgress operation={op} ondone={(_, outcome) => handleDone(op, outcome)} />
+			{/each}
+		</div>
+	{/if}
+
 	<div class="bg-[var(--color-bg-secondary)] px-6 py-12 rounded-2xl flex flex-col gap-12">
-		<!-- Hero Section -->
 		<div class="space-y-12">
-			<!-- Hero Text -->
 			<div class="text-center max-w-3xl mx-auto space-y-6">
 				<h2 class="text-[var(--color-text-primary)] text-3xl font-semibold">
-					Discover a wide range of modules and plugins to suit all requirements
+					Discover plugins for every stage of analysis
 				</h2>
 				<p class="text-[var(--color-text-secondary)] text-md max-w-2xl mx-auto">
-					Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt
-					ut labore et dolore magna aliqua. Ut enim ad minim veniam. aliqua.
+					Host plugins analyse samples and artifacts on the daemon; guest plugins run inside the
+					analysis VM. Every plugin listed here comes from a configured registry.
 				</p>
 			</div>
 
@@ -193,36 +162,43 @@
 			</div>
 		</div>
 
-		<!-- Official Section -->
-		<div class="space-y-4">
-			<div>
-				<h2 class="text-[var(--color-text-primary)] text-2xl font-semibold">Official</h2>
-				<p class="text-[var(--color-text-secondary)] text-sm">
-					Official modules and plugins created by the team
-				</p>
-			</div>
-
-			<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-				{#each filteredOfficial() as item (item.id)}
-					<PluginCard {item} />
+		{#if data.plugins.length === 0}
+			<div class="space-y-2 text-center">
+				<p class="text-[var(--color-text-secondary)] text-sm">No registry has been fetched yet.</p>
+				{#each problems as problem (problem)}
+					<p class="text-xs text-amber-300">{problem}</p>
 				{/each}
 			</div>
-		</div>
+		{:else}
+			{#each sections as section (section.title)}
+				<div class="space-y-4">
+					<div>
+						<h2 class="text-[var(--color-text-primary)] text-2xl font-semibold">
+							{section.title}
+						</h2>
+						<p class="text-[var(--color-text-secondary)] text-sm">{section.subtitle}</p>
+					</div>
 
-		<!-- Community Section -->
-		<div class="space-y-4">
-			<div>
-				<h2 class="text-[var(--color-text-primary)] text-2xl font-semibold">Community</h2>
-				<p class="text-[var(--color-text-secondary)] text-sm">
-					Modules and plugins created by the community
-				</p>
-			</div>
-
-			<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-				{#each filteredCommunity() as item (item.id)}
-					<PluginCard {item} />
-				{/each}
-			</div>
-		</div>
+					{#if section.items.length === 0}
+						<p class="text-[var(--color-text-secondary)] text-sm">No plugins match.</p>
+					{:else}
+						<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+							{#each section.items as item (`${item.registry}/${item.name}`)}
+								<PluginCard {item} />
+							{/each}
+						</div>
+					{/if}
+				</div>
+			{/each}
+		{/if}
 	</div>
 </div>
+
+{#if canManage}
+	<InstallDialog
+		open={installOpen}
+		plugin={null}
+		onclose={() => (installOpen = false)}
+		onstarted={(op) => (operations = [op, ...operations])}
+	/>
+{/if}

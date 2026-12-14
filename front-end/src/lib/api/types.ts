@@ -1067,3 +1067,182 @@ export interface AuditPage {
 	items: AuditEvent[];
 	next_before: number | null;
 }
+
+// --- Plugin marketplace
+
+/** What executes a release. */
+export type PluginRuntime = 'native' | 'python' | 'wasm';
+
+/** How the registry knows where a release's archives were built. */
+export type Provenance = 'malbox-release-workflow' | 'none';
+
+/** How an installed plugin was located. */
+export type PluginInstallSource = 'registry' | 'direct' | 'local';
+
+/** Whether a plugin was installed prebuilt or built from source. */
+export type PluginInstallMethod = 'prebuilt' | 'source';
+
+/** Prebuilt or source: `auto` takes a prebuilt archive when one fits. */
+export type InstallStrategy = 'auto' | 'prebuilt' | 'source';
+
+/** The capabilities a WASM release is granted on install. */
+export interface ReleaseCapabilities {
+	sample: boolean;
+	/** `host:port` destinations the plugin may reach. */
+	egress: string[];
+	secrets: string[];
+	/** Request rate limits as `N/unit`. */
+	rate: string[];
+	memory_mb: number | null;
+}
+
+/** One published release. */
+export interface MarketplaceRelease {
+	version: string;
+	/** Plugin API it targets (`MAJOR.MINOR`). */
+	api: string;
+	runtime: PluginRuntime;
+	provenance: Provenance;
+	/** Why it was withdrawn; a yanked release is never installed. */
+	yanked: string | null;
+	/** Whether this daemon supports its plugin API. */
+	compatible: boolean;
+	/** `any`, `linux-x64`, `windows-x64`. */
+	targets: string[];
+	/** Whether a prebuilt archive fits this daemon host. */
+	installable: boolean;
+	capabilities: ReleaseCapabilities | null;
+}
+
+/** How a marketplace plugin is installed on this daemon. */
+export interface InstalledPluginState {
+	version: string;
+	/** What the install tracks, e.g. `v1.2.0` or `branch main`. */
+	pin: string;
+	source: PluginInstallSource;
+	registry: string | null;
+	method: PluginInstallMethod;
+}
+
+/** A plugin listed by a registry. */
+export interface MarketplacePlugin {
+	registry: string;
+	name: string;
+	description: string;
+	plugin_type: PluginType;
+	official: boolean;
+	authors: string[];
+	license: string | null;
+	categories: string[];
+	keywords: string[];
+	homepage: string | null;
+	/** GitHub `owner/repo` of its sources. */
+	repository: string;
+	/** The release an install picks. */
+	latest: MarketplaceRelease | null;
+	installed: InstalledPluginState | null;
+	update_available: boolean;
+}
+
+/** A plugin another plugin needs. */
+export interface MarketplaceDependency {
+	name: string;
+	/** Version requirement. */
+	version: string;
+	/** Why the installed plugins do not satisfy it; `null` when they do. */
+	unmet: string | null;
+}
+
+/** A registry plugin with all its releases (newest first). */
+export interface MarketplacePluginDetail {
+	plugin: MarketplacePlugin;
+	releases: MarketplaceRelease[];
+	requires: MarketplaceDependency[];
+}
+
+/** A configured plugin registry. */
+export interface MarketplaceRegistry {
+	name: string;
+	kind: 'git' | 'path';
+	/** Git URL or directory. */
+	location: string;
+	/** `branch <name>` or `rev <sha>` for a git registry. */
+	reference: string | null;
+	rev: string | null;
+	/** RFC 3339. */
+	fetched_at: string | null;
+	plugins: number;
+	/** Why it is missing, stale or incomplete. */
+	problems: string[];
+}
+
+/** What a refresh did to one registry. */
+export interface RegistryRefresh {
+	name: string;
+	previous: string | null;
+	rev: string | null;
+	error: string | null;
+}
+
+export interface RefreshRegistriesRequest {
+	registry?: string;
+	reset?: boolean;
+}
+
+export interface InstallPluginRequest {
+	/** `name`, `name@version`, `owner/repo`, `owner/repo@version`, or an absolute path. */
+	plugin: string;
+	registry?: string;
+	release?: string;
+	branch?: string;
+	rev?: string;
+	/** Subdirectory of an `owner/repo` holding the plugin. */
+	path?: string;
+	strategy?: InstallStrategy;
+	pre?: boolean;
+	ignore_api?: boolean;
+	force?: boolean;
+}
+
+export interface UpdatePluginRequest {
+	plugin: string;
+	force?: boolean;
+	pre?: boolean;
+	ignore_api?: boolean;
+}
+
+export type PluginOperationKind = 'install' | 'update' | 'remove';
+
+export type PluginOperationStatus = 'queued' | 'running' | 'succeeded' | 'failed';
+
+/** One progress event of a plugin operation; the SSE event is named after `type`. */
+export type PluginOperationEvent =
+	| { type: 'step_started'; step: string }
+	| { type: 'step_completed'; step: string; detail: string }
+	| { type: 'step_failed'; step: string; error: string }
+	| { type: 'build_progress'; done: number; total: number; label: string }
+	| { type: 'build_output'; line: string }
+	| { type: 'download_progress'; done: number; total: number | null; label: string }
+	| {
+			type: 'finished';
+			status: PluginOperationStatus;
+			error: string | null;
+			version: string | null;
+	  };
+
+export type PluginOperationEventType = PluginOperationEvent['type'];
+
+/** A plugin install, update or removal running on the daemon. */
+export interface PluginOperation {
+	id: string;
+	kind: PluginOperationKind;
+	plugin: string;
+	status: PluginOperationStatus;
+	error: string | null;
+	version: string | null;
+	requested_by: string;
+	started_at: string;
+	finished_at: string | null;
+	/** Events so far, oldest first; empty in lists. */
+	events: PluginOperationEvent[];
+}
