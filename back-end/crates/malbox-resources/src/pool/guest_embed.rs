@@ -26,22 +26,48 @@ pub(crate) fn platform_key(profile: &ProfileInstance) -> String {
     format!("{}-x64", profile.platform.as_str())
 }
 
+/// The installed binary of a guest plugin for `platform`: a plugin directory
+/// holds `<name>` (linux-x64) and/or `<name>.exe` (windows-x64) next to each
+/// other. `installed` itself when the platform's file does not exist, so a
+/// directory with a single binary keeps working.
+fn installed_for(installed: &Path, platform: &str) -> PathBuf {
+    let stem = if installed.extension().is_some_and(|ext| ext == "exe") {
+        installed.with_extension("")
+    } else {
+        installed.to_path_buf()
+    };
+    let candidate = match platform {
+        "windows-x64" => {
+            let mut name = stem.into_os_string();
+            name.push(".exe");
+            PathBuf::from(name)
+        }
+        "linux-x64" => stem,
+        _ => return installed.to_path_buf(),
+    };
+    if candidate.is_file() {
+        candidate
+    } else {
+        installed.to_path_buf()
+    }
+}
+
 /// What plugin `name` is configured from: with a guest profile build preset,
 /// one of its agent variants picked by the profile seed; otherwise the
-/// installed binary.
+/// installed binary for the profile's platform.
 pub(crate) fn select_source(
     variants: &VariantStore,
     profile: &ProfileInstance,
     name: &str,
     installed: &Path,
 ) -> Result<EmbedSource> {
+    let platform = platform_key(profile);
     let Some(preset) = &profile.build_preset else {
         return Ok(EmbedSource {
-            path: installed.to_path_buf(),
+            path: installed_for(installed, &platform),
             marker: DEFAULT_MARKER,
         });
     };
-    let platform = platform_key(profile);
     let list = variants.list(name, &platform, preset, VariantKind::Agent);
     let len = u64::try_from(list.len()).unwrap_or(u64::MAX);
     if len == 0 {
@@ -196,6 +222,25 @@ fn guest_file_name(path: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_binary_follows_the_platform() {
+        let dir = tempfile::tempdir().unwrap();
+        let linux = dir.path().join("agent");
+        let windows = dir.path().join("agent.exe");
+        std::fs::write(&linux, b"elf").unwrap();
+        std::fs::write(&windows, b"pe").unwrap();
+        for installed in [&linux, &windows] {
+            assert_eq!(installed_for(installed, "linux-x64"), linux);
+            assert_eq!(installed_for(installed, "windows-x64"), windows);
+        }
+
+        // A directory with one binary serves whatever platform asks.
+        std::fs::remove_file(&windows).unwrap();
+        assert_eq!(installed_for(&linux, "windows-x64"), linux);
+        std::fs::rename(&linux, &windows).unwrap();
+        assert_eq!(installed_for(&windows, "linux-x64"), windows);
+    }
 
     #[test]
     fn file_name_of_windows_and_linux_paths() {

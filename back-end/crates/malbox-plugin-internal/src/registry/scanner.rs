@@ -546,9 +546,9 @@ fn pool_policy(
 
 /// Check that a binary exists and is executable.
 ///
-/// Guest plugins are Windows executables deployed into the VM, and plugins
-/// with an `interpreter` (a Python environment) are run through it, so only
-/// existence is verified for them.
+/// Guest plugins are deployed into the VM (a Windows or a Linux executable),
+/// and plugins with an `interpreter` (a Python environment) are run through
+/// it, so only existence is verified for them.
 fn check_binary(
     path: &Path,
     plugin_type: PluginTypeConfig,
