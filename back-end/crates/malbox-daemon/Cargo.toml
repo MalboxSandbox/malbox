@@ -14,6 +14,7 @@ provider-container = ["dep:malbox-provider-container"]
 provisioner-ansible = ["dep:malbox-provisioner-ansible"]
 
 [dependencies]
+malbox-auth = { path = "../malbox-auth" }
 malbox-database = { path = "../malbox-database" }
 malbox-utils = { path = "../malbox-utils" }
 malbox-identify = { path = "../malbox-identify" }
@@ -41,12 +42,16 @@ malbox-provider-container = { path = "../malbox-provider-container", optional = 
 malbox-provisioner-ansible = { path = "../malbox-provisioner-ansible", optional = true }
 
 async-trait = { workspace = true }
+serde_json = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 signal-hook = "0.4"
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

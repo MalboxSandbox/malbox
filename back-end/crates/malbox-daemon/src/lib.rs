@@ -34,6 +34,7 @@ const PLUGIN_RETIRE_RETRY: Duration = Duration::from_secs(5);
 /// also delete its expired keys.
 const PLUGIN_STORE_SWEEP: Duration = Duration::from_secs(3600);
 
+mod bootstrap;
 /// Daemon error type and result alias.
 pub mod error;
 mod providers;
@@ -81,6 +82,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
         let _span = info_span!("init.database").entered();
         init_database(&config.database).await?
     };
+    bootstrap::ensure_admin(&db, &config.paths).await?;
 
     start_image_watcher(config, &db, &shutdown_token);
     start_plugin_store_sweep(&db, &shutdown_token);
@@ -256,6 +258,8 @@ fn validate_config(config: &Config) -> error::Result<()> {
 
     malbox_config::validate_search(&config.search)
         .map_err(|e| DaemonError::Configuration(format!("Invalid search config: {e}")))?;
+    malbox_config::validate_auth(&config.auth)
+        .map_err(|e| DaemonError::Configuration(format!("Invalid auth config: {e}")))?;
     malbox_config::validate_plugins(&config.plugins)
         .map_err(|e| DaemonError::Configuration(format!("Invalid plugins config: {e}")))?;
     Ok(())

@@ -3689,6 +3689,7 @@ name = "malbox-daemon"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "malbox-auth",
  "malbox-build-preset",
  "malbox-config",
  "malbox-database",
@@ -3708,7 +3709,9 @@ dependencies = [
  "malbox-search",
  "malbox-tracing",
  "malbox-utils",
+ "serde_json",
  "signal-hook",
+ "tempfile",
  "thiserror 2.0.21",
  "time",
  "tokio",
