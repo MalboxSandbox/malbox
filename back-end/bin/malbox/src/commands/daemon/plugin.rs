@@ -1,6 +1,8 @@
 mod info;
 mod install;
 mod list;
+mod package;
+mod registry;
 mod remove;
 mod search;
 mod update;
@@ -46,6 +48,10 @@ enum PluginCommands {
     Update(update::UpdateCommand),
     /// Check a plugin directory or release archive against this malbox's plugin API
     Verify(verify::VerifyCommand),
+    /// Build and package a plugin into release archives
+    Package(package::PackageCommand),
+    /// Manage plugin registries
+    Registry(registry::RegistryCommand),
 }
 
 impl Command for PluginCommand {
@@ -58,6 +64,8 @@ impl Command for PluginCommand {
             PluginCommands::Info(cmd) => cmd.execute(ctx).await,
             PluginCommands::Update(cmd) => cmd.execute(ctx).await,
             PluginCommands::Verify(cmd) => cmd.execute(ctx).await,
+            PluginCommands::Package(cmd) => cmd.execute(ctx).await,
+            PluginCommands::Registry(cmd) => cmd.execute(ctx).await,
         }
     }
 }
