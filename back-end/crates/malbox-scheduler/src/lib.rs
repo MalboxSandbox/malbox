@@ -44,6 +44,7 @@ pub mod package;
 mod params;
 mod plan;
 mod recursion;
+mod rescan;
 pub mod routing;
 mod runner;
 mod running;

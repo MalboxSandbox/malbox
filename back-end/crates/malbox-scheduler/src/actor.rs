@@ -29,6 +29,7 @@ use crate::live::LiveEvent;
 use crate::params::{ChildDetonation, SubmissionParams, pick_matches, resolve_plugin_params};
 use crate::plan::{JobKindPlan, PlanInput, TaskSelection, plan_artifact};
 use crate::recursion::{DYNAMIC, ParentContext, RecursionOverrides, forbidden_for_child};
+use crate::rescan::{RescanPlan, plan_rescan};
 use crate::routing::AnalyzerSpec;
 use crate::submission::{ensure_sample_for_artifact, explicit_detonation, task_params};
 use crate::verdict::{recompute_sample_verdict, task_verdict};
@@ -117,7 +118,7 @@ fn stage_of(job: &Job) -> Stage {
 
 /// A task connector's job: it runs on the closed root artifact once the rest
 /// of the task is quiet, driven by [`TaskActor::try_finish`] only.
-fn is_final(job: &Job) -> bool {
+pub(crate) fn is_final(job: &Job) -> bool {
     stage_of(job) == Stage::Final
 }
 
@@ -1495,41 +1496,23 @@ impl TaskActor {
             .get(&id)
             .cloned()
             .ok_or(ControlError::ArtifactNotFound)?;
-        if art.storage_path.is_none() {
-            return Err(ControlError::Conflict(
-                "artifact has no stored content".into(),
-            ));
-        }
+        let targets = match plan_rescan(&art, self.jobs_of(id), &plugins)? {
+            RescanPlan::Rerun(targets) => targets,
+            RescanPlan::Analyze => {
+                self.user_canceled = false;
+                self.reset_final_jobs().await.map_err(internal)?;
+                let sample = ensure_sample_for_artifact(&self.shared.core, &art)
+                    .await
+                    .map_err(internal)?;
+                self.upgrade(id, sample.id, art.depth)
+                    .await
+                    .map_err(internal)?;
+                let selected = (!plugins.is_empty()).then_some(plugins);
+                return self.plan_jobs(id, selected).await.map_err(internal);
+            }
+        };
         let db = self.shared.core.db.clone();
 
-        if !art.analyze {
-            self.user_canceled = false;
-            self.reset_final_jobs().await.map_err(internal)?;
-            let sample = ensure_sample_for_artifact(&self.shared.core, &art)
-                .await
-                .map_err(internal)?;
-            self.upgrade(id, sample.id, art.depth)
-                .await
-                .map_err(internal)?;
-            let selected = (!plugins.is_empty()).then_some(plugins);
-            return self.plan_jobs(id, selected).await.map_err(internal);
-        }
-
-        let targets: Vec<Job> = self
-            .jobs_of(id)
-            .filter(|j| !is_final(j))
-            .filter(|j| plugins.is_empty() || plugins.contains(&j.analyzer))
-            .filter(|j| j.is_terminal())
-            .cloned()
-            .collect();
-        let names_final = self
-            .jobs_of(id)
-            .any(|j| is_final(j) && plugins.contains(&j.analyzer));
-        if targets.is_empty() && !names_final {
-            return Err(ControlError::Conflict(
-                "no finished jobs match the rescan request".into(),
-            ));
-        }
         // Rescanning reopens the task; it no longer counts as canceled, and
         // its task connectors push again once it completes.
         self.user_canceled = false;

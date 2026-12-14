@@ -19,6 +19,7 @@ use crate::config::EffectiveLimits;
 use crate::error::Result;
 use crate::executor::{self, Executors};
 use crate::live::{LiveEvent, LiveEvents};
+use crate::rescan::check_rescan;
 use crate::runner::{DetonationRunner, HostJobRunner};
 use crate::running::RunningJobs;
 use crate::submission::task_params;
@@ -239,7 +240,20 @@ impl Coordinator {
 
         if task.status.is_terminal() {
             match event {
-                ActorEvent::Control(cmd @ ControlCmd::Rescan { .. }, reply) => {
+                ActorEvent::Control(
+                    ControlCmd::Rescan {
+                        artifact_id,
+                        plugins,
+                        cache,
+                    },
+                    reply,
+                ) => {
+                    // Reject before reopening: a refused rescan leaves the
+                    // finished task as it was.
+                    if let Err(e) = check_rescan(db, task_id, artifact_id, &plugins).await {
+                        let _ = reply.send(Err(e));
+                        return;
+                    }
                     let limits =
                         EffectiveLimits::resolve(&self.shared.core.settings, &task_params(&task));
                     let deadline = limits.deadline_from_now();
@@ -251,6 +265,11 @@ impl Coordinator {
                         .live
                         .publish(LiveEvent::task(task_id, TaskState::Running));
                     let tx = self.spawn(task_id);
+                    let cmd = ControlCmd::Rescan {
+                        artifact_id,
+                        plugins,
+                        cache,
+                    };
                     let _ = tx.send(ActorEvent::Control(cmd, reply));
                 }
                 ActorEvent::Control(_, reply) => {
