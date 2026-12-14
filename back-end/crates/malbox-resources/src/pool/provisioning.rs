@@ -305,26 +305,30 @@ impl MachinePool {
         revert_to: Option<&str>,
     ) -> Result<ProvisionRun> {
         // Atomic Ready → Provisioning transition (prevents concurrent provisioning)
-        let db_machine = machinery::transition_to_provisioning(&self.db, machine_id)
+        let Some(db_machine) = machinery::transition_to_provisioning(&self.db, machine_id)
             .await
             .map_err(ResourceError::Database)?
-            .ok_or(ResourceError::InvalidMachineState {
-                id: machine_id,
-                status: "not ready".to_string(),
-                expected: "ready".to_string(),
-            })?;
+        else {
+            return Err(self.not_provisionable(machine_id).await);
+        };
 
         // If the step creates a snapshot, check the name isn't already taken in the DB.
         if let Some(snap_name) = &step.snapshot {
-            let existing = snapshots::fetch_snapshots_for_machine(&self.db, machine_id)
-                .await
-                .map_err(ResourceError::Database)?;
+            let existing = match snapshots::fetch_snapshots_for_machine(&self.db, machine_id).await
+            {
+                Ok(existing) => existing,
+                Err(e) => {
+                    self.restore_ready(machine_id).await;
+                    return Err(ResourceError::Database(e));
+                }
+            };
 
             if existing.iter().any(|s| s.name == *snap_name) {
                 self.restore_ready(machine_id).await;
-                return Err(ResourceError::Internal(format!(
-                    "Snapshot '{snap_name}' already exists on machine {machine_id}"
-                )));
+                return Err(ResourceError::SnapshotExists {
+                    machine_id,
+                    name: snap_name.clone(),
+                });
             }
         }
 
@@ -364,6 +368,22 @@ impl MachinePool {
 
         info!(machine_id, run_id = %completed_run.id, status = ?completed_run.status, "Provisioning step complete");
         Ok(completed_run)
+    }
+
+    /// Why machine `machine_id` could not enter `Provisioning`: it does not
+    /// exist, or it is not `Ready`.
+    async fn not_provisionable(&self, machine_id: i32) -> ResourceError {
+        match machinery::fetch_machine(&self.db, machine_id).await {
+            Ok(Some(machine)) => ResourceError::InvalidMachineState {
+                id: machine_id,
+                status: format!("{:?}", machine.status).to_lowercase(),
+                expected: "ready".to_string(),
+            },
+            Ok(None) => ResourceError::MachineNotFound {
+                id: machine_id.to_string(),
+            },
+            Err(e) => ResourceError::Database(e),
+        }
     }
 
     /// Best-effort reset of a machine back to `Ready` after a provisioning attempt.

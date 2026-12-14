@@ -88,6 +88,14 @@ pub enum ResourceError {
         /// Database ID of the machine.
         id: i32,
     },
+    /// The machine already has a snapshot with this name.
+    #[error("Snapshot '{name}' already exists on machine {machine_id}")]
+    SnapshotExists {
+        /// Database ID of the machine.
+        machine_id: i32,
+        /// Snapshot name that is taken.
+        name: String,
+    },
     /// The machine is not in the state the operation requires.
     #[error("Machine {id} is in state '{status}', expected '{expected}'")]
     InvalidMachineState {
