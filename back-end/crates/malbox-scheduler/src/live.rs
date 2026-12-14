@@ -26,32 +26,34 @@ pub(crate) const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 /// Longest progress message kept, in bytes; longer ones are cut on a char boundary.
 pub(crate) const MAX_PROGRESS_MESSAGE: usize = 512;
 
-/// A task's status changed.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+/// A task's status changed: it started, finished, or was reopened by a rescan.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct TaskChanged {
     /// Task id.
     pub task_id: i32,
-    /// New task status (`pending`, `running`, `completed`, `failed`, `canceled`).
+    /// New task status: `pending`, `running`, `completed`, `failed` or `canceled`.
     pub status: String,
 }
 
 /// An artifact's state changed.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct ArtifactChanged {
     /// Task the artifact belongs to.
     pub task_id: i32,
     /// Artifact id.
     pub artifact_id: i64,
-    /// New artifact state (`stored`, `dropped`, `pending`, `running`, `done`, `canceled`).
+    /// New artifact state: `stored`, `dropped`, `pending`, `running`, `done` or `canceled`.
     pub state: String,
-    /// Why the artifact was dropped, when it was.
+    /// Which limit prevented analysis (`too_large`, `max_depth`, `max_artifacts`
+    /// or `max_total_bytes`); `null` when no limit applied.
     pub drop_reason: Option<String>,
-    /// Who canceled the artifact, when it was canceled.
+    /// What canceled the artifact (`user`, `parent_canceled`, `task_canceled`,
+    /// `task_deadline` or `artifact_deadline`); `null` unless it was canceled.
     pub canceled_by: Option<String>,
 }
 
-/// A job's state changed.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+/// A job's state changed, including a retry moving it back to `ready`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct JobChanged {
     /// Task the job belongs to.
     pub task_id: i32,
@@ -61,27 +63,30 @@ pub struct JobChanged {
     pub artifact_id: i64,
     /// Plugin (analyzer) that runs the job.
     pub plugin: String,
-    /// New job state (`blocked`, `ready`, `running`, `completed`, `failed`,
-    /// `skipped`, `cached`, `canceled`).
+    /// New job state: `blocked`, `ready`, `running`, `completed`, `failed`,
+    /// `skipped`, `cached` or `canceled`.
     pub state: String,
     /// Attempts started so far.
     pub attempt: i16,
-    /// Failure category when the job failed or is retrying after a failure.
+    /// Failure category (`recoverable`, `nonrecoverable`, `timeout` or
+    /// `machine_lost`) when the job failed or is retrying after a failure;
+    /// `null` otherwise.
     pub error_class: Option<String>,
 }
 
 /// Progress a plugin reported for a running job.
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, utoipa::ToSchema)]
 pub struct JobProgress {
     /// Task the job belongs to.
     pub task_id: i32,
     /// Job id.
     pub job_id: i64,
-    /// Plugin that reported the progress (a guest plugin for detonations).
+    /// Plugin that reported the progress; for detonations, the guest plugin.
     pub plugin: String,
-    /// Completion fraction in `[0.0, 1.0]`.
+    /// Completion fraction from `0.0` to `1.0`.
+    #[schema(minimum = 0.0, maximum = 1.0)]
     pub progress: f64,
-    /// Status message the plugin attached.
+    /// Status message the plugin attached, at most 512 bytes.
     pub message: String,
 }
 

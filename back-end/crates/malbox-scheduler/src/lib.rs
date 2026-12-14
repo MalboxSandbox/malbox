@@ -98,8 +98,10 @@ impl std::fmt::Debug for OrchestratorCore {
     }
 }
 
-/// What happens to an artifact's descendants when it is cancelled.
-#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
+/// What happens to an artifact's descendants when it is canceled: `cancel`
+/// (the default) also cancels each child whose parents are all canceled,
+/// recursively; `keep` lets the children continue.
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum DescendantPolicy {

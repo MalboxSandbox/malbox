@@ -12,7 +12,7 @@ use crate::stock;
 /// One mapping row, as written in `identify.toml` (`[[mapping]]`) and the
 /// stock table. At least one of `mime`, `description` and `extension` is
 /// required, and all given conditions must hold.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MappingRow {
     /// Type to assign; `{mime_subtype}` is replaced by the part of the

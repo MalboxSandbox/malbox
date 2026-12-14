@@ -10,35 +10,40 @@ use crate::mapping::MappingRow;
 use crate::stock;
 
 /// Contents of `identify.toml`. Every field is optional; a missing file is
-/// an empty configuration.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// an empty configuration. Unknown fields are rejected.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UserConfig {
-    /// Identifiers of stock YARA rules that never assign a type.
+    /// Names of stock YARA rules that never assign a type.
     #[serde(default)]
     pub disabled_stock_rules: Vec<String>,
-    /// Mapping rows evaluated before the stock rows.
+    /// Mapping rows (`[[mapping]]`), evaluated in order before the stock rows.
     #[serde(default)]
     pub mapping: Vec<MappingRow>,
-    /// Magika label to type, consulted before the stock labels.
+    /// Magika label to artifact type, consulted before the stock labels.
+    /// Labels must be Magika labels; types must be non-empty without
+    /// whitespace.
     #[serde(default)]
     pub magika_labels: BTreeMap<String, String>,
-    /// MIME type to fallback type, consulted before the stock entries.
+    /// MIME type to fallback artifact type for untrusted MIME types,
+    /// consulted before the stock entries.
     #[serde(default)]
     pub untrusted_mimes: BTreeMap<String, String>,
-    /// Per-type settings, overriding the stock ones.
+    /// Settings by artifact type, overriding the stock ones.
     #[serde(default)]
     pub types: BTreeMap<String, TypeConfig>,
 }
 
 /// Settings of one artifact type.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TypeConfig {
-    /// Canonical file extension, with the leading dot (e.g. `.foo`).
+    /// Canonical file extension, with the leading dot (e.g. `.foo`), used to
+    /// name samples inside guests. No whitespace or slashes; omitted when
+    /// unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extension: Option<String>,
-    /// Human-readable description.
+    /// Human-readable description; omitted when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }

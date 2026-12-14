@@ -5,6 +5,7 @@ rust-version.workspace = true
 edition = "2024"
 
 [dependencies]
+utoipa.workspace = true
 malbox-database = { path = "../malbox-database" }
 malbox-config = { path = "../malbox-config" }
 malbox-machinery = { path = "../malbox-machinery" }

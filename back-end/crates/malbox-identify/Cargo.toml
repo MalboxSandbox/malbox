@@ -5,6 +5,7 @@ rust-version.workspace = true
 edition = "2024"
 
 [dependencies]
+utoipa.workspace = true
 magic = { workspace = true }
 yara-x = { workspace = true }
 # rule declarations per file, for source listings

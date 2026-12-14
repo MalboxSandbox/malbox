@@ -72,7 +72,7 @@ pub trait Identify: Send + Sync {
 }
 
 /// Result of identifying a file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct Identification {
     /// Malbox artifact type, e.g. `executable/windows/pe32`.
     pub artifact_type: String,
@@ -85,10 +85,11 @@ pub struct Identification {
 }
 
 /// How an identification reached its type: every stage that ran, in order.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[non_exhaustive]
 pub struct IdentifyTrace {
-    /// Generation of the identification sources used.
+    /// Generation of the identification sources used; `0` for an
+    /// identification with unsaved draft sources.
     pub generation: u64,
     /// Stage that set the final type.
     pub decided_by: Stage,
@@ -100,19 +101,19 @@ pub struct IdentifyTrace {
 }
 
 /// One stage's contribution to an identification.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[non_exhaustive]
 pub struct TraceStep {
     /// Stage that ran.
     pub stage: Stage,
     /// What it found, e.g. `text/plain; ASCII text` or `no match`.
     pub outcome: String,
-    /// Type this stage assigned, if it assigned one.
+    /// Type this stage assigned; `null` if it assigned none.
     pub artifact_type: Option<String>,
 }
 
 /// Identification pipeline stages, in pipeline order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Stage {

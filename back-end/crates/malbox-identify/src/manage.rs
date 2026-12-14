@@ -76,41 +76,46 @@ impl SourceKind {
 }
 
 /// Whether content is stock (read-only) or a user file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Origin {
-    /// Shipped with Malbox.
+    /// Shipped with Malbox; read-only.
     Stock,
     /// In the user source directory.
     User,
 }
 
-/// Unsaved changes to test or validate: file contents by name (`None`
-/// deletes the file) and a replacement `identify.toml`.
-#[derive(Debug, Clone, Default, Deserialize)]
+/// Unsaved changes to validate or test, applied on top of the sources on
+/// disk: rule and magic file contents by file name, and a replacement
+/// `identify.toml`. Unknown fields are rejected.
+#[derive(Debug, Clone, Default, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Draft {
-    /// Rule files to add, replace (`Some`) or delete (`None`).
+    /// Rule files by name (`*.yar` or `*.yara`): a string adds or replaces
+    /// the file, `null` deletes it. At most 1 MiB each.
     #[serde(default)]
     pub rules: BTreeMap<String, Option<String>>,
-    /// Magic files to add, replace (`Some`) or delete (`None`).
+    /// Magic files by name (`*.magic`): a string adds or replaces the file,
+    /// `null` deletes it. At most 1 MiB each.
     #[serde(default)]
     pub magic: BTreeMap<String, Option<String>>,
-    /// Replacement user configuration.
+    /// Replacement `identify.toml`; omit or send `null` to keep the one on
+    /// disk. At most 256 KiB once written as TOML.
     #[serde(default)]
     pub config: Option<UserConfig>,
 }
 
 /// Loaded generation, Magika state and source counts.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[non_exhaustive]
 pub struct Status {
     /// Generation of the loaded sources; increases with every change.
     pub generation: u64,
-    /// When the loaded sources were compiled (Unix seconds).
+    /// When the loaded sources were compiled, in Unix seconds.
     pub loaded_at_unix: i64,
-    /// Error of the last failed reload, if the sources on disk are broken.
+    /// Error of the last failed reload while the sources on disk do not
+    /// compile (the previous sources stay loaded); `null` otherwise.
     pub last_error: Option<String>,
     /// Magika model state.
     pub magika: MagikaStatus,
@@ -119,19 +124,19 @@ pub struct Status {
 }
 
 /// Whether the Magika stage can run.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[non_exhaustive]
 pub struct MagikaStatus {
-    /// The model loaded.
+    /// Whether the model loaded; without it the Magika stage is skipped.
     pub available: bool,
-    /// Model name, when available.
+    /// Model name; `null` when unavailable.
     pub model: Option<String>,
-    /// Why the model did not load.
+    /// Why the model did not load; `null` when available.
     pub error: Option<String>,
 }
 
 /// Counts of the loaded sources.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[non_exhaustive]
 pub struct Counts {
     /// User mapping rows.
@@ -151,26 +156,27 @@ pub struct Counts {
 }
 
 /// Every rule and magic file, user files first.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[non_exhaustive]
 pub struct Sources {
-    /// YARA files.
+    /// YARA files: the user files by name, then the stock `al4.yar`.
     pub rules: Vec<SourceFile>,
-    /// Magic files.
+    /// Magic files: the user files by name, then the stock `al4.magic`.
     pub magic: Vec<SourceFile>,
-    /// Etag of `identify.toml`; `None` when it does not exist.
+    /// Etag of `identify.toml`; `null` when the file does not exist.
     pub config_etag: Option<String>,
 }
 
 /// One source file.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[non_exhaustive]
 pub struct SourceFile {
     /// File name.
     pub name: String,
     /// Stock or user.
     pub origin: Origin,
-    /// Lowercase hex SHA-256 of the contents.
+    /// Lowercase hex SHA-256 of the contents; send it as `If-Match` to
+    /// replace or delete the file.
     pub etag: Option<String>,
     /// Size in bytes.
     pub size: u64,
@@ -179,36 +185,38 @@ pub struct SourceFile {
 }
 
 /// One loaded YARA rule.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[non_exhaustive]
 pub struct RuleSummary {
-    /// `stock` or `default`.
+    /// YARA namespace: `stock` for stock rules, `default` for user rules.
     pub namespace: String,
     /// Rule identifier.
     pub name: String,
-    /// `type` metadata.
+    /// The rule's `type` metadata: the artifact type it assigns; `null` for
+    /// rules without one.
     pub artifact_type: Option<String>,
-    /// `score` metadata (default 0).
+    /// The rule's `score` metadata (default 0).
     pub score: i64,
-    /// `applies_to` metadata.
+    /// The rule's `applies_to` metadata; `null` when absent.
     pub applies_to: Option<String>,
-    /// Declared `private`.
+    /// Whether the rule is declared `private`.
     pub private: bool,
-    /// False for disabled stock rules.
+    /// `false` for stock rules listed in `disabled_stock_rules`.
     pub enabled: bool,
 }
 
 /// Contents of one source file.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[non_exhaustive]
 pub struct SourceContent {
     /// File name.
     pub name: String,
     /// Stock or user.
     pub origin: Origin,
-    /// File contents (invalid UTF-8 replaced).
+    /// File contents; invalid UTF-8 is replaced with U+FFFD.
     pub content: String,
-    /// Lowercase hex SHA-256 of the contents.
+    /// Lowercase hex SHA-256 of the file's bytes; send it as `If-Match` to
+    /// replace or delete the file.
     pub etag: String,
 }
 
@@ -223,28 +231,29 @@ pub struct Applied {
 }
 
 /// The stock tables, read-only.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[non_exhaustive]
 pub struct StockView {
     /// Stock mapping rows, in order.
     pub mappings: Vec<MappingRow>,
-    /// Stock Magika label map.
+    /// Stock Magika label to artifact type map.
     pub magika_labels: BTreeMap<String, String>,
-    /// Stock untrusted MIME map.
+    /// Stock untrusted MIME type to fallback artifact type map.
     pub untrusted_mimes: BTreeMap<String, String>,
-    /// Stock per-type settings.
+    /// Stock settings by artifact type.
     pub types: BTreeMap<String, TypeConfig>,
 }
 
 /// A known artifact type.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[non_exhaustive]
 pub struct TypeEntry {
-    /// The type.
+    /// The artifact type.
     pub artifact_type: String,
-    /// Canonical extension, if any.
+    /// Canonical extension with the leading dot; `null` if the type has none.
     pub extension: Option<String>,
-    /// Whether only user sources name it (or set its extension).
+    /// `user` when only user sources name the type or `identify.toml` sets
+    /// its extension; `stock` otherwise.
     pub origin: Origin,
 }
 
@@ -261,15 +270,17 @@ pub enum Reload {
     Unchanged,
 }
 
-/// Sent to subscribers whenever sources are applied or a reload fails.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// Identification sources were applied, or a reload of them failed.
+// Serialized with `"kind": "identify"`; the HTTP API's event schema adds that
+// property, since utoipa ignores a struct's serde `tag`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(tag = "kind", rename = "identify")]
 pub struct IdentifyEvent {
-    /// Generation loaded after the event.
+    /// Generation of the sources loaded after the event.
     pub generation: u64,
-    /// False when a reload failed and the previous sources stay loaded.
+    /// `false` when a reload failed and the previous sources stay loaded.
     pub ok: bool,
-    /// Why the reload failed.
+    /// Why the reload failed; `null` when it succeeded.
     pub error: Option<String>,
 }
 

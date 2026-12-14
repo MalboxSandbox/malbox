@@ -13,8 +13,10 @@ use crate::capabilities::{self, Controlled};
 use crate::package::merge_plugins;
 use crate::routing::{AnalyzerSpec, RoutingTable};
 
-/// Whether the submitted sample is detonated.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+/// Whether the submitted sample is detonated: `auto` (the default) when a
+/// detonation profile matches its type, `always` (a sample no profile matches
+/// fails as unserviceable), or `never`.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum DetonateMode {
@@ -27,8 +29,11 @@ pub enum DetonateMode {
     Never,
 }
 
-/// Which children may be detonated.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+/// Which child artifacts may be detonated: `extracted` (the default) allows
+/// children of artifacts that were not themselves detonated, so files a
+/// detonated sample dropped are not detonated again; `none` detonates no
+/// child; `all` detonates every child a profile matches.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum ChildDetonation {
@@ -42,79 +47,102 @@ pub enum ChildDetonation {
 }
 
 /// Data handed to plugins before analysis starts.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct InitialData {
-    /// Candidate passwords for encrypted archives and documents.
+    /// Passwords for encrypted content, placed in the task's shared data under
+    /// `passwords`. Defaults to none.
     pub passwords: Vec<String>,
 }
 
-/// Per-submission overrides of how the root sample is detonated.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+/// Overrides of how the submitted sample (or the archive members `pick`
+/// selects) is detonated. Other child artifacts use their type-based settings.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct DetonationOverrides {
-    /// Name of the detonation profile to use instead of the matched one.
+    /// Detonation profile to use instead of the type-based selection. Must name
+    /// a configured profile.
     pub profile: Option<String>,
-    /// Detonation package (e.g. `exe`, `dll`, `shell`) instead of the type default.
+    /// Detonation package (for example `exe`, `dll` or `shell`) on the
+    /// machine's platform, instead of the type default. Must name a known package.
     pub package: Option<String>,
-    /// Values for the package's declared parameters, by name.
+    /// Values for parameters the package declares, by name; for example
+    /// `{"function": "Run"}` chooses the export the `dll` package calls. With
+    /// `package` set, names and types are checked against it.
     pub package_params: BTreeMap<String, Value>,
-    /// Extra arguments appended to the package's command line.
+    /// Arguments appended to the package's command line (at most 64), unless
+    /// the package's `append_args` is `false`.
     pub args: Vec<String>,
-    /// Working directory of the sample instead of the package's.
+    /// Working directory of the sample instead of the package's, relative to
+    /// the directory containing the sample; must not be absolute or contain `..`.
     pub cwd: Option<String>,
-    /// Environment variables added for the sample; they win over the package's.
+    /// Environment variables added for the sample (at most 64); they win over
+    /// the package's.
     pub env: BTreeMap<String, String>,
-    /// Plugins taking part instead of the profile's: host plugins, helper
-    /// guest plugins, or `malbox.agent` / `malbox.exec` to choose who
-    /// creates the sample process. The package's plugins are still added.
+    /// Plugins taking part in the detonation instead of the profile's: host
+    /// plugins, helper guest plugins, or `malbox.agent` / `malbox.exec` to
+    /// choose who creates the sample process. The package's plugins are still added.
     pub plugins: Option<Vec<String>>,
-    /// Glob patterns (case-insensitive), each matched against an archive member's full path and
-    /// its base name; only matching members are detonated.
+    /// Glob patterns (at most 32, case-insensitive), each matched against an
+    /// archive member's full path and its base name; only matching members are
+    /// detonated, instead of the submitted file. Cannot be combined with
+    /// `detonate = never` or `detonate_children = none`.
     pub pick: Vec<String>,
 }
 
-/// Analysis options chosen at submission time; unset limits fall back to the configured caps.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+/// Analysis options of a submission. Every field is optional; limits can only
+/// lower the configured `[orchestration]` caps, never raise them.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
 #[serde(deny_unknown_fields, default)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "mirrors the JSON submission schema, where each flag is an independent switch"
 )]
 pub struct SubmissionParams {
-    /// Whether the submitted sample is detonated.
+    /// Whether the submitted sample is detonated. Defaults to `auto`.
     pub detonate: DetonateMode,
-    /// Which extracted children may be detonated.
+    /// Which child artifacts may be detonated. Defaults to `extracted`.
     pub detonate_children: ChildDetonation,
-    /// Maximum artifact depth below the root.
+    /// Maximum artifact depth below the root; at most, and by default, the
+    /// configured `max_depth`.
     pub max_depth: Option<u32>,
-    /// Maximum number of analysed artifacts in the task.
+    /// Maximum number of analysed artifacts in the task; at most, and by
+    /// default, the configured `max_artifacts`.
     pub max_artifacts: Option<u32>,
-    /// Maximum number of detonations in the task.
+    /// Maximum number of detonations in the task; at most, and by default, the
+    /// configured `max_detonations`.
     pub max_detonations: Option<u32>,
-    /// Maximum total bytes of stored artifacts in the task.
+    /// Maximum total bytes of stored artifacts in the task; at most, and by
+    /// default, the configured `max_total_bytes`.
     pub max_total_bytes: Option<u64>,
-    /// Per-artifact analysis time limit, in seconds.
+    /// Per-artifact analysis time limit, in seconds; at most, and by default,
+    /// the configured `max_artifact_time_secs`.
     pub max_artifact_time_secs: Option<u64>,
-    /// Whole-task deadline, in seconds.
+    /// Task deadline, in seconds from submission; at most, and by default, the
+    /// configured `task_deadline_secs`.
     pub deadline_secs: Option<u64>,
-    /// Ask plugins for slower, more thorough analysis.
+    /// Passed to plugins, which may run slower, more thorough analysis.
+    /// Defaults to `false`.
     pub deep_scan: bool,
-    /// Run every job even when a cached result exists.
+    /// Run every job even when a cached result exists. Defaults to `false`.
     pub ignore_cache: bool,
-    /// Disable plugins' recursion-prevention rules.
+    /// Ignore plugins' `recursion_prevention` lists. Defaults to `false`.
     pub ignore_recursion_prevention: bool,
-    /// Analyse artifacts that filtering would otherwise skip.
+    /// Skip `filter`-stage plugins and ignore their requests to drop
+    /// artifacts. Defaults to `false`.
     pub ignore_filtering: bool,
-    /// Analyse artifacts above the configured size limit.
+    /// Analyse artifacts above the configured `max_file_size`. Defaults to `false`.
     pub ignore_size: bool,
-    /// Detonate each file without staging its archive siblings next to it.
+    /// Detonate each file without copying its archive siblings into the
+    /// guest. Defaults to `false`.
     pub detonate_alone: bool,
-    /// Parameters per plugin name, validated against each manifest.
+    /// Plugin parameter values, keyed by plugin name, then parameter name. Each
+    /// parameter must be declared in the plugin's manifest with a matching type
+    /// (`bool`, `int`, `string` or a list of strings).
     pub plugin_params: BTreeMap<String, BTreeMap<String, Value>>,
     /// Data handed to plugins before analysis starts.
     pub initial_data: InitialData,
-    /// Overrides for detonating the root sample.
+    /// Overrides for detonating the submitted sample.
     pub detonation: DetonationOverrides,
 }
 
