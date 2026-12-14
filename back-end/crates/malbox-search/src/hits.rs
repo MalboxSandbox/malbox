@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 /// A sample in search results.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SampleHit {
     /// Sample id.
     pub id: i64,
@@ -22,17 +22,19 @@ pub struct SampleHit {
     pub ssdeep: String,
     /// Size in bytes.
     pub size: i64,
-    /// libmagic description.
+    /// libmagic file type description.
     pub magic: String,
-    /// Artifact type of the latest analysis.
+    /// File type of the latest artifact with this hash, such as
+    /// `executable/windows/pe32`.
     #[serde(rename = "type")]
     pub kind: Option<String>,
-    /// First seen.
+    /// When the sample was first stored (RFC 3339).
     #[serde(with = "time::serde::rfc3339")]
     pub created: OffsetDateTime,
-    /// Aggregate verdict.
+    /// Sample verdict over all its reports: `clean`, `unknown`, `suspicious`
+    /// or `malicious`. Instance-wide, including tasks you can't see.
     pub verdict: Option<String>,
-    /// Aggregate score.
+    /// Sample score over all its reports. Instance-wide.
     pub score: Option<i16>,
     /// Number of tasks that analysed this sample.
     pub task_count: i32,
@@ -43,82 +45,82 @@ pub struct SampleHit {
 }
 
 /// A task in search results.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct TaskHit {
     /// Task id.
     pub id: i64,
-    /// Task state.
+    /// Task status: `pending`, `running`, `completed`, `failed` or `canceled`.
     pub status: String,
     /// Submitted target (file name or URL).
     pub target: String,
-    /// Requested detonation platform.
+    /// Requested detonation platform: `windows`, `linux` or `null`.
     pub platform: Option<String>,
-    /// Submitter.
+    /// Task owner, as recorded on the task.
     pub owner: Option<String>,
-    /// Tags.
+    /// Task tags.
     pub tags: Vec<String>,
-    /// Creation time.
+    /// When the task was created (RFC 3339).
     #[serde(with = "time::serde::rfc3339")]
     pub created: OffsetDateTime,
-    /// Completion time.
+    /// When the task completed (RFC 3339), or `null`.
     #[serde(with = "time::serde::rfc3339::option")]
     pub completed: Option<OffsetDateTime>,
-    /// Task verdict.
+    /// Task verdict: `clean`, `unknown`, `suspicious` or `malicious`.
     pub verdict: Option<String>,
     /// Task score.
     pub score: Option<i16>,
-    /// Root sample SHA-256.
+    /// SHA-256 of the submitted sample.
     pub sha256: Option<String>,
-    /// Some analysis failed or was skipped.
+    /// The task completed as partial: some analysis failed or was skipped.
     pub partial: bool,
-    /// Failed jobs.
+    /// Number of failed jobs.
     pub error_count: i32,
-    /// Analysed artifacts.
+    /// Number of analysed artifacts.
     pub artifact_count: i32,
 }
 
-/// One indicator of a result hit, as reported (not normalized).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One indicator of a result hit, as the plugin reported it (not normalized).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct IndicatorRef {
-    /// Dotted indicator kind.
+    /// Dotted indicator kind, such as `network.domain`.
     pub kind: String,
-    /// Value.
+    /// Indicator value.
     pub value: String,
 }
 
 /// A plugin report in search results.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ResultHit {
-    /// Report id.
+    /// Report ID.
     pub id: i64,
-    /// Task id.
+    /// Task ID.
     pub task_id: i64,
-    /// Artifact id.
+    /// ID of the analysed artifact.
     pub artifact_id: i64,
-    /// Artifact SHA-256.
+    /// SHA-256 of the analysed artifact.
     pub sha256: String,
-    /// Artifact type.
+    /// File type of the analysed artifact.
     #[serde(rename = "type")]
     pub kind: String,
     /// Plugin name.
     pub plugin: String,
     /// Plugin version.
     pub plugin_version: String,
-    /// Report verdict.
+    /// Report verdict: `clean`, `unknown`, `suspicious` or `malicious`.
     pub verdict: Option<String>,
     /// Report score.
     pub score: Option<i16>,
-    /// Report confidence.
+    /// Report confidence: `low`, `medium` or `high`.
     pub confidence: Option<String>,
-    /// Labels.
+    /// Report labels.
     pub labels: Vec<String>,
-    /// Summary text.
+    /// Report summary.
     pub summary: Option<String>,
-    /// ATT&CK technique ids, uppercased.
+    /// MITRE ATT&CK technique IDs, uppercased.
     pub ttps: Vec<String>,
     /// `static` (host plugin) or `dynamic` (detonation).
     pub source: String,
-    /// Report time.
+    /// When the report was stored (RFC 3339).
     #[serde(with = "time::serde::rfc3339")]
     pub created: OffsetDateTime,
     /// Total number of indicators.
@@ -127,9 +129,9 @@ pub struct ResultHit {
     pub indicators: Vec<IndicatorRef>,
 }
 
-/// Any hit.
+/// One search hit; its shape depends on the index searched.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(untagged)]
 pub enum Hit {
     /// From the samples index.
@@ -152,62 +154,66 @@ impl Hit {
 }
 
 /// Number of matching documents.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct Total {
     /// The count, capped at 10000.
     pub value: u64,
-    /// `eq` when exact, `gte` when capped.
+    /// `eq` when `value` is exact, `gte` when it is capped.
     pub relation: &'static str,
 }
 
 /// One page of search results.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct SearchPage {
-    /// Hits, newest first.
+    /// Hits, newest first. Each item is a sample, task or result hit,
+    /// matching the index searched.
     pub items: Vec<Hit>,
-    /// Cursor for the next page.
+    /// Pass as `cursor`, with the same `q`, to get the next page; `null` on
+    /// the last page.
     pub next_cursor: Option<String>,
-    /// More results follow.
+    /// Whether more results follow.
     pub has_more: bool,
-    /// Total matches.
+    /// Total number of matches.
     pub total: Total,
 }
 
 /// One facet value and its document count.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct FacetBucket {
-    /// The value.
+    /// The field value.
     pub value: String,
-    /// Matching documents.
+    /// Number of matching documents.
     pub count: u64,
 }
 
 /// Facet counts per requested field.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct FacetResult {
-    /// Buckets per field name, largest first.
+    /// Buckets per requested field name, largest count first.
     pub facets: BTreeMap<String, Vec<FacetBucket>>,
-    /// Counts only cover this many recent days, when limited.
+    /// On the PostgreSQL backend, the counts only cover items created in
+    /// this many recent days. `null` on OpenSearch.
     pub window_days: Option<u32>,
 }
 
 /// One histogram bucket.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct HistogramBucket {
-    /// Bucket start (UTC).
+    /// Bucket start, in UTC (RFC 3339).
     #[serde(with = "time::serde::rfc3339")]
     pub start: OffsetDateTime,
-    /// Matching documents.
+    /// Number of matching documents.
     pub count: u64,
 }
 
 /// Matches over time.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct Histogram {
     /// `day`, `week` or `month`.
     pub interval: &'static str,
-    /// Non-empty buckets, oldest first.
+    /// Non-empty buckets, oldest first; empty buckets are left out.
     pub buckets: Vec<HistogramBucket>,
-    /// Buckets only cover this many recent days, when limited.
+    /// On the PostgreSQL backend, the buckets only cover items created in
+    /// this many recent days. `null` on OpenSearch.
     pub window_days: Option<u32>,
 }

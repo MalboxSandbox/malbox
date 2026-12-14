@@ -1,8 +1,9 @@
 //! `plugin_reports`: one summarised report per (artifact, plugin), with verdict fields.
 
+use crate::Viewer;
 use crate::error::{PluginReportError, Result};
 use serde::Serialize;
-use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgPool, QueryBuilder};
 use time::OffsetDateTime;
 
 /// Mirrors the `classification` Postgres enum. Ordered by severity so that
@@ -336,7 +337,8 @@ pub async fn fetch_plugin_report(
 /// Per-plugin latest-wins projection for a sample.
 ///
 /// Returns at most one `PluginReport` per `plugin_name` - the row from the most
-/// recent terminal task in which an artifact with this sample ran that plugin.
+/// recent terminal task visible to `viewer` in which an artifact with this
+/// sample ran that plugin.
 /// This is the single source of truth for "the sample's current analysis": a
 /// re-run enriches (new plugins appear) and overrides (a re-run plugin replaces
 /// its prior row) at once, while every task's rows remain in the table as history.
@@ -346,18 +348,21 @@ pub async fn fetch_plugin_report(
 /// Returns [`PluginReportError::FetchForSampleFailed`] when the query fails.
 pub async fn fetch_latest_plugin_reports_for_sample(
     pool: &PgPool,
+    viewer: &Viewer,
     sample_id: i64,
 ) -> Result<Vec<PluginReport>> {
-    let sql = format!(
+    let mut qb: QueryBuilder<sqlx::Postgres> = QueryBuilder::new(format!(
         "select distinct on (pr.plugin_name) {PR_COLUMNS} \
          from plugin_reports pr \
          join task_artifacts ta on ta.id = pr.artifact_id \
          join tasks t on t.id = ta.task_id \
-         where ta.sample_id = $1 and t.status in ('completed', 'failed', 'canceled') \
-         order by pr.plugin_name, t.created_on desc, pr.task_id desc"
-    );
-    sqlx::query_as::<_, PluginReport>(AssertSqlSafe(sql))
-        .bind(sample_id)
+         where ta.sample_id = "
+    ));
+    qb.push_bind(sample_id);
+    qb.push(" and t.status in ('completed', 'failed', 'canceled') and ");
+    viewer.push_task_predicate(&mut qb, "t");
+    qb.push(" order by pr.plugin_name, t.created_on desc, pr.task_id desc");
+    qb.build_query_as::<PluginReport>()
         .fetch_all(pool)
         .await
         .map_err(|e| {
@@ -369,28 +374,33 @@ pub async fn fetch_latest_plugin_reports_for_sample(
         })
 }
 
-/// Latest report of one plugin for a sample, over every task (running ones
-/// included) in which an artifact with this sample was analysed. Returns the
-/// report and the task it belongs to.
+/// Latest report of one plugin for a sample, over every task visible to
+/// `viewer` (running ones included) in which an artifact with this sample was
+/// analysed. Returns the report and the task it belongs to.
 ///
 /// # Errors
 ///
 /// Returns [`PluginReportError::FetchForSampleFailed`] when the query fails.
 pub async fn fetch_latest_plugin_report_for_sample(
     pool: &PgPool,
+    viewer: &Viewer,
     sample_id: i64,
     plugin_name: &str,
 ) -> Result<Option<(PluginReport, i32)>> {
-    let sql = format!(
+    let mut qb: QueryBuilder<sqlx::Postgres> = QueryBuilder::new(format!(
         "select {PR_COLUMNS} from plugin_reports pr \
          join task_artifacts ta on ta.id = pr.artifact_id \
          join tasks t on t.id = ta.task_id \
-         where ta.sample_id = $1 and pr.plugin_name = $2 \
-         order by t.created_on desc, pr.task_id desc, pr.id desc limit 1"
-    );
-    let report = sqlx::query_as::<_, PluginReport>(AssertSqlSafe(sql))
-        .bind(sample_id)
-        .bind(plugin_name)
+         where ta.sample_id = "
+    ));
+    qb.push_bind(sample_id);
+    qb.push(" and pr.plugin_name = ");
+    qb.push_bind(plugin_name.to_string());
+    qb.push(" and ");
+    viewer.push_task_predicate(&mut qb, "t");
+    qb.push(" order by t.created_on desc, pr.task_id desc, pr.id desc limit 1");
+    let report = qb
+        .build_query_as::<PluginReport>()
         .fetch_optional(pool)
         .await
         .map_err(|e| PluginReportError::FetchForSampleFailed {

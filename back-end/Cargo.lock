@@ -965,6 +965,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cookie"
+version = "0.18.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d1051564d50bd034562c2205b1757823903e6bdf5f9cc4b0bb1d3d757889010"
+dependencies = [
+ "time",
+ "version_check",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3717,6 +3727,7 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "tokio",
+ "utoipa",
  "uuid",
 ]
 
@@ -3769,8 +3780,11 @@ dependencies = [
  "axum-server",
  "axum_typed_multipart",
  "base64 0.22.1",
+ "cookie",
  "dotenvy",
  "futures",
+ "http-body-util",
+ "malbox-auth",
  "malbox-config",
  "malbox-database",
  "malbox-identify",
@@ -3790,8 +3804,10 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml 1.1.6+spec-1.1.0",
+ "tower",
  "tower-http",
  "tracing",
+ "utoipa",
  "uuid",
 ]
 
@@ -4228,6 +4244,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "url",
+ "utoipa",
  "uuid",
 ]
 

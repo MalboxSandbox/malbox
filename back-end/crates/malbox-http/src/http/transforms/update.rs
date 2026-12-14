@@ -1,30 +1,59 @@
+use crate::http::auth::routes::{Access, Routes};
 use crate::http::{AppState, Result, error::Error};
 use axum::{
-    Json, Router,
+    Json,
     extract::{Path, State},
-    http::StatusCode,
     response::IntoResponse,
-    routing::put,
 };
+use malbox_auth::Permission;
 use malbox_database::repositories::custom_transforms::{
-    CustomTransformUpdate, TransformKind, update_transform,
+    CustomTransform, CustomTransformUpdate, TransformKind, update_transform,
 };
 use serde::Deserialize;
 use uuid::Uuid;
 
-pub(crate) fn router() -> Router<AppState> {
-    Router::new().route("/v1/transforms/{id}", put(update_transform_handler))
+pub(crate) fn routes() -> Routes {
+    Routes::new().put(
+        "/v1/transforms/{id}",
+        Access::Permission(Permission::TransformManage),
+        update_transform_handler,
+    )
 }
 
-#[derive(Deserialize)]
+/// Changes to a transform. Omitted or `null` fields keep their current value;
+/// `transform_id` cannot change.
+#[derive(Deserialize, utoipa::ToSchema)]
 struct UpdateTransformRequest {
+    /// New display name. Not checked for blanks, unlike on create.
     name: Option<String>,
+    /// New category. Not checked for blanks, unlike on create.
     category: Option<String>,
+    /// New language: `yaml`, `js` or `wasm` (case-insensitive).
+    #[schema(example = "yaml")]
     kind: Option<String>,
+    /// New source code or module payload.
     content: Option<String>,
+    /// Whether the web UI loads the transform.
     enabled: Option<bool>,
 }
 
+/// Update a transform
+///
+/// Changes the fields you send and keeps the others. Git-synced transforms
+/// are read-only and answer `404`; change them in their git source instead.
+#[utoipa::path(
+    put,
+    path = "/v1/transforms/{id}",
+    tag = "transforms",
+    operation_id = "update_transform",
+    params(("id" = Uuid, Path, description = "Transform ID (the `id` field, not `transform_id`).")),
+    request_body = UpdateTransformRequest,
+    responses(
+        (status = 200, description = "The updated transform.", body = CustomTransform),
+        (status = 404, description = "No transform has this ID, or it is git-synced (`Transform not found or is git-synced`).", body = crate::http::openapi::ErrorBody),
+        (status = 422, description = "`kind` is not `yaml`, `js` or `wasm`.", body = crate::http::openapi::ValidationErrorBody),
+    )
+)]
 async fn update_transform_handler(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -55,12 +84,7 @@ async fn update_transform_handler(
         .await
         .map_err(|e| Error::Internal(format!("Failed to update transform: {e}")))?;
 
-    match transform {
-        Some(t) => Ok(Json(t).into_response()),
-        None => Ok((
-            StatusCode::NOT_FOUND,
-            "Transform not found or is git-synced",
-        )
-            .into_response()),
-    }
+    transform
+        .map(Json)
+        .ok_or_else(|| Error::ResourceNotFound("Transform not found or is git-synced".to_owned()))
 }

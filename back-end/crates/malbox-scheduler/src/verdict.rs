@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use malbox_database::Viewer;
 use malbox_database::repositories::plugin_reports::{self, DbClassification, PluginReport};
 use malbox_database::repositories::sample_verdicts::{self, UpsertSampleVerdict};
 use tracing::error;
@@ -16,8 +17,11 @@ pub(crate) async fn recompute_sample_verdict(
     task_id: i32,
 ) {
     let pool = &core.db;
+    // The sample verdict is instance-wide: it aggregates every task's reports.
     let reports =
-        match plugin_reports::fetch_latest_plugin_reports_for_sample(pool, sample_id).await {
+        match plugin_reports::fetch_latest_plugin_reports_for_sample(pool, &Viewer::All, sample_id)
+            .await
+        {
             Ok(r) => r,
             Err(e) => {
                 error!(sample_id, error = %e, "Failed to fetch latest plugin reports for verdict");

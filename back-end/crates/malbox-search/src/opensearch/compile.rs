@@ -7,7 +7,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::error::SearchError;
-use crate::fields::{ANY_INDICATOR, CUSTOM_INDICATORS, FieldDef, custom_indicator_term};
+use crate::fields::{ACL, ANY_INDICATOR, CUSTOM_INDICATORS, FieldDef, custom_indicator_term};
 use crate::query::{TypedPredicate, TypedQuery};
 
 fn rfc3339(t: &OffsetDateTime) -> Result<Value, SearchError> {
@@ -171,11 +171,16 @@ pub(crate) fn compile(q: &TypedQuery) -> Result<Value, SearchError> {
         TypedQuery::IndicatorAnyWildcard(p) => {
             json!({ "wildcard": { ANY_INDICATOR: { "value": p } } })
         }
+        TypedQuery::Visible(viewer) => match viewer.audience() {
+            None => json!({ "match_all": {} }),
+            Some(tokens) => json!({ "terms": { ACL: tokens } }),
+        },
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use malbox_database::Viewer;
     use time::macros::datetime;
 
     use super::*;
@@ -184,9 +189,28 @@ mod tests {
 
     fn compiled(index: SearchIndex, q: &str) -> Value {
         let parsed = parse(q).expect("parse");
-        let typed =
-            type_query(index, &parsed, &|_| true, datetime!(2026-11-28 12:00 UTC)).expect("type");
+        let typed = type_query(
+            index,
+            &Viewer::All,
+            &parsed,
+            &|_| true,
+            datetime!(2026-11-28 12:00 UTC),
+        )
+        .expect("type");
         compile(&typed).expect("compile")
+    }
+
+    #[test]
+    fn visibility_filters_on_audience_tokens() {
+        let user = uuid::Uuid::from_u128(7);
+        assert_eq!(
+            compile(&TypedQuery::Visible(Viewer::User(user))).expect("compile"),
+            json!({ "terms": { "acl": ["instance", format!("u:{user}")] } })
+        );
+        assert_eq!(
+            compile(&TypedQuery::Visible(Viewer::All)).expect("compile"),
+            json!({ "match_all": {} })
+        );
     }
 
     #[test]

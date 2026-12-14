@@ -2,6 +2,7 @@
 
 use super::machinery::MachinePlatform;
 use super::plugin_reports::DbClassification;
+use crate::Viewer;
 use crate::error::{Result, TaskError};
 use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgPool, QueryBuilder};
@@ -49,12 +50,42 @@ impl TaskState {
     }
 }
 
+/// Who besides the owner may see a task: `private` (only the owner and users
+/// with `task:all`) or `instance` (every user with `task:read`).
+// Mirrors the `task_visibility` Postgres enum.
+#[derive(
+    sqlx::Type, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema,
+)]
+#[sqlx(type_name = "task_visibility", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "mirrors the task_visibility Postgres enum"
+)]
+pub enum TaskVisibility {
+    /// Only the owner and principals that see every task.
+    Private,
+    /// Every authenticated user of the instance.
+    Instance,
+}
+
+impl TaskVisibility {
+    /// Lowercase wire name, matching the `task_visibility` SQL enum.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Private => "private",
+            Self::Instance => "instance",
+        }
+    }
+}
+
 /// Every column of `tasks`, in table order. Shared by all task queries.
 const TASK_COLUMNS: &str = "id, target, plugins, excluded_plugins, timeout, priority, machine_id, \
     platform, snapshot_id, params, max_depth, max_artifacts, max_detonations, max_total_bytes, \
     created_on, started_on, completed_on, updated_at, deadline, status, sample_id, parent_task_id, \
     owner, tags, error_count, artifact_count, partial, shared_data, verdict_classification, \
-    verdict_score, verdict_artifact_id";
+    verdict_score, verdict_artifact_id, owner_id, visibility";
 
 /// A row of the `tasks` table.
 #[derive(Debug, Clone, FromRow)]
@@ -103,7 +134,7 @@ pub struct Task {
     pub sample_id: Option<i64>,
     /// Task this one was promoted from.
     pub parent_task_id: Option<i32>,
-    /// User who submitted the task.
+    /// Username of the submitter at submission time; a label, not an authority.
     pub owner: Option<String>,
     /// User-assigned tags.
     pub tags: Option<Vec<String>>,
@@ -121,6 +152,10 @@ pub struct Task {
     pub verdict_score: Option<i16>,
     /// Artifact that determined the verdict.
     pub verdict_artifact_id: Option<i64>,
+    /// User the task belongs to; `None` for tasks created before accounts existed.
+    pub owner_id: Option<Uuid>,
+    /// Who besides the owner may see the task.
+    pub visibility: TaskVisibility,
 }
 
 /// Insertable columns of `tasks`. `created_on` is set to the current UTC
@@ -159,8 +194,12 @@ pub struct NewTask<'a> {
     pub sample_id: Option<i64>,
     /// Task this one was promoted from.
     pub parent_task_id: Option<i32>,
-    /// Submitting user.
+    /// Username of the submitting user.
     pub owner: Option<&'a str>,
+    /// Submitting user; `None` requires [`TaskVisibility::Instance`].
+    pub owner_id: Option<Uuid>,
+    /// Who besides the owner may see the task.
+    pub visibility: TaskVisibility,
     /// User-assigned tags.
     pub tags: Option<&'a [String]>,
     /// Initial plugin-shared JSON data.
@@ -213,9 +252,10 @@ pub async fn insert_task(conn: &mut PgConnection, t: &NewTask<'_>) -> Result<Tas
     let sql = format!(
         "insert into tasks (target, plugins, excluded_plugins, timeout, priority, machine_id, \
          platform, snapshot_id, params, max_depth, max_artifacts, max_detonations, max_total_bytes, \
-         created_on, deadline, status, sample_id, parent_task_id, owner, tags, shared_data) \
+         created_on, deadline, status, sample_id, parent_task_id, owner, tags, shared_data, \
+         owner_id, visibility) \
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, \
-         (now() at time zone 'utc'), $14, 'pending', $15, $16, $17, $18, $19) \
+         (now() at time zone 'utc'), $14, 'pending', $15, $16, $17, $18, $19, $20, $21) \
          returning {TASK_COLUMNS}"
     );
     sqlx::query_as::<_, Task>(AssertSqlSafe(sql))
@@ -238,6 +278,8 @@ pub async fn insert_task(conn: &mut PgConnection, t: &NewTask<'_>) -> Result<Tas
         .bind(t.owner)
         .bind(t.tags)
         .bind(t.shared_data)
+        .bind(t.owner_id)
+        .bind(t.visibility)
         .fetch_one(conn)
         .await
         .map_err(|e| {
@@ -250,7 +292,8 @@ pub async fn insert_task(conn: &mut PgConnection, t: &NewTask<'_>) -> Result<Tas
         })
 }
 
-/// Fetch one task by id, `None` when it does not exist.
+/// Fetch one task by id regardless of who may see it, `None` when it does not
+/// exist. For the orchestrator; request handlers use [`fetch_visible_task`].
 ///
 /// # Errors
 ///
@@ -262,6 +305,57 @@ pub async fn fetch_task(pool: &PgPool, id: i32) -> Result<Option<Task>> {
         .fetch_optional(pool)
         .await
         .map_err(|e| fetch_err("Failed to fetch task", e))
+}
+
+/// Fetch one task by id, `None` when it does not exist or `viewer` may not see it.
+///
+/// # Errors
+///
+/// Returns [`TaskError::FetchFailed`] when the query fails.
+pub async fn fetch_visible_task(pool: &PgPool, viewer: &Viewer, id: i32) -> Result<Option<Task>> {
+    let mut qb: QueryBuilder<sqlx::Postgres> =
+        QueryBuilder::new(format!("SELECT {TASK_COLUMNS} FROM tasks WHERE id = "));
+    qb.push_bind(id);
+    qb.push(" AND ");
+    viewer.push_task_predicate(&mut qb, "tasks");
+    qb.build_query_as::<Task>()
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| fetch_err("Failed to fetch visible task", e))
+}
+
+/// Whether the task exists and `viewer` may see it.
+///
+/// # Errors
+///
+/// Returns [`TaskError::FetchFailed`] when the query fails.
+pub async fn is_task_visible(pool: &PgPool, viewer: &Viewer, id: i32) -> Result<bool> {
+    let mut qb: QueryBuilder<sqlx::Postgres> =
+        QueryBuilder::new("SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ");
+    qb.push_bind(id);
+    qb.push(" AND ");
+    viewer.push_task_predicate(&mut qb, "tasks");
+    qb.push(")");
+    qb.build_query_scalar::<bool>()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| fetch_err("Failed to check task visibility", e))
+}
+
+/// Change who besides the owner may see a task.
+///
+/// # Errors
+///
+/// Returns [`TaskError::UpdateFailed`] when the update fails, including when the
+/// task has no owner and `visibility` is [`TaskVisibility::Private`].
+pub async fn set_task_visibility(pool: &PgPool, id: i32, visibility: TaskVisibility) -> Result<()> {
+    sqlx::query("update tasks set visibility = $2 where id = $1")
+        .bind(id)
+        .bind(visibility)
+        .execute(pool)
+        .await
+        .map_err(|e| update_err(id, "Failed to set task visibility", e))?;
+    Ok(())
 }
 
 /// Ids of tasks the orchestrator still has to drive.
@@ -402,12 +496,17 @@ fn push_filters(qb: &mut QueryBuilder<sqlx::Postgres>, filter: &TaskFilter) {
     }
 }
 
-/// One page of tasks matching `filter`, ordered by `created_on` then id, descending.
+/// One page of the tasks visible to `viewer` that match `filter`, ordered by
+/// `created_on` then id, descending.
 ///
 /// # Errors
 ///
 /// Returns [`TaskError::FetchFailed`] when the query fails.
-pub async fn fetch_tasks_page(pool: &PgPool, filter: &TaskFilter) -> Result<TaskPage> {
+pub async fn fetch_tasks_page(
+    pool: &PgPool,
+    viewer: &Viewer,
+    filter: &TaskFilter,
+) -> Result<TaskPage> {
     let limit = filter.limit.clamp(1, i64::from(MAX_PAGE_LEN));
     let fetch_limit = limit + 1;
     // Same clamp in `usize`; a negative request falls back to the minimum of 1.
@@ -415,7 +514,8 @@ pub async fn fetch_tasks_page(pool: &PgPool, filter: &TaskFilter) -> Result<Task
         usize::try_from(filter.limit).map_or(1, |l| l.clamp(1, usize::from(MAX_PAGE_LEN)));
 
     let mut qb: QueryBuilder<sqlx::Postgres> =
-        QueryBuilder::new(format!("SELECT {TASK_COLUMNS} FROM tasks WHERE TRUE"));
+        QueryBuilder::new(format!("SELECT {TASK_COLUMNS} FROM tasks WHERE "));
+    viewer.push_task_predicate(&mut qb, "tasks");
     push_filters(&mut qb, filter);
 
     if let (Some(cursor_ts), Some(cursor_id)) = (&filter.cursor_created_on, &filter.cursor_id) {
@@ -453,12 +553,16 @@ pub struct TaskCounts {
     pub by_status: Vec<(String, i64)>,
 }
 
-/// Count tasks matching `filter`; pagination fields are ignored.
+/// Count the tasks visible to `viewer` that match `filter`; pagination fields are ignored.
 ///
 /// # Errors
 ///
 /// Returns [`TaskError::FetchFailed`] when the query fails.
-pub async fn count_tasks(pool: &PgPool, filter: &TaskFilter) -> Result<TaskCounts> {
+pub async fn count_tasks(
+    pool: &PgPool,
+    viewer: &Viewer,
+    filter: &TaskFilter,
+) -> Result<TaskCounts> {
     #[derive(FromRow)]
     struct StatusCount {
         status: String,
@@ -466,7 +570,8 @@ pub async fn count_tasks(pool: &PgPool, filter: &TaskFilter) -> Result<TaskCount
     }
 
     let mut qb: QueryBuilder<sqlx::Postgres> =
-        QueryBuilder::new("SELECT status::text AS status, COUNT(*) AS count FROM tasks WHERE TRUE");
+        QueryBuilder::new("SELECT status::text AS status, COUNT(*) AS count FROM tasks WHERE ");
+    viewer.push_task_predicate(&mut qb, "tasks");
     push_filters(&mut qb, filter);
     qb.push(" GROUP BY status");
 
@@ -482,31 +587,46 @@ pub async fn count_tasks(pool: &PgPool, filter: &TaskFilter) -> Result<TaskCount
     Ok(TaskCounts { total, by_status })
 }
 
-/// Ids of the tasks that analysed a sample, newest first.
+/// Ids of the tasks visible to `viewer` that analysed a sample, newest first.
 ///
 /// # Errors
 ///
 /// Returns [`TaskError::FetchFailed`] when the query fails.
-pub async fn fetch_tasks_by_sample_id(pool: &PgPool, sample_id: i64) -> Result<Vec<i32>> {
-    sqlx::query_scalar::<_, i32>(
-        "select id from tasks where sample_id = $1 order by created_on desc",
-    )
-    .bind(sample_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| fetch_err("Failed to fetch tasks by sample", e))
+pub async fn fetch_tasks_by_sample_id(
+    pool: &PgPool,
+    viewer: &Viewer,
+    sample_id: i64,
+) -> Result<Vec<i32>> {
+    let mut qb: QueryBuilder<sqlx::Postgres> =
+        QueryBuilder::new("SELECT id FROM tasks WHERE sample_id = ");
+    qb.push_bind(sample_id);
+    qb.push(" AND ");
+    viewer.push_task_predicate(&mut qb, "tasks");
+    qb.push(" ORDER BY created_on DESC");
+    qb.build_query_scalar::<i32>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| fetch_err("Failed to fetch tasks by sample", e))
 }
 
-/// Tasks that analysed a sample, newest first.
+/// Tasks visible to `viewer` that analysed a sample, newest first.
 ///
 /// # Errors
 ///
 /// Returns [`TaskError::FetchFailed`] when the query fails.
-pub async fn fetch_tasks_for_sample(pool: &PgPool, sample_id: i64) -> Result<Vec<Task>> {
-    let sql =
-        format!("select {TASK_COLUMNS} from tasks where sample_id = $1 order by created_on desc");
-    sqlx::query_as::<_, Task>(AssertSqlSafe(sql))
-        .bind(sample_id)
+pub async fn fetch_tasks_for_sample(
+    pool: &PgPool,
+    viewer: &Viewer,
+    sample_id: i64,
+) -> Result<Vec<Task>> {
+    let mut qb: QueryBuilder<sqlx::Postgres> = QueryBuilder::new(format!(
+        "SELECT {TASK_COLUMNS} FROM tasks WHERE sample_id = "
+    ));
+    qb.push_bind(sample_id);
+    qb.push(" AND ");
+    viewer.push_task_predicate(&mut qb, "tasks");
+    qb.push(" ORDER BY created_on DESC");
+    qb.build_query_as::<Task>()
         .fetch_all(pool)
         .await
         .map_err(|e| fetch_err("Failed to fetch tasks for sample", e))

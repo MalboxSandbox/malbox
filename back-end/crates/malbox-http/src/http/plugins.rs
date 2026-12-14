@@ -1,10 +1,10 @@
+use crate::http::auth::routes::{Access, Routes};
 use crate::http::{AppState, Result};
 use axum::{
-    Json, Router,
+    Json,
     extract::{Query, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::get,
 };
 use malbox_database::PgPool;
 use malbox_plugin_internal::registry::manifest::{
@@ -16,44 +16,112 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-pub(crate) fn router() -> Router<AppState> {
-    Router::new()
-        .route("/v1/plugins", get(list_plugins))
-        .route("/v1/plugins/available", get(available_plugins))
+/// OpenAPI operations of this module.
+#[derive(utoipa::OpenApi)]
+#[openapi(paths(list_plugins, available_plugins))]
+pub(crate) struct ApiDoc;
+
+pub(crate) fn routes() -> Routes {
+    Routes::new()
+        .get("/v1/plugins", Access::Authenticated, list_plugins)
+        .get(
+            "/v1/plugins/available",
+            Access::Authenticated,
+            available_plugins,
+        )
 }
 
-#[derive(Deserialize)]
+// Schema mirrors of the plugin manifest enums, which live in the
+// plugin-facing `malbox-plugin-manifest` crate and cannot derive `ToSchema`.
+
+/// Where a plugin runs.
+#[derive(utoipa::ToSchema)]
+#[schema(rename_all = "lowercase")]
+#[expect(dead_code, reason = "OpenAPI mirror of `PluginTypeConfig`")]
+enum PluginType {
+    /// Runs as a process on the analysis host.
+    Host,
+    /// Runs inside a guest analysis machine.
+    Guest,
+}
+
+/// How long a plugin process lives.
+#[derive(utoipa::ToSchema)]
+#[schema(rename_all = "lowercase")]
+#[expect(dead_code, reason = "OpenAPI mirror of `PluginStateConfig`")]
+enum PluginState {
+    /// One long-lived process serves all tasks.
+    Persistent,
+    /// A fresh process is started per task.
+    Ephemeral,
+    /// The process lives as long as its scope.
+    Scoped,
+}
+
+/// How a plugin's jobs may run alongside others.
+#[derive(utoipa::ToSchema)]
+#[schema(rename_all = "lowercase")]
+#[expect(dead_code, reason = "OpenAPI mirror of `ExecutionContextConfig`")]
+enum ExecutionContext {
+    /// No other plugin runs while this one runs.
+    Exclusive,
+    /// The plugin's jobs run one at a time.
+    Sequential,
+    /// Jobs may run concurrently alongside other parallel plugins.
+    Parallel,
+    /// No concurrency restrictions.
+    Unrestricted,
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 struct PluginQuery {
+    /// Only plugins of this type: `host` or `guest`. Any other value is
+    /// ignored and lists every plugin.
     #[serde(rename = "type")]
     plugin_type: Option<String>,
 }
 
-#[derive(Serialize)]
+/// An installed plugin.
+#[derive(Serialize, utoipa::ToSchema)]
 struct PluginInfo {
+    /// Plugin name.
     name: String,
+    /// Plugin version.
     version: String,
+    /// Description from the plugin manifest.
     description: Option<String>,
+    /// Where the plugin runs.
+    #[schema(value_type = PluginType)]
     plugin_type: PluginTypeConfig,
+    /// Process lifetime.
+    #[schema(value_type = PluginState)]
     state: PluginStateConfig,
+    /// Concurrency policy.
+    #[schema(value_type = ExecutionContext)]
     execution: ExecutionContextConfig,
+    /// Path of the plugin binary on the daemon host.
     binary_path: String,
+    /// Directory the plugin is installed in on the daemon host.
     plugin_dir: String,
-    /// Plugin API the plugin targets.
+    /// Plugin API version the plugin targets, as `MAJOR.MINOR`.
+    #[schema(value_type = String, example = "3.0")]
     api: ApiVersion,
-    /// `native` or `wasm`; `None` for guest plugins.
+    /// `native` or `wasm` for host plugins; `null` for guest plugins.
     runtime: Option<&'static str>,
     /// Dataset hashes pinned at install, by dataset name.
     datasets: BTreeMap<String, String>,
-    /// Most instances the plugin runs at once.
+    /// Most instances of the plugin that run at once.
     instances_max: usize,
-    /// Identity of what the plugin computes with; part of the result-cache key.
+    /// Identity of what the plugin computes with; results are reused from
+    /// the cache only for the same fingerprint.
     fingerprint: String,
-    /// What a WASM plugin is granted; `None` for other plugins.
+    /// What a WASM plugin is granted; `null` for other plugins.
     capabilities: Option<CapabilitiesInfo>,
 }
 
 /// The grants of a WASM plugin.
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 struct CapabilitiesInfo {
     /// Granted `host:port` destinations.
     egress: Vec<String>,
@@ -61,7 +129,7 @@ struct CapabilitiesInfo {
     secrets: Vec<String>,
     /// Whether the plugin may read the sample.
     sample: bool,
-    /// Request rate limits as declared (`N/unit`).
+    /// Request rate limits as declared, as `N/unit`.
     rate: Vec<String>,
     /// Linear-memory limit in MiB.
     memory_mb: u32,
@@ -86,37 +154,72 @@ impl CapabilitiesInfo {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 struct AvailablePluginsQuery {
+    /// Only count snapshots of machines on this platform, `windows` or
+    /// `linux`, when deciding whether a guest plugin is provisioned.
     platform: Option<String>,
 }
 
-#[derive(Serialize)]
+/// A host plugin you can select for a task.
+#[derive(Serialize, utoipa::ToSchema)]
 struct HostPluginInfo {
+    /// Plugin name.
     name: String,
+    /// Plugin version.
     version: String,
+    /// Description from the plugin manifest.
     description: Option<String>,
+    /// Concurrency policy.
+    #[schema(value_type = ExecutionContext)]
     execution: ExecutionContextConfig,
     /// `native` or `wasm`.
     runtime: &'static str,
 }
 
-#[derive(Serialize)]
+/// A guest plugin and the snapshots it is installed in.
+#[derive(Serialize, utoipa::ToSchema)]
 struct GuestPluginInfo {
+    /// Plugin name.
     name: String,
+    /// Plugin version.
     version: String,
+    /// Description from the plugin manifest.
     description: Option<String>,
+    /// Concurrency policy.
+    #[schema(value_type = ExecutionContext)]
     execution: ExecutionContextConfig,
+    /// Whether at least one snapshot has the plugin installed.
     provisioned: bool,
+    /// IDs of the snapshots the plugin is installed in.
     snapshot_ids: Vec<Uuid>,
 }
 
-#[derive(Serialize)]
+/// Plugins you can select for a task.
+#[derive(Serialize, utoipa::ToSchema)]
 struct AvailablePluginsResponse {
+    /// Installed host plugins.
     host: Vec<HostPluginInfo>,
+    /// Installed guest plugins, without launch-helper plugins.
     guest: Vec<GuestPluginInfo>,
 }
 
+/// List installed plugins
+///
+/// Returns every plugin installed in the daemon's plugin registry, host and
+/// guest, with its manifest settings, install location, plugin API version
+/// and, for WASM plugins, their granted capabilities.
+#[utoipa::path(
+    get,
+    path = "/v1/plugins",
+    tag = "plugins",
+    operation_id = "list_plugins",
+    params(PluginQuery),
+    responses(
+        (status = 200, description = "The installed plugins.", body = Vec<PluginInfo>),
+    )
+)]
 async fn list_plugins(
     State(state): State<AppState>,
     Query(query): Query<PluginQuery>,
@@ -158,6 +261,23 @@ async fn list_plugins(
     (StatusCode::OK, Json(entries))
 }
 
+/// List plugins available for tasks
+///
+/// Returns the plugins you can select when submitting a task: every host
+/// plugin, and every guest plugin with the snapshots it is installed in.
+/// A guest plugin is `provisioned` when at least one snapshot has it, so a
+/// detonation can use it. Launch-helper guest plugins run from the host and
+/// are left out.
+#[utoipa::path(
+    get,
+    path = "/v1/plugins/available",
+    tag = "plugins",
+    operation_id = "list_available_plugins",
+    params(AvailablePluginsQuery),
+    responses(
+        (status = 200, description = "Host and guest plugins.", body = AvailablePluginsResponse),
+    )
+)]
 async fn available_plugins(
     State(state): State<AppState>,
     Query(query): Query<AvailablePluginsQuery>,

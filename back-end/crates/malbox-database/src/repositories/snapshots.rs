@@ -6,10 +6,11 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-/// A row of the `machine_snapshots` table.
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize)]
+/// A saved snapshot of a machine.
+// A row of the `machine_snapshots` table.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct MachineSnapshot {
-    /// Database primary key.
+    /// Snapshot ID.
     pub id: Uuid,
     /// Machine the snapshot was taken of.
     pub machine_id: i32,
@@ -17,20 +18,25 @@ pub struct MachineSnapshot {
     pub name: String,
     /// The provider's own identifier for the snapshot.
     pub provider_snapshot_id: String,
-    /// Free-form description.
+    /// Free-form description, or `null`.
     pub description: Option<String>,
     /// Operator tags.
     pub tags: Option<Vec<String>>,
-    /// Guest plugins installed in the snapshot, as a JSON array of names.
+    /// Names of the guest plugins installed in the snapshot.
+    #[schema(value_type = Option<Vec<String>>)]
     pub guest_plugins: Option<serde_json::Value>,
-    /// Guest profile instance the snapshot was provisioned with.
+    /// Guest profile instance the snapshot was provisioned with: its template
+    /// name, account, directories and the ports of its guest plugins. `null`
+    /// for snapshots not created by provisioning.
+    #[schema(value_type = Option<Object>)]
     pub guest_profile: Option<serde_json::Value>,
-    /// Whether this is the machine's default snapshot for detonations.
+    /// Whether this is the machine's active snapshot, the one detonations use
+    /// unless they name another.
     pub is_active: bool,
-    /// When the row was inserted.
+    /// When the snapshot was created (RFC 3339).
     #[serde(with = "time::serde::rfc3339::option")]
     pub created_at: Option<OffsetDateTime>,
-    /// When the row was last modified.
+    /// When the snapshot was last modified (RFC 3339).
     #[serde(with = "time::serde::rfc3339::option")]
     pub updated_at: Option<OffsetDateTime>,
 }
@@ -279,10 +285,10 @@ pub async fn delete_snapshots_for_machine(pool: &PgPool, machine_id: i32) -> Res
     Ok(())
 }
 
-/// A snapshot joined with the name and platform of its machine.
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize)]
+/// A snapshot with the name and platform of its machine.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SnapshotWithMachine {
-    /// Snapshot primary key.
+    /// Snapshot ID.
     pub id: Uuid,
     /// Machine the snapshot was taken of.
     pub machine_id: i32,
@@ -290,15 +296,16 @@ pub struct SnapshotWithMachine {
     pub machine_name: String,
     /// Snapshot name.
     pub name: String,
-    /// Free-form snapshot description.
+    /// Free-form snapshot description, or `null`.
     pub description: Option<String>,
-    /// Guest plugins installed in the snapshot, as a JSON array of names.
+    /// Names of the guest plugins installed in the snapshot.
+    #[schema(value_type = Option<Vec<String>>)]
     pub guest_plugins: Option<serde_json::Value>,
     /// Whether this is the machine's active snapshot.
     pub is_active: bool,
-    /// The machine's `machine_platform` label, e.g. `windows`.
+    /// The machine's platform: `windows` or `linux`.
     pub platform: String,
-    /// When the snapshot row was inserted.
+    /// When the snapshot was created (RFC 3339).
     #[serde(with = "time::serde::rfc3339::option")]
     pub created_at: Option<OffsetDateTime>,
 }

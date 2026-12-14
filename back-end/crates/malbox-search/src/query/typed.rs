@@ -2,13 +2,16 @@
 
 use std::ops::Bound;
 
+use malbox_database::Viewer;
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
 use time::{Date, Duration, OffsetDateTime, Time};
 
 use super::ast::{Predicate, Query};
 use crate::error::SearchError;
-use crate::fields::{ANY_INDICATOR, FieldDef, FieldType, Normalize, default_fields, resolve};
+use crate::fields::{
+    ANY_INDICATOR, FieldDef, FieldType, Normalize, default_fields, resolve, withheld,
+};
 use crate::index::SearchIndex;
 
 /// Query operators that only some backends support.
@@ -45,6 +48,9 @@ pub enum TypedQuery {
     /// Bare wildcard: any indicator value matches the Lucene-style pattern as typed.
     /// Patterns with uppercase letters are paired with a lowercased copy in an `Or`.
     IndicatorAnyWildcard(String),
+    /// Access filter: the document's task is visible to the viewer; injected by
+    /// `SearchService`, never produced by the parser.
+    Visible(Viewer),
 }
 
 /// A predicate whose value has been checked against the field type.
@@ -91,6 +97,7 @@ pub enum TypedPredicate {
 
 struct Typer<'a> {
     index: SearchIndex,
+    viewer: &'a Viewer,
     supports: &'a dyn Fn(Operator) -> bool,
     now: OffsetDateTime,
 }
@@ -159,8 +166,12 @@ impl Typer<'_> {
     }
 
     fn resolve(&self, name: &str) -> Result<FieldDef, SearchError> {
-        resolve(self.index, name)
-            .ok_or_else(|| invalid(format!("unknown field `{name}` for index {}", self.index)))
+        let field = resolve(self.index, name)
+            .ok_or_else(|| invalid(format!("unknown field `{name}` for index {}", self.index)))?;
+        match withheld(self.index, self.viewer, &field) {
+            Some(message) => Err(invalid(message)),
+            None => Ok(field),
+        }
     }
 
     fn predicate(&self, field: &FieldDef, pred: &Predicate) -> Result<TypedPredicate, SearchError> {
@@ -336,7 +347,7 @@ impl Typer<'_> {
             self.require(Operator::Proximity)?;
         }
         let mut items = Vec::new();
-        for &name in default_fields(self.index) {
+        for &name in default_fields(self.index, self.viewer) {
             if name == ANY_INDICATOR {
                 items.push(match pred {
                     Predicate::Wildcard(p) => {
@@ -570,24 +581,28 @@ fn boolean(field: &FieldDef, pred: &Predicate) -> Result<TypedPredicate, SearchE
     }
 }
 
-/// Resolve fields and type the predicates of `q` against `index`.
+/// Resolve fields and type the predicates of `q` against `index` as `viewer`
+/// may search it.
 ///
 /// `supports` reports which optional [`Operator`]s the backend implements;
-/// `now` anchors relative dates (`now-7d`).
+/// `now` anchors relative dates (`now-7d`). Bare terms skip report content
+/// that [`crate::fields::searches_reports`] denies `viewer`.
 ///
 /// # Errors
 ///
-/// [`SearchError::InvalidParam`] (on `q`) for unknown fields and values the
-/// field type rejects, and [`SearchError::Unsupported`] for operators the
-/// backend lacks.
+/// [`SearchError::InvalidParam`] (on `q`) for unknown fields, report-content
+/// fields denied to `viewer` and values the field type rejects, and
+/// [`SearchError::Unsupported`] for operators the backend lacks.
 pub fn type_query(
     index: SearchIndex,
+    viewer: &Viewer,
     q: &Query,
     supports: &dyn Fn(Operator) -> bool,
     now: OffsetDateTime,
 ) -> Result<TypedQuery, SearchError> {
     Typer {
         index,
+        viewer,
         supports,
         now,
     }

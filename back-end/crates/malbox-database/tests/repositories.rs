@@ -4,10 +4,13 @@
 mod common;
 
 use common::TestDb;
+use malbox_database::Viewer;
 use malbox_database::repositories::artifacts::{NewArtifact, TaskArtifact};
 use malbox_database::repositories::jobs::Job;
 use malbox_database::repositories::plugin_reports::{self, DbClassification, InsertPluginReport};
-use malbox_database::repositories::tasks::{self, NewTask, Task, TaskFinalization, TaskState};
+use malbox_database::repositories::tasks::{
+    self, NewTask, Task, TaskFinalization, TaskState, TaskVisibility,
+};
 use malbox_database::repositories::{artifacts, jobs, result_cache};
 use sqlx::{PgConnection, PgPool};
 use std::sync::LazyLock;
@@ -57,6 +60,8 @@ async fn insert_task_with_root(
             sample_id: Some(sample_id),
             parent_task_id: None,
             owner: None,
+            owner_id: None,
+            visibility: TaskVisibility::Instance,
             tags: None,
             shared_data: empty,
         },
@@ -371,9 +376,10 @@ async fn finalize_and_check(pool: &PgPool, task_id: i32, root_id: i64, sample_id
         "shared data persisted"
     );
 
-    let latest = plugin_reports::fetch_latest_plugin_reports_for_sample(pool, sample_id)
-        .await
-        .expect("latest reports");
+    let latest =
+        plugin_reports::fetch_latest_plugin_reports_for_sample(pool, &Viewer::All, sample_id)
+            .await
+            .expect("latest reports");
     assert_eq!(latest.len(), 1, "one latest report per plugin");
     let reported = plugin_reports::count_reported_tasks_for_sample(pool, sample_id)
         .await

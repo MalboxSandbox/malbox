@@ -9,6 +9,10 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
 pub mod error;
 pub mod repositories;
+pub mod utc_rfc3339;
+mod viewer;
+
+pub use viewer::Viewer;
 
 /// Connect to the daemon's database and apply the embedded migrations.
 /// Creating the database itself is provisioning and deliberately not done

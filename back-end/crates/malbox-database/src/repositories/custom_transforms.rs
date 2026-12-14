@@ -6,8 +6,9 @@ use sqlx::{FromRow, PgPool};
 use time::PrimitiveDateTime;
 use uuid::Uuid;
 
-/// Language a transform is written in (`transform_kind` Postgres enum).
-#[derive(sqlx::Type, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+// Mirrors the `transform_kind` Postgres enum.
+/// Language a transform is written in.
+#[derive(sqlx::Type, Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[sqlx(type_name = "transform_kind", rename_all = "lowercase")]
 #[serde(rename_all = "lowercase")]
 #[expect(
@@ -23,28 +24,36 @@ pub enum TransformKind {
     Wasm,
 }
 
-/// A stored transform row.
-#[derive(Debug, FromRow, Serialize, Deserialize)]
+// A stored `custom_transforms` row.
+/// A custom report transform.
+#[derive(Debug, FromRow, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CustomTransform {
-    /// Database primary key.
+    /// Transform ID used in API paths.
     pub id: Uuid,
-    /// Stable user-facing identifier, unique across transforms.
+    /// Stable identifier that recipes and the web UI refer to, unique across
+    /// transforms.
     pub transform_id: String,
     /// Display name.
     pub name: String,
-    /// Grouping category shown in the UI.
+    /// Grouping category shown in the web UI.
     pub category: String,
     /// Language of `content`.
     pub kind: TransformKind,
     /// Transform source code or module payload.
     pub content: String,
-    /// Whether the transform is applied to reports.
+    /// Whether the web UI loads the transform.
     pub enabled: bool,
-    /// Whether the row is owned by git sync and read-only in the UI.
+    /// Whether the transform comes from git sync. Git-synced transforms are
+    /// read-only: the API cannot change or delete them.
     pub git_synced: bool,
-    /// When the row was inserted.
+    /// When the transform was created, as an RFC 3339 timestamp in UTC.
+    #[serde(with = "crate::utc_rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2026-12-14T14:03:07.123456Z")]
     pub created_on: PrimitiveDateTime,
-    /// When the row was last modified, if ever.
+    /// When the transform was last changed, as an RFC 3339 timestamp in
+    /// UTC; `null` if it never was.
+    #[serde(with = "crate::utc_rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, example = "2026-12-14T15:20:41Z")]
     pub updated_at: Option<PrimitiveDateTime>,
 }
 

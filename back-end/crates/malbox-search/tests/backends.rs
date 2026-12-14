@@ -18,6 +18,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use common::TestDb;
 use malbox_config::{OpenSearchConfig, SearchBackendKind};
+use malbox_database::Viewer;
 use malbox_search::backend::{
     BackendDetails, Batch, FacetRequest, HistogramRequest, SearchBackend, SearchRequest,
 };
@@ -32,10 +33,14 @@ use opensearch::indices::IndicesRefreshParts;
 use serde_json::json;
 use sqlx::{PgConnection, PgExecutor, PgPool};
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
-/// Ids of the seeded rows.
+/// Ids of the seeded rows. Task A (with sample A and report A) is private to
+/// `user_a`; task B is instance-visible. `user_b` owns nothing.
 #[derive(Debug, Clone, Copy)]
 struct Fixture {
+    user_a: Uuid,
+    user_b: Uuid,
     sample_a: i64,
     sample_b: i64,
     task_a: i64,
@@ -62,23 +67,37 @@ async fn insert_sample(pool: &PgPool, c: char, file_type: &str, age_hours: i32) 
     i64::from(id)
 }
 
+async fn insert_user(pool: &PgPool, username: &str) -> Uuid {
+    sqlx::query_scalar("insert into users (username) values ($1) returning id")
+        .bind(username)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Insert a task: private to (and owned by) `private_to`, or unowned and
+/// instance-visible when `None`.
 async fn insert_task(
     pool: &PgPool,
     sample_id: i64,
     status: &str,
     tags: Option<Vec<String>>,
     age_hours: i32,
+    private_to: Option<Uuid>,
 ) -> i64 {
     let id: i32 = sqlx::query_scalar(
         "insert into tasks (target, max_depth, max_artifacts, max_detonations, max_total_bytes, \
-                            created_on, deadline, status, sample_id, tags) \
+                            created_on, deadline, status, sample_id, tags, owner_id, visibility) \
          values ('sample.bin', 1, 1, 1, 1, (now() AT TIME ZONE 'UTC') - make_interval(hours => $1), \
-                 now(), $2::text::task_state, $3, $4) returning id",
+                 now(), $2::text::task_state, $3, $4, $5, \
+                 (case when $5 is null then 'instance' else 'private' end)::task_visibility) \
+         returning id",
     )
     .bind(age_hours)
     .bind(status)
     .bind(sample_id)
     .bind(tags)
+    .bind(private_to)
     .fetch_one(pool)
     .await
     .unwrap();
@@ -174,10 +193,20 @@ async fn insert_verdict(
 
 /// Seed B, then A: A is newer, so it sorts first where both match.
 async fn seed(pool: &PgPool) -> Fixture {
+    let user_a = insert_user(pool, "alice").await;
+    let user_b = insert_user(pool, "bob").await;
     let sample_b = insert_sample(pool, 'b', "PDF document", 2).await;
     let sample_a = insert_sample(pool, 'a', "PE32 executable", 1).await;
-    let task_b = insert_task(pool, sample_b, "pending", None, 2).await;
-    let task_a = insert_task(pool, sample_a, "completed", Some(vec!["urgent".into()]), 1).await;
+    let task_b = insert_task(pool, sample_b, "pending", None, 2, None).await;
+    let task_a = insert_task(
+        pool,
+        sample_a,
+        "completed",
+        Some(vec!["urgent".into()]),
+        1,
+        Some(user_a),
+    )
+    .await;
     let art_b = insert_artifact(pool, task_b, sample_b, &"b".repeat(64), "document/pdf").await;
     let art_a = insert_artifact(
         pool,
@@ -229,6 +258,8 @@ async fn seed(pool: &PgPool) -> Fixture {
     insert_verdict(pool, sample_b, "clean", 0, "plugin-b").await;
     insert_verdict(pool, sample_a, "malicious", 90, "plugin-a").await;
     Fixture {
+        user_a,
+        user_b,
         sample_a,
         sample_b,
         task_a,
@@ -251,11 +282,135 @@ fn ids(page: &SearchPage) -> Vec<i64> {
 }
 
 async fn search_ids(svc: &SearchService, index: SearchIndex, q: &str) -> Vec<i64> {
+    search_ids_as(svc, &Viewer::All, index, q).await
+}
+
+async fn search_ids_as(
+    svc: &SearchService,
+    viewer: &Viewer,
+    index: SearchIndex,
+    q: &str,
+) -> Vec<i64> {
     let page = svc
-        .search(index, q, None, Some(100))
+        .search(viewer, index, q, None, Some(100))
         .await
-        .unwrap_or_else(|e| panic!("{index} `{q}`: {e}"));
+        .unwrap_or_else(|e| panic!("{index} `{q}` as {viewer:?}: {e}"));
     ids(&page)
+}
+
+async fn facet_counts(
+    svc: &SearchService,
+    viewer: &Viewer,
+    index: SearchIndex,
+    field: &str,
+) -> BTreeMap<String, u64> {
+    svc.facets(viewer, index, "*", field, None)
+        .await
+        .unwrap()
+        .facets
+        .get(field)
+        .into_iter()
+        .flatten()
+        .map(|b| (b.value.clone(), b.count))
+        .collect()
+}
+
+/// Every backend hides the private task A, its report and its sample from
+/// anyone but its owner and viewers that see everything.
+async fn check_visibility(svc: &SearchService, fx: &Fixture) {
+    let owner = Viewer::User(fx.user_a);
+    let other = Viewer::User(fx.user_b);
+    for (index, private, shared) in [
+        (SearchIndex::Tasks, fx.task_a, fx.task_b),
+        (SearchIndex::Results, fx.report_a, fx.report_b),
+        (SearchIndex::Samples, fx.sample_a, fx.sample_b),
+    ] {
+        assert_eq!(
+            search_ids_as(svc, &other, index, "*").await,
+            vec![shared],
+            "{index}: another user sees only the instance task's documents"
+        );
+        assert_eq!(
+            search_ids_as(svc, &owner, index, "*").await,
+            vec![private, shared],
+            "{index}: the owner sees both"
+        );
+        assert_eq!(
+            search_ids_as(svc, &Viewer::All, index, "*").await,
+            vec![private, shared],
+            "{index}: All sees both"
+        );
+        let page = svc.search(&other, index, "*", None, None).await.unwrap();
+        assert_eq!(
+            (page.total.value, page.total.relation),
+            (1, "eq"),
+            "{index}: the total does not count hidden documents"
+        );
+        let histogram = svc.histogram(&other, index, "*", None).await.unwrap();
+        assert_eq!(
+            histogram.buckets.iter().map(|b| b.count).sum::<u64>(),
+            1,
+            "{index}: the histogram does not count hidden documents"
+        );
+    }
+    assert!(
+        search_ids_as(svc, &other, SearchIndex::Samples, "evil.example")
+            .await
+            .is_empty(),
+        "an indicator of a hidden report does not reveal its sample"
+    );
+    assert!(
+        search_ids_as(svc, &other, SearchIndex::Results, "NOT verdict:clean")
+            .await
+            .is_empty(),
+        "negation cannot escape the access filter"
+    );
+
+    assert_eq!(
+        facet_counts(svc, &other, SearchIndex::Results, "verdict").await,
+        BTreeMap::from([("clean".to_owned(), 1)]),
+        "facets exclude the private task's report"
+    );
+    assert_eq!(
+        facet_counts(svc, &other, SearchIndex::Samples, "type").await,
+        BTreeMap::from([("document/pdf".to_owned(), 1)]),
+        "facets exclude the private task's sample"
+    );
+    assert_eq!(
+        facet_counts(svc, &other, SearchIndex::Tasks, "status").await,
+        BTreeMap::from([("pending".to_owned(), 1)]),
+        "facets exclude the private task"
+    );
+    assert!(
+        facet_counts(svc, &other, SearchIndex::Results, "network.domain")
+            .await
+            .is_empty(),
+        "indicator facets exclude the private task's report"
+    );
+    assert!(
+        matches!(
+            svc.facets(&owner, SearchIndex::Samples, "*", "network.domain", None)
+                .await,
+            Err(SearchError::InvalidParam {
+                param: "fields",
+                ..
+            })
+        ),
+        "sample documents do not facet report content for users"
+    );
+    assert!(
+        matches!(
+            svc.search(&owner, SearchIndex::Samples, "ttp:T1055", None, None)
+                .await,
+            Err(SearchError::InvalidParam { param: "q", .. })
+        ),
+        "sample documents do not search report content for users"
+    );
+    assert_eq!(
+        facet_counts(svc, &owner, SearchIndex::Results, "verdict").await,
+        BTreeMap::from([("clean".to_owned(), 1), ("malicious".to_owned(), 1)]),
+        "the owner's facets include the private task"
+    );
 }
 
 /// The shared query table: `(index, query, expected ids newest first)`.
@@ -307,7 +462,7 @@ fn expected_table(fx: &Fixture) -> Vec<(String, Vec<i64>)> {
 /// Facet counts every backend must agree on.
 async fn check_facets(svc: &SearchService) {
     let verdicts = svc
-        .facets(SearchIndex::Results, "*", "verdict", None)
+        .facets(&Viewer::All, SearchIndex::Results, "*", "verdict", None)
         .await
         .unwrap();
     let counts: BTreeMap<_, _> = verdicts.facets["verdict"]
@@ -321,7 +476,7 @@ async fn check_facets(svc: &SearchService) {
     );
 
     let types = svc
-        .facets(SearchIndex::Samples, "*", "type", None)
+        .facets(&Viewer::All, SearchIndex::Samples, "*", "type", None)
         .await
         .unwrap();
     let counts: BTreeMap<_, _> = types.facets["type"]
@@ -338,7 +493,7 @@ async fn check_facets(svc: &SearchService) {
 /// Cursor pagination over the samples index.
 async fn check_pagination(svc: &SearchService, fx: &Fixture) {
     let first = svc
-        .search(SearchIndex::Samples, "*", None, Some(1))
+        .search(&Viewer::All, SearchIndex::Samples, "*", None, Some(1))
         .await
         .unwrap();
     assert_eq!(ids(&first), vec![fx.sample_a], "first page");
@@ -350,7 +505,13 @@ async fn check_pagination(svc: &SearchService, fx: &Fixture) {
     );
     let cursor = first.next_cursor.expect("first page has a cursor");
     let second = svc
-        .search(SearchIndex::Samples, "*", Some(&cursor), Some(1))
+        .search(
+            &Viewer::All,
+            SearchIndex::Samples,
+            "*",
+            Some(&cursor),
+            Some(1),
+        )
         .await
         .unwrap();
     assert_eq!(ids(&second), vec![fx.sample_b], "second page");
@@ -363,9 +524,15 @@ async fn check_pagination(svc: &SearchService, fx: &Fixture) {
 
 /// `summary:comand~1`: ids on backends with fuzzy support, `Unsupported` otherwise.
 async fn run_fuzzy(svc: &SearchService) -> Result<Vec<i64>, SearchError> {
-    svc.search(SearchIndex::Results, "summary:comand~1", None, None)
-        .await
-        .map(|page| ids(&page))
+    svc.search(
+        &Viewer::All,
+        SearchIndex::Results,
+        "summary:comand~1",
+        None,
+        None,
+    )
+    .await
+    .map(|page| ids(&page))
 }
 
 fn postgres_service(pool: &PgPool) -> (Arc<PostgresBackend>, SearchService) {
@@ -445,13 +612,14 @@ async fn opensearch_parity(pool: &PgPool, fx: Fixture, url: String) {
         );
         check_facets(&svc).await;
         check_pagination(&svc, &fx).await;
+        check_visibility(&svc, &fx).await;
         assert_eq!(
             run_fuzzy(&svc).await.unwrap(),
             vec![fx.report_a],
             "fuzzy query on OpenSearch"
         );
 
-        let caps = svc.capabilities().await.unwrap();
+        let caps = svc.capabilities(&Viewer::All).await.unwrap();
         assert_eq!(
             (caps.backend, caps.state, caps.pending_updates),
             ("opensearch", "ready", 0),
@@ -474,7 +642,7 @@ async fn opensearch_custom_indicator_kinds() {
     let pool = db.pool.clone();
     seed(&pool).await;
     let sample = insert_sample(&pool, 'c', "PE32 executable", 1).await;
-    let task = insert_task(&pool, sample, "completed", None, 1).await;
+    let task = insert_task(&pool, sample, "completed", None, 1, None).await;
     let artifact = insert_artifact(&pool, task, sample, &"c".repeat(64), "document/pdf").await;
     let job = insert_job(&pool, task, artifact, "host").await;
     let report = |plugin, indicators| NewReport {
@@ -567,12 +735,13 @@ async fn postgres_answers_the_query_table() {
     assert_eq!(pg_table, expected_table(&fx));
     check_facets(&svc).await;
     check_pagination(&svc, &fx).await;
+    check_visibility(&svc, &fx).await;
     assert!(matches!(
         run_fuzzy(&svc).await,
         Err(SearchError::Unsupported(_))
     ));
 
-    let caps = svc.capabilities().await.unwrap();
+    let caps = svc.capabilities(&Viewer::All).await.unwrap();
     assert_eq!(
         (caps.backend, caps.state, caps.pending_updates),
         ("postgres", "ready", 0)
@@ -695,6 +864,53 @@ async fn document_backends_queue_samples_and_tasks() {
     db.drop().await;
 }
 
+/// Changing a task's visibility re-renders the task, its results and its
+/// samples, whose documents carry the audience.
+#[tokio::test]
+#[ignore = "needs MALBOX_TEST_DATABASE_URL; run with --ignored"]
+async fn visibility_change_requeues_task_results_and_samples() {
+    let db = TestDb::create().await;
+    let pool = db.pool.clone();
+    let fx = seed(&pool).await;
+    request_reindex(&pool, SearchBackendKind::Opensearch)
+        .await
+        .unwrap();
+    sqlx::query("delete from search_outbox")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    sqlx::query("update tasks set visibility = 'instance' where id = $1::int")
+        .bind(fx.task_a)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut queued: Vec<(String, i64, String)> =
+        sqlx::query_as("select entity::text, entity_id, op::text from search_outbox")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    queued.sort();
+    assert_eq!(
+        queued,
+        vec![
+            ("result".to_string(), fx.report_a, "upsert".to_string()),
+            ("sample".to_string(), fx.sample_a, "upsert".to_string()),
+            ("task".to_string(), fx.task_a, "upsert".to_string()),
+        ]
+    );
+
+    // The PostgreSQL backend reads visibility live: no reindex needed.
+    let (_backend, svc) = postgres_service(&pool);
+    assert_eq!(
+        search_ids_as(&svc, &Viewer::User(fx.user_b), SearchIndex::Tasks, "*").await,
+        vec![fx.task_a, fx.task_b],
+        "a shared task is visible to everyone at once"
+    );
+
+    db.drop().await;
+}
+
 /// Repeated reindex requests replace the queue: one backfill, no stacking.
 #[tokio::test]
 #[ignore = "needs MALBOX_TEST_DATABASE_URL; run with --ignored"]
@@ -784,7 +1000,7 @@ async fn reindex_of_empty_database_is_ready() {
         .await
         .unwrap();
     assert_eq!(target, 0);
-    let caps = svc.capabilities().await.unwrap();
+    let caps = svc.capabilities(&Viewer::All).await.unwrap();
     assert_eq!(
         caps.state, "ready",
         "nothing to index must not leave the index stuck in reindexing"
@@ -998,7 +1214,7 @@ async fn out_of_order_commit_is_indexed() {
     let db = TestDb::create().await;
     let pool = db.pool.clone();
     let sample = insert_sample(&pool, 's', "PE32 executable", 1).await;
-    let task = insert_task(&pool, sample, "completed", None, 1).await;
+    let task = insert_task(&pool, sample, "completed", None, 1, None).await;
     let artifact = insert_artifact(&pool, task, sample, &"s".repeat(64), "document/pdf").await;
     let job = insert_job(&pool, task, artifact, "host").await;
     let backend = FakeBackend::default();

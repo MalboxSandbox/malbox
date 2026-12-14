@@ -6,16 +6,18 @@ edition = "2024"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
+utoipa.workspace = true
 malbox-config = { path = "../malbox-config" }
 serde_json.workspace = true
 thiserror.workspace = true
 serde = { workspace = true }
-time = { workspace = true }
+time = { workspace = true, features = ["serde-well-known"] }
 sqlx = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+time = { workspace = true, features = ["macros"] }
 
 [lints]
 workspace = true

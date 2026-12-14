@@ -4,7 +4,9 @@ use malbox_config::OpenSearchConfig;
 use malbox_plugin_sdk::IndicatorKind;
 use serde_json::{Map, Value, json};
 
-use crate::fields::{ANY_INDICATOR, CUSTOM_INDICATORS, FieldType, has_indicators, static_fields};
+use crate::fields::{
+    ACL, ANY_INDICATOR, CUSTOM_INDICATORS, FieldType, has_indicators, static_fields,
+};
 use crate::index::SearchIndex;
 
 /// Longer keyword values are stored in `_source` but not indexed (Lucene
@@ -63,6 +65,7 @@ pub(crate) fn index_body(index: SearchIndex, cfg: &OpenSearchConfig) -> Value {
             json!({ "type": "object", "enabled": false }),
         );
     }
+    props.insert(ACL.into(), keyword());
     json!({
         "settings": {
             "number_of_shards": cfg.shards,
@@ -116,6 +119,17 @@ mod tests {
         assert!(props.get("custom").is_none());
         assert!(body["mappings"].get("dynamic_templates").is_none());
         assert!(props.get("indicators").is_none());
+    }
+
+    #[test]
+    fn every_index_maps_the_audience_field() {
+        for index in SearchIndex::ALL {
+            let body = index_body(index, &cfg());
+            assert_eq!(
+                body["mappings"]["properties"]["acl"]["type"], "keyword",
+                "{index}"
+            );
+        }
     }
 
     #[test]

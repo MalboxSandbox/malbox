@@ -7,10 +7,10 @@ use sqlx::{FromRow, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-/// A registered VM disk image.
-#[derive(Debug, FromRow, Serialize, Deserialize)]
+/// A registered VM disk image that machines are built from.
+#[derive(Debug, FromRow, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Image {
-    /// Database primary key.
+    /// Image ID.
     pub id: Uuid,
     /// Unique image name.
     pub name: String,
@@ -18,17 +18,21 @@ pub struct Image {
     pub platform: MachinePlatform,
     /// Guest CPU architecture of the image.
     pub arch: MachineArch,
-    /// Disk image format, e.g. `qcow2`.
+    /// Disk image format, for example `qcow2`.
     pub format: String,
-    /// Free-form operator description.
+    /// Free-form operator description, or `null`.
     pub description: Option<String>,
-    /// Filesystem path of the image file.
+    /// Absolute path of the image file in the daemon's image store.
     pub path: String,
     /// Whether the image file was present at the last check.
     pub available: bool,
-    /// When the row was inserted.
+    /// When the image was registered, as an RFC 3339 timestamp in UTC.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2026-12-14T14:03:07.123456Z")]
     pub created_at: OffsetDateTime,
-    /// When the row was last modified.
+    /// When the image was last modified, as an RFC 3339 timestamp in UTC.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2026-12-14T14:03:07.123456Z")]
     pub updated_at: OffsetDateTime,
 }
 

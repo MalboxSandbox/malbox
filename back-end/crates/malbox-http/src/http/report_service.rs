@@ -46,13 +46,25 @@ fn to_raw(value: &impl Serialize) -> Result<Box<RawValue>, Error> {
 // Domain types
 // ---------------------------------------------------------------------------
 
-#[derive(Serialize, Clone)]
+/// A stored output artifact a plugin emitted.
+#[derive(Serialize, Clone, utoipa::ToSchema)]
 pub(crate) struct ArtifactLink {
+    /// Name the plugin gave the artifact, or its SHA-256 when it has none.
+    #[schema(example = "dropped.exe")]
     pub result_name: String,
+    /// `json` for a JSON artifact (`application/json`), `bytes` for anything
+    /// else.
+    #[schema(example = "bytes")]
     pub format: String,
+    /// Stored size in bytes.
     pub size_bytes: i64,
+    /// Path to download the content, relative to the API root:
+    /// `/v1/tasks/{task_id}/artifacts/{artifact_id}/content`.
+    #[schema(example = "/v1/tasks/42/artifacts/7/content")]
     pub url: String,
+    /// Id of the artifact in its task's artifact tree.
     pub artifact_id: i64,
+    /// Whether the artifact is analysed as a sample rather than only stored.
     pub analyze: bool,
 }
 
@@ -369,6 +381,21 @@ pub(crate) enum ReportDetail {
     /// Every plugin's full report with only the outline blocks of each
     /// section (`include=outline`): callouts, images, and process trees, a
     /// section that lost blocks carrying `omitted_blocks`.
+    Outline,
+}
+
+/// Values of the `include` query parameter of the report endpoints.
+#[derive(utoipa::ToSchema)]
+#[schema(rename_all = "lowercase")]
+#[expect(
+    dead_code,
+    reason = "OpenAPI description of the `include` query parameter"
+)]
+pub(crate) enum ReportInclude {
+    /// Every plugin's full report, with sections.
+    Sections,
+    /// Every plugin's full report with only callouts, images and process
+    /// trees, at every depth of sections.
     Outline,
 }
 

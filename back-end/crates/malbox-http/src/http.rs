@@ -1,20 +1,22 @@
 use axum::{
-    Router,
-    http::{HeaderValue, Method, StatusCode},
-    response::IntoResponse,
-    routing::get,
+    http::{HeaderValue, Method},
+    middleware,
+    routing::any,
 };
 use axum_server::tls_rustls::RustlsConfig;
-use malbox_config::{Config as MalboxConfig, core::HttpConfig};
+use malbox_config::{Config as MalboxConfig, DefaultVisibility, core::HttpConfig};
 use malbox_database::PgPool;
+use malbox_database::repositories::tasks::TaskVisibility;
 use malbox_identify::Identifier;
 use malbox_plugin_internal::registry::PluginRegistry;
 use malbox_resources::MachinePool;
 use malbox_scheduler::OrchestratorHandle;
 use malbox_search::SearchService;
 use malbox_utils::BlobStore;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
@@ -22,21 +24,32 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
 use tracing::{Level, info, warn};
 
+use self::auth::authenticate::authenticate;
+use self::auth::routes::{Access, Routes};
+use self::auth::{AuthSettings, AuthState};
+
+mod audit;
+mod auth;
 mod dto;
 mod error;
 mod events;
 mod identify;
 mod images;
 mod machines;
+mod openapi;
 mod plugins;
 mod recipes;
+mod registrations;
+mod rejection;
 pub(crate) mod report_service;
 mod samples;
 mod search;
 mod tasks;
 mod transforms;
+mod users;
 
 pub use error::Error;
+pub use openapi::openapi;
 /// Result alias for HTTP handlers, defaulting to the API [`Error`].
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -53,6 +66,8 @@ struct AppState {
     shutdown: CancellationToken,
     /// File identification: uploads, promotion and `/v1/identify`.
     identifier: Arc<Identifier>,
+    /// Sessions, API keys and login throttling.
+    auth: AuthState,
 }
 
 /// Run the HTTP API server until `shutdown_token` is cancelled.
@@ -80,7 +95,12 @@ pub async fn serve(
     shutdown_token: CancellationToken,
     identifier: Arc<Identifier>,
 ) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Ahead of the first login of an unknown user, which would otherwise pay
+    // for it and stand out by its latency.
+    tokio::task::spawn_blocking(malbox_auth::prepare_dummy_hash).await?;
+    let auth = AuthState::new(db.clone(), auth_settings(&conf));
     let shared_state = AppState {
+        auth,
         config: conf,
         pool: db,
         orchestrator,
@@ -98,7 +118,20 @@ pub async fn serve(
     let cors = cors_layer(&http_conf.cors_origins)?;
     let tls = tls_config(http_conf).await?;
 
-    let app = api_router(http_conf.max_upload_size);
+    // Authentication wraps the API routes only: it is attached before the SPA
+    // fallback, so static files never touch the database. Unknown `/v1` paths
+    // answer a JSON 404 without authentication, and every API error, axum's
+    // own rejections included, gets a JSON body; the SPA fallback attached
+    // below is outside that layer.
+    let app = api_router(http_conf.max_upload_size)
+        .into_router()
+        .route_layer(middleware::from_fn_with_state(
+            shared_state.auth.clone(),
+            authenticate,
+        ))
+        .route("/v1", any(rejection::not_found))
+        .route("/v1/{*rest}", any(rejection::not_found))
+        .layer(middleware::from_fn(rejection::json_error_bodies));
 
     // Serve the front-end SPA from the same origin as the API when configured.
     // The `/v1` API routes are matched first; any other path falls back to the
@@ -116,9 +149,9 @@ pub async fn serve(
                 web_dir = %dir,
                 "configured http.web_dir does not exist; serving API only"
             );
-            app.fallback(handler_404)
+            app.fallback(rejection::not_found)
         }
-        None => app.fallback(handler_404),
+        None => app.fallback(rejection::not_found),
     };
 
     let app = match cors {
@@ -147,10 +180,14 @@ pub async fn serve(
 
     let Some(tls) = tls else {
         info!(address = %address, "HTTP server listening");
-        return axum::serve(listener, app)
-            .with_graceful_shutdown(async move { shutdown_token.cancelled().await })
-            .await
-            .map_err(Into::into);
+        // The peer address keys the login throttle.
+        return axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move { shutdown_token.cancelled().await })
+        .await
+        .map_err(Into::into);
     };
 
     info!(address = %address, "HTTPS server listening");
@@ -164,7 +201,7 @@ pub async fn serve(
     };
     let served = axum_server::from_tcp_rustls(listener.into_std()?, tls)?
         .handle(handle)
-        .serve(app.into_make_service())
+        .serve(app.into_make_service_with_connect_info::<SocketAddr>())
         .await;
     shutdown.abort();
     served.map_err(Into::into)
@@ -220,38 +257,130 @@ async fn tls_config(
     Ok(Some(config))
 }
 
-fn api_router(max_upload_size: usize) -> Router<AppState> {
-    Router::new()
-        .route("/healthz", get(health))
-        .merge(tasks::cancel::router())
-        .merge(tasks::create::router(max_upload_size))
-        .merge(tasks::get::router())
-        .merge(tasks::report::router())
-        .merge(tasks::artifacts::router())
-        .merge(samples::router())
-        .merge(images::router())
-        .merge(machines::router())
-        .merge(plugins::router())
-        .merge(recipes::create::router())
-        .merge(recipes::get::router())
-        .merge(recipes::update::router())
-        .merge(recipes::delete::router())
-        .merge(transforms::create::router())
-        .merge(transforms::get::router())
-        .merge(transforms::update::router())
-        .merge(transforms::delete::router())
-        .merge(search::router())
-        .merge(events::router())
-        .merge(identify::router(max_upload_size))
+/// Session and cookie settings from the configuration.
+fn auth_settings(conf: &MalboxConfig) -> AuthSettings {
+    let cookie_secure = conf.auth.cookie_secure.unwrap_or(conf.http.tls_enabled);
+    let host = conf.http.host.as_str();
+    let loopback = host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    if !cookie_secure && !loopback {
+        warn!(
+            host,
+            "session cookies travel in clear text: enable http.tls_enabled, or set \
+             auth.cookie_secure behind a TLS-terminating proxy"
+        );
+    }
+    AuthSettings {
+        // `__Host-` makes browsers refuse the cookie unless it is Secure,
+        // host-only and path `/`.
+        cookie_name: if cookie_secure {
+            "__Host-malbox_session"
+        } else {
+            "malbox_session"
+        },
+        cookie_secure,
+        session_idle: Duration::from_secs(conf.auth.session_idle_secs),
+        session_absolute: Duration::from_secs(conf.auth.session_absolute_secs),
+        default_visibility: match conf.auth.default_task_visibility {
+            DefaultVisibility::Instance => TaskVisibility::Instance,
+            // `Private`, and the closed choice for any value added later.
+            _ => TaskVisibility::Private,
+        },
+        allow_registration: conf.auth.allow_registration,
+    }
 }
 
+fn api_router(max_upload_size: usize) -> Routes {
+    Routes::new()
+        .get("/healthz", Access::Public, health)
+        .merge(openapi::routes())
+        .merge(auth::routes())
+        .merge(users::routes())
+        .merge(registrations::routes())
+        .merge(audit::routes())
+        .merge(tasks::cancel::routes())
+        .merge(tasks::create::routes(max_upload_size))
+        .merge(tasks::get::routes())
+        .merge(tasks::report::routes())
+        .merge(tasks::artifacts::routes())
+        .merge(samples::routes())
+        .merge(images::routes())
+        .merge(machines::routes())
+        .merge(plugins::routes())
+        .merge(recipes::create::routes())
+        .merge(recipes::get::routes())
+        .merge(recipes::update::routes())
+        .merge(recipes::delete::routes())
+        .merge(transforms::create::routes())
+        .merge(transforms::get::routes())
+        .merge(transforms::update::routes())
+        .merge(transforms::delete::routes())
+        .merge(search::routes())
+        .merge(events::routes())
+        .merge(identify::routes(max_upload_size))
+}
+
+/// Health check
+///
+/// Answers `ok` while the daemon serves requests. Needs no credentials.
+#[utoipa::path(
+    get,
+    path = "/healthz",
+    tag = "system",
+    operation_id = "health",
+    responses((status = 200, description = "The daemon is serving requests.", body = String, content_type = "text/plain", example = "ok"))
+)]
 async fn health() -> &'static str {
     "ok"
 }
 
-async fn handler_404() -> impl IntoResponse {
-    (
-        StatusCode::NOT_FOUND,
-        "The requested resource was not found",
-    )
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn only_health_openapi_login_and_registration_are_public() {
+        let routes = api_router(usize::MAX);
+        let public: Vec<(&Method, &str)> = routes
+            .table()
+            .iter()
+            .filter(|r| r.access == Access::Public)
+            .map(|r| (&r.method, r.path))
+            .collect();
+        assert_eq!(
+            public,
+            [
+                (&Method::GET, "/healthz"),
+                (&Method::GET, "/openapi.json"),
+                (&Method::POST, "/v1/auth/login"),
+                (&Method::POST, "/v1/auth/register")
+            ]
+        );
+    }
+
+    #[test]
+    fn every_write_names_a_permission_or_a_credential_kind() {
+        let routes = api_router(usize::MAX);
+        let unguarded: Vec<_> = routes
+            .table()
+            .iter()
+            .filter(|r| r.method != Method::GET && r.access == Access::Authenticated)
+            .collect();
+        assert!(unguarded.is_empty(), "{unguarded:?}");
+    }
+
+    #[test]
+    fn no_route_is_registered_twice() {
+        let routes = api_router(usize::MAX);
+        let mut seen = HashSet::new();
+        for r in routes.table() {
+            assert!(
+                seen.insert((r.method.clone(), r.path)),
+                "{} {} is registered twice",
+                r.method,
+                r.path
+            );
+        }
+    }
 }

@@ -1,21 +1,32 @@
+use super::parse_visibility;
+use crate::http::auth::principal::Principal;
+use crate::http::auth::routes::{Access, Routes};
 use crate::http::dto::SampleDto;
 use crate::http::{AppState, Result, error::Error};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, FromRequest, Request, State};
-use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
+use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::{Json, Router, routing::post};
+use axum::{Json, routing::post};
 use axum_typed_multipart::{FieldData, TryFromMultipart, TypedMultipart};
+use malbox_auth::Permission;
+use malbox_config::orchestration::OrchestrationConfig;
 use malbox_database::repositories::{
     artifacts::TaskArtifact,
     machinery::{MachinePlatform, fetch_machine},
-    samples::{Sample, SampleEntity, fetch_sample_by_hash, fetch_sample_by_id, insert_sample},
-    tasks::Task,
+    samples::{
+        Sample, SampleEntity, fetch_sample_by_hash, fetch_sample_by_id, insert_sample,
+        is_sample_visible,
+    },
+    tasks::{Task, TaskVisibility},
 };
 use malbox_identify::{Identification, Identifier, Identify};
 use malbox_scheduler::fetch::FetchError;
-use malbox_scheduler::{NewSubmission, SubmissionParams, create_task as orchestrator_create_task};
+use malbox_scheduler::{
+    NewSubmission, RoutingTable, SubmissionParams, TaskOwner,
+    create_task as orchestrator_create_task,
+};
 use malbox_utils::blob::StorageError;
 use malbox_utils::hashing::{get_crc32, get_md5, get_sha1, get_sha256, get_sha512, get_ssdeep};
 use serde::Deserialize;
@@ -23,19 +34,27 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::info;
+use uuid::Uuid;
 
 /// Routes of task creation; uploads are capped at `max_upload_size` bytes.
-pub(crate) fn router(max_upload_size: usize) -> Router<AppState> {
-    Router::new()
-        .route("/v1/tasks", post(create_task))
-        .layer(DefaultBodyLimit::max(max_upload_size))
+pub(crate) fn routes(max_upload_size: usize) -> Routes {
+    Routes::new().route(
+        Method::POST,
+        "/v1/tasks",
+        Access::Permission(Permission::TaskCreate),
+        post(create_task).layer(DefaultBodyLimit::max(max_upload_size)),
+    )
 }
 
-/// Created-task response. The FE reads `task_id` and `sample.sha256`.
-#[derive(serde::Serialize)]
+/// The task a submission created.
+// The FE reads `task_id` and `sample.sha256`.
+#[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct CreateTaskResponse {
+    /// Id of the new task.
     pub task_id: i32,
+    /// Id of the new task's root artifact (the submitted file).
     pub root_artifact_id: i64,
+    /// The submitted sample.
     pub sample: SampleDto,
 }
 
@@ -46,7 +65,7 @@ fn split_csv(s: &str) -> Vec<String> {
         .collect()
 }
 
-/// Multipart upload form.
+// Multipart upload form; `TaskUpload` describes it in the OpenAPI document.
 #[derive(TryFromMultipart)]
 struct UploadFields {
     #[form_data(limit = "unlimited")]
@@ -55,21 +74,62 @@ struct UploadFields {
     priority: Option<i64>,
     platform: Option<String>,
     tags: Option<String>,
-    owner: Option<String>,
+    // `private` or `instance`; the configured default when absent.
+    visibility: Option<String>,
     target_filename: Option<String>,
     plugins: Option<String>,
     excluded_plugins: Option<String>,
     snapshot_id: Option<String>,
     machine_id: Option<i32>,
-    /// JSON-encoded `SubmissionParams`.
+    // JSON-encoded `SubmissionParams`.
     params: Option<String>,
 }
 
-/// `tags`/`plugins` accept either a CSV string or an array.
-#[derive(Deserialize)]
+/// A sample upload with its submission options.
+#[derive(utoipa::ToSchema)]
+#[expect(dead_code, reason = "OpenAPI description of the multipart form")]
+struct TaskUpload {
+    /// The sample file. Its file name is the task target unless
+    /// `target_filename` is set (`data.bin` when the part has no file name).
+    #[schema(value_type = String, format = Binary)]
+    file: Vec<u8>,
+    /// Per-detonation timeout in seconds, at least 1. Defaults to 300.
+    #[schema(minimum = 1)]
+    timeout: Option<i64>,
+    /// Scheduling priority; higher runs first. Defaults to 1.
+    priority: Option<i64>,
+    /// Guest platform the task must run on: `windows` or `linux`.
+    platform: Option<String>,
+    /// Comma-separated tags.
+    tags: Option<String>,
+    /// `private` or `instance`. Defaults to `[auth] default_task_visibility`.
+    #[schema(value_type = Option<malbox_database::repositories::tasks::TaskVisibility>)]
+    visibility: Option<String>,
+    /// Task target and file name used for identification, instead of the
+    /// uploaded file's name.
+    target_filename: Option<String>,
+    /// Comma-separated plugins (host or guest) to run instead of every routed plugin.
+    plugins: Option<String>,
+    /// Comma-separated plugins never to run.
+    excluded_plugins: Option<String>,
+    /// UUID of the snapshot the task must run on.
+    #[schema(format = Uuid)]
+    snapshot_id: Option<String>,
+    /// Id of the machine the task must run on.
+    machine_id: Option<i32>,
+    /// Analysis parameters as a JSON-encoded `SubmissionParams` object.
+    #[schema(content_media_type = "application/json")]
+    params: Option<String>,
+}
+
+/// A list of names: one comma-separated string, or an array of strings.
+/// Blank entries are dropped and the rest trimmed.
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(untagged)]
 pub(super) enum StringList {
+    /// Comma-separated names.
     Csv(String),
+    /// One name per item.
     List(Vec<String>),
 }
 
@@ -86,35 +146,62 @@ impl StringList {
     }
 }
 
-#[derive(Deserialize)]
+/// The sample to analyse. Give exactly one key.
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 enum TaskSource {
+    /// Id of a stored sample you can see.
     SampleId(i64),
     // Deserialized to keep the request contract; ingestion by URL is
     // unimplemented and rejected at runtime.
+    /// A URL to download the sample from. Not implemented: answers `501`.
     #[expect(dead_code, reason = "URL ingestion is unimplemented")]
     Url(String),
+    /// MD5, SHA-1 or SHA-256 hex digest (case-insensitive). A stored sample
+    /// you can see is reused; otherwise the fetch connectors are asked for it.
     Hash(String),
 }
 
-/// Submission options shared by the JSON reference body and the promote body.
-#[derive(Deserialize, Default)]
+/// Submission options. Every field is optional.
+// Shared by the JSON reference body and the promote body.
+#[derive(Deserialize, Default, utoipa::ToSchema)]
+#[schema(as = SubmitOptions)]
 pub(super) struct SubmitOptionsBody {
+    /// Per-detonation timeout in seconds, at least 1. Defaults to 300.
+    #[schema(minimum = 1)]
     pub timeout: Option<i64>,
+    /// Scheduling priority; higher runs first. Defaults to 1.
     pub priority: Option<i64>,
+    /// Guest platform the task must run on: `windows` or `linux`.
     pub platform: Option<String>,
+    /// Tags of the task.
     pub tags: Option<StringList>,
-    pub owner: Option<String>,
+    /// `private` or `instance`. Defaults to the source task's visibility for a
+    /// promotion, else to `[auth] default_task_visibility`.
+    #[schema(value_type = Option<malbox_database::repositories::tasks::TaskVisibility>)]
+    pub visibility: Option<String>,
+    /// Task target and file name used for identification. Defaults to the
+    /// sample's SHA-256 for a stored sample, the given digest (lowercased) for
+    /// a sample fetched by `hash`, and the artifact's name for a promotion.
     pub target_filename: Option<String>,
+    /// Plugins (host or guest) to run instead of every routed plugin.
     pub plugins: Option<StringList>,
+    /// Plugins never to run.
     pub excluded_plugins: Option<StringList>,
+    /// UUID of the snapshot the task must run on.
+    #[schema(format = Uuid)]
     pub snapshot_id: Option<String>,
+    /// Id of the machine the task must run on.
     pub machine_id: Option<i32>,
+    /// Analysis parameters.
     pub params: Option<SubmissionParams>,
 }
 
-#[derive(Deserialize)]
+/// A submission of a stored, or fetchable, sample.
+#[derive(Deserialize, utoipa::ToSchema)]
+#[schema(as = TaskReferenceSubmission)]
 struct ReferenceBody {
+    /// The sample to analyse.
     source: TaskSource,
     #[serde(flatten)]
     options: SubmitOptionsBody,
@@ -168,7 +255,7 @@ pub(super) struct SubmitOptions {
     pub priority: Option<i64>,
     pub platform: Option<String>,
     pub tags: Option<Vec<String>>,
-    pub owner: Option<String>,
+    pub visibility: Option<String>,
     pub plugins: Vec<String>,
     pub excluded_plugins: Vec<String>,
     pub snapshot_id: Option<String>,
@@ -183,7 +270,7 @@ impl From<SubmitOptionsBody> for SubmitOptions {
             priority: b.priority,
             platform: b.platform,
             tags: b.tags.map(StringList::into_vec),
-            owner: b.owner,
+            visibility: b.visibility,
             plugins: b.plugins.map(StringList::into_vec).unwrap_or_default(),
             excluded_plugins: b
                 .excluded_plugins
@@ -214,58 +301,111 @@ fn parse_platform(s: &str) -> Option<MachinePlatform> {
     }
 }
 
-/// Validate the options and create the task with its root artifact, then
-/// hand it to the orchestrator.
-pub(super) async fn submit(
-    state: &AppState,
-    sample: SampleEntity,
-    identification: Identification,
-    target: String,
-    opts: SubmitOptions,
-    parent_task_id: Option<i32>,
-) -> Result<(Task, TaskArtifact)> {
-    let mut errors = FieldErrors::new();
+/// Submission options that passed validation, defaults applied.
+pub(super) struct ValidOptions {
+    timeout: i64,
+    priority: i64,
+    platform: Option<MachinePlatform>,
+    tags: Option<Vec<String>>,
+    visibility: Option<TaskVisibility>,
+    plugins: Vec<String>,
+    excluded_plugins: Vec<String>,
+    snapshot_id: Option<Uuid>,
+    machine_id: Option<i32>,
+    params: SubmissionParams,
+}
 
-    let platform = match opts.platform.as_deref() {
-        None => None,
-        Some(p) => {
+impl SubmitOptions {
+    /// Validate every option, reporting all invalid ones in one `422`.
+    ///
+    /// Changes nothing, so callers run it before storing anything for the
+    /// submission.
+    pub(super) async fn validate(self, state: &AppState) -> Result<ValidOptions> {
+        let mut errors = FieldErrors::new();
+        if let Some(machine_id) = self.machine_id
+            && fetch_machine(&state.pool, machine_id)
+                .await
+                .map_err(|e| Error::Internal(format!("Failed to fetch machine: {e}")))?
+                .is_none()
+        {
+            push_error(&mut errors, "machine_id", "unknown machine");
+        }
+        self.check(
+            &state.config.orchestration,
+            &state.orchestrator.routing(),
+            errors,
+        )
+        .map_err(|errors| Error::UnprocessableEntity { errors })
+    }
+
+    /// The checks that need no database, on top of the problems already in
+    /// `errors`.
+    fn check(
+        self,
+        settings: &OrchestrationConfig,
+        routing: &RoutingTable,
+        mut errors: FieldErrors,
+    ) -> std::result::Result<ValidOptions, FieldErrors> {
+        let visibility = self.visibility.as_deref().and_then(|v| {
+            let parsed = parse_visibility(v);
+            if parsed.is_none() {
+                push_error(&mut errors, "visibility", "must be private or instance");
+            }
+            parsed
+        });
+        let platform = self.platform.as_deref().and_then(|p| {
             let parsed = parse_platform(p);
             if parsed.is_none() {
                 push_error(&mut errors, "platform", "must be windows or linux");
             }
             parsed
+        });
+        let snapshot_id = self.snapshot_id.as_deref().and_then(|s| {
+            let parsed = Uuid::parse_str(s).ok();
+            if parsed.is_none() {
+                push_error(&mut errors, "snapshot_id", "invalid uuid");
+            }
+            parsed
+        });
+        if self.timeout.is_some_and(|t| t < 1) {
+            push_error(&mut errors, "timeout", "must be at least 1");
         }
-    };
-    let snapshot_id = opts.snapshot_id.as_deref().and_then(|s| {
-        let parsed = uuid::Uuid::parse_str(s).ok();
-        if parsed.is_none() {
-            push_error(&mut errors, "snapshot_id", "invalid uuid");
+        if let Err(pairs) = self.params.validate(settings, routing) {
+            for (field, msg) in pairs {
+                push_error(&mut errors, field, msg);
+            }
         }
-        parsed
-    });
-    if let Some(machine_id) = opts.machine_id
-        && fetch_machine(&state.pool, machine_id)
-            .await
-            .map_err(|e| Error::Internal(format!("Failed to fetch machine: {e}")))?
-            .is_none()
-    {
-        push_error(&mut errors, "machine_id", "unknown machine");
-    }
-    if opts.timeout.is_some_and(|t| t < 1) {
-        push_error(&mut errors, "timeout", "must be at least 1");
-    }
-    if let Err(pairs) = opts
-        .params
-        .validate(&state.config.orchestration, &state.orchestrator.routing())
-    {
-        for (field, msg) in pairs {
-            push_error(&mut errors, field, msg);
+        if !errors.is_empty() {
+            return Err(errors);
         }
+        Ok(ValidOptions {
+            timeout: self.timeout.unwrap_or(300),
+            priority: self.priority.unwrap_or(1),
+            platform,
+            tags: self.tags,
+            visibility,
+            plugins: self.plugins,
+            excluded_plugins: self.excluded_plugins,
+            snapshot_id,
+            machine_id: self.machine_id,
+            params: self.params,
+        })
     }
-    if !errors.is_empty() {
-        return Err(Error::UnprocessableEntity { errors });
-    }
+}
 
+/// Create the task with its root artifact, then hand it to the orchestrator.
+///
+/// The task belongs to `principal`. Its visibility is the requested one, else
+/// that of `parent` (the task it is promoted from), else the configured default.
+pub(super) async fn submit(
+    state: &AppState,
+    principal: &Principal,
+    sample: SampleEntity,
+    identification: Identification,
+    target: String,
+    opts: ValidOptions,
+    parent: Option<&Task>,
+) -> Result<(Task, TaskArtifact)> {
     let (task, root) = orchestrator_create_task(
         state.orchestrator.core(),
         NewSubmission {
@@ -274,15 +414,22 @@ pub(super) async fn submit(
             target,
             plugins: opts.plugins,
             excluded_plugins: opts.excluded_plugins,
-            timeout: opts.timeout.unwrap_or(300),
-            priority: opts.priority.unwrap_or(1),
-            platform,
-            snapshot_id,
+            timeout: opts.timeout,
+            priority: opts.priority,
+            platform: opts.platform,
+            snapshot_id: opts.snapshot_id,
             machine_id: opts.machine_id,
-            owner: opts.owner,
+            owner: Some(TaskOwner {
+                id: principal.user_id,
+                username: principal.username.clone(),
+            }),
+            visibility: opts
+                .visibility
+                .or(parent.map(|p| p.visibility))
+                .unwrap_or(state.auth.settings.default_visibility),
             tags: opts.tags,
             params: opts.params,
-            parent_task_id,
+            parent_task_id: parent.map(|p| p.id),
         },
     )
     .await
@@ -317,45 +464,68 @@ pub(super) async fn identify_blocking(
         .map_err(|e| Error::Internal(format!("identification task failed: {e}")))
 }
 
-async fn create_from_upload(state: &AppState, request: UploadFields) -> Result<Response> {
-    let params = match request.params.as_deref() {
+/// Validate the options, then store the uploaded sample and submit it. A
+/// rejected submission stores nothing.
+async fn create_from_upload(
+    state: &AppState,
+    principal: &Principal,
+    request: UploadFields,
+) -> Result<Response> {
+    let UploadFields {
+        file,
+        timeout,
+        priority,
+        platform,
+        tags,
+        visibility,
+        target_filename,
+        plugins,
+        excluded_plugins,
+        snapshot_id,
+        machine_id,
+        params,
+    } = request;
+    let params = match params.as_deref() {
         None => SubmissionParams::default(),
         Some(raw) => serde_json::from_str::<SubmissionParams>(raw)
             .map_err(|e| Error::unprocessable_entity([("params", e.to_string())]))?,
     };
+    let opts = SubmitOptions {
+        timeout,
+        priority,
+        platform,
+        tags: tags.as_deref().map(split_csv),
+        visibility,
+        plugins: plugins.as_deref().map(split_csv).unwrap_or_default(),
+        excluded_plugins: excluded_plugins
+            .as_deref()
+            .map(split_csv)
+            .unwrap_or_default(),
+        snapshot_id,
+        machine_id,
+        params,
+    }
+    .validate(state)
+    .await?;
 
-    let file_name = request
-        .file
+    let file_name = file
         .metadata
         .file_name
-        .clone()
         .unwrap_or_else(|| "data.bin".to_string());
-    let (sample, identification) =
-        store_sample(state, request.file.contents.clone(), file_name.clone()).await?;
+    let target = target_filename.unwrap_or_else(|| file_name.clone());
+    let (sample, identification) = store_sample(state, file.contents, file_name).await?;
 
-    let target = request.target_filename.clone().unwrap_or(file_name);
-    let opts = SubmitOptions {
-        timeout: request.timeout,
-        priority: request.priority,
-        platform: request.platform,
-        tags: request.tags.as_deref().map(split_csv),
-        owner: request.owner,
-        plugins: request
-            .plugins
-            .as_deref()
-            .map(split_csv)
-            .unwrap_or_default(),
-        excluded_plugins: request
-            .excluded_plugins
-            .as_deref()
-            .map(split_csv)
-            .unwrap_or_default(),
-        snapshot_id: request.snapshot_id,
-        machine_id: request.machine_id,
-        params,
-    };
-
-    let (task, root) = submit(state, sample.clone(), identification, target, opts, None).await?;
+    // Uploading a file grants access to its sample: the new task contains it.
+    let (task, root) = submit(
+        state,
+        principal,
+        sample.clone(),
+        identification,
+        target,
+        opts,
+        None,
+    )
+    .await?;
     Ok(created_response(&task, &root, sample))
 }
 
@@ -396,12 +566,15 @@ async fn store_sample(
     Ok((sample, identification))
 }
 
-/// Submit the sample with `hash`: the stored one when it exists, else one
-/// the fetch connectors return.
+/// Submit the sample with `hash`: the stored one when the caller can see it,
+/// else one the fetch connectors return. A stored sample the caller cannot
+/// see is treated exactly like an unknown hash, so the endpoint does not
+/// reveal which hashes the instance holds.
 async fn create_from_hash(
     state: &AppState,
+    principal: &Principal,
     hash: &str,
-    options: SubmitOptionsBody,
+    mut options: SubmitOptionsBody,
 ) -> Result<Response> {
     let hash = hash.trim().to_ascii_lowercase();
     let column = match hash.len() {
@@ -421,13 +594,16 @@ async fn create_from_hash(
         .await
         .map_err(|e| Error::Internal(format!("Failed to fetch sample: {e}")))?;
     if let Some(sample) = known
+        && is_sample_visible(&state.pool, &principal.viewer(), sample.id)
+            .await
+            .map_err(|e| Error::Internal(format!("Failed to check sample access: {e}")))?
         && state
             .blobs
             .sample_exists(&sample.sha256)
             .await
             .map_err(|e| Error::Internal(format!("Failed to check sample store: {e}")))?
     {
-        return create_from_sample(state, sample.id, options).await;
+        return create_from_sample(state, principal, sample.id, options).await;
     }
 
     let fetched = match state.orchestrator.fetch_sample(&hash).await {
@@ -459,18 +635,17 @@ async fn create_from_hash(
     }
     info!(connector = %fetched.connector, %hash, "fetched sample by hash");
 
-    let target = options
-        .target_filename
-        .clone()
-        .unwrap_or_else(|| hash.clone());
+    let target = options.target_filename.take().unwrap_or(hash);
+    let opts = SubmitOptions::from(options).validate(state).await?;
     let (sample, identification) =
         store_sample(state, Bytes::from(fetched.data), target.clone()).await?;
     let (task, root) = submit(
         state,
+        principal,
         sample.clone(),
         identification,
         target,
-        options.into(),
+        opts,
         None,
     )
     .await?;
@@ -479,13 +654,20 @@ async fn create_from_hash(
 
 async fn create_from_sample(
     state: &AppState,
+    principal: &Principal,
     sample_id: i64,
-    options: SubmitOptionsBody,
+    mut options: SubmitOptionsBody,
 ) -> Result<Response> {
     let sample = fetch_sample_by_id(&state.pool, sample_id)
         .await
         .map_err(|e| Error::Internal(format!("Failed to fetch sample: {e}")))?
         .ok_or(Error::NotFound)?;
+    if !is_sample_visible(&state.pool, &principal.viewer(), sample.id)
+        .await
+        .map_err(|e| Error::Internal(format!("Failed to check sample access: {e}")))?
+    {
+        return Err(Error::NotFound);
+    }
 
     let missing =
         || Error::unprocessable_entity([("sample", "Sample file no longer exists on disk")]);
@@ -508,33 +690,198 @@ async fn create_from_sample(
 
     let target = options
         .target_filename
-        .clone()
+        .take()
         .unwrap_or_else(|| sample.sha256.clone());
+    let opts = SubmitOptions::from(options).validate(state).await?;
     let identification =
         identify_blocking(Arc::clone(&state.identifier), data, Some(target.clone())).await?;
 
     let (task, root) = submit(
         state,
+        principal,
         sample.clone(),
         identification,
         target,
-        options.into(),
+        opts,
         None,
     )
     .await?;
     Ok(created_response(&task, &root, sample))
 }
 
+/// Submit a task
+///
+/// Creates an analysis task for one sample and queues it. The task belongs to
+/// you. Send the sample in one of two encodings, chosen by `Content-Type`:
+///
+/// - `multipart/form-data`: upload the file with the options as form fields.
+///   `params` is a JSON-encoded string.
+/// - `application/json`: name a sample in `source`, with the options as
+///   top-level keys and `params` as an object. `source.sample_id` submits a
+///   stored sample you can see. `source.hash` submits the stored sample with
+///   that digest when you can see it; otherwise the daemon asks the fetch
+///   connectors in priority order, checks the digest of what they return,
+///   and stores the first match. The fetch runs within the request.
+///   `source.url` is not implemented.
+///
+/// The request body, and a fetched sample, may not exceed
+/// `[http] max_upload_size` (100 MiB by default). Uploading a file gives you
+/// access to its sample. Invalid options are reported together in one `422`
+/// response, keyed by field (`params.*` for analysis parameters); a rejected
+/// submission stores neither the uploaded nor a fetched sample.
+#[utoipa::path(
+    post,
+    path = "/v1/tasks",
+    tag = "tasks",
+    operation_id = "create_task",
+    request_body(
+        description = "The sample and its submission options.",
+        content(
+            (TaskUpload = "multipart/form-data"),
+            (ReferenceBody = "application/json"),
+        )
+    ),
+    responses(
+        (status = 201, description = "The task was created and queued.", body = CreateTaskResponse),
+        (
+            status = 400,
+            description = "The multipart form is malformed, lacks `file`, or has a field of \
+                the wrong type; or the JSON body is malformed.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 404,
+            description = "`source.sample_id` names no sample you can see.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 413,
+            description = "The request body exceeds `[http] max_upload_size`.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 415,
+            description = "`Content-Type` is neither `multipart/form-data` nor `application/json`.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 422,
+            description = "An option is invalid: `visibility`, `platform`, `snapshot_id` \
+                (not a UUID), `machine_id` (unknown machine), `timeout` (below 1), or \
+                `params.*`; `params` is not valid JSON (multipart); `source.hash` is not \
+                an MD5, SHA-1 or SHA-256 digest, no fetch connector has it, or the fetched \
+                sample exceeds the upload limit; or the stored file of `source.sample_id` \
+                is gone (`sample`). These are keyed by field (`errors`). A JSON body with \
+                a missing or mistyped key answers with a single `error` message instead.",
+            body = crate::http::openapi::UnprocessableBody
+        ),
+        (
+            status = 501,
+            description = "`source.url` was given, or `source.hash` needs a fetch connector \
+                and none is installed.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 503,
+            description = "No fetch connector returned the sample and at least one failed \
+                or returned a sample with another digest.",
+            body = crate::http::openapi::ErrorBody
+        ),
+    )
+)]
 #[tracing::instrument(skip_all, fields(task_id = tracing::field::Empty))]
-async fn create_task(State(state): State<AppState>, body: CreateTaskBody) -> Result<Response> {
+async fn create_task(
+    State(state): State<AppState>,
+    principal: Principal,
+    body: CreateTaskBody,
+) -> Result<Response> {
     match body {
-        CreateTaskBody::Upload(fields) => create_from_upload(&state, fields).await,
+        CreateTaskBody::Upload(fields) => create_from_upload(&state, &principal, fields).await,
         CreateTaskBody::Reference(body) => match body.source {
-            TaskSource::SampleId(id) => create_from_sample(&state, id, body.options).await,
-            TaskSource::Hash(hash) => create_from_hash(&state, &hash, body.options).await,
+            TaskSource::SampleId(id) => {
+                create_from_sample(&state, &principal, id, body.options).await
+            }
+            TaskSource::Hash(hash) => {
+                create_from_hash(&state, &principal, &hash, body.options).await
+            }
             TaskSource::Url(_) => Err(Error::NotImplemented(
                 "url ingestion not implemented".to_string(),
             )),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(
+        opts: SubmitOptions,
+        errors: FieldErrors,
+    ) -> std::result::Result<ValidOptions, FieldErrors> {
+        opts.check(
+            &OrchestrationConfig::default(),
+            &RoutingTable::default(),
+            errors,
+        )
+    }
+
+    #[test]
+    fn every_invalid_option_is_reported_together() {
+        let opts = SubmitOptions {
+            visibility: Some("public".into()),
+            platform: Some("macos".into()),
+            snapshot_id: Some("not-a-uuid".into()),
+            timeout: Some(0),
+            ..SubmitOptions::from(SubmitOptionsBody::default())
+        };
+        let mut found = FieldErrors::new();
+        push_error(&mut found, "machine_id", "unknown machine");
+
+        let Err(errors) = check(opts, found) else {
+            panic!("invalid options were accepted");
+        };
+        let mut fields: Vec<&str> = errors.keys().map(AsRef::as_ref).collect();
+        fields.sort_unstable();
+        assert_eq!(
+            fields,
+            [
+                "machine_id",
+                "platform",
+                "snapshot_id",
+                "timeout",
+                "visibility"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_earlier_problem_alone_rejects_valid_options() {
+        let mut found = FieldErrors::new();
+        push_error(&mut found, "machine_id", "unknown machine");
+        assert!(check(SubmitOptionsBody::default().into(), found).is_err());
+    }
+
+    #[test]
+    fn valid_options_take_their_values_or_defaults() {
+        let defaults = check(SubmitOptionsBody::default().into(), FieldErrors::new())
+            .unwrap_or_else(|e| panic!("defaults rejected: {e:?}"));
+        assert_eq!((defaults.timeout, defaults.priority), (300, 1));
+
+        let snapshot = Uuid::nil();
+        let opts = SubmitOptions {
+            visibility: Some("instance".into()),
+            platform: Some("linux".into()),
+            snapshot_id: Some(snapshot.to_string()),
+            timeout: Some(60),
+            priority: Some(5),
+            ..SubmitOptions::from(SubmitOptionsBody::default())
+        };
+        let valid =
+            check(opts, FieldErrors::new()).unwrap_or_else(|e| panic!("valid rejected: {e:?}"));
+        assert_eq!((valid.timeout, valid.priority), (60, 5));
+        assert_eq!(valid.visibility, Some(TaskVisibility::Instance));
+        assert!(matches!(valid.platform, Some(MachinePlatform::Linux)));
+        assert_eq!(valid.snapshot_id, Some(snapshot));
     }
 }

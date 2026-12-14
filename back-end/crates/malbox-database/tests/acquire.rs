@@ -50,7 +50,8 @@ async fn acquire_machine_for_matches_tags_and_guest_plugins() {
     let pool = db.pool.clone();
     let task: i32 = sqlx::query_scalar(
         "insert into tasks (target, max_depth, max_artifacts, max_detonations, max_total_bytes, \
-         created_on, deadline) values ('t', 1, 1, 1, 1, now(), now()) returning id",
+         created_on, deadline, visibility) values ('t', 1, 1, 1, 1, now(), now(), 'instance') \
+         returning id",
     )
     .fetch_one(&pool)
     .await

@@ -7,9 +7,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::SearchError;
 
-/// One searchable entity type.
+/// A searchable index: `samples` (one entry per unique SHA-256, with
+/// aggregated verdicts and indicators), `tasks` (one entry per task) or
+/// `results` (one entry per plugin report).
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    utoipa::ToSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum SearchIndex {
     /// Unique samples (files), with aggregated verdicts and indicators.

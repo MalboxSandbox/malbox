@@ -9,9 +9,15 @@ use sqlx::{PgConnection, Row};
 use tracing::debug;
 
 use crate::error::SearchError;
-use crate::fields::{custom_indicator_term, indicator_normalize, indicator_os_path};
+use crate::fields::{ACL, custom_indicator_term, indicator_normalize, indicator_os_path};
 use crate::hits::{IndicatorRef, ResultHit, SampleHit, TaskHit};
 use crate::index::SearchIndex;
+
+/// The throwaway-database harness of the integration tests, shared with the
+/// document rendering test below.
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod test_db;
 
 /// Indicators carried inline on a result hit.
 const HIT_INDICATORS: usize = 50;
@@ -258,19 +264,49 @@ fn to_object(hit: &impl serde::Serialize) -> Result<Map<String, Value>, SearchEr
     }
 }
 
+/// Audience tokens per document id of `index`: the `task_acl` of the task a
+/// task or result document belongs to, and for a sample the union over every
+/// task containing it. Ids without a task are absent.
+async fn acl_by_id(
+    conn: &mut PgConnection,
+    index: SearchIndex,
+    ids: &[i64],
+) -> Result<HashMap<i64, Vec<String>>, SearchError> {
+    let sql = match index {
+        SearchIndex::Tasks => {
+            "SELECT t.id::bigint, task_acl(t.visibility, t.owner_id) FROM tasks t \
+             WHERE t.id = ANY($1)"
+        }
+        SearchIndex::Results => {
+            "SELECT pr.id::bigint, task_acl(t.visibility, t.owner_id) FROM plugin_reports pr \
+             JOIN tasks t ON t.id = pr.task_id WHERE pr.id = ANY($1)"
+        }
+        SearchIndex::Samples => {
+            "SELECT ta.sample_id, array_agg(DISTINCT a) FROM task_artifacts ta \
+             JOIN tasks t ON t.id = ta.task_id \
+             CROSS JOIN LATERAL unnest(task_acl(t.visibility, t.owner_id)) a \
+             WHERE ta.sample_id = ANY($1) GROUP BY ta.sample_id"
+        }
+    };
+    let rows: Vec<(i64, Vec<String>)> = sqlx::query_as(sql).bind(ids).fetch_all(conn).await?;
+    Ok(rows.into_iter().collect())
+}
+
 /// Render search-engine documents for `ids` of `index`; missing ids are skipped.
+/// Every document carries its audience under `acl`; one without a task gets
+/// an empty list and is visible only to viewers that see everything.
 pub(crate) async fn render_docs(
     conn: &mut PgConnection,
     index: SearchIndex,
     ids: &[i64],
 ) -> Result<Vec<(i64, Value)>, SearchError> {
-    match index {
-        SearchIndex::Samples => render_sample_docs(conn, ids).await,
+    let docs: Vec<(i64, Map<String, Value>)> = match index {
+        SearchIndex::Samples => render_sample_docs(conn, ids).await?,
         SearchIndex::Tasks => render_task_hits(conn, ids)
             .await?
             .iter()
-            .map(|h| Ok((h.id, Value::Object(to_object(h)?))))
-            .collect(),
+            .map(|h| Ok((h.id, to_object(h)?)))
+            .collect::<Result<_, SearchError>>()?,
         SearchIndex::Results => result_rows(conn, ids)
             .await?
             .into_iter()
@@ -281,10 +317,18 @@ pub(crate) async fn render_docs(
                     flat.add(kind, value);
                 }
                 flat.write_into(&mut doc);
-                Ok((hit.id, Value::Object(doc)))
+                Ok((hit.id, doc))
             })
-            .collect(),
-    }
+            .collect::<Result<_, SearchError>>()?,
+    };
+    let mut acl = acl_by_id(conn, index, ids).await?;
+    Ok(docs
+        .into_iter()
+        .map(|(id, mut doc)| {
+            doc.insert(ACL.into(), Value::from(acl.remove(&id).unwrap_or_default()));
+            (id, Value::Object(doc))
+        })
+        .collect())
 }
 
 #[derive(Default)]
@@ -297,7 +341,7 @@ struct SampleExtras {
 async fn render_sample_docs(
     conn: &mut PgConnection,
     ids: &[i64],
-) -> Result<Vec<(i64, Value)>, SearchError> {
+) -> Result<Vec<(i64, Map<String, Value>)>, SearchError> {
     let hits = render_sample_hits(conn, ids).await?;
     let rows = sqlx::query(
         "SELECT ta.sample_id, pr.labels, pr.ttps, pr.indicators \
@@ -333,7 +377,7 @@ async fn render_sample_docs(
                 Value::from(e.ttps.into_iter().collect::<Vec<_>>()),
             );
             e.indicators.write_into(&mut doc);
-            Ok((hit.id, Value::Object(doc)))
+            Ok((hit.id, doc))
         })
         .collect()
 }
@@ -341,8 +385,143 @@ async fn render_sample_docs(
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use sqlx::PgPool;
+    use uuid::Uuid;
 
+    use super::test_db::TestDb;
     use super::*;
+
+    async fn seed_sample(pool: &PgPool, sha: &str) -> i64 {
+        let id: i32 = sqlx::query_scalar(
+            "insert into samples (file_size, file_type, md5, crc32, sha1, sha256, sha512, ssdeep) \
+             values (3, 'data', $1, $1, $1, $1, $1, '') returning id",
+        )
+        .bind(sha)
+        .fetch_one(pool)
+        .await
+        .expect("insert sample");
+        i64::from(id)
+    }
+
+    /// A task (private to `owner`, or unowned and instance-visible) whose root
+    /// artifact is `sample`, with one report. Returns `(task id, report id)`.
+    async fn seed_task(pool: &PgPool, sample: (i64, &str), owner: Option<Uuid>) -> (i64, i64) {
+        let task: i32 = sqlx::query_scalar(
+            "insert into tasks (target, max_depth, max_artifacts, max_detonations, \
+                                max_total_bytes, created_on, deadline, sample_id, owner_id, visibility) \
+             values ('t', 1, 1, 1, 1, now(), now(), $1, $2, \
+                     (case when $2 is null then 'instance' else 'private' end)::task_visibility) \
+             returning id",
+        )
+        .bind(sample.0)
+        .bind(owner)
+        .fetch_one(pool)
+        .await
+        .expect("insert task");
+        let artifact: i64 = sqlx::query_scalar(
+            "insert into task_artifacts (task_id, sha256, size_bytes, storage_path, \"analyze\", \
+                                         sample_id, depth, artifact_type, mime, state, priority) \
+             values ($1, $2, 3, 'samples/x', true, $3, 0, 'data', 'application/octet-stream', \
+                     'done', 1) returning id",
+        )
+        .bind(task)
+        .bind(sample.1)
+        .bind(sample.0)
+        .fetch_one(pool)
+        .await
+        .expect("insert artifact");
+        let report: i32 = sqlx::query_scalar(
+            "insert into plugin_reports (task_id, artifact_id, report_path, plugin_name, plugin_version) \
+             values ($1, $2, 'r.json', 'plugin', '1.0') returning id",
+        )
+        .bind(task)
+        .bind(artifact)
+        .fetch_one(pool)
+        .await
+        .expect("insert report");
+        (i64::from(task), i64::from(report))
+    }
+
+    async fn acl_of(pool: &PgPool, index: SearchIndex, id: i64) -> Value {
+        let mut conn = pool.acquire().await.expect("acquire");
+        let docs = render_docs(&mut conn, index, &[id]).await.expect("render");
+        assert_eq!(docs.len(), 1, "{index} {id} renders one document");
+        docs[0].1[ACL].clone()
+    }
+
+    /// Documents carry `task_acl` of their tasks; a sample carries the union
+    /// over every task containing it, and nothing when no task does.
+    #[tokio::test]
+    #[ignore = "needs MALBOX_TEST_DATABASE_URL; run with --ignored"]
+    async fn documents_carry_their_tasks_audience() {
+        let db = TestDb::create().await;
+        let pool = db.pool.clone();
+        let mut users = Vec::new();
+        for name in ["alice", "bob"] {
+            let id: Uuid =
+                sqlx::query_scalar("insert into users (username) values ($1) returning id")
+                    .bind(name)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("insert user");
+            users.push(id);
+        }
+        let (alice, bob) = (users[0], users[1]);
+        let private_sample = seed_sample(&pool, "aa").await;
+        let shared_sample = seed_sample(&pool, "bb").await;
+        let orphan_sample = seed_sample(&pool, "cc").await;
+        let (alice_task, alice_report) =
+            seed_task(&pool, (private_sample, "aa"), Some(alice)).await;
+        let (bob_task, _) = seed_task(&pool, (private_sample, "aa"), Some(bob)).await;
+        let (shared_task, shared_report) = seed_task(&pool, (shared_sample, "bb"), None).await;
+
+        let of_alice = json!([format!("u:{alice}")]);
+        assert_eq!(
+            acl_of(&pool, SearchIndex::Tasks, alice_task).await,
+            of_alice
+        );
+        assert_eq!(
+            acl_of(&pool, SearchIndex::Results, alice_report).await,
+            of_alice
+        );
+        assert_eq!(
+            acl_of(&pool, SearchIndex::Tasks, bob_task).await,
+            json!([format!("u:{bob}")])
+        );
+        assert_eq!(
+            acl_of(&pool, SearchIndex::Tasks, shared_task).await,
+            json!(["instance"])
+        );
+        assert_eq!(
+            acl_of(&pool, SearchIndex::Results, shared_report).await,
+            json!(["instance"])
+        );
+
+        let mut both = vec![format!("u:{alice}"), format!("u:{bob}")];
+        both.sort();
+        assert_eq!(
+            acl_of(&pool, SearchIndex::Samples, private_sample).await,
+            json!(both),
+            "a sample in two private tasks is visible to both owners only"
+        );
+        assert_eq!(
+            acl_of(&pool, SearchIndex::Samples, shared_sample).await,
+            json!(["instance"])
+        );
+        assert_eq!(
+            acl_of(&pool, SearchIndex::Samples, orphan_sample).await,
+            json!([]),
+            "a sample no task contains is visible to nobody but Viewer::All"
+        );
+
+        // Every token a viewer presents must be one `task_acl` can produce.
+        assert_eq!(
+            malbox_database::Viewer::User(alice).audience(),
+            Some(vec!["instance".to_owned(), format!("u:{alice}")])
+        );
+
+        db.drop().await;
+    }
 
     #[test]
     fn flattens_indicators_by_kind() {

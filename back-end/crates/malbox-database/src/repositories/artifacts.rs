@@ -4,9 +4,10 @@
 //! when read and from text when written, so callers use the shared literal
 //! strings (`"stored"`, `"extracted"`, ...).
 
+use crate::Viewer;
 use crate::error::{ArtifactError, DatabaseError, Result};
 use serde::Serialize;
-use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgExecutor, PgPool};
+use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgExecutor, PgPool, QueryBuilder};
 use std::collections::HashMap;
 use std::fmt;
 use time::OffsetDateTime;
@@ -614,21 +615,27 @@ pub async fn lock_task_artifact_bytes(conn: &mut PgConnection, task_id: i32) -> 
     .map_err(|e| fetch_err(format_args!("stored bytes of task {task_id}"), e))
 }
 
-/// Where a sample appears as a non-root artifact: `(task_id, artifact_id, depth)`.
+/// Where a sample appears as a non-root artifact of a task visible to `viewer`:
+/// `(task_id, artifact_id, depth)`.
 ///
 /// # Errors
 ///
 /// Returns [`ArtifactError::FetchFailed`] when the query fails.
 pub async fn fetch_sample_appearances(
     pool: &PgPool,
+    viewer: &Viewer,
     sample_id: i64,
 ) -> Result<Vec<(i32, i64, i32)>> {
-    sqlx::query_as::<_, (i32, i64, i32)>(
-        "select task_id, id, depth from task_artifacts where sample_id = $1 and depth > 0 \
-         order by task_id desc, id",
-    )
-    .bind(sample_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| fetch_err(format_args!("appearances of sample {sample_id}"), e))
+    let mut qb: QueryBuilder<sqlx::Postgres> = QueryBuilder::new(
+        "select ta.task_id, ta.id, ta.depth from task_artifacts ta \
+         join tasks t on t.id = ta.task_id where ta.sample_id = ",
+    );
+    qb.push_bind(sample_id);
+    qb.push(" and ta.depth > 0 and ");
+    viewer.push_task_predicate(&mut qb, "t");
+    qb.push(" order by ta.task_id desc, ta.id");
+    qb.build_query_as::<(i32, i64, i32)>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| fetch_err(format_args!("appearances of sample {sample_id}"), e))
 }

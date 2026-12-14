@@ -1,43 +1,61 @@
 use axum::{
-    Json, Router,
+    Json,
     extract::{Path, Query, State},
-    routing::get,
 };
+use malbox_auth::Permission;
 use malbox_database::repositories::{
     artifacts::{TaskArtifact, fetch_artifact, fetch_root_artifact},
     plugin_reports::{fetch_plugin_reports_for_artifact, fetch_plugin_reports_for_task},
-    tasks::fetch_task,
 };
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
 use super::super::AppState;
+use super::access::ReadableTask;
+use crate::http::auth::routes::{Access, Routes};
 use crate::http::dto::{
     Aggregate, ReportBody, SinglePluginReportResponse, TaskReportResponse, attach_one_task,
 };
-use crate::http::report_service::{ReportDetail, plugin_views_for_artifact, single_plugin_view};
+use crate::http::report_service::{
+    ReportDetail, ReportInclude, plugin_views_for_artifact, single_plugin_view,
+};
 use crate::http::{Result, error::Error};
 use malbox_scheduler::aggregate::rollup_plugin_reports;
 
-pub(crate) fn router() -> Router<AppState> {
-    Router::new()
-        .route("/v1/tasks/{id}/report", get(get_task_report))
-        .route(
+pub(crate) fn routes() -> Routes {
+    let read = Access::Permission(Permission::TaskRead);
+    Routes::new()
+        .get("/v1/tasks/{id}/report", read, get_task_report)
+        .get(
             "/v1/tasks/{id}/report/plugins/{plugin_name}",
-            get(get_plugin_report),
+            read,
+            get_plugin_report,
         )
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 struct PluginReportQuery {
+    /// Artifact of the task to read the plugin's report on. Defaults to the
+    /// task's root artifact, the submitted sample.
     artifact_id: Option<i64>,
-    /// Keep only the report's top-level sections with these comma-separated ids.
+    /// Comma-separated top-level section ids. The report keeps only those
+    /// sections, their nested sections included. Unknown ids match nothing.
+    #[param(example = "overview,strings")]
     sections: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 struct ReportQuery {
+    /// Artifact of the task to report on. Defaults to the task's root
+    /// artifact. With it, `aggregate` covers only this artifact instead of
+    /// the whole artifact tree.
     artifact_id: Option<i64>,
+    /// Embed every plugin's full report: `sections` for the complete
+    /// reports, `outline` for the reports with only the outline blocks of
+    /// each section. Omit it for summaries without sections.
+    #[param(inline, value_type = Option<ReportInclude>)]
     include: Option<String>,
 }
 
@@ -65,17 +83,56 @@ async fn resolve_artifact(
     Ok(artifact)
 }
 
-// GET /v1/tasks/{id}/report[?artifact_id=][&include=sections|outline]
+/// Get a task's report
+///
+/// Returns the task, a rollup of its plugin reports in `aggregate`, and one
+/// entry per plugin result on an artifact in `plugins`.
+///
+/// Without `artifact_id`, `plugins` shows the root artifact (the submitted
+/// sample) and `aggregate` covers every report of the task's artifact tree.
+/// With `artifact_id`, both cover only that artifact. A task without a root
+/// artifact yet returns an empty `plugins`.
+///
+/// Each plugin's `report` is a summary without sections unless you pass
+/// `include`. With `include=sections`, each entry's `report` and `artifacts`
+/// equal what `GET /v1/tasks/{id}/report/plugins/{plugin_name}` returns for
+/// that artifact; when the stored report is missing or invalid,
+/// or the plugin has not reported yet, Malbox builds one from the plugin's
+/// output artifacts and sets `synthesized`. `include=outline` returns the
+/// same full reports with only callouts, images and process trees, at every
+/// depth of nested sections; each section that lost blocks gets
+/// `omitted_blocks`, the number left out.
+///
+/// You need to see the task: it is yours, its visibility is `instance`, or
+/// you hold `task:all`.
+#[utoipa::path(
+    get,
+    path = "/v1/tasks/{id}/report",
+    tag = "reports",
+    operation_id = "get_task_report",
+    params(
+        ("id" = i32, Path, description = "Task id."),
+        ReportQuery,
+    ),
+    responses(
+        (status = 200, description = "The task's report.", body = TaskReportResponse),
+        (status = 400, description = "The task id or `artifact_id` is not an integer.",
+            body = crate::http::openapi::ErrorBody),
+        (status = 404, description = "No task with this id is visible to you, or `artifact_id` \
+            does not name an artifact of the task.", body = crate::http::openapi::ErrorBody),
+        (status = 422, description = "`include` is neither `sections` nor `outline`.",
+            body = crate::http::openapi::ValidationErrorBody),
+        (status = 503, description = "Blob storage is unreachable, so full reports cannot be \
+            read. Only with `include`.", body = crate::http::openapi::ErrorBody),
+    )
+)]
 async fn get_task_report(
+    ReadableTask(task): ReadableTask,
     State(state): State<AppState>,
-    Path(task_id): Path<i32>,
     Query(q): Query<ReportQuery>,
 ) -> Result<Json<TaskReportResponse>> {
     let detail = ReportDetail::from_include(q.include.as_deref())?;
-    let task = fetch_task(&state.pool, task_id)
-        .await
-        .map_err(|e| Error::Internal(e.to_string()))?
-        .ok_or(Error::NotFound)?;
+    let task_id = task.id;
 
     let artifact = resolve_artifact(&state, task_id, q.artifact_id).await?;
     let plugins = match &artifact {
@@ -107,16 +164,53 @@ async fn get_task_report(
     }))
 }
 
-// GET /v1/tasks/{id}/report/plugins/{plugin_name}[?artifact_id=][&sections=a,b]
+/// Get a plugin's task report
+///
+/// Returns one plugin's full report, with sections, on one artifact of the
+/// task, and the stored output artifacts the plugin emitted there. Without
+/// `artifact_id`, the artifact is the task's root artifact (the submitted
+/// sample).
+///
+/// When the plugin's stored report is missing or invalid, or the plugin has
+/// not reported yet, Malbox builds a report from its output artifacts and
+/// sets `synthesized`. `report` is `null` and `failed` is `true` when the
+/// plugin failed without a report.
+///
+/// Use `sections` to load only some top-level sections of a large report,
+/// for example a section that `GET /v1/tasks/{id}/report?include=outline`
+/// left blocks out of.
+///
+/// You need to see the task: it is yours, its visibility is `instance`, or
+/// you hold `task:all`.
+#[utoipa::path(
+    get,
+    path = "/v1/tasks/{id}/report/plugins/{plugin_name}",
+    tag = "reports",
+    operation_id = "get_task_plugin_report",
+    params(
+        ("id" = i32, Path, description = "Task id."),
+        ("plugin_name" = String, Path, description = "Plugin name."),
+        PluginReportQuery,
+    ),
+    responses(
+        (status = 200, description = "The plugin's report.", body = SinglePluginReportResponse),
+        (status = 400, description = "The task id or `artifact_id` is not an integer.",
+            body = crate::http::openapi::ErrorBody),
+        (status = 404, description = "No task with this id is visible to you, `artifact_id` does \
+            not name an artifact of the task, the task has no root artifact yet, or the plugin \
+            neither ran nor reported on the artifact.", body = crate::http::openapi::ErrorBody),
+        (status = 503, description = "Blob storage is unreachable.",
+            body = crate::http::openapi::ErrorBody),
+    )
+)]
 async fn get_plugin_report(
+    ReadableTask(task): ReadableTask,
     State(state): State<AppState>,
-    Path((task_id, plugin_name)): Path<(i32, String)>,
+    // A named binding: `#[utoipa::path]` rejects `_` inside a tuple pattern.
+    Path((_task_id, plugin_name)): Path<(i32, String)>,
     Query(q): Query<PluginReportQuery>,
 ) -> Result<Json<SinglePluginReportResponse>> {
-    fetch_task(&state.pool, task_id)
-        .await
-        .map_err(|e| Error::Internal(e.to_string()))?
-        .ok_or(Error::NotFound)?;
+    let task_id = task.id;
     let artifact = resolve_artifact(&state, task_id, q.artifact_id)
         .await?
         .ok_or(Error::NotFound)?;

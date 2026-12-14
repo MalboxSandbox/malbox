@@ -1,6 +1,9 @@
 use axum::{
     Json,
-    http::{HeaderMap, HeaderValue, StatusCode, header::WWW_AUTHENTICATE},
+    http::{
+        HeaderMap, HeaderValue, StatusCode,
+        header::{RETRY_AFTER, WWW_AUTHENTICATE},
+    },
     response::{IntoResponse, Response},
 };
 use malbox_database::Error as SqlxError;
@@ -20,9 +23,14 @@ pub enum Error {
     #[error("User may not perform that action")]
     Forbidden,
 
-    /// 404: the requested resource does not exist.
+    /// 404: the requested path matches no route or resource.
     #[error("Request path not found")]
     NotFound,
+
+    /// 404: a named resource does not exist; holds the message returned,
+    /// such as `Image not found`.
+    #[error("{0}")]
+    ResourceNotFound(String),
 
     /// 409: the request conflicts with current state; holds the reason.
     #[error("Conflict: {0}")]
@@ -41,6 +49,13 @@ pub enum Error {
     UnprocessableEntity {
         /// Validation messages keyed by field name.
         errors: HashMap<Cow<'static, str>, Vec<Cow<'static, str>>>,
+    },
+
+    /// 429: too many failed attempts; the client may retry after the delay.
+    #[error("Too many attempts; retry later")]
+    TooManyRequests {
+        /// Seconds until the next attempt is accepted.
+        retry_after_secs: u64,
     },
 
     /// 501: the feature is not implemented; holds a description.
@@ -75,11 +90,12 @@ impl Error {
         match self {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden => StatusCode::FORBIDDEN,
-            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::NotFound | Self::ResourceNotFound(_) => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::PreconditionFailed(_) => StatusCode::PRECONDITION_FAILED,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::UnprocessableEntity { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::TooManyRequests { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::NotImplemented(_) => StatusCode::NOT_IMPLEMENTED,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
@@ -97,9 +113,19 @@ impl IntoResponse for Error {
                 .into_response(),
             Self::Unauthorized => {
                 let mut headers = HeaderMap::new();
-                headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static("Token"));
+                headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
                 (
                     StatusCode::UNAUTHORIZED,
+                    headers,
+                    Json(serde_json::json!({ "error": self.to_string() })),
+                )
+                    .into_response()
+            }
+            Self::TooManyRequests { retry_after_secs } => {
+                let mut headers = HeaderMap::new();
+                headers.insert(RETRY_AFTER, HeaderValue::from(retry_after_secs));
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
                     headers,
                     Json(serde_json::json!({ "error": self.to_string() })),
                 )

@@ -63,7 +63,7 @@ pub use runner::{
     AcquireResult, Companion, DetonationJobRequest, DetonationRunner, HostJobRequest,
     HostJobRunner, JobRunError, Lease, PluginOutputs,
 };
-pub use submission::{NewSubmission, create_task, ensure_sample_for_artifact};
+pub use submission::{NewSubmission, TaskOwner, create_task, ensure_sample_for_artifact};
 
 use actor::ControlCmd;
 use coordinator::Command;

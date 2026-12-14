@@ -2,6 +2,7 @@
 
 use std::ops::Bound;
 
+use malbox_database::Viewer;
 use sqlx::{Encode, Postgres, QueryBuilder, Type};
 
 use crate::error::SearchError;
@@ -432,6 +433,18 @@ pub(crate) fn push_query(
                 qb.push("FALSE");
             }
         },
+        TypedQuery::Visible(viewer) => match index {
+            SearchIndex::Tasks => viewer.push_task_predicate(qb, "t"),
+            SearchIndex::Results if *viewer == Viewer::All => {
+                qb.push("TRUE");
+            }
+            SearchIndex::Results => {
+                qb.push("EXISTS (SELECT 1 FROM tasks vt WHERE vt.id = pr.task_id AND ");
+                viewer.push_task_predicate(qb, "vt");
+                qb.push(")");
+            }
+            SearchIndex::Samples => viewer.push_sample_predicate(qb, "s.id"),
+        },
     }
     Ok(())
 }
@@ -446,6 +459,7 @@ mod tests {
     fn sql(index: SearchIndex, q: &str) -> String {
         let typed = type_query(
             index,
+            &Viewer::All,
             &parse(q).expect("parse"),
             &|_| false,
             datetime!(2026-11-28 0:00 UTC),
@@ -454,6 +468,34 @@ mod tests {
         let mut qb = Qb::new("");
         push_query(&mut qb, index, &typed).expect("compile");
         qb.into_string()
+    }
+
+    fn visible_sql(index: SearchIndex, viewer: Viewer) -> String {
+        let mut qb = Qb::new("");
+        push_query(&mut qb, index, &TypedQuery::Visible(viewer)).expect("compile");
+        qb.into_string()
+    }
+
+    #[test]
+    fn visibility_compiles_per_index() {
+        let user = Viewer::User(uuid::Uuid::nil());
+        assert_eq!(
+            visible_sql(SearchIndex::Tasks, user.clone()),
+            "(t.visibility = 'instance' OR t.owner_id = $1)"
+        );
+        assert_eq!(
+            visible_sql(SearchIndex::Results, user.clone()),
+            "EXISTS (SELECT 1 FROM tasks vt WHERE vt.id = pr.task_id AND \
+             (vt.visibility = 'instance' OR vt.owner_id = $1))"
+        );
+        assert_eq!(
+            visible_sql(SearchIndex::Samples, user),
+            "EXISTS (SELECT 1 FROM task_artifacts va JOIN tasks vt ON vt.id = va.task_id \
+             WHERE va.sample_id = s.id AND (vt.visibility = 'instance' OR vt.owner_id = $1))"
+        );
+        assert_eq!(visible_sql(SearchIndex::Tasks, Viewer::All), "TRUE");
+        assert_eq!(visible_sql(SearchIndex::Results, Viewer::All), "TRUE");
+        assert_eq!(visible_sql(SearchIndex::Samples, Viewer::All), "TRUE");
     }
 
     #[test]

@@ -1,7 +1,11 @@
 //! Repository functions, one module per database table.
 
+/// API keys and the principals they authenticate.
+pub mod api_keys;
 /// Files extracted or produced during analysis tasks.
 pub mod artifacts;
+/// Append-only log of security-relevant actions.
+pub mod audit;
 /// User-defined transforms applied to plugin output.
 pub mod custom_transforms;
 /// Base VM images that machines and snapshots are built from.
@@ -18,13 +22,19 @@ pub mod plugin_store;
 pub mod provision_runs;
 /// Provisioning recipes describing how machines are built.
 pub mod recipes;
+/// Self-registrations waiting for an administrator's approval.
+pub mod registrations;
 /// Cache of plugin results keyed by input, for reuse across jobs.
 pub mod result_cache;
 /// Aggregated verdicts per sample.
 pub mod sample_verdicts;
 /// Submitted samples and their metadata.
 pub mod samples;
+/// Browser sessions and the principals they authenticate.
+pub mod sessions;
 /// VM snapshots taken of provisioned machines.
 pub mod snapshots;
 /// Individual analysis tasks and their scheduling state.
 pub mod tasks;
+/// Local user accounts and their roles.
+pub mod users;

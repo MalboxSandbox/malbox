@@ -6,8 +6,9 @@ use sqlx::{FromRow, PgPool};
 use time::PrimitiveDateTime;
 use uuid::Uuid;
 
-/// Visibility of a recipe (`recipe_scope` Postgres enum).
-#[derive(sqlx::Type, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+// Mirrors the `recipe_scope` Postgres enum.
+/// Who can see a recipe.
+#[derive(sqlx::Type, Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[sqlx(type_name = "recipe_scope", rename_all = "lowercase")]
 #[serde(rename_all = "lowercase")]
 #[expect(
@@ -15,32 +16,43 @@ use uuid::Uuid;
     reason = "mirrors the `recipe_scope` Postgres enum; the variant set is fixed by the schema"
 )]
 pub enum RecipeScope {
-    /// Visible only to its author.
+    /// Visible to its author and to users with `recipe:manage`.
     Personal,
-    /// Visible to every user.
+    /// Visible to every signed-in user.
     Shared,
 }
 
-/// A row of the `recipes` table.
-#[derive(Debug, FromRow, Serialize, Deserialize)]
+// A row of the `recipes` table.
+/// A saved chain of transform steps.
+#[derive(Debug, FromRow, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Recipe {
-    /// Database primary key.
+    /// Recipe ID.
     pub id: Uuid,
     /// Display name.
     pub name: String,
-    /// Free-form description.
+    /// Free-form description; `null` when none was given.
     pub description: Option<String>,
-    /// User who created the recipe.
+    /// Username of the creator when the recipe was created. A display label
+    /// only: ownership follows `author_id`.
     pub author: String,
+    /// ID of the user who owns the recipe; `null` for recipes created before
+    /// accounts existed, which only users with `recipe:manage` can change.
+    pub author_id: Option<Uuid>,
     /// Who can see the recipe.
     pub scope: RecipeScope,
     /// Search tags.
     pub tags: Vec<String>,
-    /// Provisioning steps as a JSON array.
+    /// Transform steps, stored as sent. The web UI writes an array of
+    /// `{"transform_id": string, "params": object}` objects.
     pub steps: serde_json::Value,
-    /// When the row was inserted.
+    /// When the recipe was created, as an RFC 3339 timestamp in UTC.
+    #[serde(with = "crate::utc_rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2026-12-14T14:03:07.123456Z")]
     pub created_on: PrimitiveDateTime,
-    /// When the row was last modified, if ever.
+    /// When the recipe was last changed, as an RFC 3339 timestamp in UTC;
+    /// `null` if it never was.
+    #[serde(with = "crate::utc_rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, example = "2026-12-14T15:20:41Z")]
     pub updated_at: Option<PrimitiveDateTime>,
 }
 
@@ -51,8 +63,10 @@ pub struct NewRecipe {
     pub name: String,
     /// Free-form description.
     pub description: Option<String>,
-    /// User creating the recipe.
+    /// Username of the user creating the recipe.
     pub author: String,
+    /// User creating the recipe.
+    pub author_id: Option<Uuid>,
     /// Who can see the recipe.
     pub scope: RecipeScope,
     /// Search tags.
@@ -69,8 +83,8 @@ pub struct NewRecipe {
 pub async fn insert_recipe(pool: &PgPool, new_recipe: NewRecipe) -> Result<Recipe> {
     sqlx::query_as::<_, Recipe>(
         r#"
-        INSERT INTO "recipes" (name, description, author, scope, tags, steps)
-        VALUES ($1, $2, $3, $4, $5, $6)
+        INSERT INTO "recipes" (name, description, author, scope, tags, steps, author_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         RETURNING *
         "#,
     )
@@ -80,6 +94,7 @@ pub async fn insert_recipe(pool: &PgPool, new_recipe: NewRecipe) -> Result<Recip
     .bind(&new_recipe.scope)
     .bind(&new_recipe.tags)
     .bind(&new_recipe.steps)
+    .bind(new_recipe.author_id)
     .fetch_one(pool)
     .await
     .map_err(|e| {
@@ -246,4 +261,32 @@ pub async fn delete_recipe(pool: &PgPool, id: Uuid) -> Result<Option<Recipe>> {
     .fetch_optional(pool)
     .await
     .map_err(|e| RecipeError::DeleteFailed { source: e }.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use time::macros::datetime;
+
+    use super::*;
+
+    #[test]
+    fn timestamps_serialize_as_utc_rfc3339() {
+        let recipe = Recipe {
+            id: Uuid::nil(),
+            name: "r".into(),
+            description: None,
+            author: "a".into(),
+            author_id: None,
+            scope: RecipeScope::Shared,
+            tags: vec![],
+            steps: serde_json::json!([]),
+            created_on: datetime!(2026-12-14 9:03:07.5),
+            updated_at: None,
+        };
+        let json = serde_json::to_value(&recipe).unwrap();
+        assert_eq!(json["created_on"], "2026-12-14T09:03:07.5Z");
+        assert_eq!(json["updated_at"], serde_json::Value::Null);
+        let back: Recipe = serde_json::from_value(json).unwrap();
+        assert_eq!(back.created_on, recipe.created_on);
+    }
 }

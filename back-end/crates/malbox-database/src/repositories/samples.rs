@@ -1,7 +1,8 @@
 //! `samples`: deduplicated submitted files, identified by their hashes.
 
+use crate::Viewer;
 use crate::error::{Result, SampleError};
-use sqlx::{AssertSqlSafe, FromRow, PgPool, postgres::PgDatabaseError, query_as};
+use sqlx::{AssertSqlSafe, FromRow, PgPool, QueryBuilder, postgres::PgDatabaseError, query_as};
 use time::OffsetDateTime;
 
 /// Hashes and metadata of a file to register as a sample.
@@ -198,6 +199,31 @@ pub async fn fetch_sample_by_id(pool: &PgPool, id: i64) -> Result<Option<SampleE
         }
         .into()
     })
+}
+
+/// Whether the sample exists and some task visible to `viewer` contains it.
+///
+/// # Errors
+///
+/// Returns [`SampleError::FetchFailed`] when the query fails.
+pub async fn is_sample_visible(pool: &PgPool, viewer: &Viewer, sample_id: i64) -> Result<bool> {
+    let mut qb: QueryBuilder<sqlx::Postgres> =
+        QueryBuilder::new("SELECT EXISTS (SELECT 1 FROM samples s WHERE s.id = ");
+    qb.push_bind(sample_id);
+    qb.push(" AND ");
+    viewer.push_sample_predicate(&mut qb, "s.id");
+    qb.push(")");
+    qb.build_query_scalar::<bool>()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| {
+            SampleError::FetchFailed {
+                hash: sample_id.to_string(),
+                message: "Failed to check sample visibility".to_string(),
+                source: e,
+            }
+            .into()
+        })
 }
 
 /// Batch-load samples by id. Used by the task list to attach sample info

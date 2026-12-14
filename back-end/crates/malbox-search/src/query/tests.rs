@@ -1,5 +1,6 @@
 use std::ops::Bound;
 
+use malbox_database::Viewer;
 use time::macros::datetime;
 
 use super::*;
@@ -167,8 +168,18 @@ fn parse_errors() {
     );
 }
 
+fn typed_as(viewer: &Viewer, index: SearchIndex, q: &str) -> Result<TypedQuery, SearchError> {
+    type_query(
+        index,
+        viewer,
+        &p(q),
+        &|_| false,
+        datetime!(2026-11-28 12:00 UTC),
+    )
+}
+
 fn typed(index: SearchIndex, q: &str) -> Result<TypedQuery, SearchError> {
-    type_query(index, &p(q), &|_| false, datetime!(2026-11-28 12:00 UTC))
+    typed_as(&Viewer::All, index, q)
 }
 
 fn typed_ok(index: SearchIndex, q: &str) -> TypedQuery {
@@ -226,6 +237,7 @@ fn typing() {
     assert!(
         type_query(
             SearchIndex::Results,
+            &Viewer::All,
             &p("summary:foo~1"),
             &|_| true,
             datetime!(2026-11-28 12:00 UTC)
@@ -268,6 +280,24 @@ fn typing() {
 }
 
 #[test]
+fn sample_report_content_needs_every_task() {
+    let user = Viewer::User(uuid::Uuid::nil());
+    for q in [
+        "network.domain:evil.example",
+        "_exists_:label",
+        "-ttp:T1059",
+    ] {
+        assert!(
+            invalid_message(typed_as(&user, SearchIndex::Samples, q))
+                .contains("search it on the results index"),
+            "{q}"
+        );
+        typed_ok(SearchIndex::Samples, q);
+        assert!(typed_as(&user, SearchIndex::Results, q).is_ok(), "{q}");
+    }
+}
+
+#[test]
 fn bare_terms_expand_over_default_fields() {
     let q = typed_ok(SearchIndex::Samples, "ABC");
     let TypedQuery::Or(items) = q else {
@@ -276,6 +306,18 @@ fn bare_terms_expand_over_default_fields() {
     assert_eq!(items.len(), 5);
     assert_eq!(pred_of(&items[0]), &TypedPredicate::KeywordEq("abc".into()));
     assert_eq!(items[4], TypedQuery::IndicatorAny("ABC".into()));
+
+    let user = Viewer::User(uuid::Uuid::nil());
+    let TypedQuery::Or(items) = typed_as(&user, SearchIndex::Samples, "ABC").expect("type") else {
+        panic!("expected Or");
+    };
+    assert_eq!(items.len(), 4);
+    assert!(
+        items
+            .iter()
+            .all(|q| matches!(q, TypedQuery::Field { field, .. } if !field.indicator)),
+        "{items:?}"
+    );
 
     let TypedQuery::Or(items) = typed_ok(SearchIndex::Results, "comm*") else {
         panic!("expected Or");

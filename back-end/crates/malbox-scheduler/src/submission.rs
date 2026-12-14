@@ -5,7 +5,7 @@ use std::sync::Arc;
 use malbox_database::repositories::artifacts::{self, NewArtifact, TaskArtifact};
 use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_database::repositories::samples::{self, Sample, SampleEntity};
-use malbox_database::repositories::tasks::{self, NewTask, Task};
+use malbox_database::repositories::tasks::{self, NewTask, Task, TaskVisibility};
 use malbox_identify::Identification;
 use malbox_utils::BlobStore;
 use malbox_utils::blob::StorageError;
@@ -19,6 +19,15 @@ use crate::error::{Result, SchedulerError};
 use crate::params::{DetonateMode, SubmissionParams};
 use crate::plan::{DetonationRequest, SUBMISSION_PROFILE, TaskSelection, selected_guest_plugins};
 use crate::routing::RoutingTable;
+
+/// The user a task belongs to.
+#[derive(Debug, Clone)]
+pub struct TaskOwner {
+    /// Database id of the user; the authority for access checks.
+    pub id: Uuid,
+    /// Login name, stored on the task as a label.
+    pub username: String,
+}
 
 /// A validated submission: the root sample plus the user's choices.
 #[derive(Debug)]
@@ -43,8 +52,10 @@ pub struct NewSubmission {
     pub snapshot_id: Option<Uuid>,
     /// Requested machine for an explicit root detonation.
     pub machine_id: Option<i32>,
-    /// User that submitted the task.
-    pub owner: Option<String>,
+    /// Submitting user; `None` only for unowned tasks, which must be `Instance`.
+    pub owner: Option<TaskOwner>,
+    /// Who besides the owner may see the task.
+    pub visibility: TaskVisibility,
     /// Free-form labels attached to the task.
     pub tags: Option<Vec<String>>,
     /// Analysis options chosen at submission time.
@@ -94,7 +105,9 @@ pub async fn create_task(
             deadline,
             sample_id: Some(sub.sample.id),
             parent_task_id: sub.parent_task_id,
-            owner: sub.owner.as_deref(),
+            owner: sub.owner.as_ref().map(|o| o.username.as_str()),
+            owner_id: sub.owner.as_ref().map(|o| o.id),
+            visibility: sub.visibility,
             tags: sub.tags.as_deref(),
             shared_data: &shared_data,
         },

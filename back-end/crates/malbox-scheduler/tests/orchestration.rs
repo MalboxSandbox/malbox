@@ -20,7 +20,7 @@ use malbox_database::repositories::artifacts::{self, TaskArtifact};
 use malbox_database::repositories::jobs::{self, Job, NewJob};
 use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_database::repositories::samples::{self, Sample};
-use malbox_database::repositories::tasks::{self, Task, TaskState};
+use malbox_database::repositories::tasks::{self, Task, TaskState, TaskVisibility};
 use malbox_identify::{Identification, Identify, IdentifyTrace};
 use malbox_plugin_internal::manager::handle::{OutputFormat, PluginOutput, TaskProgress};
 use malbox_plugin_manifest::{ConnectorConfig, Stage};
@@ -559,6 +559,7 @@ impl Env {
                 snapshot_id: None,
                 machine_id: None,
                 owner: None,
+                visibility: TaskVisibility::Instance,
                 tags: None,
                 params,
                 parent_task_id: None,

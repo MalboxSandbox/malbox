@@ -1,13 +1,13 @@
 //! Artifact tree, job listing and per-artifact control endpoints.
 
 use axum::{
-    Json, Router,
+    Json,
     body::Body,
     extract::{Path, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
 };
+use malbox_auth::Permission;
 use malbox_database::repositories::{
     artifacts::{
         ArtifactEdge, TaskArtifact, fetch_artifact, fetch_task_artifacts, fetch_task_edges,
@@ -15,7 +15,7 @@ use malbox_database::repositories::{
     },
     jobs::{Job, fetch_task_jobs},
     plugin_reports::{DbClassification, fetch_plugin_reports_for_task},
-    tasks::{Task, fetch_task},
+    tasks::Task,
 };
 use malbox_scheduler::{
     CacheUse, DescendantPolicy, JobProgress, PriorityScope, ensure_sample_for_artifact,
@@ -29,78 +29,133 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::super::AppState;
+use super::access::{ReadableTask, WritableTask};
 use super::control_error;
-use super::create::{SubmitOptionsBody, created_response, identify_blocking, submit};
+use super::create::{
+    SubmitOptions, SubmitOptionsBody, created_response, identify_blocking, submit,
+};
+use crate::http::auth::principal::Principal;
+use crate::http::auth::routes::{Access, Routes};
 use crate::http::{Result, error::Error};
 
-pub(crate) fn router() -> Router<AppState> {
-    Router::new()
-        .route("/v1/tasks/{id}/tree", get(get_tree))
-        .route("/v1/tasks/{id}/jobs", get(get_jobs))
-        .route(
+pub(crate) fn routes() -> Routes {
+    let read = Access::Permission(Permission::TaskRead);
+    let control = Access::Permission(Permission::TaskControl);
+    Routes::new()
+        .get("/v1/tasks/{id}/tree", read, get_tree)
+        .get("/v1/tasks/{id}/jobs", read, get_jobs)
+        .patch(
             "/v1/tasks/{id}/artifacts/{artifact_id}",
-            axum::routing::patch(patch_artifact),
+            control,
+            patch_artifact,
         )
-        .route(
+        .get(
             "/v1/tasks/{id}/artifacts/{artifact_id}/content",
-            get(get_artifact_content),
+            Access::Permission(Permission::ArtifactDownload),
+            get_artifact_content,
         )
-        .route(
+        .post(
             "/v1/tasks/{id}/artifacts/{artifact_id}/cancel",
-            post(cancel_artifact),
+            control,
+            cancel_artifact,
         )
-        .route(
+        .post(
             "/v1/tasks/{id}/artifacts/{artifact_id}/rescan",
-            post(rescan_artifact),
+            control,
+            rescan_artifact,
         )
-        .route(
+        .post(
             "/v1/tasks/{id}/artifacts/{artifact_id}/promote",
-            post(promote_artifact),
+            Access::Permission(Permission::TaskCreate),
+            promote_artifact,
         )
-        .route("/v1/tasks/{id}/jobs/{job_id}/cancel", post(cancel_job))
+        .post("/v1/tasks/{id}/jobs/{job_id}/cancel", control, cancel_job)
 }
 
 // ---------------------------------------------------------------------------
 // DTOs
 // ---------------------------------------------------------------------------
 
-#[derive(Serialize)]
+/// An artifact's verdict over the plugin reports about it.
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = ArtifactVerdict)]
 struct ArtifactVerdictDto {
+    /// Most severe classification of the reports: `clean`, `unknown`,
+    /// `suspicious` or `malicious`.
     classification: String,
+    /// Highest threat score (0-100) of the reports; `null` when none has a score.
     score: Option<i16>,
 }
 
-#[derive(Serialize)]
+/// A file of the task: the submitted sample or one produced during analysis.
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = Artifact)]
 struct ArtifactDto {
+    /// Artifact id.
     id: i64,
+    /// SHA-256 of the content, lowercase hex. Unique within the task.
     sha256: String,
+    /// Content size in bytes.
     size_bytes: i64,
+    /// `true` when the artifact is analysed by plugins; `false` when it is
+    /// only stored.
     analyze: bool,
+    /// Sample registered for an analysed artifact; `null` for a stored-only one.
     sample_id: Option<i64>,
+    /// Distance from the root artifact, which has depth 0.
     depth: i32,
+    /// Malbox artifact type, for example `executable/windows/pe32`.
     artifact_type: String,
+    /// Detected MIME type.
     mime: String,
+    /// Analysis state: `stored`, `dropped`, `pending`, `running`, `done` or `canceled`.
     state: String,
+    /// Which limit prevented analysis (`too_large`, `max_depth`,
+    /// `max_artifacts` or `max_total_bytes`); `null` when no limit applied.
     drop_reason: Option<String>,
+    /// Scheduling priority of the artifact's jobs; higher runs first.
     priority: i64,
+    /// What canceled the artifact (`user`, `parent_canceled`, `task_canceled`,
+    /// `task_deadline` or `artifact_deadline`); `null` unless it was canceled.
     canceled_by: Option<String>,
+    /// Task most recently created by promoting this artifact; `null` if it was
+    /// never promoted.
     promoted_task_id: Option<i32>,
+    /// Display name: the name on the artifact's earliest incoming edge, the
+    /// task target for the root, or the SHA-256 when there is none.
     name: String,
+    /// Relation of the earliest incoming edge (`extracted`, `dropped`,
+    /// `unpacked`, `memdump`, `downloaded`, `pcap` or `output`); `root` for the root.
     relation: String,
+    /// Verdict of the plugin reports about this artifact; `null` until a
+    /// report carries a classification.
     verdict: Option<ArtifactVerdictDto>,
+    /// Path of `GET /v1/tasks/{id}/artifacts/{artifact_id}/content`; `null`
+    /// when the content was not stored.
     content_url: Option<String>,
-    /// How the type was identified; `None` for artifacts created before
-    /// traces were recorded.
+    /// How the type was identified; `null` for artifacts created before
+    /// identification traces were recorded.
+    #[schema(value_type = Option<malbox_identify::IdentifyTrace>)]
     identification: Option<serde_json::Value>,
 }
 
-#[derive(Serialize)]
+/// A parent-to-child link between two artifacts. An artifact can have several
+/// parents.
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = ArtifactEdge)]
 struct EdgeDto {
+    /// Artifact the child was derived from.
     parent_artifact_id: i64,
+    /// Artifact derived from the parent.
     child_artifact_id: i64,
+    /// How the child was produced: `extracted`, `dropped`, `unpacked`,
+    /// `memdump`, `downloaded`, `pcap` or `output`.
     relation: String,
+    /// Name the child had in the parent, for example an archive entry path.
     name: Option<String>,
+    /// Job that produced the child, if a job did.
     source_job_id: Option<i64>,
+    /// Plugin that produced the child, if a plugin did.
     source_plugin: Option<String>,
 }
 
@@ -117,34 +172,60 @@ impl From<ArtifactEdge> for EdgeDto {
     }
 }
 
-#[derive(Serialize)]
+/// One plugin's work on one artifact.
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = TaskJob)]
 struct JobDto {
+    /// Job id.
     id: i64,
+    /// Artifact the job analyses.
     artifact_id: i64,
+    /// Where the job runs: `host` or `detonation`.
     kind: String,
+    /// Plugin that runs the job.
     analyzer: String,
+    /// Analysis stage: `filter`, `extract`, `static`, `dynamic`, `post`,
+    /// `review` or `final` (task connectors).
     stage: String,
+    /// Job state: `blocked`, `ready`, `running`, `completed`, `failed`,
+    /// `skipped`, `cached` or `canceled`.
     state: String,
+    /// Attempts started so far.
     attempts: i16,
+    /// Attempts allowed before the job fails for good.
     max_attempts: i16,
+    /// Times the job was reset by a rescan.
     reruns: i16,
+    /// Failure category of the last attempt: `recoverable`,
+    /// `nonrecoverable`, `timeout` or `machine_lost`.
     error_class: Option<String>,
+    /// Failure message of the last attempt.
     error_message: Option<String>,
+    /// Job whose cached result this job reused.
     cached_from_job_id: Option<i64>,
+    /// Machine assigned to a detonation job.
     machine_id: Option<i32>,
+    /// When the current attempt started (RFC 3339).
+    #[schema(format = DateTime)]
     started_on: Option<String>,
+    /// When the job finished (RFC 3339).
+    #[schema(format = DateTime)]
     completed_on: Option<String>,
-    /// Latest progress of each plugin of the running job, sorted by plugin;
-    /// empty when none.
+    /// Latest progress of each plugin of the running job, sorted by plugin
+    /// name; empty when the job is not running or reported no progress.
     progress: Vec<ProgressDto>,
 }
 
 /// Latest progress one plugin reported for a running job.
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = PluginProgress)]
 struct ProgressDto {
+    /// Plugin that reported the progress; for detonations, the guest plugin.
     plugin: String,
-    /// Completion fraction in `[0.0, 1.0]`.
+    /// Completion fraction from `0.0` to `1.0`.
+    #[schema(minimum = 0.0, maximum = 1.0)]
     progress: f64,
+    /// Status message the plugin attached, at most 512 bytes.
     message: String,
 }
 
@@ -194,25 +275,25 @@ fn job_dtos(state: &AppState, task_id: i32, jobs: Vec<Job>) -> Vec<JobDto> {
         .collect()
 }
 
-#[derive(Serialize)]
+/// A task's artifacts, the links between them, and their jobs.
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = ArtifactTree)]
 struct TreeResponse {
+    /// Task id.
     task_id: i32,
+    /// Id of the root artifact (the submitted sample); `null` if the task has none.
     root_artifact_id: Option<i64>,
+    /// Every artifact of the task, oldest first.
     artifacts: Vec<ArtifactDto>,
+    /// Every parent-to-child link, oldest first.
     edges: Vec<EdgeDto>,
+    /// Every job of the task, oldest first.
     jobs: Vec<JobDto>,
 }
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-async fn load_task(state: &AppState, task_id: i32) -> Result<Task> {
-    fetch_task(&state.pool, task_id)
-        .await
-        .map_err(|e| Error::Internal(e.to_string()))?
-        .ok_or(Error::NotFound)
-}
 
 async fn load_artifact(state: &AppState, task_id: i32, artifact_id: i64) -> Result<TaskArtifact> {
     match fetch_artifact(&state.pool, artifact_id)
@@ -257,11 +338,36 @@ fn content_url(task_id: i32, a: &TaskArtifact) -> Option<String> {
 // Read endpoints
 // ---------------------------------------------------------------------------
 
+/// Get a task's artifact tree
+///
+/// Returns every artifact of the task, the parent-to-child links between
+/// them, and every job, with the live progress of running jobs. Fetch it when
+/// you start following a task's events, and again after a `resync` event.
+#[utoipa::path(
+    get,
+    path = "/v1/tasks/{id}/tree",
+    tag = "artifacts",
+    operation_id = "get_artifact_tree",
+    params(("id" = i32, Path, description = "Task id.")),
+    responses(
+        (status = 200, description = "The task's artifact tree.", body = TreeResponse),
+        (
+            status = 400,
+            description = "The task id is not an integer.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 404,
+            description = "No task with this id is visible to you.",
+            body = crate::http::openapi::ErrorBody
+        ),
+    )
+)]
 async fn get_tree(
+    ReadableTask(task): ReadableTask,
     State(state): State<AppState>,
-    Path(task_id): Path<i32>,
 ) -> Result<Json<TreeResponse>> {
-    let task = load_task(&state, task_id).await?;
+    let task_id = task.id;
     let db = |e: malbox_database::error::DatabaseError| Error::Internal(e.to_string());
     let artifacts = fetch_task_artifacts(&state.pool, task_id)
         .await
@@ -328,22 +434,103 @@ async fn get_tree(
     }))
 }
 
+/// List a task's jobs
+///
+/// Returns every job of the task, oldest first, with the live progress of
+/// running jobs. The same jobs are part of `GET /v1/tasks/{id}/tree`.
+#[utoipa::path(
+    get,
+    path = "/v1/tasks/{id}/jobs",
+    tag = "jobs",
+    operation_id = "list_task_jobs",
+    params(("id" = i32, Path, description = "Task id.")),
+    responses(
+        (status = 200, description = "The task's jobs.", body = Vec<JobDto>),
+        (
+            status = 400,
+            description = "The task id is not an integer.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 404,
+            description = "No task with this id is visible to you.",
+            body = crate::http::openapi::ErrorBody
+        ),
+    )
+)]
 async fn get_jobs(
+    ReadableTask(task): ReadableTask,
     State(state): State<AppState>,
-    Path(task_id): Path<i32>,
 ) -> Result<Json<Vec<JobDto>>> {
-    load_task(&state, task_id).await?;
+    let task_id = task.id;
     let jobs = fetch_task_jobs(&state.pool, task_id)
         .await
         .map_err(|e| Error::Internal(e.to_string()))?;
     Ok(Json(job_dtos(&state, task_id, jobs)))
 }
 
+/// Raw file content.
+// Hand-written: utoipa describes byte vectors as integer arrays.
+struct FileContent;
+
+impl utoipa::PartialSchema for FileContent {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        use utoipa::openapi::schema::{KnownFormat, ObjectBuilder, SchemaFormat, Type};
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .format(Some(SchemaFormat::KnownFormat(KnownFormat::Binary)))
+            .into()
+    }
+}
+
+impl utoipa::ToSchema for FileContent {}
+
+/// Download an artifact
+///
+/// Streams the stored content of an artifact as an attachment. The
+/// `Content-Type` is the artifact's detected MIME type, and the file name in
+/// `Content-Disposition` is the artifact's name with unsafe characters
+/// removed, or its SHA-256. Any task you can see qualifies; ownership is not
+/// required.
+#[utoipa::path(
+    get,
+    path = "/v1/tasks/{id}/artifacts/{artifact_id}/content",
+    tag = "artifacts",
+    operation_id = "download_artifact",
+    params(
+        ("id" = i32, Path, description = "Task id."),
+        ("artifact_id" = i64, Path, description = "Artifact id."),
+    ),
+    responses(
+        (
+            status = 200,
+            description = "The artifact's content.",
+            body = inline(FileContent),
+            content_type = "application/octet-stream",
+            headers(
+                ("Content-Disposition" = String, description = "`attachment; filename=\"<name>\"`."),
+                ("Content-Length" = i64, description = "Content size in bytes."),
+            )
+        ),
+        (
+            status = 400,
+            description = "A path id is not an integer.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 404,
+            description = "No task with this id is visible to you, the task has no such \
+                artifact, or the artifact's content was not stored.",
+            body = crate::http::openapi::ErrorBody
+        ),
+    )
+)]
 async fn get_artifact_content(
+    ReadableTask(task): ReadableTask,
     State(state): State<AppState>,
-    Path((task_id, artifact_id)): Path<(i32, i64)>,
+    Path((_task_id, artifact_id)): Path<(i32, i64)>,
 ) -> Result<Response> {
-    let task = load_task(&state, task_id).await?;
+    let task_id = task.id;
     let artifact = load_artifact(&state, task_id, artifact_id).await?;
     if artifact.storage_path.is_none() {
         return Err(Error::NotFound);
@@ -385,54 +572,231 @@ async fn get_artifact_content(
 // Control endpoints
 // ---------------------------------------------------------------------------
 
-#[derive(Deserialize, Default)]
+/// How to cancel an artifact.
+#[derive(Deserialize, Default, utoipa::ToSchema)]
+#[schema(as = CancelArtifactRequest)]
 struct CancelArtifactBody {
+    /// What happens to the artifact's descendants. Defaults to `cancel`.
     #[serde(default)]
     descendants: DescendantPolicy,
 }
 
+/// Body of a successful artifact or job cancellation.
+#[derive(Serialize, utoipa::ToSchema)]
+struct Canceled {
+    /// Always `canceled`.
+    #[schema(example = "canceled")]
+    status: &'static str,
+}
+
+const CANCELED: Canceled = Canceled { status: "canceled" };
+
+/// Cancel an artifact
+///
+/// Cancels the artifact's unfinished jobs, including running ones, and marks
+/// it `canceled` with `canceled_by: user`. With `descendants: cancel` (the
+/// default), each child whose parents are all canceled is canceled too, with
+/// `canceled_by: parent_canceled`, recursively. The body is optional: send
+/// none, and no `Content-Type`, for the defaults.
+///
+/// You must own the task or hold `task:all`.
+#[utoipa::path(
+    post,
+    path = "/v1/tasks/{id}/artifacts/{artifact_id}/cancel",
+    tag = "artifacts",
+    operation_id = "cancel_artifact",
+    params(
+        ("id" = i32, Path, description = "Task id."),
+        ("artifact_id" = i64, Path, description = "Artifact id."),
+    ),
+    request_body = Option<CancelArtifactBody>,
+    responses(
+        (status = 200, description = "The artifact was canceled.", body = Canceled),
+        (
+            status = 400,
+            description = "A path id is not an integer, or the body is not valid JSON.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 403,
+            description = "You can see the task but neither own it nor hold `task:all`.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 404,
+            description = "No task with this id is visible to you, or the task has no \
+                such artifact.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 409,
+            description = "The task or the artifact has already finished.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 415,
+            description = "A body was sent without `Content-Type: application/json`.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 422,
+            description = "`descendants` is neither `cancel` nor `keep`.",
+            body = crate::http::openapi::ErrorBody
+        ),
+    )
+)]
 async fn cancel_artifact(
+    WritableTask(task): WritableTask,
     State(state): State<AppState>,
-    Path((task_id, artifact_id)): Path<(i32, i64)>,
+    Path((_task_id, artifact_id)): Path<(i32, i64)>,
     body: Option<Json<CancelArtifactBody>>,
-) -> Result<Json<serde_json::Value>> {
+) -> Result<Json<Canceled>> {
     let body = body.map(|Json(b)| b).unwrap_or_default();
     state
         .orchestrator
-        .cancel_artifact(task_id, artifact_id, body.descendants)
+        .cancel_artifact(task.id, artifact_id, body.descendants)
         .await
         .map_err(control_error)?;
-    Ok(Json(serde_json::json!({ "status": "canceled" })))
+    Ok(Json(CANCELED))
 }
 
+/// Cancel a job
+///
+/// Cancels one job of the task. A queued job is canceled at once; a running
+/// job is told to stop. Other jobs of the artifact continue.
+///
+/// You must own the task or hold `task:all`.
+#[utoipa::path(
+    post,
+    path = "/v1/tasks/{id}/jobs/{job_id}/cancel",
+    tag = "jobs",
+    operation_id = "cancel_job",
+    params(
+        ("id" = i32, Path, description = "Task id."),
+        ("job_id" = i64, Path, description = "Job id."),
+    ),
+    responses(
+        (status = 200, description = "The job was canceled.", body = Canceled),
+        (
+            status = 400,
+            description = "A path id is not an integer.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 403,
+            description = "You can see the task but neither own it nor hold `task:all`.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 404,
+            description = "No task with this id is visible to you, or the task has no \
+                such job.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 409,
+            description = "The task or the job has already finished.",
+            body = crate::http::openapi::ErrorBody
+        ),
+    )
+)]
 async fn cancel_job(
+    WritableTask(task): WritableTask,
     State(state): State<AppState>,
-    Path((task_id, job_id)): Path<(i32, i64)>,
-) -> Result<Json<serde_json::Value>> {
+    Path((_task_id, job_id)): Path<(i32, i64)>,
+) -> Result<Json<Canceled>> {
     state
         .orchestrator
-        .cancel_job(task_id, job_id)
+        .cancel_job(task.id, job_id)
         .await
         .map_err(control_error)?;
-    Ok(Json(serde_json::json!({ "status": "canceled" })))
+    Ok(Json(CANCELED))
 }
 
-#[derive(Deserialize)]
+/// New priority of an artifact.
+#[derive(Deserialize, utoipa::ToSchema)]
+#[schema(as = ArtifactPriorityChange)]
 struct PatchArtifactBody {
+    /// New scheduling priority; higher runs first.
     priority: i64,
+    /// Also apply the priority to every descendant. Defaults to `false`.
     #[serde(default)]
     subtree: bool,
 }
 
+/// Body of a successful priority change.
+#[derive(utoipa::ToSchema)]
+#[expect(dead_code, reason = "describes the JSON built by `patch_artifact`")]
+struct PriorityUpdated {
+    /// Always `updated`.
+    #[schema(example = "updated")]
+    status: String,
+    /// The priority that was set.
+    priority: i64,
+}
+
+/// Change an artifact's priority
+///
+/// Sets the artifact's priority and that of its queued (`blocked` or `ready`)
+/// jobs; running and finished jobs keep theirs. With `subtree: true`, the same
+/// applies to every descendant.
+///
+/// You must own the task or hold `task:all`.
+#[utoipa::path(
+    patch,
+    path = "/v1/tasks/{id}/artifacts/{artifact_id}",
+    tag = "artifacts",
+    operation_id = "update_artifact_priority",
+    params(
+        ("id" = i32, Path, description = "Task id."),
+        ("artifact_id" = i64, Path, description = "Artifact id."),
+    ),
+    request_body = PatchArtifactBody,
+    responses(
+        (status = 200, description = "The priority was changed.", body = PriorityUpdated),
+        (
+            status = 400,
+            description = "A path id is not an integer, or the body is not valid JSON.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 403,
+            description = "You can see the task but neither own it nor hold `task:all`.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 404,
+            description = "No task with this id is visible to you, or the task has no \
+                such artifact.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 409,
+            description = "The task has already finished.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 415,
+            description = "The request lacks `Content-Type: application/json`.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 422,
+            description = "`priority` is missing or not an integer.",
+            body = crate::http::openapi::ErrorBody
+        ),
+    )
+)]
 async fn patch_artifact(
+    WritableTask(task): WritableTask,
     State(state): State<AppState>,
-    Path((task_id, artifact_id)): Path<(i32, i64)>,
+    Path((_task_id, artifact_id)): Path<(i32, i64)>,
     Json(body): Json<PatchArtifactBody>,
 ) -> Result<Json<serde_json::Value>> {
     state
         .orchestrator
         .set_artifact_priority(
-            task_id,
+            task.id,
             artifact_id,
             body.priority,
             if body.subtree {
@@ -452,12 +816,25 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Deserialize)]
+/// What to rescan.
+#[derive(Deserialize, utoipa::ToSchema)]
+#[schema(as = RescanRequest)]
 struct RescanBody {
+    /// Plugins to run again; empty (the default) means every plugin.
     #[serde(default)]
     plugins: Vec<String>,
+    /// Run the jobs even when a cached result exists. Defaults to `true`.
     #[serde(default = "default_true")]
+    #[schema(default = true)]
     ignore_cache: bool,
+}
+
+/// Body of an accepted rescan.
+#[derive(Serialize, utoipa::ToSchema)]
+struct RescanQueued {
+    /// Always `queued`.
+    #[schema(example = "queued")]
+    status: &'static str,
 }
 
 impl Default for RescanBody {
@@ -469,16 +846,80 @@ impl Default for RescanBody {
     }
 }
 
+/// Rescan an artifact
+///
+/// Runs plugins on the artifact again, within the same task:
+///
+/// - For an analysed artifact, its finished jobs of the named plugins (all
+///   plugins when `plugins` is empty) are reset and run again. Jobs still
+///   queued or running are left alone.
+/// - For a stored-only artifact, the artifact is analysed now: it is
+///   registered as a sample and gets jobs from the named plugins, or from
+///   every routed plugin.
+///
+/// A finished task is reopened (`running`), even a canceled one, and its task
+/// connectors run again once it completes. A rejected rescan (`404`, `409`)
+/// leaves the task as it was. Progress is reported through the event stream.
+/// The body is optional: send none, and no `Content-Type`, for the defaults.
+///
+/// You must own the task or hold `task:all`.
+#[utoipa::path(
+    post,
+    path = "/v1/tasks/{id}/artifacts/{artifact_id}/rescan",
+    tag = "artifacts",
+    operation_id = "rescan_artifact",
+    params(
+        ("id" = i32, Path, description = "Task id."),
+        ("artifact_id" = i64, Path, description = "Artifact id."),
+    ),
+    request_body = Option<RescanBody>,
+    responses(
+        (status = 202, description = "The rescan was queued.", body = RescanQueued),
+        (
+            status = 400,
+            description = "A path id is not an integer, or the body is not valid JSON.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 403,
+            description = "You can see the task but neither own it nor hold `task:all`.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 404,
+            description = "No task with this id is visible to you, or the task has no \
+                such artifact.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 409,
+            description = "The artifact's content was not stored, or no finished job \
+                matches `plugins`.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 415,
+            description = "A body was sent without `Content-Type: application/json`.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 422,
+            description = "A body key has the wrong type.",
+            body = crate::http::openapi::ErrorBody
+        ),
+    )
+)]
 async fn rescan_artifact(
+    WritableTask(task): WritableTask,
     State(state): State<AppState>,
-    Path((task_id, artifact_id)): Path<(i32, i64)>,
+    Path((_task_id, artifact_id)): Path<(i32, i64)>,
     body: Option<Json<RescanBody>>,
 ) -> Result<Response> {
     let body = body.map(|Json(b)| b).unwrap_or_default();
     state
         .orchestrator
         .rescan_artifact(
-            task_id,
+            task.id,
             artifact_id,
             body.plugins,
             if body.ignore_cache {
@@ -491,25 +932,91 @@ async fn rescan_artifact(
         .map_err(control_error)?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(serde_json::json!({ "status": "queued" })),
+        Json(RescanQueued { status: "queued" }),
     )
         .into_response())
 }
 
+/// Promote an artifact to a task
+///
+/// Submits the artifact's stored content as a new task whose parent is this
+/// task, and records the new task as the artifact's `promoted_task_id`. The
+/// body takes the same submission options as the JSON form of `POST /v1/tasks`,
+/// without `source`; send none, and no `Content-Type`, for the defaults. The
+/// new task belongs to you and takes this task's visibility unless the
+/// options set one. Promotion works on finished tasks too.
+///
+/// You must own this task or hold `task:all`. Use a rescan instead to keep the
+/// analysis within this task.
+#[utoipa::path(
+    post,
+    path = "/v1/tasks/{id}/artifacts/{artifact_id}/promote",
+    tag = "artifacts",
+    operation_id = "promote_artifact",
+    params(
+        ("id" = i32, Path, description = "Task id."),
+        ("artifact_id" = i64, Path, description = "Artifact id."),
+    ),
+    request_body = Option<SubmitOptionsBody>,
+    responses(
+        (
+            status = 201,
+            description = "The new task was created and queued.",
+            body = super::create::CreateTaskResponse
+        ),
+        (
+            status = 400,
+            description = "A path id is not an integer, or the body is not valid JSON.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 403,
+            description = "You can see the task but neither own it nor hold `task:all`.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 404,
+            description = "No task with this id is visible to you, or the task has no \
+                such artifact.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 409,
+            description = "The artifact's content was not stored.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 415,
+            description = "A body was sent without `Content-Type: application/json`.",
+            body = crate::http::openapi::ErrorBody
+        ),
+        (
+            status = 422,
+            description = "An option is invalid: `visibility`, `platform`, `snapshot_id`, \
+                `machine_id`, `timeout` or `params.*` (keyed by field, `errors`). A missing \
+                or mistyped key answers with a single `error` message instead.",
+            body = crate::http::openapi::UnprocessableBody
+        ),
+    )
+)]
 #[tracing::instrument(skip_all, fields(task_id = tracing::field::Empty))]
 async fn promote_artifact(
+    WritableTask(task): WritableTask,
     State(state): State<AppState>,
-    Path((task_id, artifact_id)): Path<(i32, i64)>,
+    principal: Principal,
+    Path((_task_id, artifact_id)): Path<(i32, i64)>,
     body: Option<Json<SubmitOptionsBody>>,
 ) -> Result<Response> {
-    let options = body.map(|Json(b)| b).unwrap_or_default();
-    let task = load_task(&state, task_id).await?;
+    let mut options = body.map(|Json(b)| b).unwrap_or_default();
+    let task_id = task.id;
     let artifact = load_artifact(&state, task_id, artifact_id).await?;
     if artifact.storage_path.is_none() {
         return Err(Error::Conflict(
             "artifact has no stored content".to_string(),
         ));
     }
+    let target_filename = options.target_filename.take();
+    let opts = SubmitOptions::from(options).validate(&state).await?;
 
     let sample = ensure_sample_for_artifact(state.orchestrator.core(), &artifact)
         .await
@@ -519,7 +1026,7 @@ async fn promote_artifact(
         .await
         .map_err(|e| Error::Internal(e.to_string()))?;
     let (name, _) = artifact_label(&task, &artifact, &edges);
-    let target = options.target_filename.clone().unwrap_or(name);
+    let target = target_filename.unwrap_or(name);
 
     let data = state
         .blobs
@@ -534,13 +1041,16 @@ async fn promote_artifact(
     let identification =
         identify_blocking(Arc::clone(&state.identifier), data, Some(target.clone())).await?;
 
+    // The new task belongs to the caller and inherits the parent's
+    // visibility unless the body sets one.
     let (new_task, root) = submit(
         &state,
+        &principal,
         sample.clone(),
         identification,
         target,
-        options.into(),
-        Some(task_id),
+        opts,
+        Some(&task),
     )
     .await?;
 

@@ -6,8 +6,11 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-/// Outcome of a provision run (`provision_run_status` Postgres enum).
-#[derive(sqlx::Type, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Outcome of a provisioning run. Serialized capitalized: `Running`,
+/// `Success` or `Failed`.
+// Mirrors the `provision_run_status` Postgres enum; serde has no
+// `rename_all`, so the JSON names keep the variant case.
+#[derive(sqlx::Type, Debug, Clone, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 #[sqlx(type_name = "provision_run_status", rename_all = "lowercase")]
 #[expect(
     clippy::exhaustive_enums,
@@ -15,37 +18,39 @@ use uuid::Uuid;
               the schema"
 )]
 pub enum ProvisionRunStatus {
-    /// The provisioner is still executing.
+    /// The step is still running.
     Running,
-    /// The provisioner finished successfully.
+    /// The step finished successfully.
     Success,
-    /// The provisioner failed or was interrupted.
+    /// The step failed or was interrupted.
     Failed,
 }
 
-/// A row of the `provision_runs` table.
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize)]
+/// One provisioning step run against a machine.
+// A row of the `provision_runs` table.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ProvisionRun {
-    /// Database primary key.
+    /// Run ID.
     pub id: Uuid,
-    /// Machine the provisioner ran against.
+    /// Machine the step ran against.
     pub machine_id: i32,
-    /// Name of the provisioner that ran.
+    /// Provisioner that ran the step, for example `ansible`.
     pub provisioner: String,
     /// Outcome of the run.
     pub status: ProvisionRunStatus,
-    /// Provisioner configuration the run used.
+    /// Provisioner configuration the step used.
+    #[schema(value_type = Option<Object>)]
     pub config: Option<serde_json::Value>,
-    /// Output captured from the provisioner.
+    /// For a failed run, the error message as a JSON string; `null` otherwise.
     pub output: Option<serde_json::Value>,
     /// Failure reason, for failed runs.
     pub error_message: Option<String>,
-    /// Snapshot taken after a successful run.
+    /// Snapshot created by a successful run that requested one, or `null`.
     pub snapshot_id: Option<Uuid>,
-    /// When the run started.
+    /// When the run started (RFC 3339).
     #[serde(with = "time::serde::rfc3339::option")]
     pub created_at: Option<OffsetDateTime>,
-    /// When the run row was last modified.
+    /// When the run was last modified (RFC 3339).
     #[serde(with = "time::serde::rfc3339::option")]
     pub updated_at: Option<OffsetDateTime>,
 }

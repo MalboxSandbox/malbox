@@ -7,8 +7,11 @@ use sqlx::{AssertSqlSafe, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-/// Guest CPU architecture (`machine_arch` Postgres enum).
-#[derive(sqlx::Type, Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+/// Guest CPU architecture.
+// Mirrors the `machine_arch` Postgres enum.
+#[derive(
+    sqlx::Type, Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq, utoipa::ToSchema,
+)]
 #[sqlx(type_name = "machine_arch", rename_all = "lowercase")]
 #[serde(rename_all = "lowercase")]
 #[expect(
@@ -23,8 +26,11 @@ pub enum MachineArch {
     X64,
 }
 
-/// Guest operating system (`machine_platform` Postgres enum).
-#[derive(sqlx::Type, Debug, Serialize, Deserialize, Default, Clone, Hash, Eq, PartialEq)]
+/// Guest operating system.
+// Mirrors the `machine_platform` Postgres enum.
+#[derive(
+    sqlx::Type, Debug, Serialize, Deserialize, Default, Clone, Hash, Eq, PartialEq, utoipa::ToSchema,
+)]
 #[sqlx(type_name = "machine_platform", rename_all = "lowercase")]
 #[serde(rename_all = "lowercase")]
 #[expect(
@@ -63,10 +69,12 @@ impl std::str::FromStr for MachinePlatform {
     }
 }
 
-/// Machine lifecycle status (`machine_status` Postgres enum).
-#[derive(Debug, Clone, PartialEq, Eq, sqlx::Type, Serialize, Deserialize)]
+/// Machine lifecycle status.
+// Mirrors the `machine_status` Postgres enum.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::Type, Serialize, Deserialize, utoipa::ToSchema)]
 #[sqlx(type_name = "machine_status", rename_all = "lowercase")]
 #[serde(rename_all = "lowercase")]
+#[schema(as = MachineStatus)]
 #[expect(
     clippy::exhaustive_enums,
     reason = "mirrors the `machine_status` Postgres enum; matched exhaustively by \
@@ -85,7 +93,7 @@ pub enum MachineStatusDb {
     Reverting,
     /// Being torn down.
     Deleting,
-    /// Unusable until startup reconcile; see `error_message`.
+    /// Unusable until the daemon restarts and reconciles it; see `error_message`.
     Failed,
 }
 
@@ -107,10 +115,12 @@ impl From<malbox_config::Arch> for MachineArch {
     }
 }
 
-/// A row of the `machines` table.
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize)]
+/// An analysis machine.
+// A row of the `machines` table.
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Machine {
-    /// Database primary key; `None` only before insertion.
+    /// Machine ID. Always set in API responses.
+    // `None` only before insertion.
     pub id: Option<i32>,
     /// Unique machine name.
     pub name: String,
@@ -120,29 +130,29 @@ pub struct Machine {
     pub arch: MachineArch,
     /// Guest operating system.
     pub platform: MachinePlatform,
-    /// Guest IP address reported by the provider.
+    /// Guest IP address reported by the provider, or `null` before it has one.
     pub ip: Option<String>,
     /// Operator tags that detonation filters can require.
     pub tags: Option<Vec<String>>,
     /// Lifecycle status.
     pub status: MachineStatusDb,
-    /// Image the machine was built from.
+    /// ID of the image the machine was built from.
     pub image_id: Option<Uuid>,
-    /// Name of the provider that manages the VM.
+    /// Name of the provider that manages the machine.
     pub provider: Option<String>,
-    /// The provider's own identifier for the VM.
+    /// The provider's own identifier for the machine.
     pub provider_id: Option<String>,
-    /// When the provider last reported the machine.
+    /// When the provider last reported the machine (RFC 3339).
     #[serde(with = "time::serde::rfc3339::option")]
     pub last_seen: Option<OffsetDateTime>,
-    /// Task the machine is assigned to, while `assigned`.
+    /// Task the machine is running, while `status` is `assigned`.
     pub current_task_id: Option<i32>,
-    /// Reason for the last failure, while `failed`.
+    /// Reason for the last failure, while `status` is `failed`.
     pub error_message: Option<String>,
-    /// When the row was inserted.
+    /// When the machine was created (RFC 3339).
     #[serde(with = "time::serde::rfc3339::option")]
     pub created_at: Option<OffsetDateTime>,
-    /// When the row was last modified.
+    /// When the machine was last modified (RFC 3339).
     #[serde(with = "time::serde::rfc3339::option")]
     pub updated_at: Option<OffsetDateTime>,
     /// Virtual CPU count.
@@ -153,7 +163,8 @@ pub struct Machine {
     pub disk_size_mb: Option<i64>,
     /// Name of the image the machine was built from.
     pub image_name: Option<String>,
-    /// Hash of the provider config the machine was built with, to detect drift.
+    /// Hash of the provider configuration the machine was built with; a
+    /// change means the configuration has drifted from the machine.
     pub provider_config_hash: Option<String>,
 }
 

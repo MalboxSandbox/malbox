@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::str::FromStr;
 
+use malbox_database::Viewer;
 use malbox_plugin_sdk::IndicatorKind;
 
 use crate::index::SearchIndex;
@@ -131,6 +132,11 @@ pub const SOURCES: &[&str] = &["static", "dynamic"];
 /// Pseudo default field meaning "any indicator value" (the `search_indicators`
 /// table in `PostgreSQL`, the `indicator_values` field in `OpenSearch`).
 pub const ANY_INDICATOR: &str = "indicator_values";
+
+/// Document key holding the audience tokens of the document's tasks (the SQL
+/// function `task_acl`). Deliberately not a registered field: queries cannot
+/// name it, and only `TypedQuery::Visible` filters on it.
+pub(crate) const ACL: &str = "acl";
 
 /// `OpenSearch` field holding every custom indicator as one keyword term per
 /// value, built by [`custom_indicator_term`]: a single fixed field keeps the
@@ -279,10 +285,34 @@ pub fn resolve(index: SearchIndex, name: &str) -> Option<FieldDef> {
         .map(|k| indicator_field(&k))
 }
 
-/// Fields searched by a bare term; [`ANY_INDICATOR`] stands for every indicator value.
-pub fn default_fields(index: SearchIndex) -> &'static [&'static str] {
+/// Whether `viewer` may search report content (indicators, labels, TTPs) on
+/// `index`. A sample document merges the reports of every task on the
+/// sample, so only a viewer who sees every task may search them there; on
+/// the results index the access filter applies to each report itself.
+pub fn searches_reports(index: SearchIndex, viewer: &Viewer) -> bool {
+    index != SearchIndex::Samples || matches!(viewer, Viewer::All)
+}
+
+/// Why `viewer` may not name `field` on `index`, if [`searches_reports`]
+/// denies them its report content.
+pub(crate) fn withheld(index: SearchIndex, viewer: &Viewer, field: &FieldDef) -> Option<String> {
+    let report_content = field.indicator || matches!(field.name.as_ref(), "label" | "ttp");
+    (report_content && !searches_reports(index, viewer)).then(|| {
+        format!(
+            "`{}` searches report content; search it on the results index",
+            field.name
+        )
+    })
+}
+
+const SAMPLE_DEFAULTS: [&str; 5] = ["sha256", "sha1", "md5", "sha512", ANY_INDICATOR];
+
+/// Fields searched by a bare term for `viewer`; [`ANY_INDICATOR`] stands for
+/// every indicator value, and is left out where [`searches_reports`] denies it.
+pub fn default_fields(index: SearchIndex, viewer: &Viewer) -> &'static [&'static str] {
     match index {
-        SearchIndex::Samples => &["sha256", "sha1", "md5", "sha512", ANY_INDICATOR],
+        SearchIndex::Samples if searches_reports(index, viewer) => &SAMPLE_DEFAULTS,
+        SearchIndex::Samples => &SAMPLE_DEFAULTS[..SAMPLE_DEFAULTS.len() - 1],
         SearchIndex::Tasks => &["target", "tag", "owner", "sha256"],
         SearchIndex::Results => &["summary", "label", ANY_INDICATOR],
     }
@@ -310,6 +340,27 @@ mod tests {
         );
         assert!(resolve(SearchIndex::Tasks, "network.domain").is_none());
         assert!(resolve(SearchIndex::Samples, "nope").is_none());
+    }
+
+    #[test]
+    fn sample_report_content_is_withheld_from_users() {
+        let user = Viewer::User(uuid::Uuid::nil());
+        for name in ["network.domain", "custom.my_tag", "label", "ttp"] {
+            let f = resolve(SearchIndex::Samples, name).expect(name);
+            assert_eq!(
+                withheld(SearchIndex::Samples, &user, &f),
+                Some(format!(
+                    "`{name}` searches report content; search it on the results index"
+                ))
+            );
+            assert_eq!(withheld(SearchIndex::Samples, &Viewer::All, &f), None);
+        }
+        let plugin = resolve(SearchIndex::Samples, "plugin").expect("plugin");
+        assert_eq!(withheld(SearchIndex::Samples, &user, &plugin), None);
+        let label = resolve(SearchIndex::Results, "label").expect("label");
+        assert_eq!(withheld(SearchIndex::Results, &user, &label), None);
+        assert!(!default_fields(SearchIndex::Samples, &user).contains(&ANY_INDICATOR));
+        assert!(default_fields(SearchIndex::Samples, &Viewer::All).contains(&ANY_INDICATOR));
     }
 
     #[test]

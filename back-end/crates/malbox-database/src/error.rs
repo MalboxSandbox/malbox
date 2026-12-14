@@ -72,6 +72,31 @@ pub enum DatabaseError {
     /// A custom transform repository operation failed.
     #[error("{0}")]
     CustomTransform(#[from] CustomTransformError),
+    /// A user, session, API key or audit repository operation failed.
+    #[error("{0}")]
+    Auth(#[from] AuthError),
+}
+
+/// Failures of operations on the `users`, `user_roles`, `sessions`, `api_keys`
+/// and `audit_events` tables.
+#[derive(Error, Debug)]
+#[non_exhaustive]
+pub enum AuthError {
+    /// A user with this username already exists.
+    #[error("username is already taken")]
+    UsernameTaken,
+    /// The user already has an API key with this name.
+    #[error("an API key with this name already exists")]
+    KeyNameTaken,
+    /// The statement failed.
+    #[error("{message}: {source}")]
+    QueryFailed {
+        /// Context describing which operation failed.
+        message: String,
+        /// Underlying driver error.
+        #[source]
+        source: sqlx::Error,
+    },
 }
 
 /// Failures of operations on the `machines` table.

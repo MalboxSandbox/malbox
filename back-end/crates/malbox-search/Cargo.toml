@@ -4,7 +4,9 @@ version.workspace = true
 edition = "2024"
 
 [dependencies]
+utoipa.workspace = true
 malbox-config = { path = "../malbox-config" }
+malbox-database = { path = "../malbox-database" }
 malbox-plugin-sdk = { path = "../malbox-plugin-sdk" }
 sqlx = { workspace = true }
 serde = { workspace = true }
@@ -21,7 +23,6 @@ url = "2"
 regex = { workspace = true }
 
 [dev-dependencies]
-malbox-database = { path = "../malbox-database" }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 uuid = { workspace = true }
 
