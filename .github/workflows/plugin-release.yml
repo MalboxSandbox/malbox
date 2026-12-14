@@ -1,0 +1,115 @@
+# Shared release workflow of malbox plugins. A plugin repository calls it on
+# a release tag; it packages the plugin with `malbox daemon plugin package`,
+# attests the build of every archive, publishes them as a GitHub release, and
+# asks the plugin registry to pick the release up.
+#
+#   jobs:
+#     release:
+#       permissions: { contents: write, id-token: write, attestations: write }
+#       uses: MalboxSandbox/malbox/.github/workflows/plugin-release.yml@dev
+#       with: { plugin-path: plugins/my-plugin, tag: "${{ github.ref_name }}" }
+#       secrets: { registry-token: "${{ secrets.REGISTRY_DISPATCH_TOKEN }}" }
+name: Plugin release
+
+on:
+  workflow_call:
+    inputs:
+      plugin-path:
+        description: Directory of the plugin (holds plugin.toml), relative to the repository root.
+        type: string
+        default: .
+      tag:
+        description: Release tag; must be v<version> or <name>-v<version> of plugin.toml.
+        type: string
+        required: true
+      malbox-ref:
+        description: Branch, tag or commit of MalboxSandbox/malbox whose CLI packages the plugin.
+        type: string
+        default: dev
+      registry:
+        description: Registry repository asked to publish the release.
+        type: string
+        default: MalboxSandbox/malbox-plugin-registry
+    secrets:
+      registry-token:
+        description: Token allowed to run workflows of the registry repository; without it the registry is not notified.
+        required: false
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    env:
+      P: ${{ inputs.plugin-path }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: MalboxSandbox/malbox/.github/actions/setup-malbox@dev
+        with:
+          ref: ${{ inputs.malbox-ref }}
+
+      - name: Plan the build
+        id: plan
+        run: |
+          malbox --format json daemon plugin package "$P" --list-targets > plan.json
+          {
+            echo "name=$(jq -r .name plan.json)"
+            echo "kind=$(jq -r .kind plan.json)"
+            echo "artifact=$(jq -r .artifact plan.json)"
+            echo "package=$(jq -r '.package // ""' plan.json)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build the host plugin (manylinux_2_28)
+        if: steps.plan.outputs.kind == 'host-native'
+        env:
+          ARTIFACT: ${{ steps.plan.outputs.artifact }}
+          PACKAGE: ${{ steps.plan.outputs.package }}
+        run: |
+          if [ ! -f "$P/Cargo.toml" ]; then
+            echo "::error::C++ host plugins are packaged locally with --cpp-sdk"
+            exit 1
+          fi
+          docker run --rm -v "$PWD:/work" -w /work quay.io/pypa/manylinux_2_28_x86_64 \
+            bash .malbox-src/.github/scripts/build-host-plugin.sh \
+            "$P" "$ARTIFACT" ".malbox-artifacts/$ARTIFACT" "$PACKAGE"
+          echo "ARTIFACT_ARGS=--artifact linux-x64=.malbox-artifacts/$ARTIFACT" >> "$GITHUB_ENV"
+
+      - name: Package
+        env:
+          SQLX_OFFLINE: "true"
+        run: |
+          # WASM, Python and guest targets build here: the dev shell has
+          # wasm32-wasip2, musl and mingw.
+          # shellcheck disable=SC2086
+          nix develop ./.malbox-src#backend --command malbox daemon plugin package "$P" \
+            --out dist --commit "$GITHUB_SHA" --expect-tag "$TAG" ${ARTIFACT_ARGS:-}
+
+      - name: Attest the build
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.tar.gz
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" dist/*.tar.gz dist/*.release.json \
+            --verify-tag --title "$TAG" --generate-notes
+
+      - name: Notify the registry
+        env:
+          GH_TOKEN: ${{ secrets.registry-token }}
+          REGISTRY: ${{ inputs.registry }}
+          PLUGIN: ${{ steps.plan.outputs.name }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "No registry-token secret; the registry is not notified."
+            exit 0
+          fi
+          gh workflow run publish-release.yml -R "$REGISTRY" \
+            -f repository="$GITHUB_REPOSITORY" -f tag="$TAG" -f plugin="$PLUGIN"

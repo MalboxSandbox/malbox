@@ -1,0 +1,41 @@
+name: Set up malbox
+description: >
+  Build the malbox CLI from source inside the malbox flake's dev shell and put
+  it on PATH. Release binaries link against the Nix store, so plugin and
+  registry workflows in other repositories build the CLI themselves.
+
+inputs:
+  ref:
+    description: Branch, tag or commit of MalboxSandbox/malbox to build.
+    required: false
+    default: dev
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7
+      with:
+        repository: MalboxSandbox/malbox
+        ref: ${{ inputs.ref }}
+        path: .malbox-src
+
+    - uses: cachix/install-nix-action@v32
+      with:
+        extra_nix_config: |
+          experimental-features = nix-command flakes
+
+    - uses: DeterminateSystems/magic-nix-cache-action@v15
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: .malbox-src/back-end
+
+    - name: Build the malbox CLI
+      shell: bash
+      env:
+        SQLX_OFFLINE: "true"
+      run: |
+        # Built from back-end/ so its .cargo/config.toml (host target triple) applies.
+        nix develop ./.malbox-src#backend --command bash -c \
+          'cd .malbox-src/back-end && cargo build --release --locked -p malbox'
+        echo "$PWD/.malbox-src/back-end/target/x86_64-unknown-linux-gnu/release" >> "$GITHUB_PATH"
