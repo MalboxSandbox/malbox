@@ -1,4 +1,4 @@
-plugin_api = 3.0
+plugin_api = 3.1
 malbox-plugin-transport/src/lib.rs: pub const REPORT_RESULT_NAME : & str = "report" ;
 malbox-plugin-transport/src/lib.rs: pub const SHARED_RESULT_NAME : & str = "malbox.shared" ;
 malbox-plugin-transport/src/lib.rs: pub const DROP_RESULT_NAME : & str = "malbox.drop" ;
@@ -103,7 +103,7 @@ malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , Partia
 malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Default , PartialEq , Deserialize)] # [serde (deny_unknown_fields , default)] pub struct DetonationConfig { pub helper : BTreeMap < String , String > , pub wrap : Vec < String > , pub capabilities : BTreeSet < DetonatorCapability > , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , PartialOrd , Ord , Hash , Deserialize , Serialize)] # [serde (rename_all = "lowercase")] # [non_exhaustive] pub enum DetonatorCapability { Suspend , Pid , Exit , Kill , }
 malbox-plugin-manifest/src/manifest.rs: const HELPER_PLATFORMS : [& str ; 2] = ["windows-x64" , "linux-x64"] ;
-malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , PartialEq , Eq , Deserialize)] # [serde (deny_unknown_fields)] pub struct BuildConfig { # [serde (default)] pub package : Option < String > , # [serde (default)] pub artifact : Option < String > , # [serde (default = "all_platforms")] pub platforms : Vec < String > , }
+malbox-plugin-manifest/src/manifest.rs: # [derive (Debug , Clone , Default , PartialEq , Eq , Deserialize)] # [serde (deny_unknown_fields)] pub struct BuildConfig { # [serde (default)] pub package : Option < String > , # [serde (default)] pub artifact : Option < String > , # [serde (default)] pub platforms : Option < Vec < String > > , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Deserialize)] struct ApiProbe { plugin : Option < ApiProbeInfo > , isolation : Option < serde :: de :: IgnoredAny > , package : Option < serde :: de :: IgnoredAny > , }
 malbox-plugin-manifest/src/manifest.rs: # [derive (Deserialize)] struct ApiProbeInfo { api : Option < ApiVersion > , }
 malbox-plugin-manifest/src/runtime.rs: # [derive (Debug , Clone , Default , Deserialize)] # [serde (deny_unknown_fields)] pub struct StashConfig { # [serde (default)] pub threshold_bytes : Option < usize > , # [serde (default)] pub ttl_secs : Option < u64 > , }
