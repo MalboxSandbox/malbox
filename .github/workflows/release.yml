@@ -195,9 +195,28 @@ jobs:
         name: frontend-web
         path: front-end/malbox-web-*.tar.gz
 
+  build-compose-bundle:
+    name: Package compose bundle
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Package bundle
+      run: |
+        VERSION="${GITHUB_REF_NAME}"
+        sed -i "s/^MALBOX_VERSION=.*/MALBOX_VERSION=${VERSION}/" deploy/compose/.env.example
+        tar czf "malbox-compose-${VERSION}.tar.gz" -C deploy compose
+
+    - name: Upload artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: compose-bundle
+        path: malbox-compose-*.tar.gz
+
   release:
     name: Create GitHub Release
-    needs: [build-backend, build-python-sdk, build-cpp-sdk-linux, build-cpp-sdk-windows, build-frontend]
+    needs: [build-backend, build-python-sdk, build-cpp-sdk-linux, build-cpp-sdk-windows, build-frontend, build-compose-bundle]
     runs-on: blacksmith-4vcpu-ubuntu-2404
 
     steps:
