@@ -1,0 +1,140 @@
+# Additive area hints only. Types, triage states, and breaking changes are human decisions.
+'area: front-end':
+  - changed-files:
+      - any-glob-to-any-file: ['front-end/**']
+
+'area: back-end':
+  - changed-files:
+      - any-glob-to-any-file: ['back-end/**']
+
+'area: api':
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'back-end/crates/malbox-http/**'
+          - 'docs/openapi.json'
+          - 'docs/reference/api/**'
+
+'area: cli':
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'back-end/bin/malbox/**'
+          - 'back-end/crates/malbox-cli-common/**'
+          - 'docs/reference/cli/**'
+
+'area: orchestration':
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'back-end/crates/malbox-scheduler/**'
+          - 'back-end/crates/malbox-detonator-conformance/**'
+          - 'docs/orchestration/**'
+          - 'docs/sample-execution/**'
+          - 'docs/reference/orchestration/**'
+          - 'docs/reference/sample-execution/**'
+
+'area: database':
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'back-end/crates/malbox-database/**'
+          - 'back-end/.sqlx/**'
+
+'area: providers':
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'back-end/crates/malbox-provider-*/**'
+          - 'back-end/crates/malbox-machinery*/**'
+          - 'back-end/crates/malbox-container/**'
+          - 'docs/machines/providers.mdx'
+          - 'docs/reference/machinery/**'
+          - 'docs/reference/machines/**'
+
+'area: provisioners':
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'back-end/crates/malbox-provisioner-*/**'
+          - 'back-end/configuration/infrastructure/**'
+          - 'docs/machines/base-images.mdx'
+          - 'docs/machines/provisioning.mdx'
+
+'area: plugins':
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'back-end/crates/malbox-plugin-*/**'
+          - 'back-end/crates/malbox-wasm-sdk/**'
+          - 'back-end/crates/malbox-codegen/**'
+          - 'back-end/examples/plugins/**'
+          - 'docs/plugins/**'
+          - 'docs/host-plugins/**'
+          - 'docs/guest-plugins/**'
+          - 'docs/plugin-guides/**'
+          - 'docs/reference/plugins/**'
+          - 'docs/reference/host-plugins/**'
+          - 'docs/reference/guest-plugins/**'
+
+'area: plugin-sdks':
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'back-end/crates/malbox-plugin-sdk*/**'
+          - 'back-end/crates/malbox-plugin-macros/**'
+          - 'back-end/crates/malbox-plugin-transport/**'
+          - 'back-end/crates/malbox-codegen/**'
+          - 'back-end/crates/malbox-wasm-sdk/**'
+          - 'back-end/scripts/test-python-plugins.sh'
+          - 'docs/plugin-guides/creating-a-*-plugin.mdx'
+          - '.github/workflows/*-plugin-sdk.yml'
+
+'area: connectors':
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'back-end/crates/malbox-connector-sdk/**'
+          - 'docs/host-plugins/connectors.mdx'
+          - 'docs/plugin-guides/creating-a-connector.mdx'
+
+'area: guest':
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'back-end/crates/malbox-guest-profile/**'
+          - 'back-end/crates/malbox-build-preset/**'
+          - 'back-end/crates/malbox-launch/**'
+          - 'back-end/examples/plugins/guest-*/**'
+          - 'docs/guest-plugins/**'
+          - 'docs/reference/guest/**'
+          - 'docs/reference/guest-plugins/**'
+
+'area: deployment':
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'deploy/**'
+          - 'flake.nix'
+          - 'flake.lock'
+          - '.envrc'
+          - 'back-end/.envrc'
+          - 'front-end/.envrc'
+          - 'back-end/process-compose.yaml'
+          - 'back-end/crates/malbox-installer/**'
+          - 'back-end/scripts/install.*'
+          - 'back-end/scripts/container-dev/**'
+          - 'docs/installation/**'
+          - 'docs/contributing/dev-environment.mdx'
+
+'area: ci':
+  - changed-files:
+      - any-glob-to-any-file: ['.github/**']
+
+'area: security':
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'SECURITY.md'
+          - 'back-end/crates/malbox-auth/**'
+          - 'back-end/crates/malbox-pki/**'
+          - 'back-end/crates/malbox-container/seccomp/**'
+          - 'docs/authentication/**'
+
+'area: analysis':
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'back-end/crates/malbox-identify/**'
+          - 'back-end/crates/malbox-extract/**'
+          - 'back-end/crates/malbox-report/**'
+          - 'back-end/crates/malbox-search/**'
+          - 'docs/results/**'
+          - 'docs/reference/results/**'

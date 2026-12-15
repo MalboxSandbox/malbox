@@ -1,0 +1,103 @@
+# Source of truth for managed labels. Sync labels preserves labels not listed here.
+# Keep GitHub's familiar kind, resolution, and contributor labels.
+- name: bug
+  color: 'd73a4a'
+  description: Existing behavior is incorrect or broken.
+- name: enhancement
+  color: 'a2eeef'
+  description: A new capability or improvement to existing behavior.
+- name: documentation
+  color: '0075ca'
+  description: Documentation, examples, or contributor guidance.
+- name: dependencies
+  color: '0366d6'
+  description: Dependency updates, including libraries, SDKs, and GitHub Actions.
+- name: maintenance
+  color: 'ededed'
+  description: Refactoring, tests, tooling, or internal upkeep without a new feature.
+- name: performance
+  color: 'fbca04'
+  description: Throughput, latency, resource usage, or scalability.
+- name: question
+  color: 'd876e3'
+  description: A usage question or clarification rather than a confirmed defect.
+- name: duplicate
+  color: 'cfd3d7'
+  description: Already tracked elsewhere; link the canonical issue or pull request.
+- name: invalid
+  color: 'e4e669'
+  description: Not applicable to this project or not a valid issue.
+- name: wontfix
+  color: 'ffffff'
+  description: Deliberately declined; explain the decision when closing.
+- name: good first issue
+  color: '7057ff'
+  description: A bounded, documented task with a clear approach suitable for a new contributor.
+- name: help wanted
+  color: '008672'
+  description: Ready for outside contributions with enough context to get started.
+- name: breaking change
+  color: 'b60205'
+  description: Requires migration of a public API, configuration, schema, CLI, or plugin contract.
+
+# Areas describe ownership boundaries, not implementation languages.
+# Specific back-end areas may be combined with the back-end umbrella.
+- name: 'area: front-end'
+  color: '1d76db'
+  description: Web interface, client behavior, and UI components.
+- name: 'area: back-end'
+  color: '1d76db'
+  description: Back-end umbrella covering the daemon and shared services.
+- name: 'area: api'
+  color: '1d76db'
+  description: HTTP API contracts, endpoints, and OpenAPI specification.
+- name: 'area: cli'
+  color: '1d76db'
+  description: CLI commands, arguments, and terminal output.
+- name: 'area: orchestration'
+  color: '1d76db'
+  description: Scheduling, task lifecycle, detonation, and sample execution.
+- name: 'area: database'
+  color: '1d76db'
+  description: Persistence, queries, migrations, and database schema.
+- name: 'area: providers'
+  color: '1d76db'
+  description: Machinery and execution providers, including libvirt and containers.
+- name: 'area: provisioners'
+  color: '1d76db'
+  description: Guest image creation and provisioning, including Ansible and Packer.
+- name: 'area: plugins'
+  color: '1d76db'
+  description: Host and guest plugin runtime, registry, manifests, and example plugins.
+- name: 'area: plugin-sdks'
+  color: '1d76db'
+  description: Plugin SDKs, code generation, transport, macros, and WASM interfaces.
+- name: 'area: connectors'
+  color: '1d76db'
+  description: External-service integrations and the connector SDK.
+- name: 'area: guest'
+  color: '1d76db'
+  description: Guest profiles, build presets, launch behavior, and guest-side integration.
+- name: 'area: deployment'
+  color: '1d76db'
+  description: Installation, packaging, containers, deployment, and development environments.
+- name: 'area: ci'
+  color: '1d76db'
+  description: GitHub Actions, repository automation, and release pipelines.
+- name: 'area: security'
+  color: '1d76db'
+  description: Public hardening, authentication, authorization, PKI, and isolation; report flaws privately.
+- name: 'area: analysis'
+  color: '1d76db'
+  description: Identification, extraction, reports, artifacts, and result search.
+
+# Maintainers manage these states; do not mirror GitHub's open/closed or PR review states.
+- name: 'status: needs-triage'
+  color: 'fbca04'
+  description: Awaiting initial maintainer assessment and area classification.
+- name: 'status: needs-info'
+  color: 'fbca04'
+  description: Progress needs specific information requested in a comment.
+- name: 'status: blocked'
+  color: 'fbca04'
+  description: Cannot proceed until a linked prerequisite or documented blocker is resolved.

@@ -10,9 +10,15 @@ updates:
     directory: "/back-end" # Location of package manifests
     schedule:
       interval: "weekly"
+    labels:
+      - dependencies
+      - 'area: back-end'
   # Maintain dependencies for GitHub Actions
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    labels:
+      - dependencies
+      - 'area: ci'
