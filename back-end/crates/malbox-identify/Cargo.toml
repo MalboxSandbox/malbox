@@ -25,7 +25,7 @@ tempfile = { workspace = true }
 arc-swap = "1.9.1"
 # structural refiners
 zip = { version = "9.9", default-features = false }
-cfb = "0.16"
+cfb = "0.17"
 csv = "1.4"
 url = "2"
 memchr = "2"
