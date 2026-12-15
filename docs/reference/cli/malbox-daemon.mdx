@@ -8,6 +8,8 @@ The `malbox daemon` subcommands manage the host-local daemon installation: insta
 
 Run these commands on the analysis host where the daemon is (or will be) installed. For analysis operations against a running daemon, use the top-level [`malbox`](/reference/cli/malbox) commands (`task`, `machine`, `image`, `plugin`).
 
+In the Malbox container images, `install`, `upgrade`, `start`, and `provider install`, `uninstall` and `rebuild` refuse to run, because compose runs the daemon and the image tag selects its version. See [Container installation](/installation/container).
+
 <Note>
   Earlier releases shipped a separate `malboxctl` binary for these commands. It has been consolidated into `malbox daemon`. The standalone daemon process is now called [`malboxd`](/reference/cli/malboxd).
 </Note>
@@ -230,7 +232,7 @@ You rarely need this: the daemon reindexes on its own after a backend change or 
 
 Manage which virtualization providers are compiled into the daemon.
 
-Providers are toggled in the `[providers]` section of the daemon config and compiled in as Cargo features. Changing the provider set requires rebuilding the installed binaries from the installed version's source.
+Providers are toggled in the `[providers]` section of the daemon config and compiled in as Cargo features. Every enabled provider must be compiled in, and the daemon can be built with more providers than the config enables. Enabling a provider the installed binaries were not built with requires rebuilding them from the installed version's source.
 
 ### provider list
 
