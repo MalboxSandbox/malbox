@@ -67,7 +67,7 @@ replicas = 0
 The daemon reads `password_file` and `ca_cert` at startup and refuses to start if either cannot be read. It does not wait for the cluster: if OpenSearch is unreachable, the daemon starts anyway, searches return HTTP 503, and the indexer keeps retrying in the background. New samples and reports are indexed once the cluster is back.
 
 <Note>
-  `malbox daemon install` can run a managed single-node OpenSearch for you, either installed natively from the official tarball or in a podman or docker container, with or without systemd. It listens on `http://127.0.0.1:9200` with the security plugin disabled, so it needs no `username`, `password_file`, or `ca_cert`. See [Search backend](/reference/cli/malbox-daemon#search-backend).
+  `malbox daemon install` can run a managed single-node OpenSearch for you, either installed natively from the official tarball or in a podman or docker container, with or without systemd. It listens on `http://127.0.0.1:9200` with the security plugin disabled, so it needs no `username`, `password_file`, or `ca_cert`. See [Search backend](/reference/cli/malbox-daemon#search-backend). The container installation runs the same instance from an overlay; see [Search with OpenSearch](/installation/container#search-with-opensearch).
 </Note>
 
 ## Switching backend

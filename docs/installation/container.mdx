@@ -14,7 +14,7 @@ icon: "container"
 
 ## How it works
 
-The compose bundle runs two services: `malboxd` (the daemon, with the web UI, every provider and the Ansible provisioner) and `postgres`. A third service, `toolchain`, runs one-shot plugin and guest builds on demand.
+The compose bundle runs two services: `malboxd` (the daemon, with the web UI, every provider and the Ansible provisioner) and `postgres`. A third service, `toolchain`, runs one-shot plugin and guest builds on demand. An optional overlay adds `opensearch` for the OpenSearch search backend.
 
 - The images never contain or run a hypervisor. The daemon reaches the host's libvirt or container engine through its socket, mounted into the container, and uses host networking to dial guests on their bridge addresses.
 - `/etc/malbox` (configuration and secrets) and `/var/lib/malbox` (images, plugins, PKI, state) are mounted at the **same paths** inside the container. libvirt opens image files at the paths the daemon stores, so these paths must not change.
@@ -46,7 +46,7 @@ The compose bundle runs two services: `malboxd` (the daemon, with the web UI, ev
     | --- | --- |
     | `MALBOX_VERSION` | Image tag: a release tag such as `v0.2.0`, `nightly` (the newest release, pre-releases included) or `latest` (the newest release without a pre-release suffix). Release bundles pin it to their release. |
     | `MALBOX_DB_PASSWORD` | Password of the PostgreSQL role `malbox`, for example from `openssl rand -hex 24`. Only read when the database volume is first created. |
-    | `COMPOSE_FILE` | `compose.yaml` plus the overlay of each provider you use: `compose.libvirt.yaml`, `compose.docker.yaml` or `compose.podman.yaml`, separated by `:` |
+    | `COMPOSE_FILE` | `compose.yaml` plus the overlay of each provider you use: `compose.libvirt.yaml`, `compose.docker.yaml` or `compose.podman.yaml`, and `compose.opensearch.yaml` for [OpenSearch search](#search-with-opensearch), separated by `:` |
   </Step>
   <Step title="Install the configuration">
     ```bash
@@ -118,6 +118,29 @@ Build guest plugin variants with the toolchain image, from a source directory un
 docker compose run --rm toolchain malbox daemon guest build --source /var/lib/malbox/src/<plugin>
 ```
 
+### Search with OpenSearch
+
+Search runs on PostgreSQL by default. `compose.opensearch.yaml` adds a single-node OpenSearch like the one `malbox daemon install` manages: OpenSearch 3.10.1 on `127.0.0.1:9200`, with the security plugin disabled and a 1 GB heap. Stop any other OpenSearch on port 9200 first.
+
+OpenSearch needs `vm.max_map_count` at 262144 or higher on the host:
+
+```bash
+sudo sysctl -w vm.max_map_count=262144
+echo 'vm.max_map_count=262144' | sudo tee /etc/sysctl.d/99-malbox-opensearch.conf
+```
+
+Add `compose.opensearch.yaml` to `COMPOSE_FILE` in `.env` and uncomment `[search]` and `[search.opensearch]` in `/etc/malbox/malbox.toml`. Then start OpenSearch and restart the daemon, which does not notice configuration changes on its own:
+
+```bash
+docker compose up -d && docker compose restart malboxd
+```
+
+The daemon logs indexer retries until OpenSearch answers, then reindexes existing samples into it; searches return partial results until it finishes. Follow progress with:
+
+```bash
+docker compose exec malboxd malbox daemon search status
+```
+
 ### Ansible
 
 The daemon runs `ansible-playbook` itself. Pass playbooks as absolute paths under `/etc/malbox` or `/usr/share/malbox/ansible/playbooks/...`, the bundled playbooks. Put SSH keys in `/etc/malbox/ssh/` and point Ansible at them by adding `ANSIBLE_PRIVATE_KEY_FILE` under `services.malboxd.environment` in `compose.yaml`:
@@ -154,4 +177,4 @@ docker compose down -v
 sudo rm -rf /etc/malbox /var/lib/malbox
 ```
 
-`down -v` deletes the database and cache volumes; removing the directories deletes configuration, secrets, images, plugins and the PKI.
+`down -v` deletes the database, cache and OpenSearch volumes; removing the directories deletes configuration, secrets, images, plugins and the PKI.
