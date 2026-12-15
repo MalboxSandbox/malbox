@@ -1,0 +1,59 @@
+# malbox in containers: malboxd and PostgreSQL here, hypervisors on the host.
+# Add the overlay of every provider you use through COMPOSE_FILE in .env.
+# /etc/malbox and /var/lib/malbox are mounted at the same paths as on the host:
+# libvirt opens image files at the paths the daemon stores.
+name: malbox
+
+x-malbox: &malbox
+  network_mode: host            # reach guest IPs on libvirt/engine bridges
+  shm_size: "1g"                # iceoryx2 shared memory for host plugins
+  security_opt: ["label=disable"]   # SELinux hosts: allow the socket and data mounts
+  environment:
+    PGPASSWORD: ${MALBOX_DB_PASSWORD:?set MALBOX_DB_PASSWORD in .env}
+  volumes:
+    - /etc/malbox:/etc/malbox
+    - /var/lib/malbox:/var/lib/malbox
+    - malbox-cache:/var/cache/malbox
+
+services:
+  postgres:
+    image: docker.io/library/postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: malbox
+      POSTGRES_PASSWORD: ${MALBOX_DB_PASSWORD:?set MALBOX_DB_PASSWORD in .env}
+      POSTGRES_DB: malbox
+    ports:
+      - "127.0.0.1:5433:5432"   # [database] port in malbox.toml
+    volumes:
+      - malbox-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "malbox", "-d", "malbox"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  malboxd:
+    <<: *malbox
+    image: ghcr.io/malboxsandbox/malbox:${MALBOX_VERSION:-nightly}
+    restart: unless-stopped
+    stop_grace_period: 45s      # daemon teardown takes up to 30 s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]   # [http] port
+      interval: 10s
+      timeout: 5s
+      start_period: 120s
+      retries: 6
+
+  # One-shot builds: docker compose run --rm toolchain malbox daemon ...
+  toolchain:
+    <<: *malbox
+    image: ghcr.io/malboxsandbox/malbox-toolchain:${MALBOX_VERSION:-nightly}
+    profiles: ["toolchain"]
+
+volumes:
+  malbox-postgres:
+  malbox-cache:

@@ -1,0 +1,5 @@
+# Container provider on rootful Podman.
+services:
+  malboxd:
+    volumes:
+      - /run/podman/podman.sock:/run/podman/podman.sock

@@ -1,0 +1,5 @@
+# libvirt/KVM provider: the host's libvirt daemons, reached through their sockets.
+services:
+  malboxd:
+    volumes:
+      - /run/libvirt:/run/libvirt

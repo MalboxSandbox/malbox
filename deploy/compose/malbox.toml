@@ -1,0 +1,41 @@
+# malbox daemon configuration for the container deployment.
+# Copy to /etc/malbox/malbox.toml. Paths are container paths; /etc/malbox and
+# /var/lib/malbox are mounted at the same paths on the host.
+
+[general]
+environment = "production"
+
+[http]
+# Host networking: 127.0.0.1 is the host's loopback. To expose malbox, use
+# "0.0.0.0" with tls_enabled/cert_path/key_path, or a reverse proxy.
+host = "127.0.0.1"
+port = 8080                       # also in compose.yaml's malboxd healthcheck
+web_dir = "/usr/share/malbox/web"
+
+[database]
+host = "127.0.0.1"
+port = 5433                       # compose.yaml publishes PostgreSQL on 127.0.0.1:5433
+user = "malbox"                   # password: PGPASSWORD, from MALBOX_DB_PASSWORD in .env
+
+# Enable the providers whose overlay is in COMPOSE_FILE; the image has all of them.
+[providers]
+enabled = ["libvirt"]
+
+[providers.libvirt]
+uri = "qemu:///system"
+# storage_pool = "default"
+
+# Container provider (compose.docker.yaml or compose.podman.yaml): add
+# "container" to enabled above and uncomment:
+# [providers.container]
+# socket = "unix:///var/run/docker.sock"   # Podman: unix:///run/podman/podman.sock
+
+[images]
+store_path = "/var/lib/malbox/images"
+
+[plugins]
+directory = "/var/lib/malbox/plugins"
+
+# Guest plugin transport; libvirt supports "grpc", the container provider "docker-exec".
+# [guest_access]
+# transport = "grpc"
