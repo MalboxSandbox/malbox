@@ -44,7 +44,7 @@ The compose bundle runs two services: `malboxd` (the daemon, with the web UI, ev
 
     | Variable | Description |
     | --- | --- |
-    | `MALBOX_VERSION` | Image tag; release bundles pin it to their release |
+    | `MALBOX_VERSION` | Image tag: a release tag such as `v0.2.0`, `nightly` (the newest release, pre-releases included) or `latest` (the newest release without a pre-release suffix). Release bundles pin it to their release. |
     | `MALBOX_DB_PASSWORD` | Password of the PostgreSQL role `malbox`, for example from `openssl rand -hex 24`. Only read when the database volume is first created. |
     | `COMPOSE_FILE` | `compose.yaml` plus the overlay of each provider you use: `compose.libvirt.yaml`, `compose.docker.yaml` or `compose.podman.yaml`, separated by `:` |
   </Step>
@@ -131,13 +131,21 @@ services:
 
 ### Upgrading
 
-Set `MALBOX_VERSION` in `.env` to the new tag, then:
+With a release tag in `MALBOX_VERSION`, set it to the new tag; `nightly` and `latest` move on their own. Then pull both images and recreate the daemon:
 
 ```bash
-docker compose pull && docker compose up -d
+docker compose --profile toolchain pull && docker compose up -d
 ```
 
+`docker compose up -d` alone keeps the cached `nightly` or `latest` image, and `docker compose pull` without the profile skips the toolchain image, which leaves plugin and guest builds on the previous release.
+
 Migrations run when the daemon starts. An older image refuses a newer database schema, so there is no downgrade.
+
+Each image records its release in a label:
+
+```bash
+docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' ghcr.io/malboxsandbox/malbox:nightly
+```
 
 ### Uninstalling
 
