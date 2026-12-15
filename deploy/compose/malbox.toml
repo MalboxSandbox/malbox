@@ -17,6 +17,14 @@ host = "127.0.0.1"
 port = 5433                       # compose.yaml publishes PostgreSQL on 127.0.0.1:5433
 user = "malbox"                   # password: PGPASSWORD, from MALBOX_DB_PASSWORD in .env
 
+# Search runs on PostgreSQL. For OpenSearch, add compose.opensearch.yaml to
+# COMPOSE_FILE and uncomment:
+# [search]
+# backend = "opensearch"
+#
+# [search.opensearch]
+# url = "http://127.0.0.1:9200"   # compose.opensearch.yaml publishes OpenSearch here
+
 # Enable the providers whose overlay is in COMPOSE_FILE; the image has all of them.
 [providers]
 enabled = ["libvirt"]

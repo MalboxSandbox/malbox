@@ -1,0 +1,24 @@
+# OpenSearch search backend: a single-node cluster like the instance
+# `malbox daemon install` manages. Enable it with [search] in malbox.toml.
+services:
+  opensearch:
+    image: docker.io/opensearchproject/opensearch:3.10.1   # OPENSEARCH_VERSION in malbox-installer
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"          # plain HTTP on the host loopback, no credentials
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g"
+    ports:
+      - "127.0.0.1:9200:9200"   # [search.opensearch] url in malbox.toml
+    volumes:
+      - malbox-opensearch:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9200/_cluster/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 120s
+      retries: 6
+
+volumes:
+  malbox-opensearch:

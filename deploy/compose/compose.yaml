@@ -1,5 +1,6 @@
 # malbox in containers: malboxd and PostgreSQL here, hypervisors on the host.
-# Add the overlay of every provider you use through COMPOSE_FILE in .env.
+# Add the overlay of every provider you use, and compose.opensearch.yaml for the
+# OpenSearch search backend, through COMPOSE_FILE in .env.
 # /etc/malbox and /var/lib/malbox are mounted at the same paths as on the host:
 # libvirt opens image files at the paths the daemon stores.
 name: malbox

@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
-/// Single source of the managed `OpenSearch` version (image tag and tarball).
+/// Single source of the managed `OpenSearch` version (image tag and tarball);
+/// `deploy/compose/compose.opensearch.yaml` pins the same image.
 macro_rules! opensearch_version {
     () => {
         "3.10.1"
