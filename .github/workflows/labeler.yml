@@ -21,6 +21,6 @@ jobs:
     steps:
       # No checkout or execution of PR code: this event has write access even for forks.
       # Labeler reads its configuration from the trusted base repository via the API.
-      - uses: actions/labeler@v6
+      - uses: actions/labeler@v7
         with:
           sync-labels: false
