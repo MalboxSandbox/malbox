@@ -370,15 +370,23 @@
         ln -s ${pkgs.nix-ld}/libexec/nix-ld lib64/ld-linux-x86-64.so.2
       '';
 
+      # Image tag and version label: the release tag CI passes in MALBOX_IMAGE_VERSION (read
+      # only with --impure), else the Cargo version, which every pre-release shares.
+      imageVersion =
+        let
+          releaseTag = builtins.getEnv "MALBOX_IMAGE_VERSION";
+        in
+        if releaseTag == "" then version else releaseTag;
+
       imageLabels = {
         "org.opencontainers.image.source" = "https://github.com/MalboxSandbox/malbox";
-        "org.opencontainers.image.version" = version;
+        "org.opencontainers.image.version" = imageVersion;
       };
 
       # Runtime image: malboxd as root, hypervisors reached through host sockets.
       malboxImage = pkgs.dockerTools.buildLayeredImage {
         name = "ghcr.io/malboxsandbox/malbox";
-        tag = version;
+        tag = imageVersion;
         contents = runtimeContents;
         extraCommands = imageExtraCommands;
         config = {
@@ -398,7 +406,7 @@
       # One-shot builds of plugin sources and guest variants.
       malboxToolchainImage = pkgs.dockerTools.buildLayeredImage {
         name = "ghcr.io/malboxsandbox/malbox-toolchain";
-        tag = version;
+        tag = imageVersion;
         contents = runtimeContents ++ [
           rustToolchain
           pkgs.gcc
