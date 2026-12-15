@@ -8,7 +8,7 @@ The `malbox daemon` subcommands manage the host-local daemon installation: insta
 
 Run these commands on the analysis host where the daemon is (or will be) installed. For analysis operations against a running daemon, use the top-level [`malbox`](/reference/cli/malbox) commands (`task`, `machine`, `image`, `plugin`).
 
-In the Malbox container images, `install`, `upgrade`, `start`, and `provider install`, `uninstall` and `rebuild` refuse to run, because compose runs the daemon and the image tag selects its version. See [Container installation](/installation/container).
+In the Malbox container images, `install`, `upgrade` and `start` refuse to run, as do `provider install`, `provider uninstall` and `provider rebuild`. Compose runs the daemon, and the image tag selects its version. See [Container installation](/installation/container).
 
 <Note>
   Earlier releases shipped a separate `malboxctl` binary for these commands. It has been consolidated into `malbox daemon`. The standalone daemon process is now called [`malboxd`](/reference/cli/malboxd).
