@@ -1,0 +1,54 @@
+name: Container - Build & Publish
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  images:
+    name: Build and publish container images
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - uses: cachix/install-nix-action@v32
+      with:
+        extra_nix_config: |
+          experimental-features = nix-command flakes
+
+    - uses: DeterminateSystems/magic-nix-cache-action@v15
+
+    - name: Build images
+      run: |
+        nix build .#malbox-image --out-link malbox-image
+        nix build .#malbox-toolchain-image --out-link malbox-toolchain-image
+
+    - name: Log in to GHCR
+      if: github.ref_type == 'tag'
+      uses: docker/login-action@v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    # Tags mirror the installer channels: `nightly` is the newest release of any
+    # kind, `latest` the newest release without a pre-release suffix.
+    - name: Push images
+      if: github.ref_type == 'tag'
+      run: |
+        VERSION="${GITHUB_REF_NAME}"
+        TAGS="${VERSION} nightly"
+        if [[ "${VERSION}" != *-* ]]; then TAGS="${TAGS} latest"; fi
+        for image in malbox malbox-toolchain; do
+          loaded=$(docker load --input "${image}-image" | sed -n 's/^Loaded image: //p')
+          for tag in ${TAGS}; do
+            docker tag "${loaded}" "ghcr.io/malboxsandbox/${image}:${tag}"
+            docker push "ghcr.io/malboxsandbox/${image}:${tag}"
+          done
+        done
