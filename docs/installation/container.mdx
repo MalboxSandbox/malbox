@@ -137,7 +137,7 @@ With a release tag in `MALBOX_VERSION`, set it to the new tag; `nightly` and `la
 docker compose --profile toolchain pull && docker compose up -d
 ```
 
-`docker compose up -d` alone keeps the cached `nightly` or `latest` image, and `docker compose pull` without the profile skips the toolchain image, which leaves plugin and guest builds on the previous release.
+`docker compose up -d` alone keeps the cached `nightly` or `latest` image. `docker compose pull` without the profile skips the toolchain image, which leaves plugin and guest builds on the previous release.
 
 Migrations run when the daemon starts. An older image refuses a newer database schema, so there is no downgrade.
 
