@@ -39,7 +39,7 @@ Deploy guest plugins through provisioning before running them. Provisioning writ
 
 At startup, the runtime reads this configuration and serves gRPC over mutual TLS. It accepts client certificates issued by the guest CA. An unprovisioned binary exits with code 2 without opening the service; a runtime error exits with code 1.
 
-The service uses gRPC package `rpc.v1` and plugin API 3.0. API 2.x binaries lack the reserved area and must be rebuilt with the current SDK.
+The service uses gRPC package `rpc.v1` and plugin API 3.1. API 2.x binaries lack the reserved area and must be rebuilt with the current SDK.
 
 ## The `quiet` feature
 
