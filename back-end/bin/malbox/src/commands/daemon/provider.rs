@@ -44,6 +44,19 @@ enum ProviderCommands {
     Rebuild(RebuildCommand),
 }
 
+impl ProviderCommand {
+    /// Name under `malbox daemon` of a command that changes the installed daemon binaries;
+    /// `None` for read-only commands.
+    pub(crate) fn bare_metal_name(&self) -> Option<&'static str> {
+        match self.command {
+            ProviderCommands::List(_) => None,
+            ProviderCommands::Install(_) => Some("provider install"),
+            ProviderCommands::Uninstall(_) => Some("provider uninstall"),
+            ProviderCommands::Rebuild(_) => Some("provider rebuild"),
+        }
+    }
+}
+
 impl Command for ProviderCommand {
     async fn execute(self, ctx: &Context) -> Result<()> {
         match self.command {
