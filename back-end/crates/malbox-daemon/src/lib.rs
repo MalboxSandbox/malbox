@@ -245,7 +245,7 @@ fn validate_config(config: &Config) -> error::Result<()> {
     config
         .providers
         .validate(&compiled_providers)
-        .map_err(|e| DaemonError::Internal(e.to_string()))?;
+        .map_err(|e| DaemonError::Configuration(e.to_string()))?;
 
     malbox_config::validate_machine_configs(&config.machines)
         .map_err(|e| DaemonError::Configuration(format!("Invalid machine config: {e}")))?;

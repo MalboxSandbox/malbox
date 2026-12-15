@@ -34,7 +34,7 @@ pub(crate) struct ProviderCommand {
 
 #[derive(Subcommand)]
 enum ProviderCommands {
-    /// List providers compiled into daemon
+    /// List providers enabled in the daemon config
     List(ListCommand),
     /// Install a provider
     Install(InstallCommand),

@@ -125,45 +125,127 @@ impl ProvidersConfig {
         Ok(())
     }
 
-    /// Validate that enabled providers match what's compiled into the daemon.
+    /// Checks the enabled providers against those compiled into the daemon.
+    ///
+    /// At least one provider must be enabled, every enabled provider must be compiled in, and
+    /// `default`, when set, must be enabled. A daemon may compile in more providers than the
+    /// config enables, so one build serves every provider choice.
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError::Internal`] with a fix-it message when the enabled set differs
-    /// from `compiled`.
+    /// Returns [`ConfigError::InvalidValue`] with a fix-it message for `providers.enabled`
+    /// when no provider is enabled or an enabled provider is not in `compiled`, and for
+    /// `providers.default` when `default` is not enabled.
     pub fn validate(&self, compiled: &[String]) -> Result<(), ConfigError> {
-        let mut config_sorted = self.enabled.clone();
-        config_sorted.sort();
-        let mut compiled_sorted = compiled.to_vec();
-        compiled_sorted.sort();
+        if self.enabled.is_empty() {
+            return Err(ConfigError::InvalidValue {
+                field: "providers.enabled".to_string(),
+                message: format!(
+                    "No providers enabled\n\nProviders compiled into daemon:\n{}\n\
+                     To fix this, enable one of them in your config file:\n\n\
+                     [providers]\nenabled = [\"<name>\"]",
+                    bullet_list(compiled)
+                ),
+            });
+        }
 
-        if config_sorted != compiled_sorted {
-            let mut message = String::from("Provider configuration mismatch\n\n");
+        let missing: Vec<&str> = self
+            .enabled
+            .iter()
+            .filter(|provider| !compiled.contains(provider))
+            .map(String::as_str)
+            .collect();
+        if !missing.is_empty() {
+            return Err(ConfigError::InvalidValue {
+                field: "providers.enabled".to_string(),
+                message: format!(
+                    "Providers not compiled into daemon: {}\n\nProviders compiled into daemon:\n\
+                     {}\nRemove them from [providers] enabled, or compile them in with \
+                     `malbox daemon provider rebuild`.",
+                    missing.join(", "),
+                    bullet_list(compiled)
+                ),
+            });
+        }
 
-            message.push_str("Providers compiled into daemon:\n");
-            for provider in &compiled_sorted {
-                writeln!(message, "  - {provider}").expect("writing to a String cannot fail");
-            }
-
-            message.push_str("\nProviders in config:\n");
-            if self.enabled.is_empty() {
-                message.push_str("  (none)\n");
-            } else {
-                for provider in &config_sorted {
-                    writeln!(message, "  - {provider}").expect("writing to a String cannot fail");
-                }
-            }
-
-            message.push_str(
-                "\nTo fix this, add to your config file (~/.config/malbox/malbox.toml):\n\n",
-            );
-            message.push_str("[providers]\n");
-            writeln!(message, "enabled = {compiled_sorted:?}")
-                .expect("writing to a String cannot fail");
-
-            return Err(ConfigError::Internal(message));
+        if let Some(default) = &self.default
+            && !self.is_enabled(default)
+        {
+            return Err(ConfigError::InvalidValue {
+                field: "providers.default".to_string(),
+                message: format!("Default provider '{default}' is not in [providers] enabled"),
+            });
         }
 
         Ok(())
+    }
+}
+
+/// Formats `providers` as sorted `  - name` lines for error messages.
+fn bullet_list(providers: &[String]) -> String {
+    let mut sorted: Vec<&str> = providers.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    let mut list = String::new();
+    for provider in sorted {
+        writeln!(list, "  - {provider}").expect("writing to a String cannot fail");
+    }
+    list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn providers(enabled: &[&str], default: Option<&str>) -> ProvidersConfig {
+        ProvidersConfig {
+            enabled: enabled.iter().map(ToString::to_string).collect(),
+            default: default.map(ToString::to_string),
+            configs: HashMap::new(),
+        }
+    }
+
+    fn compiled() -> Vec<String> {
+        vec!["container".to_string(), "libvirt".to_string()]
+    }
+
+    #[test]
+    fn subset_of_compiled_providers_is_valid() {
+        providers(&["libvirt"], None)
+            .validate(&compiled())
+            .expect("a subset of the compiled providers is valid");
+    }
+
+    #[test]
+    fn installer_config_with_default_is_valid() {
+        providers(&["container", "libvirt"], Some("libvirt"))
+            .validate(&compiled())
+            .expect("every compiled provider with an enabled default is valid");
+    }
+
+    #[test]
+    fn no_enabled_provider_is_rejected() {
+        let err = providers(&[], None)
+            .validate(&compiled())
+            .expect_err("an empty enabled list is rejected");
+        assert!(err.to_string().contains("No providers enabled"), "{err}");
+    }
+
+    #[test]
+    fn provider_missing_from_build_is_rejected() {
+        let err = providers(&["vmware"], None)
+            .validate(&compiled())
+            .expect_err("a provider absent from the build is rejected");
+        assert!(err.to_string().contains("vmware"), "{err}");
+    }
+
+    #[test]
+    fn default_must_be_enabled() {
+        let err = providers(&["libvirt"], Some("container"))
+            .validate(&compiled())
+            .expect_err("a default outside the enabled list is rejected");
+        assert!(
+            err.to_string().contains("Default provider 'container'"),
+            "{err}"
+        );
     }
 }

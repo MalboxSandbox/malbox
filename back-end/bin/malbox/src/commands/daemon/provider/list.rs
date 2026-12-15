@@ -7,7 +7,7 @@ use malbox_cli_common::utils::format::{self, Brand};
 use malbox_installer::manifest::Manifest;
 
 #[derive(Parser)]
-#[command(about = "List providers compiled into daemon")]
+#[command(about = "List providers enabled in the daemon config")]
 pub(crate) struct ListCommand {}
 
 impl Command for ListCommand {
@@ -21,7 +21,7 @@ impl Command for ListCommand {
         })?;
 
         let header = Brand::accent().bold();
-        println!("{}", header.apply_to("Providers compiled into daemon:"));
+        println!("{}", header.apply_to("Enabled providers:"));
 
         if config.providers.enabled.is_empty() {
             format::empty_with_hint(
