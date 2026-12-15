@@ -1,59 +1,45 @@
 name: Bug Report
 description: Report a bug or unexpected behavior
-labels: ["bug"]
+labels: ["bug", "status: needs-triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report a bug. Please fill out the sections below so we can reproduce and fix the issue.
+        Do not attach live malware samples, secrets, or private data. Reference samples by SHA-256 only and sanitize logs and screenshots.
+        Report suspected vulnerabilities privately at https://github.com/MalboxSandbox/malbox/security/advisories/new, not in a public issue.
 
-  - type: textarea
-    id: description
+  - type: input
+    id: version
     attributes:
-      label: Description
-      description: A clear description of the bug.
-      placeholder: What happened?
-    validations:
-      required: true
-
-  - type: textarea
-    id: steps
-    attributes:
-      label: Steps to Reproduce
-      description: How can we trigger this bug?
-      placeholder: |
-        1. Run `malbox ...`
-        2. Submit a sample via ...
-        3. Observe ...
-    validations:
-      required: true
-
-  - type: textarea
-    id: expected
-    attributes:
-      label: Expected Behavior
-      description: What should have happened instead?
+      label: Malbox version or commit
+      description: Include the release version or full commit hash of the affected checkout.
     validations:
       required: true
 
   - type: dropdown
-    id: component
+    id: components
     attributes:
-      label: Component
-      description: Which part of malbox is affected?
+      label: Components
+      description: Select all affected areas, or Not sure. Maintainers map these choices to area labels; this field does not apply labels automatically.
+      multiple: true
       options:
-        - malbox (CLI)
-        - malboxd (daemon)
-        - HTTP API
-        - Scheduler
-        - Database
-        - Plugin System
-        - Machinery / VM Management
-        - Providers
-        - Provisioners
-        - Configuration
-        - Frontend
-        - Other
+        - "Front-end (area: front-end)"
+        - "Back-end (area: back-end)"
+        - "HTTP API (area: api)"
+        - "CLI (area: cli)"
+        - "Orchestration (area: orchestration)"
+        - "Database (area: database)"
+        - "Providers (area: providers)"
+        - "Provisioners (area: provisioners)"
+        - "Plugins (area: plugins)"
+        - "Plugin SDKs (area: plugin-sdks)"
+        - "Connectors (area: connectors)"
+        - "Guest (area: guest)"
+        - "Deployment (area: deployment)"
+        - "CI (area: ci)"
+        - "Security (area: security)"
+        - "Analysis (area: analysis)"
+        - Not sure
     validations:
       required: true
 
@@ -61,19 +47,57 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: Tell us about your setup.
+      description: Include only details relevant to the affected component.
       placeholder: |
-        - OS: e.g. Fedora 42
-        - Malbox version: e.g. 0.1.0 or commit hash
-        - Provider: e.g. libvirt/QEMU
+        Host OS and architecture:
+        Deployment method (containers, source, etc.):
+        Browser and version (for front-end issues):
+        Provider/provisioner name and version, hypervisor and guest OS (if relevant):
+        Plugin name/version, runtime/version and SDK/version (if relevant):
     validations:
-      required: false
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened? Include any error message, with sensitive data removed.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Provide commands, configuration, or UI steps needed to reproduce without sharing live samples or private data. Reference any sample by SHA-256 only.
+      placeholder: |
+        1. Configure ...
+        2. Run ...
+        3. Observe ...
+    validations:
+      required: true
 
   - type: textarea
     id: logs
     attributes:
-      label: Logs / Screenshots
-      description: Paste any relevant log output, error messages, or screenshots.
+      label: Sanitized logs
+      description: Optional relevant log output or error details. Remove secrets and private data before pasting.
       render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Screenshots or additional context
+      description: Optional screenshots or context. Remove secrets and private data; do not attach live samples.
     validations:
       required: false

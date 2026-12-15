@@ -1,5 +1,9 @@
+# Leave an escape hatch for maintainer tasks and reports that do not fit a form.
 blank_issues_enabled: true
 contact_links:
   - name: Documentation
     url: https://docs.malbox.app/
-    about: Check the docs before opening an issue - your question might already be answered.
+    about: Check installation, configuration, provider, and plugin documentation first.
+  - name: Report a security vulnerability privately
+    url: https://github.com/MalboxSandbox/malbox/security/advisories/new
+    about: Report sandbox escapes, isolation failures, or other vulnerabilities privately; do not open a public issue.

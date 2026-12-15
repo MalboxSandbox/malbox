@@ -1,63 +1,69 @@
 name: Feature Request
 description: Suggest a new feature or improvement
-labels: ["enhancement"]
+labels: ["enhancement", "status: needs-triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Have an idea for malbox? We'd love to hear it. Please describe the problem you're trying to solve and your proposed solution.
+        Describe the problem and desired behavior; an architecture proposal is not needed.
+        Do not attach live malware samples, secrets, or private data. Reference samples by SHA-256 only and sanitize logs and screenshots.
+        Report suspected vulnerabilities privately at https://github.com/MalboxSandbox/malbox/security/advisories/new, not in a public issue.
+
+  - type: dropdown
+    id: components
+    attributes:
+      label: Components
+      description: Select all affected areas, or Not sure. Maintainers map these choices to area labels; this field does not apply labels automatically.
+      multiple: true
+      options:
+        - "Front-end (area: front-end)"
+        - "Back-end (area: back-end)"
+        - "HTTP API (area: api)"
+        - "CLI (area: cli)"
+        - "Orchestration (area: orchestration)"
+        - "Database (area: database)"
+        - "Providers (area: providers)"
+        - "Provisioners (area: provisioners)"
+        - "Plugins (area: plugins)"
+        - "Plugin SDKs (area: plugin-sdks)"
+        - "Connectors (area: connectors)"
+        - "Guest (area: guest)"
+        - "Deployment (area: deployment)"
+        - "CI (area: ci)"
+        - "Security (area: security)"
+        - "Analysis (area: analysis)"
+        - Not sure
+    validations:
+      required: true
 
   - type: textarea
     id: problem
     attributes:
       label: Problem
-      description: What problem does this feature solve? What's missing or frustrating today?
-      placeholder: When I try to ... I can't ...
+      description: What are you trying to accomplish, and what is missing or frustrating today?
     validations:
       required: true
 
   - type: textarea
-    id: solution
+    id: behavior
     attributes:
-      label: Proposed Solution
-      description: How do you think this should work?
-    validations:
-      required: true
-
-  - type: dropdown
-    id: component
-    attributes:
-      label: Component
-      description: Which area of malbox does this relate to?
-      options:
-        - malbox (CLI)
-        - malboxd (daemon)
-        - HTTP API
-        - Scheduler
-        - Database
-        - Plugin System
-        - Machinery / VM Management
-        - Providers
-        - Provisioners
-        - Configuration
-        - Frontend
-        - Documentation
-        - Other
+      label: Suggested behavior
+      description: Describe the outcome or user experience you would like, without needing to design its implementation.
     validations:
       required: true
 
   - type: textarea
     id: alternatives
     attributes:
-      label: Alternatives Considered
-      description: Have you considered any workarounds or alternative approaches?
+      label: Alternatives considered
+      description: Optional workarounds or alternatives you have considered.
     validations:
       required: false
 
   - type: textarea
     id: context
     attributes:
-      label: Additional Context
-      description: Any other context, mockups, or references that would help.
+      label: Additional context
+      description: Optional references, sanitized screenshots, or relevant provider/provisioner names and versions, plugin/runtime/SDK details.
     validations:
       required: false
