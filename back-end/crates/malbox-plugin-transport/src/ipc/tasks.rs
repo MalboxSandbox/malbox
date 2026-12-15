@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn task_request_response_roundtrip() {
         let _shared_service = crate::ipc::shared_notify_service_lock();
-        let node = NodeBuilder::new().create::<IpcServiceType>().expect("node");
+        let node = crate::ipc::isolated_node();
 
         let server = TaskServer::new(&node, "test-task-rt").expect("server");
         let client = TaskClient::new(&node, "test-task-rt").expect("client");
@@ -388,7 +388,7 @@ mod tests {
     #[test]
     fn multi_response_streaming() {
         let _shared_service = crate::ipc::shared_notify_service_lock();
-        let node = NodeBuilder::new().create::<IpcServiceType>().expect("node");
+        let node = crate::ipc::isolated_node();
 
         let server = TaskServer::new(&node, "test-stream").expect("server");
         let client = TaskClient::new(&node, "test-stream").expect("client");

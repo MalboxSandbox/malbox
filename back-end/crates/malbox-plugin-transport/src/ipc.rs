@@ -47,13 +47,30 @@ pub use task_payload::{
 };
 pub use tasks::{ActiveTaskRequest, TaskClient, TaskPendingResponse, TaskResponse, TaskServer};
 
-/// Serializes tests using the shared `malbox/daemon/notify` service. With no
-/// long-lived port pinning it in the test binary (production has the
-/// reactor's listener), parallel open/teardown can race iceoryx2's unretried
-/// `IsMarkedForDestruction` window. Declare the guard first so it drops last.
+/// Serializes the tests of one process that use the shared `malbox/daemon/notify`
+/// service. With no long-lived port pinning it in the test binary (production has
+/// the reactor's listener), parallel open/teardown can race iceoryx2's unretried
+/// windows in `open_or_create`. Declare the guard first so it drops last.
 #[cfg(test)]
 pub(crate) fn shared_notify_service_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A node in an IPC namespace of this test process. nextest runs each test in its
+/// own process, where [`shared_notify_service_lock`] cannot serialize anything:
+/// the namespace keeps those processes, other test runs and a local daemon from
+/// tearing down each other's services.
+#[cfg(test)]
+pub(crate) fn isolated_node() -> Node<IpcService> {
+    let mut config = iceoryx2::config::Config::global_config().clone();
+    config.global.prefix = format!("mbxt{}_", std::process::id())
+        .as_str()
+        .try_into()
+        .expect("valid prefix");
+    NodeBuilder::new()
+        .config(&config)
+        .create::<IpcService>()
+        .expect("isolated node")
 }

@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     fn notify_roundtrip() {
-        let node = NodeBuilder::new().create::<IpcServiceType>().expect("node");
+        let node = crate::ipc::isolated_node();
 
         let notifier = PluginNotifier::new(&node, "test-notify").expect("notifier");
         let listener = PluginWakeupListener::new(&node, "test-notify").expect("listener");
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn drain_empty_returns_empty() {
-        let node = NodeBuilder::new().create::<IpcServiceType>().expect("node");
+        let node = crate::ipc::isolated_node();
 
         let listener = PluginWakeupListener::new(&node, "test-empty").expect("listener");
         let kinds = listener.drain().expect("drain");

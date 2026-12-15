@@ -400,7 +400,7 @@ mod tests {
     #[test]
     fn plugin_event_roundtrip() {
         let _shared_service = crate::ipc::shared_notify_service_lock();
-        let node = NodeBuilder::new().create::<IpcServiceType>().expect("node");
+        let node = crate::ipc::isolated_node();
 
         let publisher = PluginEventPublisher::new(&node, "test-ev").expect("pub");
         let subscriber = PluginEventSubscriber::new(&node, "test-ev").expect("sub");
@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn plugin_event_with_payload() {
         let _shared_service = crate::ipc::shared_notify_service_lock();
-        let node = NodeBuilder::new().create::<IpcServiceType>().expect("node");
+        let node = crate::ipc::isolated_node();
 
         let publisher = PluginEventPublisher::new(&node, "test-ev-pl").expect("pub");
         let subscriber = PluginEventSubscriber::new(&node, "test-ev-pl").expect("sub");
@@ -445,19 +445,8 @@ mod tests {
 
     #[test]
     fn daemon_event_broadcast() {
-        // The daemon event service is machine-wide and admits one publisher,
-        // which a daemon or another crate's reactor tests may hold: use a
-        // namespace of our own.
-        let default = NodeBuilder::new().create::<IpcServiceType>().expect("node");
-        let mut config = default.config().clone();
-        config.global.prefix = format!("mbxt{}ev_", std::process::id())
-            .as_str()
-            .try_into()
-            .expect("valid prefix");
-        let node = NodeBuilder::new()
-            .config(&config)
-            .create::<IpcServiceType>()
-            .expect("isolated node");
+        // The daemon event service admits one publisher, which a daemon may hold.
+        let node = crate::ipc::isolated_node();
 
         let publisher = DaemonEventPublisher::new(&node).expect("pub");
         let sub1 = DaemonEventSubscriber::new(&node).expect("sub1");
@@ -481,7 +470,7 @@ mod tests {
     #[test]
     fn drain_events() {
         let _shared_service = crate::ipc::shared_notify_service_lock();
-        let node = NodeBuilder::new().create::<IpcServiceType>().expect("node");
+        let node = crate::ipc::isolated_node();
 
         let publisher = PluginEventPublisher::new(&node, "test-drain-ev").expect("pub");
         let subscriber = PluginEventSubscriber::new(&node, "test-drain-ev").expect("sub");
@@ -505,7 +494,7 @@ mod tests {
     #[test]
     fn safe_overflow_drops_oldest() {
         let _shared_service = crate::ipc::shared_notify_service_lock();
-        let node = NodeBuilder::new().create::<IpcServiceType>().expect("node");
+        let node = crate::ipc::isolated_node();
 
         let publisher = PluginEventPublisher::new(&node, "test-overflow").expect("pub");
         let subscriber = PluginEventSubscriber::new(&node, "test-overflow").expect("sub");

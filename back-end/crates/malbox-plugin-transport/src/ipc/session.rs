@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn session_request_response_roundtrip() {
         let _shared_service = crate::ipc::shared_notify_service_lock();
-        let node = NodeBuilder::new().create::<IpcServiceType>().expect("node");
+        let node = crate::ipc::isolated_node();
 
         let server = SessionServer::new(&node, "test-session-rt").expect("server");
         let client = SessionClient::new(&node, "test-session-rt").expect("client");
@@ -291,7 +291,7 @@ mod tests {
     #[test]
     fn unrepresentable_timeout_means_no_deadline() {
         let _shared_service = crate::ipc::shared_notify_service_lock();
-        let node = NodeBuilder::new().create::<IpcServiceType>().expect("node");
+        let node = crate::ipc::isolated_node();
 
         let server = SessionServer::new(&node, "test-session-max").expect("server");
         let client = SessionClient::new(&node, "test-session-max").expect("client");
@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn dropped_request_disconnects_the_call() {
         let _shared_service = crate::ipc::shared_notify_service_lock();
-        let node = NodeBuilder::new().create::<IpcServiceType>().expect("node");
+        let node = crate::ipc::isolated_node();
 
         let server = SessionServer::new(&node, "test-session-drop").expect("server");
         let client = SessionClient::new(&node, "test-session-drop").expect("client");
