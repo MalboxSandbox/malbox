@@ -112,6 +112,7 @@
             "icon": "download",
             "pages": [
               "installation/automatic",
+              "installation/container",
               "installation/manual"
             ]
           },

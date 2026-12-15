@@ -1,0 +1,149 @@
+---
+title: "Container installation"
+description: "Run the daemon and PostgreSQL with Docker Compose; hypervisors stay on the host"
+keywords: ["install", "container", "docker", "compose", "podman"]
+icon: "container"
+---
+
+## Prerequisites
+
+- A **Linux** host (x86\_64)
+- **Docker Engine** with **Compose v2** (`docker compose`). `podman compose` is untested.
+- For the **libvirt** provider: `libvirtd` or `virtqemud` serving `qemu:///system`, with the `default` network and the `default` storage pool
+- For the **container** provider: rootful Docker or rootful Podman
+
+## How it works
+
+The compose bundle runs two services: `malboxd` (the daemon, with the web UI, every provider and the Ansible provisioner) and `postgres`. A third service, `toolchain`, runs one-shot plugin and guest builds on demand.
+
+- The images never contain or run a hypervisor. The daemon reaches the host's libvirt or container engine through its socket, mounted into the container, and uses host networking to dial guests on their bridge addresses.
+- `/etc/malbox` (configuration and secrets) and `/var/lib/malbox` (images, plugins, PKI, state) are mounted at the **same paths** inside the container. libvirt opens image files at the paths the daemon stores, so these paths must not change.
+- Access to the libvirt or Docker socket is root-equivalent on the host. Treat the `malboxd` container, and anyone who can sign in as an administrator, accordingly.
+- Run one daemon per database. Do not start a bare-metal `malboxd` against the compose database.
+
+<Note>
+  Inside the images, `malbox daemon install`, `upgrade`, `start` and `provider install|uninstall|rebuild` refuse to run: compose runs the daemon, and the image tag selects its version.
+</Note>
+
+## Install
+
+<Steps>
+  <Step title="Create the host directories">
+    ```bash
+    sudo install -d -m 0755 /etc/malbox /var/lib/malbox /var/lib/malbox/images /var/lib/malbox/incoming
+    ```
+  </Step>
+  <Step title="Download the compose bundle">
+    Replace `<tag>` with a release tag, for example `v0.2.0`:
+
+    ```bash
+    curl -sSfL https://github.com/MalboxSandbox/malbox/releases/download/<tag>/malbox-compose-<tag>.tar.gz | tar xz && cd compose && cp .env.example .env
+    ```
+
+    Edit `.env`:
+
+    | Variable | Description |
+    | --- | --- |
+    | `MALBOX_VERSION` | Image tag; release bundles pin it to their release |
+    | `MALBOX_DB_PASSWORD` | Password of the PostgreSQL role `malbox`, e.g. from `openssl rand -hex 24`. Only read when the database volume is first created. |
+    | `COMPOSE_FILE` | `compose.yaml` plus the overlay of each provider you use: `compose.libvirt.yaml`, `compose.docker.yaml` or `compose.podman.yaml`, separated by `:` |
+  </Step>
+  <Step title="Install the configuration">
+    ```bash
+    sudo cp malbox.toml /etc/malbox/malbox.toml
+    ```
+
+    Edit `[providers]` in `/etc/malbox/malbox.toml`: enable the providers whose overlay is in `COMPOSE_FILE`. The image contains every provider, so any subset works. For the container provider, add `"container"` to `enabled` and uncomment `[providers.container]`, with `socket = "unix:///run/podman/podman.sock"` on Podman.
+  </Step>
+  <Step title="Start malbox">
+    ```bash
+    docker compose up -d
+    docker compose logs -f malboxd
+    ```
+
+    The daemon runs database migrations and creates its PKI on first start. `docker compose ps` shows both services as `healthy` once the HTTP API answers.
+  </Step>
+  <Step title="Sign in for the first time">
+    On a database without users, the first start creates the `admin` account. Read its initial password on the host:
+
+    ```bash
+    sudo cat /etc/malbox/secrets/initial-admin-password
+    ```
+
+    Open `http://127.0.0.1:8080/auth/login`, sign in as `admin` and change the password. Check CLI access inside the container, which reads `/etc/malbox/secrets/cli-token`:
+
+    ```bash
+    docker compose exec malboxd malbox auth whoami
+    ```
+  </Step>
+</Steps>
+
+The daemon listens on `127.0.0.1:8080` of the host. To expose it, set `[http] host = "0.0.0.0"` with `tls_enabled`, `cert_path` and `key_path`, or put a reverse proxy in front of it.
+
+## Day two
+
+### VM images
+
+Place image files under `/var/lib/malbox/incoming` on the host, then register them:
+
+```bash
+docker compose exec malboxd malbox image register --name win10 --platform windows --arch x64 --path /var/lib/malbox/incoming/win10.qcow2
+```
+
+The daemon hard-links or copies the file into `/var/lib/malbox/images`, at a path libvirt on the host can open.
+
+### Plugins
+
+Prebuilt and Python plugins install in the running daemon container:
+
+```bash
+docker compose exec malboxd malbox daemon plugin install <name>
+```
+
+Source builds need cargo and the C toolchains, which only the toolchain image has:
+
+```bash
+docker compose run --rm toolchain malbox daemon plugin install <name> --source
+```
+
+The same applies to a Python plugin whose dependencies have no wheel for its Python and compile a C extension at install time: the daemon image has no C compiler, so install it with `docker compose run --rm toolchain malbox daemon plugin install <name>`.
+
+Both write to `/var/lib/malbox/plugins`, which the daemon reads. Python plugins get their interpreter under `/var/lib/malbox/uv/python`, so it survives image upgrades.
+
+### Guest variants
+
+Build guest plugin variants with the toolchain image, from a source directory under `/var/lib/malbox`:
+
+```bash
+docker compose run --rm toolchain malbox daemon guest build --source /var/lib/malbox/src/<plugin>
+```
+
+### Ansible
+
+The daemon runs `ansible-playbook` itself. Pass playbooks as absolute paths under `/etc/malbox` or `/usr/share/malbox/ansible/playbooks/...`, the bundled playbooks. Put SSH keys in `/etc/malbox/ssh/` and point Ansible at them by adding `ANSIBLE_PRIVATE_KEY_FILE` under `services.malboxd.environment` in `compose.yaml`:
+
+```yaml
+services:
+  malboxd:
+    environment:
+      ANSIBLE_PRIVATE_KEY_FILE: /etc/malbox/ssh/id_ed25519
+```
+
+### Upgrading
+
+Set `MALBOX_VERSION` in `.env` to the new tag, then:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Migrations run when the daemon starts. An older image refuses a newer database schema, so there is no downgrade.
+
+### Uninstalling
+
+```bash
+docker compose down -v
+sudo rm -rf /etc/malbox /var/lib/malbox
+```
+
+`down -v` deletes the database and cache volumes; removing the directories deletes configuration, secrets, images, plugins and the PKI.
