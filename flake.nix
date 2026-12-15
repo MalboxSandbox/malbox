@@ -153,19 +153,9 @@
         libclang.lib
       ];
 
-      backendEnv = {
-        LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
-        BINDGEN_EXTRA_CLANG_ARGS = ''-I"${pkgs.glibc.dev}/include"'';
-        LD_LIBRARY_PATH = lib.makeLibraryPath [
-          pkgs.llvm
-          pkgs.clang
-          pkgs.libclang.lib
-          pkgs.libvirt
-        ];
-        # Nix glibc can't read the host's locale archive; without this, any
-        # LANG other than C/C.UTF-8 makes initdb (and others) reject the locale.
-        LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
-        DATABASE_URL = "postgres://postgres@localhost:5432/malbox";
+      # Cross-compilation env for Windows and static musl targets; shared by the dev
+      # shells and the toolchain image.
+      crossEnv = {
         CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = "${mingwCc}/bin/${mingwCc.targetPrefix}gcc";
         # The shell's CC/CXX is the host clang; cc-rs builds (e.g. aws-lc-sys) for the
         # Windows target need the MinGW compilers and archiver instead, plus the
@@ -182,6 +172,22 @@
         AR_x86_64_unknown_linux_musl = "${muslCc.bintools}/bin/${muslCc.targetPrefix}ar";
       };
 
+      backendEnv = {
+        LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
+        BINDGEN_EXTRA_CLANG_ARGS = ''-I"${pkgs.glibc.dev}/include"'';
+        LD_LIBRARY_PATH = lib.makeLibraryPath [
+          pkgs.llvm
+          pkgs.clang
+          pkgs.libclang.lib
+          pkgs.libvirt
+        ];
+        # Nix glibc can't read the host's locale archive; without this, any
+        # LANG other than C/C.UTF-8 makes initdb (and others) reject the locale.
+        LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
+        DATABASE_URL = "postgres://postgres@localhost:5432/malbox";
+      }
+      // crossEnv;
+
       frontendPackages = with pkgs; [
         nodejs
         pnpm
@@ -191,6 +197,234 @@
         nodejs
         pnpm
       ];
+
+      # Release packages and container images
+      version = (lib.importTOML ./back-end/Cargo.toml).workspace.package.version;
+      # Same release as rustToolchain, without rust-src: with rust-src, rustc writes std's
+      # panic locations as toolchain store paths, which pulls the whole toolchain into the
+      # package closure.
+      rustBuildToolchain = pkgs.rust-bin.stable.latest.minimal;
+      rustPlatform = pkgs.makeRustPlatform {
+        cargo = rustBuildToolchain;
+        rustc = rustBuildToolchain;
+      };
+
+      # Daemon (every provider) and CLI.
+      malbox = rustPlatform.buildRustPackage {
+        pname = "malbox";
+        inherit version;
+        src = ./back-end;
+        # No git dependencies in the lock.
+        cargoLock.lockFile = ./back-end/Cargo.lock;
+        cargoBuildFlags = [
+          "-p"
+          "malboxd"
+          "-p"
+          "malbox"
+          "--features"
+          "malboxd/provider-container"
+        ];
+        # Tests need PostgreSQL; backend.yml runs them.
+        doCheck = false;
+        # Build aws-lc-sys, zstd-sys and libsqlite3-sys from their vendored sources, as
+        # the release binaries do, instead of nixpkgs' system-library default.
+        dontCargoUseSystemLibs = true;
+        nativeBuildInputs = [
+          pkgs.pkg-config
+          pkgs.protobuf
+          rustPlatform.bindgenHook
+        ];
+        # virt-sys (pkg-config libvirt), magic-sys (-lmagic + magic.mgc)
+        buildInputs = [
+          pkgs.libvirt
+          pkgs.file
+        ];
+        env.SQLX_OFFLINE = "true";
+      };
+
+      # abi3 Python plugin SDK wheel at $out/*.whl.
+      malboxPythonSdk = pkgs.stdenv.mkDerivation {
+        pname = "malbox-plugin-sdk-wheel";
+        inherit version;
+        src = ./back-end;
+        cargoDeps = rustPlatform.importCargoLock { lockFile = ./back-end/Cargo.lock; };
+        nativeBuildInputs = [
+          rustPlatform.cargoSetupHook
+          rustPlatform.bindgenHook
+          rustBuildToolchain
+          pkgs.maturin
+          pkgs.python3
+          pkgs.protobuf
+        ];
+        env.SQLX_OFFLINE = "true";
+        buildPhase = ''
+          runHook preBuild
+          maturin build --release --offline --target x86_64-unknown-linux-gnu --compatibility linux \
+            --manifest-path crates/malbox-plugin-sdk-python/Cargo.toml --out dist
+          runHook postBuild
+        '';
+        installPhase = ''
+          runHook preInstall
+          install -Dm644 -t $out dist/*.whl
+          runHook postInstall
+        '';
+      };
+
+      # Web UI SPA at $out/ (index.html, ...).
+      malboxWeb = pkgs.stdenv.mkDerivation (finalAttrs: {
+        pname = "malbox-web";
+        inherit version;
+        src = ./front-end;
+        pnpmDeps = pkgs.fetchPnpmDeps {
+          inherit (finalAttrs) pname version src;
+          fetcherVersion = 5;
+          # Update whenever pnpm-lock.yaml changes: set lib.fakeHash, build
+          # .#malbox-web and paste the "got:" hash.
+          hash = "sha256-KVL2vqI6C5l4h2bdCkQz+N5eZRs+TSl3B+nxd4e4UIg=";
+        };
+        nativeBuildInputs = [
+          pkgs.nodejs
+          pkgs.pnpm
+          pkgs.pnpmConfigHook
+        ];
+        buildPhase = ''
+          runHook preBuild
+          pnpm exec svelte-kit sync
+          pnpm build
+          runHook postBuild
+        '';
+        installPhase = ''
+          runHook preInstall
+          cp -r build $out
+          runHook postInstall
+        '';
+      });
+
+      # /usr/share/malbox in the images: web UI, Python SDK wheel, Ansible playbooks.
+      malboxShare = pkgs.runCommand "malbox-share-${version}" { } ''
+        mkdir -p $out/usr/share/malbox
+        cp -r --no-preserve=mode ${malboxWeb} $out/usr/share/malbox/web
+        cp -r --no-preserve=mode ${malboxPythonSdk} $out/usr/share/malbox/python
+        cp -r --no-preserve=mode ${./back-end/configuration/infrastructure/ansible} $out/usr/share/malbox/ansible
+      '';
+
+      # `ansible` bundles the community.docker, ansible.windows, community.windows and
+      # chocolatey.chocolatey collections the playbooks use.
+      ansibleEnv = pkgs.python3.withPackages (ps: [
+        ps.ansible
+        ps.ansible-core
+        ps.pywinrm
+        ps.docker
+        ps.requests
+      ]);
+
+      imageEnv = [
+        "PATH=/bin:/usr/bin"
+        "HOME=/root"
+        "LANG=C.UTF-8"
+        "XDG_CONFIG_HOME=/etc" # config_dir  = /etc/malbox
+        "XDG_DATA_HOME=/var/lib" # data_dir    = /var/lib/malbox
+        "XDG_CACHE_HOME=/var/cache" # cache_dir   = /var/cache/malbox
+        "XDG_STATE_HOME=/var/lib/malbox/state" # state_dir   = /var/lib/malbox/state/malbox
+        "MALBOX_CONTAINER=1"
+        "MALBOX_CONFIG=/etc/malbox/malbox.toml"
+        "MALBOX_PYTHON_SDK_WHEEL=/usr/share/malbox/python"
+        "UV_PYTHON_INSTALL_DIR=/var/lib/malbox/uv/python" # venv interpreters survive image upgrades
+        "UV_CACHE_DIR=/var/cache/malbox/uv"
+        "UV_LINK_MODE=copy"
+        "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"
+        # Prebuilt host plugins and uv-managed Pythons are FHS binaries; nix-ld runs them.
+        "NIX_LD=${pkgs.stdenv.cc.bintools.dynamicLinker}"
+        "NIX_LD_LIBRARY_PATH=${
+          lib.makeLibraryPath [
+            pkgs.stdenv.cc.cc.lib
+            pkgs.zlib
+          ]
+        }"
+      ];
+
+      runtimeContents = [
+        malbox
+        malboxShare
+        ansibleEnv
+        pkgs.openssh
+        pkgs.git
+        pkgs.uv
+        pkgs.curl
+        pkgs.tini
+        pkgs.nix-ld
+        pkgs.bashInteractive
+        pkgs.coreutils
+        pkgs.gnugrep
+        pkgs.dockerTools.binSh
+        pkgs.dockerTools.usrBinEnv
+        pkgs.dockerTools.caCertificates
+        pkgs.dockerTools.fakeNss
+      ];
+
+      imageExtraCommands = ''
+        mkdir -p tmp root run var lib64
+        chmod 1777 tmp
+        chmod 0700 root
+        ln -s /run var/run
+        ln -s ${pkgs.nix-ld}/libexec/nix-ld lib64/ld-linux-x86-64.so.2
+      '';
+
+      imageLabels = {
+        "org.opencontainers.image.source" = "https://github.com/MalboxSandbox/malbox";
+        "org.opencontainers.image.version" = version;
+      };
+
+      # Runtime image: malboxd as root, hypervisors reached through host sockets.
+      malboxImage = pkgs.dockerTools.buildLayeredImage {
+        name = "ghcr.io/malboxsandbox/malbox";
+        tag = version;
+        contents = runtimeContents;
+        extraCommands = imageExtraCommands;
+        config = {
+          # tini reaps orphaned plugin grandchildren.
+          Entrypoint = [
+            "${pkgs.tini}/bin/tini"
+            "--"
+          ];
+          Cmd = [ "${malbox}/bin/malboxd" ];
+          Env = imageEnv;
+          # Relative playbook paths resolve here.
+          WorkingDir = "/etc/malbox";
+          Labels = imageLabels;
+        };
+      };
+
+      # One-shot builds of plugin sources and guest variants.
+      malboxToolchainImage = pkgs.dockerTools.buildLayeredImage {
+        name = "ghcr.io/malboxsandbox/malbox-toolchain";
+        tag = version;
+        contents = runtimeContents ++ [
+          rustToolchain
+          pkgs.gcc
+          pkgs.cmake
+          pkgs.gnumake
+          pkgs.pkg-config
+          pkgs.protobuf
+          mingwCc.cc
+          mingwCc.bintools
+          muslCc
+        ];
+        extraCommands = imageExtraCommands;
+        config = {
+          Entrypoint = [
+            "${pkgs.tini}/bin/tini"
+            "--"
+          ];
+          Cmd = [ "/bin/bash" ];
+          Env =
+            imageEnv
+            ++ [ "CARGO_HOME=/var/cache/malbox/cargo" ]
+            ++ lib.mapAttrsToList (name: value: "${name}=${value}") crossEnv;
+          WorkingDir = "/etc/malbox";
+          Labels = imageLabels;
+        };
+      };
     in
     {
       checks.${system} = {
@@ -198,6 +432,14 @@
       };
 
       formatter.${system} = pkgs.nixfmt;
+
+      packages.${system} = {
+        inherit malbox;
+        malbox-web = malboxWeb;
+        malbox-python-sdk = malboxPythonSdk;
+        malbox-image = malboxImage;
+        malbox-toolchain-image = malboxToolchainImage;
+      };
 
       devShells.${system} = {
         default = pkgs.mkShell (
