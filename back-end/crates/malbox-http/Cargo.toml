@@ -31,7 +31,7 @@ thiserror = { workspace = true }
 uuid.workspace = true
 futures = { workspace = true }
 axum = { version = "0.8.9", features = ["multipart"] }
-axum_typed_multipart = "0.16.6"
+axum_typed_multipart = "0.18.0"
 dotenvy = "0.15.7"
 sqlx = { workspace = true }
 base64 = "0.22"
