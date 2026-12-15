@@ -25,9 +25,12 @@ jobs:
     - uses: DeterminateSystems/magic-nix-cache-action@v15
 
     - name: Build images
+      env:
+        # The flake reads it with --impure for the image tag and version label.
+        MALBOX_IMAGE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
       run: |
-        nix build .#malbox-image --out-link malbox-image
-        nix build .#malbox-toolchain-image --out-link malbox-toolchain-image
+        nix build --impure .#malbox-image --out-link malbox-image
+        nix build --impure .#malbox-toolchain-image --out-link malbox-toolchain-image
 
     - name: Log in to GHCR
       if: github.ref_type == 'tag'
