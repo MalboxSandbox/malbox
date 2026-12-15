@@ -45,7 +45,7 @@ The compose bundle runs two services: `malboxd` (the daemon, with the web UI, ev
     | Variable | Description |
     | --- | --- |
     | `MALBOX_VERSION` | Image tag; release bundles pin it to their release |
-    | `MALBOX_DB_PASSWORD` | Password of the PostgreSQL role `malbox`, e.g. from `openssl rand -hex 24`. Only read when the database volume is first created. |
+    | `MALBOX_DB_PASSWORD` | Password of the PostgreSQL role `malbox`, for example from `openssl rand -hex 24`. Only read when the database volume is first created. |
     | `COMPOSE_FILE` | `compose.yaml` plus the overlay of each provider you use: `compose.libvirt.yaml`, `compose.docker.yaml` or `compose.podman.yaml`, separated by `:` |
   </Step>
   <Step title="Install the configuration">
@@ -55,7 +55,7 @@ The compose bundle runs two services: `malboxd` (the daemon, with the web UI, ev
 
     Edit `[providers]` in `/etc/malbox/malbox.toml`: enable the providers whose overlay is in `COMPOSE_FILE`. The image contains every provider, so any subset works. For the container provider, add `"container"` to `enabled` and uncomment `[providers.container]`, with `socket = "unix:///run/podman/podman.sock"` on Podman.
   </Step>
-  <Step title="Start malbox">
+  <Step title="Start Malbox">
     ```bash
     docker compose up -d
     docker compose logs -f malboxd
@@ -106,7 +106,7 @@ Source builds need cargo and the C toolchains, which only the toolchain image ha
 docker compose run --rm toolchain malbox daemon plugin install <name> --source
 ```
 
-The same applies to a Python plugin whose dependencies have no wheel for its Python and compile a C extension at install time: the daemon image has no C compiler, so install it with `docker compose run --rm toolchain malbox daemon plugin install <name>`.
+The same applies to a Python plugin whose dependencies have no wheel for its Python version and compile a C extension at install time. The daemon image has no C compiler, so install such a plugin with `docker compose run --rm toolchain malbox daemon plugin install <name>`.
 
 Both write to `/var/lib/malbox/plugins`, which the daemon reads. Python plugins get their interpreter under `/var/lib/malbox/uv/python`, so it survives image upgrades.
 
