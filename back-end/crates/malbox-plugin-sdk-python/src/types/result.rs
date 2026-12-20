@@ -1,11 +1,11 @@
 use malbox_plugin_sdk::report::{
-    ArtifactRef, Classification, Confidence, Indicator, IntoPluginResult, Report, ReportBuilder,
-    ReportSource, ReportView, Section, SectionBuilder, Ttp,
+    Classification, Confidence, IntoPluginResult, Report, ReportBuilder, Section,
 };
 use malbox_plugin_sdk::result::PluginResult;
 use pyo3::prelude::*;
 use std::path::PathBuf;
 
+use super::context::py_to_json;
 use super::report::{
     PyArtifactRef, PyBlock, PyClassification, PyConfidence, PyIndicator, PyReportSource,
     PyReportView, PySection, PyTtp,
@@ -91,19 +91,7 @@ impl From<PyPluginResult> for PluginResult {
 #[pyclass(name = "ReportBuilder", module = "malbox_plugin_sdk")]
 #[derive(Debug)]
 pub(crate) struct PyReportBuilder {
-    plugin_id: String,
-    plugin_version: String,
-    display_name: Option<String>,
-    summary: Option<String>,
-    verdict: Option<(PyClassification, Option<u8>, Option<PyConfidence>)>,
-    labels: Vec<String>,
-    indicators: Vec<Indicator>,
-    ttps: Vec<Ttp>,
-    artifacts: Vec<ArtifactRef>,
-    sources: Vec<ReportSource>,
-    views: Vec<ReportView>,
-    sections: Vec<Section>,
-    raw: Option<serde_json::Value>,
+    inner: Report,
 }
 
 #[pymethods]
@@ -111,29 +99,17 @@ impl PyReportBuilder {
     #[new]
     fn new(plugin_id: String, plugin_version: String) -> Self {
         Self {
-            plugin_id,
-            plugin_version,
-            display_name: None,
-            summary: None,
-            verdict: None,
-            labels: Vec::new(),
-            indicators: Vec::new(),
-            ttps: Vec::new(),
-            artifacts: Vec::new(),
-            sources: Vec::new(),
-            views: Vec::new(),
-            sections: Vec::new(),
-            raw: None,
+            inner: ReportBuilder::new(plugin_id, plugin_version).build(),
         }
     }
 
     fn display_name(mut slf: PyRefMut<'_, Self>, name: String) -> PyRefMut<'_, Self> {
-        slf.display_name = Some(name);
+        slf.inner.plugin.display_name = Some(name);
         slf
     }
 
     fn summary(mut slf: PyRefMut<'_, Self>, summary: String) -> PyRefMut<'_, Self> {
-        slf.summary = Some(summary);
+        slf.inner.summary = Some(summary);
         slf
     }
 
@@ -144,37 +120,41 @@ impl PyReportBuilder {
         score: Option<u8>,
         confidence: Option<PyConfidence>,
     ) -> PyRefMut<'_, Self> {
-        slf.verdict = Some((classification, score, confidence));
+        slf.inner.set_verdict(
+            Classification::from(classification),
+            score,
+            confidence.map(Confidence::from),
+        );
         slf
     }
 
     fn labels(mut slf: PyRefMut<'_, Self>, labels: Vec<String>) -> PyRefMut<'_, Self> {
-        slf.labels = labels;
+        slf.inner.append_labels(labels);
         slf
     }
 
     fn indicator(mut slf: PyRefMut<'_, Self>, indicator: PyIndicator) -> PyRefMut<'_, Self> {
-        slf.indicators.push(indicator.inner);
+        slf.inner.indicators.push(indicator.inner);
         slf
     }
 
     fn ttp(mut slf: PyRefMut<'_, Self>, ttp: PyTtp) -> PyRefMut<'_, Self> {
-        slf.ttps.push(ttp.inner);
+        slf.inner.ttps.push(ttp.inner);
         slf
     }
 
     fn artifact(mut slf: PyRefMut<'_, Self>, artifact: PyArtifactRef) -> PyRefMut<'_, Self> {
-        slf.artifacts.push(artifact.inner);
+        slf.inner.artifacts.push(artifact.inner);
         slf
     }
 
     fn source(mut slf: PyRefMut<'_, Self>, source: PyReportSource) -> PyRefMut<'_, Self> {
-        slf.sources.push(source.inner);
+        slf.inner.sources.push(source.inner);
         slf
     }
 
     fn view(mut slf: PyRefMut<'_, Self>, view: PyReportView) -> PyRefMut<'_, Self> {
-        slf.views.push(view.inner);
+        slf.inner.views.push(view.inner);
         slf
     }
 
@@ -198,7 +178,7 @@ impl PyReportBuilder {
         topic: Option<String>,
         children: Option<Vec<PySection>>,
     ) -> PyRefMut<'_, Self> {
-        slf.sections.push(Section {
+        slf.inner.sections.push(Section {
             id,
             title,
             blocks: blocks.into_iter().map(|b| b.inner).collect(),
@@ -219,96 +199,17 @@ impl PyReportBuilder {
         mut slf: PyRefMut<'py, Self>,
         value: &Bound<'_, PyAny>,
     ) -> PyResult<PyRefMut<'py, Self>> {
-        let json_val: serde_json::Value = Python::attach(|py| {
-            let json_str = py
-                .import("json")?
-                .call_method1("dumps", (value,))?
-                .extract::<String>()?;
-            serde_json::from_str(&json_str)
-                .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
-        })?;
-        slf.raw = Some(json_val);
+        let value = py_to_json(value)?;
+        slf.inner.raw = Some(value);
         Ok(slf)
     }
 
     fn build(&self) -> PyResult<PyPluginResult> {
-        let report = self.build_report();
-        let result = report
+        let result = (&self.inner)
             .into_plugin_result()
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
         Ok(PyPluginResult { inner: result })
     }
-}
-
-impl PyReportBuilder {
-    fn build_report(&self) -> Report {
-        let mut builder = ReportBuilder::new(&self.plugin_id, &self.plugin_version);
-
-        if let Some(ref name) = self.display_name {
-            builder = builder.display_name(name);
-        }
-        if let Some(ref s) = self.summary {
-            builder = builder.summary(s);
-        }
-        if let Some((classification, score, confidence)) = self.verdict {
-            builder = builder.verdict(
-                Classification::from(classification),
-                score,
-                confidence.map(Confidence::from),
-            );
-        }
-        if !self.labels.is_empty() {
-            builder = builder.labels(self.labels.clone());
-        }
-        for ind in &self.indicators {
-            builder = builder.indicator(ind.clone());
-        }
-        for ttp in &self.ttps {
-            builder = builder.ttp(ttp.clone());
-        }
-        for art in &self.artifacts {
-            builder = builder.artifact(art.clone());
-        }
-        for source in &self.sources {
-            builder = builder.source(source.clone());
-        }
-        for view in &self.views {
-            builder = builder.view(view.clone());
-        }
-        for section in &self.sections {
-            builder = builder.section(&section.id, &section.title, |s| fill_section(s, section));
-        }
-        if let Some(ref raw) = self.raw {
-            builder = builder.raw(raw);
-        }
-
-        builder.build()
-    }
-}
-
-/// Replay `section`'s options and body onto `s`, recursing into its
-/// sub-sections.
-fn fill_section(mut s: SectionBuilder, section: &Section) -> SectionBuilder {
-    if let Some(source) = &section.source {
-        s = s.source(source);
-    }
-    if let Some(view) = &section.view {
-        s = s.view(view);
-    }
-    if let Some(topic) = &section.topic {
-        s = s.topic(topic);
-    }
-    if section.collapsed {
-        s = s.collapsed();
-    }
-    s = section
-        .blocks
-        .iter()
-        .cloned()
-        .fold(s, SectionBuilder::block);
-    section.children.iter().fold(s, |s, child| {
-        s.subsection(&child.id, &child.title, |c| fill_section(c, child))
-    })
 }
 
 // ─── SectionBuilder (Python convenience, not wrapping Rust SectionBuilder) ──
@@ -339,7 +240,35 @@ impl PySectionBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use malbox_plugin_sdk::report::Block;
+    use malbox_plugin_sdk::report::{Block, ReportView};
+    use pyo3::types::{PyDict, PyList};
+
+    /// `report-labels.json`, shared with the Rust and C++ builder tests.
+    const LABELS_GOLDEN: &str =
+        include_str!("../../../malbox-plugin-core/tests/fixtures/report-labels.json");
+
+    /// A `ReportBuilder` for plugin `p` version `1`, as Python creates it.
+    fn builder(py: Python<'_>) -> Bound<'_, PyReportBuilder> {
+        Bound::new(py, PyReportBuilder::new("p".to_owned(), "1".to_owned()))
+            .expect("creating ReportBuilder")
+    }
+
+    /// The bytes of the `report` result `build()` returns.
+    fn build(builder: &Bound<'_, PyReportBuilder>) -> Vec<u8> {
+        let result = builder.call_method0("build").expect("build succeeds");
+        let result: PyRef<'_, PyPluginResult> = result.extract().expect("a PluginResult");
+        match &result.inner {
+            PluginResult::Json { name, data } => {
+                assert_eq!(name, "report");
+                data.clone()
+            }
+            other => panic!("expected a JSON result, got {other:?}"),
+        }
+    }
+
+    fn json(bytes: &[u8]) -> serde_json::Value {
+        serde_json::from_slice(bytes).expect("report is JSON")
+    }
 
     fn section(id: &str, children: Vec<Section>) -> Section {
         Section {
@@ -357,43 +286,117 @@ mod tests {
     }
 
     #[test]
-    fn build_report_replays_views_and_nested_sections() {
-        let mut builder = PyReportBuilder::new("net".to_owned(), "1.0.0".to_owned());
-        builder.views.push(ReportView {
-            id: "network".to_owned(),
-            title: "Network".to_owned(),
-            icon: Some("globe".to_owned()),
+    fn labels_survive_verdict_replacement_in_order() {
+        Python::initialize();
+        Python::attach(|py| {
+            let b = builder(py);
+            b.call_method1("labels", (vec!["first"],)).unwrap();
+            b.call_method1("verdict", (PyClassification::Suspicious, 150u8))
+                .unwrap();
+            b.call_method1("labels", (vec!["second", "first"],))
+                .unwrap();
+            let golden = LABELS_GOLDEN
+                .strip_suffix('\n')
+                .expect("fixture ends in one LF");
+            assert_eq!(String::from_utf8(build(&b)).unwrap(), golden);
         });
-        let mut dns = section("dns-queries", Vec::new());
-        dns.collapsed = true;
-        builder.sections.push(Section {
-            view: Some("network".to_owned()),
-            topic: Some("network".to_owned()),
-            source: Some("pcap".to_owned()),
-            ..section("dns", vec![section("dns-a", vec![dns])])
+    }
+
+    #[test]
+    fn verdict_edge_cases() {
+        Python::initialize();
+        Python::attach(|py| {
+            let b = builder(py);
+            b.call_method1("labels", (PyList::empty(py),)).unwrap();
+            assert!(
+                json(&build(&b)).get("verdict").is_none(),
+                "empty labels add no verdict"
+            );
+
+            let b = builder(py);
+            b.call_method1("labels", (vec!["x"],)).unwrap();
+            assert_eq!(
+                json(&build(&b))["verdict"],
+                serde_json::json!({"classification": "unknown", "labels": ["x"]})
+            );
+
+            let b = builder(py);
+            b.call_method1("verdict", (PyClassification::Clean, 0u8))
+                .unwrap();
+            assert_eq!(json(&build(&b))["verdict"]["score"], 0);
         });
+    }
 
-        let json = serde_json::to_value(builder.build_report()).expect("report serializes");
+    #[test]
+    fn build_is_repeatable_and_snapshots() {
+        Python::initialize();
+        Python::attach(|py| {
+            let b = builder(py);
+            b.call_method1("labels", (vec!["a"],)).unwrap();
+            let first = build(&b);
+            assert_eq!(build(&b), first);
+            b.call_method1("labels", (vec!["b"],)).unwrap();
+            let later = build(&b);
+            assert_eq!(json(&first)["verdict"]["labels"], serde_json::json!(["a"]));
+            assert_eq!(
+                json(&later)["verdict"]["labels"],
+                serde_json::json!(["a", "b"])
+            );
+        });
+    }
 
-        assert_eq!(
-            json["views"],
-            serde_json::json!([{"id": "network", "title": "Network", "icon": "globe"}])
-        );
-        let top = &json["sections"][0];
-        assert_eq!(top["view"], "network");
-        assert_eq!(top["topic"], "network");
-        assert_eq!(top["source"], "pcap");
-        let child = &top["children"][0];
-        assert_eq!(child["id"], "dns-a");
-        assert_eq!(child["blocks"][0]["text"], "dns-a");
-        assert_eq!(
-            child["children"],
-            serde_json::json!([{
-                "id": "dns-queries",
-                "title": "dns-queries",
-                "blocks": [{"type": "markdown", "text": "dns-queries"}],
-                "collapsed": true,
-            }])
-        );
+    #[test]
+    fn section_keeps_views_and_nested_children() {
+        Python::initialize();
+        Python::attach(|py| {
+            let b = builder(py);
+            let view = PyReportView {
+                inner: ReportView {
+                    id: "network".to_owned(),
+                    title: "Network".to_owned(),
+                    icon: Some("globe".to_owned()),
+                },
+            };
+            b.call_method1("view", (view,)).unwrap();
+            let mut dns = section("dns-queries", Vec::new());
+            dns.collapsed = true;
+            let child = PySection {
+                inner: section("dns-a", vec![dns]),
+            };
+            let blocks = vec![PyBlock {
+                inner: Block::Markdown {
+                    text: "dns".to_owned(),
+                },
+            }];
+            let kwargs = PyDict::new(py);
+            kwargs.set_item("source", "pcap").unwrap();
+            kwargs.set_item("view", "network").unwrap();
+            kwargs.set_item("topic", "network").unwrap();
+            kwargs.set_item("children", vec![child]).unwrap();
+            b.call_method("section", ("dns", "dns", blocks), Some(&kwargs))
+                .unwrap();
+
+            let report = json(&build(&b));
+            assert_eq!(
+                report["views"],
+                serde_json::json!([{"id": "network", "title": "Network", "icon": "globe"}])
+            );
+            let top = &report["sections"][0];
+            assert_eq!(top["view"], "network");
+            assert_eq!(top["topic"], "network");
+            assert_eq!(top["source"], "pcap");
+            let child = &top["children"][0];
+            assert_eq!(child["id"], "dns-a");
+            assert_eq!(child["blocks"][0]["text"], "dns-a");
+            assert_eq!(
+                child["children"],
+                serde_json::json!([{
+                    "id": "dns-queries",
+                    "title": "dns-queries",
+                    "blocks": [{"type": "markdown", "text": "dns-queries"}],
+                    "collapsed": true,
+                }])
+            );
+        });
     }
 }

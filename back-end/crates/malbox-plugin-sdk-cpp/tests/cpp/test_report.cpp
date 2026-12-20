@@ -1,47 +1,57 @@
-// Parity test: the JSON emitted by the C++ ReportBuilder for a fixed input
-// must match the golden string embedded below (and the same golden is
-// asserted against from the Rust side — see the
-// `parity_golden_matches_cpp_output` test in
-// `crates/malbox-plugin-sdk/src/types/report/mod.rs`).
+// Parity test: the JSON the C++ ReportBuilder emits for fixed inputs must
+// match the fixtures in `crates/malbox-plugin-core/tests/fixtures`, which the
+// Rust (and, for `report-labels.json`, the Python) builder tests check too.
+// Any divergence between the SDKs breaks one of these tests.
 //
-// Any divergence between the two SDKs will break exactly one of these two
-// tests, making drift immediately visible.
+// Usage: test_report <fixture-dir>
 
 #include <malbox/report.hpp>
 #include <cassert>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
 using namespace malbox::report;
 
-// Keep in exact sync with the Rust golden in
-// `crates/malbox-plugin-sdk/src/report.rs::PARITY_GOLDEN`.
-static constexpr const char* GOLDEN_JSON =
-    "{"
-    "\"schema_version\":3,"
-    "\"plugin\":{\"id\":\"yara\",\"version\":\"1.0.0\",\"display_name\":\"YARA Scanner\"},"
-    "\"verdict\":{\"classification\":\"malicious\",\"score\":87,\"confidence\":\"high\",\"labels\":[\"trojan\"]},"
-    "\"indicators\":[{\"kind\":\"hash.sha256\",\"value\":\"abc\",\"context\":\"sample\"}],"
-    "\"ttps\":[{\"id\":\"T1055\",\"name\":\"Process Injection\"}],"
-    "\"artifacts\":[{\"result_name\":\"details.json\",\"kind\":\"other\"}],"
-    "\"summary\":\"Matched 1 rule\","
-    "\"sections\":[{\"id\":\"overview\",\"title\":\"Overview\",\"blocks\":["
-        "{\"type\":\"heading\",\"level\":2,\"text\":\"Rules\"},"
-        "{\"type\":\"markdown\",\"text\":\"1 match\"},"
-        "{\"type\":\"divider\"}"
-    "],\"children\":[{\"id\":\"overview-rules\",\"title\":\"Rules\",\"blocks\":["
-        "{\"type\":\"markdown\",\"text\":\"r1\"}"
-    "]}]},{\"id\":\"capa\",\"title\":\"Capabilities\",\"blocks\":["
-        "{\"type\":\"callout\",\"level\":\"note\",\"text\":\"output truncated\"},"
-        "{\"type\":\"tree\",\"nodes\":[{\"label\":\"root\",\"children\":[{\"label\":\"leaf\"}]}],\"style\":\"plain\"}"
-    "],\"source\":\"capa\",\"collapsed\":true,\"view\":\"behavior\",\"topic\":\"capabilities\"}],"
-    "\"sources\":[{\"id\":\"capa\",\"display_name\":\"capa\",\"version\":\"7.0\","
-        "\"verdict\":{\"classification\":\"suspicious\"},\"failed\":true}],"
-    "\"views\":[{\"id\":\"behavior\",\"title\":\"Behavior\",\"icon\":\"activity\"}]"
-    "}";
+/// The fixture `name` without its single trailing LF; throws when unreadable.
+static std::string read_fixture(const std::string& dir, const char* name) {
+    std::string path = dir + "/" + name;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot open fixture " + path);
+    std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (in.bad()) throw std::runtime_error("cannot read fixture " + path);
+    if (text.empty() || text.back() != '\n') {
+        throw std::runtime_error("fixture " + path + " must end in one LF");
+    }
+    text.pop_back();
+    return text;
+}
 
-int main() {
+static bool expect_json(const char* what, const std::string& actual, const std::string& expected) {
+    if (actual == expected) return true;
+    std::fprintf(stderr, "%s: C++ report JSON does not match.\n", what);
+    std::fprintf(stderr, "expected: %s\n", expected.c_str());
+    std::fprintf(stderr, "actual:   %s\n", actual.c_str());
+    return false;
+}
+
+int main(int argc, char** argv) {
+    if (argc != 2) {
+        std::fprintf(stderr, "usage: test_report <fixture-dir>\n");
+        return 2;
+    }
+    std::string golden;
+    std::string labels_golden;
+    try {
+        golden = read_fixture(argv[1], "report.json");
+        labels_golden = read_fixture(argv[1], "report-labels.json");
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "%s\n", e.what());
+        return 2;
+    }
+
     Report r = ReportBuilder("yara", "1.0.0")
         .display_name("YARA Scanner")
         .summary("Matched 1 rule")
@@ -72,10 +82,28 @@ int main() {
 
     std::string json = to_json(r);
 
-    if (json != GOLDEN_JSON) {
-        std::fprintf(stderr, "C++ report JSON does not match golden.\n");
-        std::fprintf(stderr, "expected: %s\n", GOLDEN_JSON);
-        std::fprintf(stderr, "actual:   %s\n", json.c_str());
+    if (!expect_json("report.json", json, golden)) return 1;
+
+    Report labelled = ReportBuilder("p", "1")
+        .labels({"first"})
+        .verdict(Classification::Suspicious, 150)
+        .labels({"second", "first"})
+        .build();
+    if (!expect_json("report-labels.json", to_json(labelled), labels_golden)) return 1;
+
+    if (ReportBuilder("p", "1").labels({}).build().verdict) {
+        std::fprintf(stderr, "Empty labels created a verdict.\n");
+        return 1;
+    }
+    Report unknown = ReportBuilder("p", "1").labels({"x"}).build();
+    if (!unknown.verdict || unknown.verdict->classification != Classification::Unknown) {
+        std::fprintf(stderr, "Labels alone did not make an unknown verdict.\n");
+        return 1;
+    }
+    Report zero = ReportBuilder("p", "1").verdict(Classification::Clean, 0).build();
+    if (!expect_json("zero score", to_json(zero),
+                     "{\"schema_version\":3,\"plugin\":{\"id\":\"p\",\"version\":\"1\"},"
+                     "\"verdict\":{\"classification\":\"clean\",\"score\":0}}")) {
         return 1;
     }
 
@@ -112,6 +140,6 @@ int main() {
         return 1;
     }
 
-    std::printf("test_report: parity with Rust golden OK\n");
+    std::printf("test_report: parity with shared fixtures OK\n");
     return 0;
 }

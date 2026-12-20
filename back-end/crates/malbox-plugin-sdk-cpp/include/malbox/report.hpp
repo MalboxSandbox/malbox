@@ -772,11 +772,13 @@ public:
     ReportBuilder& verdict(Classification c, std::optional<uint8_t> score={}, std::optional<Confidence> conf={}) {
         if (!report_.verdict) report_.verdict.emplace();
         report_.verdict->classification = c;
+        if (score && *score > 100) score = 100;
         report_.verdict->score = score;
         report_.verdict->confidence = conf;
         return *this;
     }
     ReportBuilder& labels(std::vector<std::string> ls) {
+        if (ls.empty()) return *this;
         if (!report_.verdict) report_.verdict.emplace();
         for (auto& l : ls) report_.verdict->labels.push_back(std::move(l));
         return *this;

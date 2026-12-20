@@ -1,0 +1,2 @@
+# Report fixtures shared by the Rust, C++ and Python tests end in exactly one LF.
+back-end/crates/malbox-plugin-core/tests/fixtures/*.json text eol=lf

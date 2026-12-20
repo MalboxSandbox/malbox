@@ -16,9 +16,16 @@ set(TEST_SOURCES
     test_report.cpp
 )
 
+# The report fixtures shared with the Rust and Python builder tests.
+set(REPORT_FIXTURES "${CMAKE_CURRENT_SOURCE_DIR}/../../../malbox-plugin-core/tests/fixtures")
+
 foreach(TEST_SRC ${TEST_SOURCES})
     get_filename_component(TEST_NAME ${TEST_SRC} NAME_WE)
     add_executable(${TEST_NAME} ${TEST_SRC})
     target_link_libraries(${TEST_NAME} PRIVATE MalboxPluginSDK::MalboxPluginSDK)
-    add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
+    if(TEST_NAME STREQUAL "test_report")
+        add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME} "${REPORT_FIXTURES}")
+    else()
+        add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
+    endif()
 endforeach()

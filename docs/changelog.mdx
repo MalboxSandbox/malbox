@@ -91,6 +91,7 @@ keywords: ["changelog", "releases", "authentication", "RBAC"]
 - **Rust SDK.** `Report::into_plugin_result` is now a method of the `IntoPluginResult` trait, exported from `malbox_plugin_sdk::prelude` and `malbox_plugin_sdk::report`; code that does not glob-import the prelude needs `use malbox_plugin_sdk::report::IntoPluginResult;`. The `host-rpc` feature is removed; use `host`.
 - **Rebuild plugins from earlier SDKs.** The daemon skips a compiled plugin whose binary has no embedded plugin API and whose `plugin.toml` declares none, and a Python plugin without `[plugin] api`. Rebuild compiled plugins with the current SDK and add `api` to Python plugins. Skipped plugins are logged with the reason and no longer appear in plugin lists or plugin selection.
 - **Stricter `plugin.toml`.** Manifests with unknown keys, including the removed `[events]` section, are rejected instead of loading.
+- **Report builders agree on verdicts.** The Python and C++ `ReportBuilder`s follow the Rust one. In Python, `labels` appends to the labels of earlier calls instead of replacing them. In C++, `verdict` writes a score above 100 as 100, and `labels({})` adds no verdict.
 
 </Update>
 

@@ -22,9 +22,15 @@ pub trait IntoPluginResult {
     fn into_plugin_result(self) -> Result<PluginResult>;
 }
 
+impl IntoPluginResult for &Report {
+    fn into_plugin_result(self) -> Result<PluginResult> {
+        PluginResult::json(REPORT_RESULT_NAME, self)
+    }
+}
+
 impl IntoPluginResult for Report {
     fn into_plugin_result(self) -> Result<PluginResult> {
-        PluginResult::json(REPORT_RESULT_NAME, &self)
+        (&self).into_plugin_result()
     }
 }
 
