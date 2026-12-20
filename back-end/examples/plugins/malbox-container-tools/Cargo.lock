@@ -1506,7 +1506,7 @@ name = "malbox-config"
 version = "0.1.0"
 dependencies = [
  "directories",
- "malbox-plugin-manifest",
+ "malbox-plugin-core",
  "regex",
  "serde",
  "thiserror",
@@ -1514,19 +1514,6 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "url",
-]
-
-[[package]]
-name = "malbox-container"
-version = "0.1.0"
-dependencies = [
- "bollard",
- "futures",
- "serde_json",
- "thiserror",
- "tokio",
- "tokio-util",
- "tracing",
 ]
 
 [[package]]
@@ -1541,9 +1528,8 @@ dependencies = [
  "jaq-std",
  "malbox-config",
  "malbox-machinery",
- "malbox-plugin-manifest",
+ "malbox-plugin-core",
  "malbox-plugin-sdk",
- "malbox-plugin-transport",
  "malbox-provider-container",
  "nix",
  "regex",
@@ -1560,7 +1546,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "malbox-launch"
+name = "malbox-guest"
 version = "0.1.0"
 dependencies = [
  "libc",
@@ -1582,38 +1568,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "malbox-machinery-macros"
-version = "0.1.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "malbox-plugin-macros"
-version = "0.1.0"
-dependencies = [
- "malbox-plugin-manifest",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "malbox-plugin-manifest"
+name = "malbox-plugin-core"
 version = "0.1.0"
 dependencies = [
  "globset",
- "malbox-plugin-transport",
- "malbox-report",
  "regex",
  "semver",
  "serde",
  "serde_json",
  "thiserror",
  "toml 1.2.3+spec-1.1.0",
+ "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "malbox-plugin-macros"
+version = "0.1.0"
+dependencies = [
+ "malbox-plugin-core",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1621,10 +1597,10 @@ name = "malbox-plugin-sdk"
 version = "0.1.0"
 dependencies = [
  "hex",
- "malbox-launch",
+ "malbox-guest",
+ "malbox-plugin-core",
  "malbox-plugin-macros",
  "malbox-plugin-transport",
- "malbox-report",
  "serde",
  "serde_json",
  "sha2",
@@ -1639,7 +1615,8 @@ name = "malbox-plugin-transport"
 version = "0.1.0"
 dependencies = [
  "iceoryx2",
- "malbox-launch",
+ "malbox-guest",
+ "malbox-plugin-core",
  "postcard",
  "serde",
  "serde_json",
@@ -1655,28 +1632,16 @@ dependencies = [
  "bytes",
  "futures",
  "hex",
- "inventory",
- "malbox-container",
  "malbox-machinery",
- "malbox-machinery-macros",
  "serde",
  "serde_json",
  "sha2",
  "tar",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "malbox-report"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
- "tracing",
 ]
 
 [[package]]

@@ -1555,7 +1555,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
-name = "malbox-launch"
+name = "malbox-guest"
 version = "0.1.0"
 dependencies = [
  "libc",
@@ -1566,29 +1566,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "malbox-plugin-macros"
-version = "0.1.0"
-dependencies = [
- "malbox-plugin-manifest",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "malbox-plugin-manifest"
+name = "malbox-plugin-core"
 version = "0.1.0"
 dependencies = [
  "globset",
- "malbox-plugin-transport",
- "malbox-report",
  "regex",
  "semver",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "malbox-plugin-macros"
+version = "0.1.0"
+dependencies = [
+ "malbox-plugin-core",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1598,10 +1597,10 @@ dependencies = [
  "async-stream",
  "globset",
  "hex",
- "malbox-launch",
+ "malbox-guest",
+ "malbox-plugin-core",
  "malbox-plugin-macros",
  "malbox-plugin-transport",
- "malbox-report",
  "prost",
  "serde",
  "serde_json",
@@ -1619,7 +1618,8 @@ dependencies = [
 name = "malbox-plugin-transport"
 version = "0.1.0"
 dependencies = [
- "malbox-launch",
+ "malbox-guest",
+ "malbox-plugin-core",
  "prost",
  "serde",
  "serde_json",
@@ -1629,16 +1629,6 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
-]
-
-[[package]]
-name = "malbox-report"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tracing",
 ]
 
 [[package]]

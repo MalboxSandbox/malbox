@@ -514,7 +514,7 @@ dependencies = [
  "cfb",
  "flate2",
  "liblzma",
- "malbox-extract",
+ "malbox-plugin-extraction",
  "malbox-plugin-sdk",
  "serde_json",
  "sevenz-rust2",
@@ -947,7 +947,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c17f346186eccb574ba5581acefc514f0c70a642db4f96e245034a0a158a7168"
 
 [[package]]
-name = "malbox-extract"
+name = "malbox-guest"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "malbox-plugin-core"
+version = "0.1.0"
+dependencies = [
+ "globset",
+ "regex",
+ "semver",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "malbox-plugin-extraction"
 version = "0.1.0"
 dependencies = [
  "flate2",
@@ -959,40 +985,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "malbox-launch"
-version = "0.1.0"
-dependencies = [
- "libc",
- "serde",
- "serde_json",
- "thiserror",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "malbox-plugin-macros"
 version = "0.1.0"
 dependencies = [
- "malbox-plugin-manifest",
+ "malbox-plugin-core",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "malbox-plugin-manifest"
-version = "0.1.0"
-dependencies = [
- "globset",
- "malbox-plugin-transport",
- "malbox-report",
- "regex",
- "semver",
- "serde",
- "serde_json",
- "thiserror",
- "toml 1.2.3+spec-1.1.0",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -1000,10 +999,10 @@ name = "malbox-plugin-sdk"
 version = "0.1.0"
 dependencies = [
  "hex",
- "malbox-launch",
+ "malbox-guest",
+ "malbox-plugin-core",
  "malbox-plugin-macros",
  "malbox-plugin-transport",
- "malbox-report",
  "serde",
  "serde_json",
  "sha2",
@@ -1018,21 +1017,12 @@ name = "malbox-plugin-transport"
 version = "0.1.0"
 dependencies = [
  "iceoryx2",
- "malbox-launch",
+ "malbox-guest",
+ "malbox-plugin-core",
  "postcard",
  "serde",
  "serde_json",
  "thiserror",
-]
-
-[[package]]
-name = "malbox-report"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
- "tracing",
 ]
 
 [[package]]

@@ -92,22 +92,12 @@ dependencies = [
 name = "malbox-connector-probe"
 version = "0.1.0"
 dependencies = [
- "malbox-connector-sdk",
- "serde_json",
-]
-
-[[package]]
-name = "malbox-connector-sdk"
-version = "0.1.0"
-dependencies = [
  "malbox-wasm-sdk",
- "serde",
  "serde_json",
- "wit-bindgen",
 ]
 
 [[package]]
-name = "malbox-report"
+name = "malbox-plugin-core"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -120,7 +110,7 @@ dependencies = [
 name = "malbox-wasm-sdk"
 version = "0.1.0"
 dependencies = [
- "malbox-report",
+ "malbox-plugin-core",
  "serde",
  "serde_json",
  "wit-bindgen",

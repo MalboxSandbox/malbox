@@ -3521,6 +3521,7 @@ dependencies = [
 name = "malbox"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clap",
  "clap_complete",
  "color-eyre",
@@ -3528,21 +3529,21 @@ dependencies = [
  "dialoguer",
  "getrandom 0.3.4",
  "hex",
- "malbox-build-preset",
- "malbox-cli-common",
  "malbox-config",
- "malbox-guest-profile",
+ "malbox-guest",
  "malbox-installer",
- "malbox-pki",
- "malbox-plugin-manifest",
+ "malbox-plugin-core",
  "malbox-plugin-registry",
  "malbox-plugin-wasm",
- "malbox-report",
- "malbox-tracing",
+ "malbox-utils",
+ "rattles",
+ "reqwest",
  "serde",
  "serde_json",
+ "serde_yaml",
  "sha2 0.11.3",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "toml 1.1.6+spec-1.1.0",
@@ -3566,49 +3567,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "malbox-build-preset"
-version = "0.1.0"
-dependencies = [
- "hex",
- "memchr",
- "nix",
- "object 0.37.3",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml 1.1.6+spec-1.1.0",
- "tracing",
-]
-
-[[package]]
-name = "malbox-cli-common"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "clap",
- "console",
- "dialoguer",
- "malbox-config",
- "rattles",
- "reqwest",
- "serde",
- "serde_json",
- "serde_yaml",
- "thiserror 2.0.21",
- "tokio",
- "toml 1.1.6+spec-1.1.0",
-]
-
-[[package]]
 name = "malbox-codegen"
 version = "0.1.0"
 dependencies = [
  "clap",
- "malbox-plugin-manifest",
- "malbox-plugin-transport",
+ "malbox-plugin-core",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 
@@ -3617,7 +3582,7 @@ name = "malbox-config"
 version = "0.1.0"
 dependencies = [
  "directories",
- "malbox-plugin-manifest",
+ "malbox-plugin-core",
  "regex",
  "serde",
  "thiserror 2.0.21",
@@ -3625,65 +3590,6 @@ dependencies = [
  "toml 1.1.6+spec-1.1.0",
  "tracing",
  "url",
-]
-
-[[package]]
-name = "malbox-connector-sdk"
-version = "0.1.0"
-dependencies = [
- "malbox-wasm-sdk",
- "serde",
- "serde_json",
- "wit-bindgen 0.64.1",
-]
-
-[[package]]
-name = "malbox-container"
-version = "0.1.0"
-dependencies = [
- "bollard",
- "futures",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "malbox-daemon"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "malbox-auth",
- "malbox-build-preset",
- "malbox-config",
- "malbox-database",
- "malbox-guest-profile",
- "malbox-http",
- "malbox-identify",
- "malbox-machinery",
- "malbox-pki",
- "malbox-plugin-internal",
- "malbox-plugin-registry",
- "malbox-plugin-wasm",
- "malbox-provider-container",
- "malbox-provider-libvirt",
- "malbox-provisioner-ansible",
- "malbox-resources",
- "malbox-scheduler",
- "malbox-search",
- "malbox-tracing",
- "malbox-utils",
- "serde_json",
- "signal-hook",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tokio-util",
- "tracing",
 ]
 
 [[package]]
@@ -3707,7 +3613,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "malbox-database",
- "malbox-launch",
+ "malbox-guest",
  "malbox-scheduler",
  "serde",
  "serde_json",
@@ -3717,75 +3623,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "malbox-extract"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "malbox-plugin-sdk",
- "regex",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "malbox-guest-profile"
-version = "0.1.0"
-dependencies = [
- "malbox-plugin-transport",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "toml 1.1.6+spec-1.1.0",
- "toml_edit",
-]
-
-[[package]]
-name = "malbox-http"
-version = "0.1.0"
-dependencies = [
- "axum",
- "axum-server",
- "axum_typed_multipart",
- "base64 0.22.1",
- "cookie",
- "dotenvy",
- "futures",
- "http-body-util",
- "malbox-auth",
- "malbox-config",
- "malbox-database",
- "malbox-identify",
- "malbox-installer",
- "malbox-plugin-internal",
- "malbox-plugin-registry",
- "malbox-plugin-sdk",
- "malbox-plugin-transport",
- "malbox-resources",
- "malbox-scheduler",
- "malbox-search",
- "malbox-utils",
- "semver",
- "serde",
- "serde_json",
- "sqlx",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tokio-util",
- "toml 1.1.6+spec-1.1.0",
- "tower",
- "tower-http",
- "tracing",
- "utoipa",
- "uuid",
-]
-
-[[package]]
-name = "malbox-identify"
+name = "malbox-file-identification"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
@@ -3816,6 +3654,72 @@ dependencies = [
 ]
 
 [[package]]
+name = "malbox-guest"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "hex",
+ "libc",
+ "memchr",
+ "nix",
+ "object 0.37.3",
+ "rcgen",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "toml 1.1.6+spec-1.1.0",
+ "toml_edit",
+ "tracing",
+ "windows-sys 0.61.2",
+ "x509-parser",
+]
+
+[[package]]
+name = "malbox-http"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "axum-server",
+ "axum_typed_multipart",
+ "base64 0.22.1",
+ "cookie",
+ "dotenvy",
+ "futures",
+ "http-body-util",
+ "malbox-auth",
+ "malbox-config",
+ "malbox-database",
+ "malbox-file-identification",
+ "malbox-installer",
+ "malbox-plugin-core",
+ "malbox-plugin-manager",
+ "malbox-plugin-registry",
+ "malbox-resources",
+ "malbox-scheduler",
+ "malbox-search",
+ "malbox-utils",
+ "semver",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "toml 1.1.6+spec-1.1.0",
+ "tower",
+ "tower-http",
+ "tracing",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
 name = "malbox-installer"
 version = "0.1.0"
 dependencies = [
@@ -3842,12 +3746,9 @@ dependencies = [
 name = "malbox-launch"
 version = "0.1.0"
 dependencies = [
- "libc",
- "serde",
+ "malbox-guest",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3859,34 +3760,51 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 1.1.6+spec-1.1.0",
+ "trybuild",
 ]
 
 [[package]]
-name = "malbox-machinery-macros"
+name = "malbox-plugin-core"
 version = "0.1.0"
 dependencies = [
+ "globset",
+ "object 0.37.3",
+ "regex",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 1.1.6+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "malbox-plugin-extraction"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "malbox-plugin-sdk",
+ "regex",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "malbox-plugin-macros"
+version = "0.1.0"
+dependencies = [
+ "malbox-plugin-core",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
 ]
 
 [[package]]
-name = "malbox-pki"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.3.4",
- "hex",
- "rcgen",
- "sha2 0.11.3",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "tracing",
- "x509-parser",
-]
-
-[[package]]
-name = "malbox-plugin-internal"
+name = "malbox-plugin-manager"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
@@ -3894,8 +3812,8 @@ dependencies = [
  "dashmap",
  "hex",
  "malbox-config",
- "malbox-pki",
- "malbox-plugin-manifest",
+ "malbox-guest",
+ "malbox-plugin-core",
  "malbox-plugin-sdk",
  "malbox-plugin-transport",
  "malbox-plugin-wasm",
@@ -3917,34 +3835,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "malbox-plugin-macros"
-version = "0.1.0"
-dependencies = [
- "malbox-plugin-manifest",
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
-name = "malbox-plugin-manifest"
-version = "0.1.0"
-dependencies = [
- "globset",
- "malbox-plugin-transport",
- "malbox-report",
- "object 0.37.3",
- "regex",
- "semver",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "toml 1.1.6+spec-1.1.0",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "malbox-plugin-registry"
 version = "0.1.0"
 dependencies = [
@@ -3953,10 +3843,10 @@ dependencies = [
  "flate2",
  "getrandom 0.3.4",
  "hex",
- "malbox-build-preset",
  "malbox-config",
+ "malbox-guest",
  "malbox-installer",
- "malbox-plugin-manifest",
+ "malbox-plugin-core",
  "malbox-plugin-transport",
  "reqwest",
  "semver",
@@ -3978,12 +3868,10 @@ dependencies = [
  "futures",
  "globset",
  "hex",
- "malbox-launch",
+ "malbox-guest",
+ "malbox-plugin-core",
  "malbox-plugin-macros",
- "malbox-plugin-manifest",
  "malbox-plugin-transport",
- "malbox-report",
- "malbox-tracing",
  "prost",
  "quote",
  "serde",
@@ -4005,7 +3893,7 @@ name = "malbox-plugin-sdk-cpp"
 version = "0.1.0"
 dependencies = [
  "cbindgen",
- "malbox-launch",
+ "malbox-guest",
  "malbox-plugin-sdk",
  "malbox-plugin-transport",
  "serde_json",
@@ -4020,6 +3908,7 @@ dependencies = [
  "malbox-plugin-sdk",
  "malbox-plugin-transport",
  "pyo3",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -4031,7 +3920,8 @@ name = "malbox-plugin-transport"
 version = "0.1.0"
 dependencies = [
  "iceoryx2",
- "malbox-launch",
+ "malbox-guest",
+ "malbox-plugin-core",
  "postcard",
  "prost",
  "serde",
@@ -4050,10 +3940,8 @@ name = "malbox-plugin-wasm"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "malbox-plugin-manifest",
- "malbox-plugin-transport",
+ "malbox-plugin-core",
  "malbox-plugin-wasm",
- "malbox-report",
  "reqwest",
  "serde_json",
  "tempfile",
@@ -4073,10 +3961,7 @@ dependencies = [
  "bytes",
  "futures",
  "hex",
- "inventory",
- "malbox-container",
  "malbox-machinery",
- "malbox-machinery-macros",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -4084,6 +3969,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tracing",
  "uuid",
 ]
@@ -4094,9 +3980,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
- "inventory",
  "malbox-machinery",
- "malbox-machinery-macros",
  "quick-xml",
  "serde",
  "serde_json",
@@ -4123,27 +4007,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "malbox-report"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
 name = "malbox-resources"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
  "hex",
- "malbox-build-preset",
  "malbox-config",
  "malbox-database",
- "malbox-guest-profile",
+ "malbox-guest",
  "malbox-machinery",
- "malbox-pki",
  "malbox-plugin-transport",
  "serde_json",
  "sha2 0.11.3",
@@ -4168,17 +4040,13 @@ dependencies = [
  "getrandom 0.3.4",
  "globset",
  "hex",
- "malbox-build-preset",
  "malbox-config",
  "malbox-database",
- "malbox-guest-profile",
- "malbox-identify",
- "malbox-launch",
+ "malbox-file-identification",
+ "malbox-guest",
  "malbox-machinery",
- "malbox-pki",
- "malbox-plugin-internal",
- "malbox-plugin-manifest",
- "malbox-plugin-sdk",
+ "malbox-plugin-core",
+ "malbox-plugin-manager",
  "malbox-plugin-transport",
  "malbox-resources",
  "malbox-utils",
@@ -4206,7 +4074,7 @@ dependencies = [
  "base64 0.22.1",
  "malbox-config",
  "malbox-database",
- "malbox-plugin-sdk",
+ "malbox-plugin-core",
  "opensearch",
  "regex",
  "serde",
@@ -4223,15 +4091,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "malbox-tracing"
-version = "0.1.0"
-dependencies = [
- "tracing",
- "tracing-error",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "malbox-utils"
 version = "0.1.0"
 dependencies = [
@@ -4241,17 +4100,16 @@ dependencies = [
  "futures",
  "hex",
  "malbox-config",
- "malbox-database",
  "md5",
- "notify",
  "object_store",
  "sha1",
  "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-util",
  "tracing",
+ "tracing-error",
+ "tracing-subscriber",
  "uuid",
 ]
 
@@ -4259,7 +4117,7 @@ dependencies = [
 name = "malbox-wasm-sdk"
 version = "0.1.0"
 dependencies = [
- "malbox-report",
+ "malbox-plugin-core",
  "serde",
  "serde_json",
  "wit-bindgen 0.64.1",
@@ -4269,12 +4127,35 @@ dependencies = [
 name = "malboxd"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "clap",
  "color-eyre",
+ "malbox-auth",
  "malbox-config",
- "malbox-daemon",
+ "malbox-database",
+ "malbox-file-identification",
+ "malbox-guest",
+ "malbox-http",
  "malbox-installer",
- "malbox-tracing",
+ "malbox-machinery",
+ "malbox-plugin-core",
+ "malbox-plugin-manager",
+ "malbox-plugin-registry",
+ "malbox-plugin-transport",
+ "malbox-plugin-wasm",
+ "malbox-provider-container",
+ "malbox-provider-libvirt",
+ "malbox-provisioner-ansible",
+ "malbox-resources",
+ "malbox-scheduler",
+ "malbox-search",
+ "malbox-utils",
+ "notify",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
  "tokio",
  "tokio-util",
  "toml 1.1.6+spec-1.1.0",
@@ -6671,6 +6552,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
+name = "target-tuple"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "876fef147edbcbddc8ac5cbbba92c7b86519e314e86638596c09673b2ed01e7f"
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7327,6 +7214,21 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
+name = "trybuild"
+version = "1.0.128"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bd7cc68bc02c186badf1590aeb00882eb8349d397f952517ffb4d2273d38db1"
+dependencies = [
+ "glob",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "target-tuple",
+ "termcolor",
+ "toml 1.1.6+spec-1.1.0",
+]
 
 [[package]]
 name = "typed-path"
