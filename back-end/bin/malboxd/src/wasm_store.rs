@@ -6,7 +6,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use malbox_database::PgPool;
 use malbox_database::repositories::plugin_store;
-use malbox_plugin_wasm::{HostStore, RateLimit, StoreError};
+use malbox_plugin_core::manifest::RateLimit;
+use malbox_plugin_wasm::{HostStore, StoreError};
 use time::OffsetDateTime;
 
 /// Keys one plugin may hold.

@@ -4,18 +4,18 @@
 use malbox_config::Config;
 use malbox_database::repositories::plugin_store;
 use malbox_database::{PgPool, init_database};
+use malbox_file_identification::{Identifier, Reload, SourcesWatcher};
+use malbox_guest::pki::GuestPki;
 use malbox_http::http;
-use malbox_identify::{Identifier, Reload, SourcesWatcher};
 use malbox_machinery::ProviderHandle;
 use malbox_machinery::provider::{create_provider, list_providers};
-use malbox_pki::GuestPki;
-use malbox_plugin_internal::manager::PluginManager;
-use malbox_plugin_internal::manager::ipc_reactor::{IpcReactor, IpcReactorHandle};
-use malbox_plugin_internal::registry::PluginRegistry;
-use malbox_plugin_internal::registry::settings::RegistrySettings;
-use malbox_plugin_internal::registry::snapshot::PluginSnapshot;
-use malbox_plugin_internal::registry::types::PluginId;
-use malbox_plugin_internal::transport::daemon::GuestClientTls;
+use malbox_plugin_manager::discovery::PluginRegistry;
+use malbox_plugin_manager::discovery::settings::RegistrySettings;
+use malbox_plugin_manager::discovery::snapshot::PluginSnapshot;
+use malbox_plugin_manager::discovery::types::PluginId;
+use malbox_plugin_manager::manager::PluginManager;
+use malbox_plugin_manager::manager::ipc_reactor::{IpcReactor, IpcReactorHandle};
+use malbox_plugin_transport::daemon::GuestClientTls;
 use malbox_resources::{MachinePool, NetworkMode, ResolvedTransport, resolve_transport};
 use malbox_scheduler::{OrchestratorCore, OrchestratorHandle};
 use malbox_utils::BlobStore;
@@ -37,6 +37,7 @@ const PLUGIN_STORE_SWEEP: Duration = Duration::from_secs(3600);
 mod bootstrap;
 /// Daemon error type and result alias.
 pub mod error;
+mod image_store;
 mod providers;
 mod provisioners;
 mod signal;
@@ -220,11 +221,7 @@ fn start_image_watcher(config: &Config, db: &PgPool, shutdown_token: &Cancellati
     if let Some(images_config) = &config.images {
         let store_path = std::path::PathBuf::from(&images_config.store_path);
         if store_path.exists() {
-            malbox_utils::image_store::spawn_image_watcher(
-                store_path,
-                db.clone(),
-                shutdown_token.child_token(),
-            );
+            image_store::spawn_image_watcher(store_path, db.clone(), shutdown_token.child_token());
         } else {
             warn!(path = %images_config.store_path, "Image store path does not exist");
         }
@@ -467,10 +464,10 @@ fn init_machine_pool(
         db.clone(),
         Arc::clone(&pki),
         malbox_resources::GuestArtifacts {
-            profiles: malbox_guest_profile::ProfileStore::new(&guest.profiles_dir),
+            profiles: malbox_guest::profile::ProfileStore::new(&guest.profiles_dir),
             default_profile: guest.default_profile.clone(),
-            build_presets: malbox_build_preset::PresetStore::new(&guest.build_presets_dir),
-            variants: malbox_build_preset::VariantStore::new(&guest.variants_dir),
+            build_presets: malbox_guest::build::PresetStore::new(&guest.build_presets_dir),
+            variants: malbox_guest::build::VariantStore::new(&guest.variants_dir),
         },
     );
     Ok((pki, Arc::new(pool)))

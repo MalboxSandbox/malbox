@@ -12,7 +12,7 @@ use tracing::{debug, info, warn};
 
 /// Start watching the image store directory for changes.
 /// Updates image availability in the database when files appear/disappear.
-pub fn spawn_image_watcher(store_path: PathBuf, db: PgPool, token: CancellationToken) {
+pub(crate) fn spawn_image_watcher(store_path: PathBuf, db: PgPool, token: CancellationToken) {
     let (tx, mut rx) = mpsc::channel::<notify::Result<Event>>(100);
 
     let shutdown_flag = Arc::new(AtomicBool::new(false));

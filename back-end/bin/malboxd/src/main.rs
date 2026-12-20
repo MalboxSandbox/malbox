@@ -35,7 +35,7 @@ fn main() -> Result<()> {
 
         let shutdown_token = CancellationToken::new();
 
-        malbox_daemon::run(config, shutdown_token)
+        malboxd::run(config, shutdown_token)
             .await
             .map_err(|e| color_eyre::eyre::eyre!("{}", e))
     })
