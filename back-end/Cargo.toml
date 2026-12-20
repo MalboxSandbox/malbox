@@ -97,6 +97,30 @@ module_inception = "allow"               # a leaf module named after its main it
 enum_glob_use = "allow"                  # use Enum::* inside a function that matches on it
 
 [workspace.dependencies]
+malbox-auth = { path = "crates/malbox-auth" }
+malbox-config = { path = "crates/malbox-config" }
+malbox-database = { path = "crates/malbox-database" }
+malbox-file-identification = { path = "crates/malbox-file-identification" }
+malbox-guest = { path = "crates/malbox-guest" }
+malbox-http = { path = "crates/malbox-http" }
+malbox-installer = { path = "crates/malbox-installer" }
+malbox-machinery = { path = "crates/malbox-machinery" }
+
+malbox-plugin-core = { path = "crates/malbox-plugin-core", default-features = false }
+malbox-plugin-macros = { path = "crates/malbox-plugin-macros" }
+malbox-plugin-manager = { path = "crates/malbox-plugin-manager" }
+malbox-plugin-registry = { path = "crates/malbox-plugin-registry" }
+malbox-plugin-sdk = { path = "crates/malbox-plugin-sdk" }
+malbox-plugin-transport = { path = "crates/malbox-plugin-transport", default-features = false }
+malbox-plugin-wasm = { path = "crates/malbox-plugin-wasm" }
+malbox-provider-container = { path = "crates/malbox-provider-container" }
+malbox-provider-libvirt = { path = "crates/malbox-provider-libvirt" }
+malbox-provisioner-ansible = { path = "crates/malbox-provisioner-ansible" }
+malbox-resources = { path = "crates/malbox-resources" }
+malbox-scheduler = { path = "crates/malbox-scheduler" }
+malbox-search = { path = "crates/malbox-search" }
+
+malbox-utils = { path = "crates/malbox-utils" }
 tokio = { version = "1.52.3", features = ["full", "fs"] }
 tokio-util = "0.7"
 sqlx = { version = "0.9.0", features = [

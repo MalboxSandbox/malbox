@@ -21,7 +21,7 @@ tracing = { workspace = true }
 clap = { version = "4.6.1", features = ["derive"] }
 
 [dev-dependencies]
-malbox-installer = { path = "../../crates/malbox-installer" }
+malbox-installer = { workspace = true }
 toml = { workspace = true }
 
 [lints]

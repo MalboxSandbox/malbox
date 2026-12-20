@@ -15,8 +15,8 @@ guest = ["malbox-plugin-sdk/guest", "malbox-plugin-transport/grpc-tls"]
 quiet = ["malbox-plugin-sdk/quiet"]
 
 [dependencies]
-malbox-plugin-sdk = { path = "../malbox-plugin-sdk", features = ["testkit"] }
-malbox-plugin-transport = { path = "../malbox-plugin-transport" }
+malbox-plugin-sdk = { workspace = true, features = ["testkit"] }
+malbox-plugin-transport = { workspace = true }
 tokio = { workspace = true }
 serde_json = { workspace = true }
 

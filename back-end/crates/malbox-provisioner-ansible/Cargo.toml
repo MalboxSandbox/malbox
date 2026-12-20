@@ -4,7 +4,7 @@ version.workspace = true
 edition = "2024"
 
 [dependencies]
-malbox-machinery = { path = "../malbox-machinery" }
+malbox-machinery = { workspace = true }
 async-trait.workspace = true
 inventory.workspace = true
 serde.workspace = true
