@@ -1,7 +1,7 @@
+use crate::context::Context;
+use crate::error::Result;
+use crate::types::OutputFormat;
 use clap::{Parser, Subcommand};
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::Result;
-use malbox_cli_common::types::OutputFormat;
 
 pub(crate) mod auth;
 pub(crate) mod completion;
@@ -60,7 +60,7 @@ pub(crate) enum Commands {
     Completion(completion::CompletionCommand),
 }
 
-pub(crate) use malbox_cli_common::command::Command;
+pub(crate) use crate::command::Command;
 
 impl Command for Cli {
     async fn execute(self, ctx: &Context) -> Result<()> {

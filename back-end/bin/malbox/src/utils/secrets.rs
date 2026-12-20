@@ -1,6 +1,6 @@
 //! Secret files referenced from the daemon config (never stored inline).
 
-use malbox_cli_common::error::{CliError, Result};
+use crate::error::{CliError, Result};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};

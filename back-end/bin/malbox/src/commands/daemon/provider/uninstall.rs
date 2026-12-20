@@ -1,10 +1,10 @@
 use crate::commands::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
+use crate::output::format::{self, Brand};
 use crate::utils::provider_config::ProvidersEdit;
 use clap::Parser;
 use console::style;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
-use malbox_cli_common::utils::format::{self, Brand};
 use malbox_installer::manifest::Manifest;
 
 #[derive(Parser)]

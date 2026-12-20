@@ -1,7 +1,7 @@
 use crate::commands::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
 use clap::{Parser, Subcommand};
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
 
 pub(crate) mod config;
 mod guest;

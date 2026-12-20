@@ -1,7 +1,7 @@
 use crate::commands::Command;
+use crate::context::Context;
+use crate::error::Result;
 use clap::Parser;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::Result;
 use malbox_config::{Config, storage::PathConfig};
 use std::io::{self, Write};
 use std::path::PathBuf;

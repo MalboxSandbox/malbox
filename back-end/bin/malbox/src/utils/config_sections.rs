@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-use malbox_cli_common::error::{CliError, Result};
-use malbox_cli_common::utils::format::Brand;
+use crate::error::{CliError, Result};
+use crate::output::format::Brand;
 use malbox_installer::manifest::Manifest;
 use malbox_installer::steps::config::{write_search_section, write_storage_section};
 

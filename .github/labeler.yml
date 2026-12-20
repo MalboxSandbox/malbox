@@ -18,7 +18,6 @@
   - changed-files:
       - any-glob-to-any-file:
           - 'back-end/bin/malbox/**'
-          - 'back-end/crates/malbox-cli-common/**'
           - 'docs/reference/cli/**'
 
 'area: orchestration':

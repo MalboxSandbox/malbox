@@ -1,8 +1,8 @@
 use crate::commands::Command;
+use crate::context::Context;
+use crate::error::Result;
 use clap::{CommandFactory, Parser};
 use clap_complete::Shell;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::Result;
 
 #[derive(Parser)]
 pub(crate) struct CompletionCommand {

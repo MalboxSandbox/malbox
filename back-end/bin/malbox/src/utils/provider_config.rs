@@ -3,7 +3,7 @@
 //! Uses `toml_edit` rather than round-tripping through the typed `Config`:
 //! a user's hand-edited `malbox.toml` keeps its comments and formatting.
 
-use malbox_cli_common::error::{CliError, Result};
+use crate::error::{CliError, Result};
 use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
 

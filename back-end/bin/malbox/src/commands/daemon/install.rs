@@ -1,14 +1,14 @@
 use crate::commands::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
+use crate::output::format::{self, Brand};
+use crate::output::progress::Spinner;
 use crate::utils::config_sections::{sync_search_section, sync_storage_section};
 use crate::utils::install_renderer::InstallRenderer;
 use crate::utils::wizard;
 use clap::Parser;
 use console::style;
 use dialoguer::{Confirm, Input, Select};
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
-use malbox_cli_common::utils::format::{self, Brand};
-use malbox_cli_common::utils::progress::Spinner;
 use malbox_installer::config::{
     InstallConfig, ManagedRuntime, PostgresStrategy, RuntimeAvailability, SearchStrategy,
     StorageStrategy,

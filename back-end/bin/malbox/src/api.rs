@@ -1,12 +1,12 @@
 //! Typed HTTP client for the malbox daemon REST API.
 
-pub mod auth;
-pub mod images;
-pub mod machines;
-pub mod plugins;
-pub mod search;
-pub mod tasks;
-pub mod users;
+pub(crate) mod auth;
+pub(crate) mod images;
+pub(crate) mod machines;
+pub(crate) mod plugins;
+pub(crate) mod search;
+pub(crate) mod tasks;
+pub(crate) mod users;
 
 use crate::error::{CliError, Result};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
@@ -15,7 +15,7 @@ use serde::Deserialize;
 
 /// Client for the daemon's `/v1` HTTP API rooted at a base URL.
 #[derive(Debug)]
-pub struct ApiClient {
+pub(crate) struct ApiClient {
     client: Client,
     base_url: String,
     /// Why the API token could not be used; returned by every request instead of
@@ -40,7 +40,7 @@ impl ApiClient {
     /// # Errors
     ///
     /// Returns [`CliError::Http`] if the HTTP client cannot be initialised.
-    pub fn new(
+    pub(crate) fn new(
         base_url: &str,
         token: std::result::Result<Option<String>, malbox_config::ConfigError>,
     ) -> Result<Self> {

@@ -11,42 +11,42 @@ use console::{Style, Term};
 
 /// Malbox color palette used for all styled CLI output.
 #[derive(Debug)]
-pub struct Brand;
+pub(crate) struct Brand;
 
 impl Brand {
     /// Highlight color for headers, prompts, and active items.
-    pub fn accent() -> Style {
+    pub(crate) fn accent() -> Style {
         Style::new().color256(63)
     }
 
     /// Color for successful outcomes.
-    pub fn success() -> Style {
+    pub(crate) fn success() -> Style {
         Style::new().color256(77)
     }
 
     /// Color for errors and failures.
-    pub fn error() -> Style {
+    pub(crate) fn error() -> Style {
         Style::new().color256(196)
     }
 
     /// Color for pending states and warnings.
-    pub fn warning() -> Style {
+    pub(crate) fn warning() -> Style {
         Style::new().color256(220)
     }
 
     /// Muted color for secondary information.
-    pub fn dim() -> Style {
+    pub(crate) fn dim() -> Style {
         Style::new().color256(245)
     }
 
     /// Bright color for primary text.
-    pub fn primary() -> Style {
+    pub(crate) fn primary() -> Style {
         Style::new().color256(231)
     }
 }
 
 /// Picks the brand style matching a task, machine, or job status string.
-pub fn status_style(status: &str) -> Style {
+pub(crate) fn status_style(status: &str) -> Style {
     match status.to_lowercase().as_str() {
         "running" | "provisioning" | "analyzing" => Brand::accent(),
         "completed" | "success" | "reported" => Brand::success(),
@@ -57,7 +57,7 @@ pub fn status_style(status: &str) -> Style {
 }
 
 /// Renders a status string colored by [`status_style`].
-pub fn styled_status(status: &str) -> String {
+pub(crate) fn styled_status(status: &str) -> String {
     let style = status_style(status);
     style.apply_to(status).to_string()
 }
@@ -104,7 +104,7 @@ fn relative_ago(dt: DateTime<Utc>) -> String {
 /// Formats a timestamp as local date/time plus a dimmed relative age.
 ///
 /// Unparseable input is returned unchanged.
-pub fn format_time(timestamp: &str) -> String {
+pub(crate) fn format_time(timestamp: &str) -> String {
     let Some(dt) = parse_timestamp(timestamp) else {
         return timestamp.to_string();
     };
@@ -115,7 +115,7 @@ pub fn format_time(timestamp: &str) -> String {
 }
 
 /// Width of the stdout terminal in columns.
-pub fn terminal_width() -> usize {
+pub(crate) fn terminal_width() -> usize {
     usize::from(Term::stdout().size().1)
 }
 
@@ -123,27 +123,15 @@ pub fn terminal_width() -> usize {
 ///
 /// ANSI styling is kept. Strings already fitting, or widths below 4, are
 /// returned unchanged.
-pub fn truncate(s: &str, max_width: usize) -> String {
+pub(crate) fn truncate(s: &str, max_width: usize) -> String {
     if max_width < 4 {
         return s.to_string();
     }
     console::truncate_str(s, max_width, "...").into_owned()
 }
 
-/// Prints the malbox name and tagline banner to stdout.
-pub fn brand_header() {
-    let accent = Brand::accent();
-    let dim = Brand::dim();
-    println!(
-        "  {} {}",
-        accent.apply_to("malbox"),
-        dim.apply_to("- malware analysis sandbox")
-    );
-    println!();
-}
-
 /// Prints an accent-colored section title to stdout.
-pub fn section_header(title: &str) {
+pub(crate) fn section_header(title: &str) {
     let accent = Brand::accent();
     println!("\n  {}", accent.apply_to(title));
 }
@@ -151,7 +139,7 @@ pub fn section_header(title: &str) {
 /// Prints a horizontal divider with a title to stderr.
 ///
 /// Falls back to a timestamped plain line when stderr is not a terminal.
-pub fn section_divider(title: &str) {
+pub(crate) fn section_divider(title: &str) {
     if Term::stderr().is_term() {
         let dim = Brand::dim();
         let width = terminal_width().min(56);
@@ -173,7 +161,7 @@ pub fn section_divider(title: &str) {
 }
 
 /// Current local time as `HH:MM:SS`.
-pub fn timestamp_hms() -> String {
+pub(crate) fn timestamp_hms() -> String {
     Local::now().format("%H:%M:%S").to_string()
 }
 
@@ -186,7 +174,7 @@ fn pad_ansi(s: &str, width: usize) -> String {
 }
 
 /// Renders a JSON value for display; strings appear without quotes.
-pub fn display_json(val: &serde_json::Value) -> String {
+pub(crate) fn display_json(val: &serde_json::Value) -> String {
     match val {
         serde_json::Value::String(s) => s.clone(),
         other => other.to_string(),
@@ -194,16 +182,13 @@ pub fn display_json(val: &serde_json::Value) -> String {
 }
 
 /// Renders an optional JSON value via [`display_json`], or `-` when absent.
-pub fn display_value(val: &Option<serde_json::Value>) -> String {
-    match val {
-        Some(v) => display_json(v),
-        None => "-".into(),
-    }
+pub(crate) fn display_value(val: Option<&serde_json::Value>) -> String {
+    val.map_or_else(|| "-".into(), display_json)
 }
 
 /// Column-aligned table printed to stdout, shrinking columns to fit the terminal.
 #[derive(Debug)]
-pub struct Table {
+pub(crate) struct Table {
     headers: Vec<&'static str>,
     rows: Vec<Vec<String>>,
     indent: usize,
@@ -214,7 +199,7 @@ pub struct Table {
 
 impl Table {
     /// Creates an empty table with the given column headers.
-    pub fn new(headers: &[&'static str]) -> Self {
+    pub(crate) fn new(headers: &[&'static str]) -> Self {
         Self {
             headers: headers.to_vec(),
             rows: Vec::new(),
@@ -225,22 +210,22 @@ impl Table {
     }
 
     /// Sets the number of spaces printed before every line.
-    pub fn set_indent(&mut self, indent: usize) {
+    pub(crate) fn set_indent(&mut self, indent: usize) {
         self.indent = indent;
     }
 
     /// Never truncate column `col` when the table is wider than the terminal.
-    pub fn pin(&mut self, col: usize) {
+    pub(crate) fn pin(&mut self, col: usize) {
         self.pinned.push(col);
     }
 
     /// Appends a row; cells beyond the header count are not measured.
-    pub fn add_row(&mut self, cells: Vec<String>) {
+    pub(crate) fn add_row(&mut self, cells: Vec<String>) {
         self.rows.push(cells);
     }
 
     /// Prints the header, a separator, and all rows to stdout.
-    pub fn print(&self) {
+    pub(crate) fn print(&self) {
         let col_count = self.headers.len();
         let mut widths: Vec<usize> = self.headers.iter().map(|h| h.len()).collect();
 
@@ -328,7 +313,7 @@ fn shrink_columns(widths: &mut [usize], budget: usize, pinned: &[usize]) {
 
 /// Aligned `label: value` list printed to stdout.
 #[derive(Debug)]
-pub struct Detail {
+pub(crate) struct Detail {
     fields: Vec<(String, String)>,
 }
 
@@ -340,18 +325,22 @@ impl Default for Detail {
 
 impl Detail {
     /// Creates an empty detail list.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { fields: Vec::new() }
     }
 
     /// Appends a labeled value.
-    pub fn field(&mut self, label: &str, value: impl std::fmt::Display) -> &mut Self {
+    pub(crate) fn field(&mut self, label: &str, value: impl std::fmt::Display) -> &mut Self {
         self.fields.push((label.to_string(), value.to_string()));
         self
     }
 
     /// Appends a labeled value only when `value` is `Some`.
-    pub fn field_opt(&mut self, label: &str, value: Option<impl std::fmt::Display>) -> &mut Self {
+    pub(crate) fn field_opt(
+        &mut self,
+        label: &str,
+        value: Option<impl std::fmt::Display>,
+    ) -> &mut Self {
         if let Some(v) = value {
             self.fields.push((label.to_string(), v.to_string()));
         }
@@ -359,13 +348,13 @@ impl Detail {
     }
 
     /// Appends a status value colored by [`status_style`].
-    pub fn field_status(&mut self, label: &str, status: &str) -> &mut Self {
+    pub(crate) fn field_status(&mut self, label: &str, status: &str) -> &mut Self {
         self.fields.push((label.to_string(), styled_status(status)));
         self
     }
 
     /// Prints all fields with labels padded to a common width; prints nothing when empty.
-    pub fn print(&self) {
+    pub(crate) fn print(&self) {
         if self.fields.is_empty() {
             return;
         }
@@ -381,25 +370,19 @@ impl Detail {
 }
 
 /// Prints a check-marked success message to stdout.
-pub fn success(msg: impl std::fmt::Display) {
+pub(crate) fn success(msg: impl std::fmt::Display) {
     let style = Brand::success();
     println!("{} {}", style.apply_to("\u{2713}"), msg);
 }
 
-/// Prints a cross-marked error message to stderr.
-pub fn error(msg: impl std::fmt::Display) {
-    let style = Brand::error();
-    eprintln!("{} {}", style.apply_to("\u{2717}"), msg);
-}
-
 /// Prints a dimmed "nothing to show" message to stdout.
-pub fn empty(msg: impl std::fmt::Display) {
+pub(crate) fn empty(msg: impl std::fmt::Display) {
     let dim = Brand::dim();
     println!("{}", dim.apply_to(msg.to_string()));
 }
 
 /// Prints a dimmed empty-state message followed by an arrowed hint to stdout.
-pub fn empty_with_hint(msg: impl std::fmt::Display, hint: impl std::fmt::Display) {
+pub(crate) fn empty_with_hint(msg: impl std::fmt::Display, hint: impl std::fmt::Display) {
     let dim = Brand::dim();
     let accent = Brand::accent();
     println!("{}", dim.apply_to(msg.to_string()));
@@ -407,7 +390,7 @@ pub fn empty_with_hint(msg: impl std::fmt::Display, hint: impl std::fmt::Display
 }
 
 /// Prints a dimmed `Total: N label(s)` footer to stdout.
-pub fn total(count: usize, label: &str) {
+pub(crate) fn total(count: usize, label: &str) {
     let dim = Brand::dim();
     let suffix = if count == 1 { "" } else { "s" };
     println!(
@@ -422,7 +405,7 @@ pub fn total(count: usize, label: &str) {
     clippy::cast_precision_loss,
     reason = "approximate value only used for one-decimal display"
 )]
-pub fn bytes(size: i64) -> String {
+pub(crate) fn bytes(size: i64) -> String {
     const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB"];
     if size < 0 {
         return "-".to_string();
@@ -441,7 +424,7 @@ pub fn bytes(size: i64) -> String {
 }
 
 /// Dialoguer theme in the malbox palette, rendered on stderr.
-pub fn malbox_theme() -> dialoguer::theme::ColorfulTheme {
+pub(crate) fn malbox_theme() -> dialoguer::theme::ColorfulTheme {
     dialoguer::theme::ColorfulTheme {
         defaults_style: Style::new().for_stderr().color256(245),
         prompt_style: Style::new().for_stderr().bold(),
@@ -487,7 +470,7 @@ pub fn malbox_theme() -> dialoguer::theme::ColorfulTheme {
 /// Asks a yes/no question on stderr, defaulting to "no".
 ///
 /// Returns `true` without asking when stderr is not a terminal.
-pub fn confirm(prompt: &str) -> bool {
+pub(crate) fn confirm(prompt: &str) -> bool {
     if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
         return true;
     }
@@ -502,7 +485,7 @@ pub fn confirm(prompt: &str) -> bool {
 /// Shows a fuzzy-searchable selection list and returns the chosen index.
 ///
 /// Returns `None` when stderr is not a terminal, `items` is empty, or the user cancels.
-pub fn fuzzy_select(prompt: &str, items: &[String]) -> Option<usize> {
+pub(crate) fn fuzzy_select(prompt: &str, items: &[String]) -> Option<usize> {
     if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
         return None;
     }

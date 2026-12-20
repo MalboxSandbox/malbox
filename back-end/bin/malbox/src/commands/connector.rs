@@ -1,9 +1,9 @@
 mod test;
 
+use crate::command::Command;
+use crate::context::Context;
+use crate::error::Result;
 use clap::{Parser, Subcommand};
-use malbox_cli_common::command::Command;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::Result;
 
 #[derive(Parser)]
 #[command(about = "Develop connectors (WASM plugins with a [connector] table)")]

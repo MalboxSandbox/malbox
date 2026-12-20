@@ -1,9 +1,9 @@
+use crate::api::ApiClient;
 use crate::commands::Command;
+use crate::context::Context;
+use crate::error::Result;
+use crate::output::format::Detail;
 use clap::{Parser, Subcommand};
-use malbox_cli_common::api::ApiClient;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::Result;
-use malbox_cli_common::utils::format::Detail;
 
 #[derive(Parser)]
 #[command(

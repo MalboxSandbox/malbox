@@ -1,11 +1,11 @@
 use super::{api_label, load_plugin_config};
+use crate::command::Command;
+use crate::context::Context;
+use crate::error::Result;
+use crate::output::format::Brand;
 use clap::Parser;
-use malbox_cli_common::command::Command;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::Result;
-use malbox_cli_common::utils::format::Brand;
-use malbox_plugin_manifest::api::{PLUGIN_API, PLUGIN_API_MIN_SUPPORTED, check_compatible};
-use malbox_plugin_manifest::parse_manifest;
+use malbox_plugin_core::api::{PLUGIN_API, PLUGIN_API_MIN_SUPPORTED, check_compatible};
+use malbox_plugin_core::manifest::parse_manifest;
 use malbox_plugin_registry::lockfile::Lockfile;
 
 #[derive(Parser)]
@@ -17,11 +17,11 @@ impl Command for ListCommand {
         let plugins_dir = &plugins_config.directory;
         let lockfile_path = Lockfile::lockfile_path(plugins_dir);
         let lockfile = Lockfile::load(&lockfile_path)
-            .map_err(|e| malbox_cli_common::error::CliError::CommandFailed(e.to_string()))?;
+            .map_err(|e| crate::error::CliError::CommandFailed(e.to_string()))?;
 
         let untracked = lockfile
             .untracked_plugins(plugins_dir)
-            .map_err(|e| malbox_cli_common::error::CliError::CommandFailed(e.to_string()))?;
+            .map_err(|e| crate::error::CliError::CommandFailed(e.to_string()))?;
 
         if lockfile.plugins.is_empty() && untracked.is_empty() {
             println!("  No plugins installed.");

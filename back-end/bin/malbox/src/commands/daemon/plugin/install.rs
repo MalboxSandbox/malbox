@@ -2,12 +2,12 @@ use super::{
     RegistryFlags, ReleaseFlags, api_label, confirm_reinstall, contexts, failed, hold_install_lock,
     load_plugin_config, open_registries,
 };
+use crate::command::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
+use crate::output::format::Brand;
 use crate::utils::install_renderer::InstallRenderer;
 use clap::Parser;
-use malbox_cli_common::command::Command;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
-use malbox_cli_common::utils::format::Brand;
 use malbox_installer::Channel;
 use malbox_plugin_registry::deps::{UnmetDependency, UnmetReason};
 use malbox_plugin_registry::install::{ExistingInstall, install_resolved_plugin, resolve_plugin};

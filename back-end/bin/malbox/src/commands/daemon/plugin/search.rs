@@ -1,9 +1,9 @@
 use super::{OfflineFlag, load_plugin_config, open_registries};
+use crate::command::Command;
+use crate::context::Context;
+use crate::error::Result;
+use crate::output::format::{Table, truncate};
 use clap::Parser;
-use malbox_cli_common::command::Command;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::Result;
-use malbox_cli_common::utils::format::{Table, truncate};
 use malbox_installer::Channel;
 use malbox_plugin_core::manifest::PluginTypeConfig;
 use malbox_plugin_registry::catalog::ReleasePolicy;

@@ -1,8 +1,8 @@
 use crate::commands::Command;
+use crate::context::Context;
+use crate::error::Result;
+use crate::output::format::{Brand, Detail};
 use clap::{Parser, Subcommand};
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::Result;
-use malbox_cli_common::utils::format::{Brand, Detail};
 
 #[derive(Parser)]
 #[command(

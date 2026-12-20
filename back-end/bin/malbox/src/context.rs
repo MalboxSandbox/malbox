@@ -10,13 +10,11 @@ use crate::types::OutputFormat;
 /// commands (`install`, `config init`, completions) work before any
 /// configuration exists.
 #[derive(Debug)]
-pub struct Context {
+pub(crate) struct Context {
     /// Client for the malbox daemon HTTP API.
     pub api: ApiClient,
     /// Output format selected with the global `--format` flag.
     pub format: OutputFormat,
-    /// Whether verbose diagnostic output was requested.
-    pub verbose: bool,
     /// Whether confirmation prompts should be answered "yes" automatically.
     pub yes: bool,
 }

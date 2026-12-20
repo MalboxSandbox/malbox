@@ -6,10 +6,10 @@
 //! the installed version's source.
 
 use crate::commands::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
 use crate::utils::install_renderer::InstallRenderer;
 use clap::{Parser, Subcommand};
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
 use malbox_installer::features::{default_features, provider_feature, split_features};
 use malbox_installer::github::GitHubClient;
 use malbox_installer::manifest::Manifest;

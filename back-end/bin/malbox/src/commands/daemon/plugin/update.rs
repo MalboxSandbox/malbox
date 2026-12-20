@@ -2,11 +2,11 @@ use super::{
     OfflineFlag, ReleaseFlags, confirm_reinstall, contexts, failed, hold_install_lock,
     load_plugin_config, open_registries,
 };
+use crate::command::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
 use crate::utils::install_renderer::InstallRenderer;
 use clap::Parser;
-use malbox_cli_common::command::Command;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
 use malbox_installer::ProgressObserver;
 use malbox_plugin_registry::lockfile::{LockedPlugin, Lockfile, PinKind};
 use malbox_plugin_registry::update::{

@@ -5,15 +5,21 @@
 )]
 #![expect(clippy::print_stderr, reason = "CLI writes diagnostics to stderr")]
 
+use crate::api::ApiClient;
+use crate::context::Context;
 use clap::Parser;
 use color_eyre::Result;
-use malbox_cli_common::api::ApiClient;
-use malbox_cli_common::context::Context;
 use malbox_config::cli::ApiUrlSource;
 use malbox_utils::telemetry::init_tracing;
 use tracing::level_filters::LevelFilter;
 
+mod api;
+mod command;
 mod commands;
+mod context;
+mod error;
+mod output;
+mod types;
 mod utils;
 use commands::{Cli, Command};
 
@@ -45,7 +51,6 @@ async fn main() -> Result<()> {
     let ctx = Context {
         api: ApiClient::new(api_url, api_token).map_err(|e| color_eyre::eyre::eyre!("{}", e))?,
         format: cli.format.clone(),
-        verbose: cli.verbose,
         yes: cli.yes,
     };
 

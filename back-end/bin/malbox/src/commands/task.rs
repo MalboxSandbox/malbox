@@ -1,12 +1,12 @@
+use crate::api::ApiClient;
+use crate::api::tasks::{ArtifactInfo, SubmitTaskRequest, TaskTree};
 use crate::commands::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
+use crate::output::format::{self, Detail, Table, styled_status};
+use crate::output::progress::Spinner;
+use crate::types::TaskVisibility;
 use clap::{Parser, Subcommand};
-use malbox_cli_common::api::ApiClient;
-use malbox_cli_common::api::tasks::{ArtifactInfo, SubmitTaskRequest, TaskTree};
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
-use malbox_cli_common::types::TaskVisibility;
-use malbox_cli_common::utils::format::{self, Detail, Table, styled_status};
-use malbox_cli_common::utils::progress::Spinner;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Write};
@@ -507,23 +507,17 @@ async fn submit(api: &ApiClient, args: SubmitArgs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use malbox_cli_common::api::tasks::{EdgeInfo, JobInfo};
+    use crate::api::tasks::{EdgeInfo, JobInfo};
 
     fn artifact(id: i64, relation: &str, name: &str, state: &str) -> ArtifactInfo {
         ArtifactInfo {
             id,
             sha256: format!("{id:064}"),
             size_bytes: 1,
-            analyze: true,
-            sample_id: None,
-            depth: 0,
             artifact_type: "text/plain".into(),
             mime: "text/plain".into(),
             state: state.into(),
             drop_reason: None,
-            priority: 1,
-            canceled_by: None,
-            promoted_task_id: None,
             name: name.into(),
             relation: relation.into(),
             verdict: None,
@@ -533,28 +527,16 @@ mod tests {
 
     fn job(artifact_id: i64, analyzer: &str, state: &str) -> JobInfo {
         JobInfo {
-            id: artifact_id * 10,
             artifact_id,
-            kind: "host".into(),
             analyzer: analyzer.into(),
-            stage: "static".into(),
             state: state.into(),
-            attempts: 1,
-            max_attempts: 3,
-            reruns: 0,
-            error_class: None,
             error_message: None,
-            cached_from_job_id: None,
-            machine_id: None,
-            started_on: None,
-            completed_on: None,
         }
     }
 
     #[test]
     fn renders_tree_depth_first() {
         let tree = TaskTree {
-            task_id: 1,
             root_artifact_id: Some(1),
             artifacts: vec![
                 artifact(1, "root", "sample.zip", "done"),
@@ -563,10 +545,6 @@ mod tests {
             edges: vec![EdgeInfo {
                 parent_artifact_id: 1,
                 child_artifact_id: 2,
-                relation: "extracted".into(),
-                name: Some("test-sample.sh".into()),
-                source_job_id: Some(10),
-                source_plugin: Some("x".into()),
             }],
             jobs: vec![job(1, "x", "completed"), job(2, "linux-dev", "completed")],
         };

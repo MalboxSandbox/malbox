@@ -26,7 +26,7 @@ impl From<PlatformType> for InfraPlatformType {
 /// How command results are rendered to stdout.
 #[derive(Clone, ValueEnum, Debug, Serialize, Deserialize, Default)]
 #[non_exhaustive]
-pub enum OutputFormat {
+pub(crate) enum OutputFormat {
     /// Human-readable tables and styled text.
     #[default]
     Text,
@@ -37,7 +37,7 @@ pub enum OutputFormat {
 /// Who may see a task besides its owner.
 #[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum TaskVisibility {
+pub(crate) enum TaskVisibility {
     /// Only the owner (and holders of `task:all`).
     Private,
     /// Every user of the instance.
@@ -47,7 +47,7 @@ pub enum TaskVisibility {
 impl TaskVisibility {
     /// Wire name used by the daemon API.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Private => "private",
             Self::Instance => "instance",
@@ -59,7 +59,7 @@ impl TaskVisibility {
 #[derive(Clone, Copy, ValueEnum, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
-pub enum Role {
+pub(crate) enum Role {
     /// Read tasks.
     Viewer,
     /// Viewer, plus submit tasks.

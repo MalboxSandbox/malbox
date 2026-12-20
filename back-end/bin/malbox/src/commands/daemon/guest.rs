@@ -1,10 +1,9 @@
 use crate::commands::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
+use crate::output::format::{self, Table};
 use crate::utils::install_renderer::InstallRenderer;
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use malbox_build_preset::{PresetStore, VariantStore};
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
-use malbox_cli_common::utils::format::{self, Table};
 use malbox_config::GuestConfig;
 use malbox_guest::build::{PresetStore, VariantStore};
 use malbox_guest::profile::{GuestPlatform, ProfileStore};

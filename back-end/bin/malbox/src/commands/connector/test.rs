@@ -4,11 +4,11 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::command::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
+use crate::types::OutputFormat;
 use clap::Parser;
-use malbox_cli_common::command::Command;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
-use malbox_cli_common::types::OutputFormat;
 use malbox_config::storage::PathConfig;
 use malbox_plugin_core::manifest::{ConnectorConfig, PluginManifest, parse_manifest};
 use malbox_plugin_core::report::{IndicatorKind, Report, TaskSummary};

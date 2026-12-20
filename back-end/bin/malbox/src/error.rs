@@ -5,7 +5,7 @@ use thiserror::Error;
 /// Any failure a CLI command can report to the user.
 #[derive(Error, Debug)]
 #[non_exhaustive]
-pub enum CliError {
+pub(crate) enum CliError {
     /// Loading or validating the daemon configuration failed.
     #[error("Configuration error: {0}")]
     Config(#[from] malbox_config::ConfigError),
@@ -54,4 +54,4 @@ pub enum CliError {
 }
 
 /// Result alias using [`CliError`].
-pub type Result<T> = std::result::Result<T, CliError>;
+pub(crate) type Result<T> = std::result::Result<T, CliError>;

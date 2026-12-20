@@ -1,12 +1,12 @@
 use crate::commands::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
+use crate::output::format::{self, Brand};
+use crate::output::progress::Spinner;
 use crate::utils::install_renderer::InstallRenderer;
 use crate::utils::provider_config::ProvidersEdit;
 use crate::utils::wizard;
 use clap::Parser;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
-use malbox_cli_common::utils::format::{self, Brand};
-use malbox_cli_common::utils::progress::Spinner;
 use malbox_installer::config::{
     InstallConfig, PostgresStrategy, UpgradeConfig, storage_strategy_from,
 };

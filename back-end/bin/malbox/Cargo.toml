@@ -4,17 +4,13 @@ version.workspace = true
 edition = "2024"
 
 [dependencies]
-malbox-cli-common = { path = "../../crates/malbox-cli-common" }
-malbox-config = { path = "../../crates/malbox-config" }
-malbox-guest-profile = { path = "../../crates/malbox-guest-profile" }
-malbox-pki = { path = "../../crates/malbox-pki" }
-malbox-installer = { path = "../../crates/malbox-installer" }
-malbox-plugin-registry = { path = "../../crates/malbox-plugin-registry" }
-malbox-plugin-manifest = { path = "../../crates/malbox-plugin-manifest" }
-malbox-build-preset = { path = "../../crates/malbox-build-preset" }
-malbox-plugin-wasm = { path = "../../crates/malbox-plugin-wasm", features = ["redirect"] }
-malbox-report = { path = "../../crates/malbox-report" }
-malbox-tracing = { path = "../../crates/malbox-tracing" }
+malbox-config = { workspace = true }
+malbox-guest = { workspace = true, features = ["profile", "build", "pki"] }
+malbox-installer = { workspace = true }
+malbox-plugin-registry = { workspace = true }
+malbox-plugin-core = { workspace = true, features = ["binary"] }
+malbox-plugin-wasm = { workspace = true, features = ["redirect"] }
+malbox-utils = { workspace = true, features = ["telemetry"] }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 color-eyre = { workspace = true }
@@ -23,6 +19,11 @@ clap = { version = "4.6.1", features = ["derive"] }
 clap_complete = "4.6.5"
 serde = { workspace = true }
 serde_json = { workspace = true }
+serde_yaml = "0.9.34"
+chrono = { workspace = true }
+thiserror = { workspace = true }
+rattles = "0.3"
+reqwest = { workspace = true, features = ["multipart"] }
 console = "0.16.3"
 dialoguer = { workspace = true }
 toml = { workspace = true }

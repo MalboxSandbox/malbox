@@ -1,13 +1,13 @@
+use crate::api::ApiClient;
+use crate::api::users::{CreateUserRequest, UpdateUserRequest, User};
 use crate::commands::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
+use crate::output::format::{self, Table};
+use crate::output::progress::Spinner;
+use crate::types::Role;
 use clap::{Parser, Subcommand};
 use dialoguer::Password;
-use malbox_cli_common::api::ApiClient;
-use malbox_cli_common::api::users::{CreateUserRequest, UpdateUserRequest, User};
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
-use malbox_cli_common::types::Role;
-use malbox_cli_common::utils::format::{self, Table};
-use malbox_cli_common::utils::progress::Spinner;
 
 #[derive(Parser)]
 #[command(

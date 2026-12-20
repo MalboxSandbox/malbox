@@ -8,12 +8,12 @@ mod search;
 mod update;
 mod verify;
 
+use crate::command::Command;
+use crate::context::Context;
+use crate::error::CliError;
+use crate::error::Result;
+use crate::output::format::Brand;
 use clap::{Args, Parser, Subcommand};
-use malbox_cli_common::command::Command;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::CliError;
-use malbox_cli_common::error::Result;
-use malbox_cli_common::utils::format::Brand;
 use malbox_config::PluginsConfig;
 use malbox_installer::Channel;
 use malbox_plugin_core::api::{ApiVersion, check_compatible};
@@ -211,7 +211,7 @@ pub(crate) fn confirm_reinstall(prompt: &str) -> bool {
     if !std::io::stderr().is_terminal() {
         return false;
     }
-    dialoguer::Confirm::with_theme(&malbox_cli_common::utils::format::malbox_theme())
+    dialoguer::Confirm::with_theme(&crate::output::format::malbox_theme())
         .with_prompt(prompt)
         .default(false)
         .interact()

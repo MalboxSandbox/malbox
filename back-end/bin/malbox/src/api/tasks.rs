@@ -9,14 +9,14 @@ use std::path::Path;
 
 /// Response of `POST /v1/tasks` identifying the newly created task.
 #[derive(Deserialize, Debug)]
-pub struct TaskResponse {
+pub(crate) struct TaskResponse {
     /// Identifier of the created task.
     pub task_id: i32,
 }
 
 /// Summary of an analysis task as listed by the daemon.
 #[derive(Deserialize, Debug)]
-pub struct TaskInfo {
+pub(crate) struct TaskInfo {
     /// Task identifier.
     pub id: i32,
     /// Lifecycle status of the task.
@@ -47,8 +47,6 @@ pub struct TaskInfo {
     pub error_count: i32,
     /// Whether some jobs failed or were skipped.
     pub partial: bool,
-    /// Artifact of the submitted sample.
-    pub root_artifact_id: Option<i64>,
 }
 
 /// `GET /v1/tasks` page; the cursor fields are not needed by the CLI.
@@ -59,28 +57,20 @@ struct PaginatedTasks {
 
 /// Classification assigned to an artifact by analysis.
 #[derive(Deserialize, Debug, Clone)]
-pub struct VerdictInfo {
+pub(crate) struct VerdictInfo {
     /// Verdict label such as `malicious` or `benign`.
     pub classification: String,
-    /// Optional numeric confidence score.
-    pub score: Option<i16>,
 }
 
 /// One artifact of a task's tree (`GET /v1/tasks/{id}/tree`).
 #[derive(Deserialize, Debug, Clone)]
-pub struct ArtifactInfo {
+pub(crate) struct ArtifactInfo {
     /// Artifact identifier.
     pub id: i64,
     /// SHA-256 digest of the content, hex encoded.
     pub sha256: String,
     /// Content size in bytes.
     pub size_bytes: i64,
-    /// Whether the artifact is selected for analysis.
-    pub analyze: bool,
-    /// Deduplicated sample record, if any.
-    pub sample_id: Option<i64>,
-    /// Distance from the root artifact.
-    pub depth: i32,
     /// Artifact kind (sample, dropped file, ...).
     pub artifact_type: String,
     /// Detected MIME type.
@@ -89,12 +79,6 @@ pub struct ArtifactInfo {
     pub state: String,
     /// Why the artifact was not analyzed, if dropped.
     pub drop_reason: Option<String>,
-    /// Scheduling priority of its jobs.
-    pub priority: i64,
-    /// Who or what canceled processing, if canceled.
-    pub canceled_by: Option<String>,
-    /// Task created by promoting this artifact, if any.
-    pub promoted_task_id: Option<i32>,
     /// Display name of the artifact.
     pub name: String,
     /// Relation to its parent artifact.
@@ -107,61 +91,29 @@ pub struct ArtifactInfo {
 
 /// Parent/child relation between two artifacts of a task tree.
 #[derive(Deserialize, Debug, Clone)]
-pub struct EdgeInfo {
+pub(crate) struct EdgeInfo {
     /// Artifact that produced the child.
     pub parent_artifact_id: i64,
     /// Artifact that was produced.
     pub child_artifact_id: i64,
-    /// Kind of relation (extracted, dropped, ...).
-    pub relation: String,
-    /// Name of the child within the parent, if any.
-    pub name: Option<String>,
-    /// Job that discovered the relation.
-    pub source_job_id: Option<i64>,
-    /// Plugin that discovered the relation.
-    pub source_plugin: Option<String>,
 }
 
 /// One analyzer job run against an artifact.
 #[derive(Deserialize, Debug, Clone)]
-pub struct JobInfo {
-    /// Job identifier.
-    pub id: i64,
+pub(crate) struct JobInfo {
     /// Artifact the job analyzes.
     pub artifact_id: i64,
-    /// Job kind.
-    pub kind: String,
     /// Analyzer plugin that runs the job.
     pub analyzer: String,
-    /// Pipeline stage of the job.
-    pub stage: String,
     /// Execution state.
     pub state: String,
-    /// Attempts made so far.
-    pub attempts: i16,
-    /// Maximum attempts before giving up.
-    pub max_attempts: i16,
-    /// Times the job was manually rerun.
-    pub reruns: i16,
-    /// Failure category, if failed.
-    pub error_class: Option<String>,
     /// Failure message, if failed.
     pub error_message: Option<String>,
-    /// Earlier job whose result was reused.
-    pub cached_from_job_id: Option<i64>,
-    /// Machine the job ran on, if any.
-    pub machine_id: Option<i32>,
-    /// Start timestamp.
-    pub started_on: Option<String>,
-    /// Completion timestamp.
-    pub completed_on: Option<String>,
 }
 
 /// Full artifact tree of a task with its edges and jobs.
 #[derive(Deserialize, Debug, Clone)]
-pub struct TaskTree {
-    /// Task the tree belongs to.
-    pub task_id: i32,
+pub(crate) struct TaskTree {
     /// Artifact of the submitted sample.
     pub root_artifact_id: Option<i64>,
     /// All artifacts of the task.
@@ -174,7 +126,7 @@ pub struct TaskTree {
 
 /// Multipart fields accepted by `POST /v1/tasks`.
 #[derive(Debug)]
-pub struct SubmitTaskRequest {
+pub(crate) struct SubmitTaskRequest {
     /// Local path of the sample file to upload.
     pub file_path: String,
     /// Analysis timeout in seconds.
@@ -208,7 +160,7 @@ impl ApiClient {
     ///
     /// Returns [`CliError::Http`] if the request fails or the response cannot be
     /// decoded, and [`CliError::Api`] if the daemon answers with an error status.
-    pub async fn list_tasks(&self) -> Result<Vec<TaskInfo>> {
+    pub(crate) async fn list_tasks(&self) -> Result<Vec<TaskInfo>> {
         let response = self.client()?.get(self.url("/v1/tasks")).send().await?;
         let response = self.check_response(response).await?;
         let page: PaginatedTasks = response.json().await?;
@@ -221,7 +173,7 @@ impl ApiClient {
     ///
     /// Returns [`CliError::Http`] if the request fails or the response cannot be
     /// decoded, and [`CliError::Api`] if the daemon answers with an error status.
-    pub async fn get_task(&self, task_id: i32) -> Result<TaskInfo> {
+    pub(crate) async fn get_task(&self, task_id: i32) -> Result<TaskInfo> {
         let response = self
             .client()?
             .get(self.url(&format!("/v1/tasks/{task_id}")))
@@ -237,7 +189,7 @@ impl ApiClient {
     ///
     /// Returns [`CliError::Http`] if the request fails or the response cannot be
     /// decoded, and [`CliError::Api`] if the daemon answers with an error status.
-    pub async fn cancel_task(&self, task_id: i32) -> Result<()> {
+    pub(crate) async fn cancel_task(&self, task_id: i32) -> Result<()> {
         let response = self
             .client()?
             .post(self.url(&format!("/v1/tasks/{task_id}/cancel")))
@@ -253,7 +205,7 @@ impl ApiClient {
     ///
     /// Returns [`CliError::Http`] if the request fails or the response cannot be
     /// decoded, and [`CliError::Api`] if the daemon answers with an error status.
-    pub async fn get_task_tree(&self, task_id: i32) -> Result<TaskTree> {
+    pub(crate) async fn get_task_tree(&self, task_id: i32) -> Result<TaskTree> {
         let response = self
             .client()?
             .get(self.url(&format!("/v1/tasks/{task_id}/tree")))
@@ -269,7 +221,11 @@ impl ApiClient {
     ///
     /// Returns [`CliError::Http`] if the request fails or the response cannot be
     /// decoded, and [`CliError::Api`] if the daemon answers with an error status.
-    pub async fn get_artifact_content(&self, task_id: i32, artifact_id: i64) -> Result<Vec<u8>> {
+    pub(crate) async fn get_artifact_content(
+        &self,
+        task_id: i32,
+        artifact_id: i64,
+    ) -> Result<Vec<u8>> {
         let response = self
             .client()?
             .get(self.url(&format!(
@@ -288,7 +244,7 @@ impl ApiClient {
     /// Returns [`CliError::Io`] if the sample file cannot be read, [`CliError::Http`]
     /// if the request fails or the response cannot be decoded, and [`CliError::Api`]
     /// if the daemon rejects the submission.
-    pub async fn submit_task(&self, request: SubmitTaskRequest) -> Result<TaskResponse> {
+    pub(crate) async fn submit_task(&self, request: SubmitTaskRequest) -> Result<TaskResponse> {
         let file_bytes = tokio::fs::read(&request.file_path)
             .await
             .map_err(CliError::Io)?;

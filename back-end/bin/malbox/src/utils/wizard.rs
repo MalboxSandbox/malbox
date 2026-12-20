@@ -1,11 +1,11 @@
 //! Interactive installation prompts shared by `install` and
 //! `upgrade --reconfigure`.
 
+use crate::error::Result;
+use crate::output::format::{Brand, malbox_theme};
+use crate::output::progress::Spinner;
 use crate::utils::secrets::{StagedSecret, write_secret};
 use dialoguer::{Confirm, Input, MultiSelect, Password, Select};
-use malbox_cli_common::error::Result;
-use malbox_cli_common::utils::format::{Brand, malbox_theme};
-use malbox_cli_common::utils::progress::Spinner;
 use malbox_installer::config::{
     DaemonSource, FrontendSource, ManagedRuntime, RuntimeAvailability, SearchStrategy,
     StorageStrategy,

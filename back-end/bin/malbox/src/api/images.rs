@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 /// Body of `POST /v1/images` registering a disk image with the daemon.
 #[derive(Serialize, Debug)]
-pub struct RegisterImageRequest {
+pub(crate) struct RegisterImageRequest {
     /// Unique image name.
     pub name: String,
     /// Guest platform, e.g. `windows` or `linux`.
@@ -23,7 +23,7 @@ pub struct RegisterImageRequest {
 
 /// A registered guest image as returned by the daemon.
 #[derive(Deserialize, Debug)]
-pub struct Image {
+pub(crate) struct Image {
     /// Database identifier, if assigned.
     pub id: Option<serde_json::Value>,
     /// Unique image name.
@@ -40,10 +40,6 @@ pub struct Image {
     pub path: Option<String>,
     /// Whether the image file currently exists on disk.
     pub available: Option<bool>,
-    /// Registration timestamp (RFC 3339, UTC).
-    pub created_at: Option<String>,
-    /// Last modification timestamp (RFC 3339, UTC).
-    pub updated_at: Option<String>,
 }
 
 impl ApiClient {
@@ -54,7 +50,7 @@ impl ApiClient {
     /// Returns [`CliError::Http`](crate::error::CliError::Http) if the request fails or the
     /// response cannot be decoded, and [`CliError::Api`](crate::error::CliError::Api) if
     /// the daemon answers with an error status.
-    pub async fn register_image(&self, request: RegisterImageRequest) -> Result<Image> {
+    pub(crate) async fn register_image(&self, request: RegisterImageRequest) -> Result<Image> {
         let response = self
             .client()?
             .post(self.url("/v1/images"))
@@ -72,7 +68,7 @@ impl ApiClient {
     /// Returns [`CliError::Http`](crate::error::CliError::Http) if the request fails or the
     /// response cannot be decoded, and [`CliError::Api`](crate::error::CliError::Api) if
     /// the daemon answers with an error status.
-    pub async fn list_images(&self) -> Result<Vec<Image>> {
+    pub(crate) async fn list_images(&self) -> Result<Vec<Image>> {
         let response = self.client()?.get(self.url("/v1/images")).send().await?;
         let response = self.check_response(response).await?;
         Ok(response.json().await?)
@@ -85,7 +81,7 @@ impl ApiClient {
     /// Returns [`CliError::Http`](crate::error::CliError::Http) if the request fails or the
     /// response cannot be decoded, and [`CliError::Api`](crate::error::CliError::Api) if
     /// the daemon answers with an error status.
-    pub async fn get_image(&self, name: &str) -> Result<Image> {
+    pub(crate) async fn get_image(&self, name: &str) -> Result<Image> {
         let response = self
             .client()?
             .get(self.url(&format!("/v1/images/{name}")))
@@ -102,7 +98,7 @@ impl ApiClient {
     /// Returns [`CliError::Http`](crate::error::CliError::Http) if the request fails or the
     /// response cannot be decoded, and [`CliError::Api`](crate::error::CliError::Api) if
     /// the daemon answers with an error status.
-    pub async fn delete_image(&self, name: &str) -> Result<()> {
+    pub(crate) async fn delete_image(&self, name: &str) -> Result<()> {
         let response = self
             .client()?
             .delete(self.url(&format!("/v1/images/{name}")))

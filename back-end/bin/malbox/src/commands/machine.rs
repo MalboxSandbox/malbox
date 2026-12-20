@@ -1,11 +1,11 @@
+use crate::api::ApiClient;
+use crate::api::machines::ProvisionRequest;
 use crate::commands::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
+use crate::output::format::{self, Detail, Table, display_json, styled_status};
+use crate::output::progress::Spinner;
 use clap::{Parser, Subcommand};
-use malbox_cli_common::api::ApiClient;
-use malbox_cli_common::api::machines::ProvisionRequest;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
-use malbox_cli_common::utils::format::{self, Detail, Table, display_json, styled_status};
-use malbox_cli_common::utils::progress::Spinner;
 
 #[derive(Parser)]
 #[command(
@@ -267,7 +267,7 @@ async fn snapshot_delete(ctx: &Context, args: SnapshotDeleteArgs) -> Result<()> 
     Ok(())
 }
 
-fn print_machine(m: &malbox_cli_common::api::machines::Machine) {
+fn print_machine(m: &crate::api::machines::Machine) {
     let status = display_json(&m.status);
     let tags_display = m
         .tags

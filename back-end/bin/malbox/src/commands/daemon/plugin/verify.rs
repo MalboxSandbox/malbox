@@ -1,11 +1,11 @@
+use crate::command::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
+use crate::output::format::Brand;
+use crate::types::OutputFormat;
 use clap::Parser;
-use malbox_cli_common::command::Command;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
-use malbox_cli_common::types::OutputFormat;
-use malbox_cli_common::utils::format::Brand;
-use malbox_plugin_manifest::api::{PLUGIN_API, PLUGIN_API_MIN_SUPPORTED};
-use malbox_plugin_manifest::binary::PluginApiSource;
+use malbox_plugin_core::api::{PLUGIN_API, PLUGIN_API_MIN_SUPPORTED};
+use malbox_plugin_core::manifest::binary::PluginApiSource;
 use malbox_plugin_registry::verify::{VerifyReport, verify_plugin};
 use std::path::PathBuf;
 

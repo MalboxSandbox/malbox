@@ -1,9 +1,9 @@
 use super::search::type_label;
 use super::{RegistryFlags, api_label, failed, load_plugin_config, open_registries};
+use crate::command::Command;
+use crate::context::Context;
+use crate::error::Result;
 use clap::Parser;
-use malbox_cli_common::command::Command;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::Result;
 use malbox_plugin_registry::RegistryError;
 use malbox_plugin_registry::catalog::{PluginRecord, Provenance, ReleaseRecord, Runtime};
 use malbox_plugin_registry::deps::unmet_reason;

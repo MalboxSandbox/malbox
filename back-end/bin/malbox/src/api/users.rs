@@ -7,26 +7,22 @@ use serde::{Deserialize, Serialize};
 
 /// A user account as returned by the daemon.
 #[derive(Deserialize, Debug)]
-pub struct User {
+pub(crate) struct User {
     /// User identifier (UUID).
     pub id: String,
     /// Login name.
     pub username: String,
-    /// Optional human-readable name.
-    pub display_name: Option<String>,
     /// Roles assigned to the user.
     pub roles: Vec<String>,
     /// Whether the account is disabled.
     pub disabled: bool,
     /// Whether the user must change their password at next login.
     pub password_change_required: bool,
-    /// Creation timestamp (RFC 3339).
-    pub created_on: String,
 }
 
 /// Body of `POST /v1/users`.
 #[derive(Serialize)]
-pub struct CreateUserRequest {
+pub(crate) struct CreateUserRequest {
     /// Login name; immutable after creation.
     pub username: String,
     /// Optional human-readable name.
@@ -51,7 +47,7 @@ impl std::fmt::Debug for CreateUserRequest {
 
 /// Body of `PATCH /v1/users/{id}`; absent fields are left unchanged.
 #[derive(Serialize, Debug, Default)]
-pub struct UpdateUserRequest {
+pub(crate) struct UpdateUserRequest {
     /// New human-readable name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
@@ -78,7 +74,7 @@ impl ApiClient {
     /// response cannot be decoded, [`CliError::Forbidden`](crate::error::CliError::Forbidden)
     /// if the credential lacks `user:manage`, and [`CliError::Api`](crate::error::CliError::Api)
     /// if the daemon answers with another error status.
-    pub async fn list_users(&self) -> Result<Vec<User>> {
+    pub(crate) async fn list_users(&self) -> Result<Vec<User>> {
         let response = self.client()?.get(self.url("/v1/users")).send().await?;
         let response = self.check_response(response).await?;
         Ok(response.json().await?)
@@ -92,7 +88,7 @@ impl ApiClient {
     /// response cannot be decoded, [`CliError::Forbidden`](crate::error::CliError::Forbidden)
     /// if the credential lacks `user:manage`, and [`CliError::Api`](crate::error::CliError::Api)
     /// if the daemon rejects the account (invalid field, duplicate username).
-    pub async fn create_user(&self, request: &CreateUserRequest) -> Result<User> {
+    pub(crate) async fn create_user(&self, request: &CreateUserRequest) -> Result<User> {
         let response = self
             .client()?
             .post(self.url("/v1/users"))
@@ -111,7 +107,7 @@ impl ApiClient {
     /// response cannot be decoded, [`CliError::Forbidden`](crate::error::CliError::Forbidden)
     /// if the credential lacks `user:manage`, and [`CliError::Api`](crate::error::CliError::Api)
     /// if the daemon rejects the change (e.g. it would leave no enabled admin).
-    pub async fn update_user(&self, id: &str, request: &UpdateUserRequest) -> Result<User> {
+    pub(crate) async fn update_user(&self, id: &str, request: &UpdateUserRequest) -> Result<User> {
         let response = self
             .client()?
             .patch(self.url(&format!("/v1/users/{id}")))
@@ -130,7 +126,7 @@ impl ApiClient {
     /// [`CliError::Forbidden`](crate::error::CliError::Forbidden) if the credential lacks
     /// `user:manage`, and [`CliError::Api`](crate::error::CliError::Api) if the daemon
     /// rejects the password.
-    pub async fn reset_user_password(&self, id: &str, password: &str) -> Result<()> {
+    pub(crate) async fn reset_user_password(&self, id: &str, password: &str) -> Result<()> {
         let response = self
             .client()?
             .post(self.url(&format!("/v1/users/{id}/password")))

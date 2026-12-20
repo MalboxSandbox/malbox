@@ -1,10 +1,10 @@
 use super::failed;
+use crate::command::Command;
+use crate::context::Context;
+use crate::error::Result;
+use crate::types::OutputFormat;
 use crate::utils::install_renderer::InstallRenderer;
 use clap::Parser;
-use malbox_cli_common::command::Command;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::Result;
-use malbox_cli_common::types::OutputFormat;
 use malbox_plugin_registry::package::{PackageOptions, PackageOutcome, describe, package_plugin};
 use malbox_plugin_registry::target::Target;
 use std::path::PathBuf;

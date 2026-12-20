@@ -1,5 +1,5 @@
+use crate::output::format::{Brand, timestamp_hms};
 use console::{Style, StyledObject, Term};
-use malbox_cli_common::utils::format::{Brand, timestamp_hms};
 use malbox_installer::progress::ProgressObserver;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;

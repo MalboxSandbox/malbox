@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 /// Subset of `GET /v1/search/capabilities` the CLI displays.
 #[derive(Deserialize, Debug)]
-pub struct SearchCapabilitiesInfo {
+pub(crate) struct SearchCapabilitiesInfo {
     /// Active backend: `postgres` or `opensearch`.
     pub backend: String,
     /// Index state: `ready`, `reindexing` or `degraded`.
@@ -23,7 +23,7 @@ pub struct SearchCapabilitiesInfo {
 
 /// Response of `POST /v1/search/reindex`.
 #[derive(Deserialize, Debug)]
-pub struct ReindexInfo {
+pub(crate) struct ReindexInfo {
     /// Outbox id the reindex completes at; 0 when there was nothing to index.
     pub reindex_target_outbox_id: i64,
 }
@@ -36,7 +36,7 @@ impl ApiClient {
     /// Returns [`CliError::Http`](crate::error::CliError::Http) if the request fails or the
     /// response cannot be decoded, and [`CliError::Api`](crate::error::CliError::Api) if the
     /// daemon answers with an error status.
-    pub async fn search_capabilities(&self) -> Result<SearchCapabilitiesInfo> {
+    pub(crate) async fn search_capabilities(&self) -> Result<SearchCapabilitiesInfo> {
         let response = self
             .client()?
             .get(self.url("/v1/search/capabilities"))
@@ -53,7 +53,7 @@ impl ApiClient {
     /// Returns [`CliError::Http`](crate::error::CliError::Http) if the request fails or the
     /// response cannot be decoded, and [`CliError::Api`](crate::error::CliError::Api) if the
     /// daemon answers with an error status.
-    pub async fn search_reindex(&self) -> Result<ReindexInfo> {
+    pub(crate) async fn search_reindex(&self) -> Result<ReindexInfo> {
         let response = self
             .client()?
             .post(self.url("/v1/search/reindex"))

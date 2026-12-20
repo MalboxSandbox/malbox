@@ -1,11 +1,11 @@
 use super::{failed, load_plugin_config, open_registries, refresh_mode};
+use crate::command::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
+use crate::output::format::{Brand, Table};
+use crate::types::OutputFormat;
 use crate::utils::install_renderer::InstallRenderer;
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use malbox_cli_common::command::Command;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
-use malbox_cli_common::types::OutputFormat;
-use malbox_cli_common::utils::format::{Brand, Table};
 use malbox_installer::progress::NullObserver;
 use malbox_plugin_registry::catalog::Provenance;
 use malbox_plugin_registry::maintain::{

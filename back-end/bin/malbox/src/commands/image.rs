@@ -1,11 +1,11 @@
+use crate::api::ApiClient;
+use crate::api::images::RegisterImageRequest;
 use crate::commands::Command;
+use crate::context::Context;
+use crate::error::Result;
+use crate::output::format::{self, Detail, Table, display_json, display_value};
+use crate::output::progress::Spinner;
 use clap::{Parser, Subcommand};
-use malbox_cli_common::api::ApiClient;
-use malbox_cli_common::api::images::RegisterImageRequest;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::Result;
-use malbox_cli_common::utils::format::{self, Detail, Table, display_json, display_value};
-use malbox_cli_common::utils::progress::Spinner;
 
 #[derive(Parser)]
 #[command(
@@ -119,10 +119,10 @@ async fn list(api: &ApiClient) -> Result<()> {
 
     for img in &images {
         table.add_row(vec![
-            display_value(&img.id),
+            display_value(img.id.as_ref()),
             img.name.clone(),
-            display_value(&img.platform),
-            display_value(&img.arch),
+            display_value(img.platform.as_ref()),
+            display_value(img.arch.as_ref()),
             img.format.as_deref().unwrap_or("-").to_string(),
             img.available
                 .map_or("-", |a| if a { "yes" } else { "no" })
@@ -155,7 +155,7 @@ async fn delete(ctx: &Context, args: DeleteArgs) -> Result<()> {
     Ok(())
 }
 
-fn print_image(img: &malbox_cli_common::api::images::Image) {
+fn print_image(img: &crate::api::images::Image) {
     let mut detail = Detail::new();
     detail
         .field_opt("ID", img.id.as_ref().map(display_json))

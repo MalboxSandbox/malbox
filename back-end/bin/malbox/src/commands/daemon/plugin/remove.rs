@@ -1,8 +1,8 @@
 use super::{hold_install_lock, load_plugin_config};
+use crate::command::Command;
+use crate::context::Context;
+use crate::error::{CliError, Result};
 use clap::Parser;
-use malbox_cli_common::command::Command;
-use malbox_cli_common::context::Context;
-use malbox_cli_common::error::{CliError, Result};
 use malbox_plugin_registry::lockfile::Lockfile;
 use malbox_plugin_registry::remove::remove_plugin;
 
