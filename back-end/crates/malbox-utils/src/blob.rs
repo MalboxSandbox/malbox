@@ -16,6 +16,7 @@ pub mod error;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ::tracing::{debug, info};
 use bytes::Bytes;
 use futures::stream::{BoxStream, StreamExt, TryStreamExt};
 use malbox_config::{PathConfig, S3StorageConfig, StorageBackendKind, StorageConfig};
@@ -24,7 +25,6 @@ use object_store::local::LocalFileSystem;
 use object_store::path::Path as ObjectPath;
 use object_store::prefix::PrefixStore;
 use object_store::{ObjectStore, ObjectStoreExt, PutPayload};
-use tracing::{debug, info};
 
 use cache::BlobCache;
 pub use error::{Result, StorageError};

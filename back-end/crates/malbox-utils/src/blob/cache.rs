@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
+use ::tracing::{debug, warn};
 use futures::TryStreamExt;
 use object_store::path::Path as ObjectPath;
 use object_store::{ObjectStore, ObjectStoreExt};
 use tempfile::NamedTempFile;
 use tokio::io::AsyncWriteExt;
-use tracing::{debug, warn};
 
 use super::error::{Result, StorageError};
 use super::map_not_found;

@@ -2,7 +2,7 @@
 
 use clap::Parser;
 use color_eyre::Result;
-use malbox_tracing::{init_tracing, parse_log_level};
+use malbox_utils::telemetry::{init_tracing, parse_log_level};
 use tokio_util::sync::CancellationToken;
 use tracing::level_filters::LevelFilter;
 

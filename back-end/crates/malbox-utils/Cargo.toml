@@ -3,32 +3,30 @@ name = "malbox-utils"
 version.workspace = true
 edition = "2024"
 
+[features]
+default = []
+telemetry = ["dep:tracing", "dep:tracing-error", "dep:tracing-subscriber"]
+hashing = ["dep:crc32fast", "dep:md5", "dep:sha1", "dep:sha2", "dep:hex", "dep:ffuzzy"]
+blob = ["dep:malbox-config", "dep:object_store", "dep:bytes", "dep:futures", "dep:tempfile", "dep:thiserror", "dep:tokio", "dep:tracing"]
+
 [dependencies]
-# hashing
-crc32fast = "1.5.0"
-md5 = "0.8.0"
-sha1 = "0.11.0"
-sha2 = { workspace = true }
-hex = { workspace = true }
+crc32fast = { version = "1.5.0", optional = true }
+md5 = { version = "0.8.0", optional = true }
+sha1 = { version = "0.11.0", optional = true }
+sha2 = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
 # ssdeep-compatible fuzzy hashing (pure Rust); the crate's library name is `ssdeep`.
-ffuzzy = "0.3.16"
-
-# storage
-tokio = { workspace = true }
-tokio-util = { workspace = true }
-thiserror = { workspace = true }
-tracing = { workspace = true }
-tempfile = { workspace = true }
-
-# blob store
-malbox-config = { path = "../malbox-config" }
-object_store = { version = "0.14.2", features = ["aws"] }
-bytes = "1"
-futures = { workspace = true }
-
-# image_store
-malbox-database = { path = "../malbox-database" }
-notify = { workspace = true }
+ffuzzy = { version = "0.3.16", optional = true }
+tokio = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+tracing-error = { version = "0.2", optional = true }
+tracing-subscriber = { version = "0.3.18", features = ["env-filter"], optional = true }
+tempfile = { workspace = true, optional = true }
+malbox-config = { workspace = true, optional = true }
+object_store = { version = "0.14.2", features = ["aws"], optional = true }
+bytes = { version = "1", optional = true }
+futures = { workspace = true, optional = true }
 
 [dev-dependencies]
 uuid = { workspace = true }

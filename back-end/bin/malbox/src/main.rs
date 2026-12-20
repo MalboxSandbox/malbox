@@ -10,7 +10,7 @@ use color_eyre::Result;
 use malbox_cli_common::api::ApiClient;
 use malbox_cli_common::context::Context;
 use malbox_config::cli::ApiUrlSource;
-use malbox_tracing::init_tracing;
+use malbox_utils::telemetry::init_tracing;
 use tracing::level_filters::LevelFilter;
 
 mod commands;
