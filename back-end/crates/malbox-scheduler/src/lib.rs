@@ -82,7 +82,7 @@ pub struct OrchestratorCore {
     pub blobs: Arc<BlobStore>,
     /// Orchestration limits, timeouts and detonation profiles.
     pub settings: Arc<OrchestrationConfig>,
-    /// Identifies stored files: `malbox_identify::Identifier` in production.
+    /// Identifies stored files: `malbox_file_identification::Identifier` in production.
     pub identifier: Arc<dyn Identify>,
     /// `PluginManager::emitter()` in production, `()` in tests.
     pub events: Arc<dyn TransportEmitter + Send + Sync>,

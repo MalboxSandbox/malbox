@@ -13,7 +13,7 @@ use futures::{Stream, StreamExt};
 use malbox_auth::Permission;
 use malbox_database::repositories::tasks::is_task_visible;
 use malbox_database::{PgPool, Viewer};
-use malbox_identify::IdentifyEvent;
+use malbox_file_identification::IdentifyEvent;
 use malbox_scheduler::{ArtifactChanged, JobChanged, JobProgress, LiveEvent, TaskChanged};
 use serde::Deserialize;
 use tokio::sync::broadcast::{self, error::RecvError};

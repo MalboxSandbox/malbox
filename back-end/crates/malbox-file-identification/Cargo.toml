@@ -1,5 +1,5 @@
 [package]
-name = "malbox-identify"
+name = "malbox-file-identification"
 version.workspace = true
 rust-version.workspace = true
 edition = "2024"

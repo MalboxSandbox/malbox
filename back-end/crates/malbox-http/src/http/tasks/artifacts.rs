@@ -135,7 +135,7 @@ struct ArtifactDto {
     content_url: Option<String>,
     /// How the type was identified; `null` for artifacts created before
     /// identification traces were recorded.
-    #[schema(value_type = Option<malbox_identify::IdentifyTrace>)]
+    #[schema(value_type = Option<malbox_file_identification::IdentifyTrace>)]
     identification: Option<serde_json::Value>,
 }
 

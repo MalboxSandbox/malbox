@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, Method};
 use axum::routing::{delete, get, post, put};
 use axum_typed_multipart::{FieldData, TryFromMultipart, TypedMultipart};
 use malbox_auth::Permission;
-use malbox_identify::{
+use malbox_file_identification::{
     Draft, Identification, Identifier, IdentifyError, Origin, SourceContent, SourceKind, Sources,
     Status, StockView, TypeEntry, UserConfig,
 };
@@ -635,7 +635,7 @@ mod tests {
     use super::*;
     use axum::http::{HeaderValue, StatusCode};
     use axum::response::IntoResponse;
-    use malbox_identify::SourceError;
+    use malbox_file_identification::SourceError;
 
     async fn body(e: Error) -> (StatusCode, serde_json::Value) {
         let response = e.into_response();

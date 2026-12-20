@@ -21,7 +21,7 @@ use malbox_database::repositories::{
     },
     tasks::{Task, TaskVisibility},
 };
-use malbox_identify::{Identification, Identifier, Identify};
+use malbox_file_identification::{Identification, Identifier, Identify};
 use malbox_scheduler::fetch::FetchError;
 use malbox_scheduler::{
     NewSubmission, RoutingTable, SubmissionParams, TaskOwner,

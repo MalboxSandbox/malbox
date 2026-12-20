@@ -6,7 +6,7 @@ use malbox_database::repositories::artifacts::{self, NewArtifact, TaskArtifact};
 use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_database::repositories::samples::{self, Sample, SampleEntity};
 use malbox_database::repositories::tasks::{self, NewTask, Task, TaskVisibility};
-use malbox_identify::Identification;
+use malbox_file_identification::Identification;
 use malbox_utils::BlobStore;
 use malbox_utils::blob::StorageError;
 use malbox_utils::hashing;

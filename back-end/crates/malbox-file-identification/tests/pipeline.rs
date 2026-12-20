@@ -1,7 +1,7 @@
 //! End-to-end identification through [`Identifier`] with real libmagic,
 //! YARA and Magika.
 
-use malbox_identify::{Identifier, Identify, SourceKind, Stage};
+use malbox_file_identification::{Identifier, Identify, SourceKind, Stage};
 
 fn open() -> (tempfile::TempDir, Identifier) {
     let tmp = tempfile::tempdir().expect("tempdir");
