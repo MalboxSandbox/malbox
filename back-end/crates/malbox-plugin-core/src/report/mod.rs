@@ -16,6 +16,27 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Declares a unit enum and its `ALL` list from one variant list, so the
+/// generated SDK catalogues cannot miss a variant.
+macro_rules! enum_with_all {
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $name:ident {
+            $($(#[$variant_meta:meta])* $variant:ident,)+
+        }
+    ) => {
+        $(#[$meta])*
+        $vis enum $name {
+            $($(#[$variant_meta])* $variant,)+
+        }
+
+        impl $name {
+            /// Every variant, in declaration order.
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+        }
+    };
+}
+
 pub mod builder;
 mod indicator_kind;
 
@@ -154,25 +175,27 @@ pub struct Verdict {
     pub labels: Vec<String>,
 }
 
-/// Threat classification assigned by a plugin's verdict.
-///
-/// When multiple plugins produce verdicts, the daemon aggregates them
-/// using [`Classification::severity`] - worst wins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[expect(
-    clippy::exhaustive_enums,
-    reason = "matched exhaustively by malbox-scheduler (DB mapping) and plugin examples"
-)]
-pub enum Classification {
-    /// The sample appears safe.
-    Clean,
-    /// The sample shows potentially harmful behavior but is not conclusive.
-    Suspicious,
-    /// The sample is confirmed malicious.
-    Malicious,
-    /// The plugin could not determine a classification.
-    Unknown,
+enum_with_all! {
+    /// Threat classification assigned by a plugin's verdict.
+    ///
+    /// When multiple plugins produce verdicts, the daemon aggregates them
+    /// using [`Classification::severity`] - worst wins.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    #[expect(
+        clippy::exhaustive_enums,
+        reason = "matched exhaustively by malbox-scheduler (DB mapping) and plugin examples"
+    )]
+    pub enum Classification {
+        /// The sample appears safe.
+        Clean,
+        /// The sample shows potentially harmful behavior but is not conclusive.
+        Suspicious,
+        /// The sample is confirmed malicious.
+        Malicious,
+        /// The plugin could not determine a classification.
+        Unknown,
+    }
 }
 
 impl Classification {
@@ -187,20 +210,22 @@ impl Classification {
     }
 }
 
-/// How confident a plugin is in its [`Classification`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[expect(
-    clippy::exhaustive_enums,
-    reason = "matched exhaustively by malbox-scheduler (DB mapping)"
-)]
-pub enum Confidence {
-    /// The classification is speculative or based on weak signals.
-    Low,
-    /// The classification is likely correct but not certain.
-    Medium,
-    /// The classification is highly reliable (strong signature match, etc.).
-    High,
+enum_with_all! {
+    /// How confident a plugin is in its [`Classification`].
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    #[expect(
+        clippy::exhaustive_enums,
+        reason = "matched exhaustively by malbox-scheduler (DB mapping)"
+    )]
+    pub enum Confidence {
+        /// The classification is speculative or based on weak signals.
+        Low,
+        /// The classification is likely correct but not certain.
+        Medium,
+        /// The classification is highly reliable (strong signature match, etc.).
+        High,
+    }
 }
 
 /// An indicator of compromise. `kind` is a typed [`IndicatorKind`]
@@ -402,17 +427,19 @@ pub enum Block {
     },
 }
 
-/// How a [`Block::Tree`] is drawn.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum TreeStyle {
-    /// A process tree: `(PID n)` and `[tag]` in labels are parsed, leaf
-    /// children are shown as activity chips of their parent.
-    #[default]
-    Process,
-    /// A plain hierarchy: every node is a row, labels are shown as given.
-    Plain,
+enum_with_all! {
+    /// How a [`Block::Tree`] is drawn.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    #[non_exhaustive]
+    pub enum TreeStyle {
+        /// A process tree: `(PID n)` and `[tag]` in labels are parsed, leaf
+        /// children are shown as activity chips of their parent.
+        #[default]
+        Process,
+        /// A plain hierarchy: every node is a row, labels are shown as given.
+        Plain,
+    }
 }
 
 impl TreeStyle {
@@ -425,27 +452,29 @@ impl TreeStyle {
     }
 }
 
-/// Severity level for a [`Block::Callout`], controlling its color and icon.
-///
-/// The frontend lists `error`, `warn`, `info` and `success` callouts as the
-/// analysis's signals (`error` as malicious, `warn` as suspicious, the others
-/// as informational), so they should describe findings about the sample.
-/// Use `note` for remarks about the analysis itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum CalloutLevel {
-    /// Neutral informational message.
-    Info,
-    /// Positive confirmation.
-    Success,
-    /// Something that deserves attention but is not an error.
-    Warn,
-    /// A problem that needs action.
-    Error,
-    /// A remark about the analysis rather than the sample (a tool failed,
-    /// output was truncated, a check could not run). Never a signal.
-    Note,
+enum_with_all! {
+    /// Severity level for a [`Block::Callout`], controlling its color and icon.
+    ///
+    /// The frontend lists `error`, `warn`, `info` and `success` callouts as the
+    /// analysis's signals (`error` as malicious, `warn` as suspicious, the others
+    /// as informational), so they should describe findings about the sample.
+    /// Use `note` for remarks about the analysis itself.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    #[non_exhaustive]
+    pub enum CalloutLevel {
+        /// Neutral informational message.
+        Info,
+        /// Positive confirmation.
+        Success,
+        /// Something that deserves attention but is not an error.
+        Warn,
+        /// A problem that needs action.
+        Error,
+        /// A remark about the analysis rather than the sample (a tool failed,
+        /// output was truncated, a check could not run). Never a signal.
+        Note,
+    }
 }
 
 /// A single key-value pair for [`Block::Kv`].
@@ -736,34 +765,9 @@ mod tests {
         assert_eq!(parsed.views[0].id, "extra");
     }
 
-    /// Parity golden: this string MUST remain byte-for-byte identical to
-    /// `GOLDEN_JSON` in
-    /// `crates/malbox-plugin-sdk-cpp/tests/cpp/test_report.cpp`. If either
-    /// SDK's serializer drifts, one of these two tests will fail.
-    const PARITY_GOLDEN: &str = concat!(
-        "{",
-        "\"schema_version\":3,",
-        "\"plugin\":{\"id\":\"yara\",\"version\":\"1.0.0\",\"display_name\":\"YARA Scanner\"},",
-        "\"verdict\":{\"classification\":\"malicious\",\"score\":87,\"confidence\":\"high\",\"labels\":[\"trojan\"]},",
-        "\"indicators\":[{\"kind\":\"hash.sha256\",\"value\":\"abc\",\"context\":\"sample\"}],",
-        "\"ttps\":[{\"id\":\"T1055\",\"name\":\"Process Injection\"}],",
-        "\"artifacts\":[{\"result_name\":\"details.json\",\"kind\":\"other\"}],",
-        "\"summary\":\"Matched 1 rule\",",
-        "\"sections\":[{\"id\":\"overview\",\"title\":\"Overview\",\"blocks\":[",
-        "{\"type\":\"heading\",\"level\":2,\"text\":\"Rules\"},",
-        "{\"type\":\"markdown\",\"text\":\"1 match\"},",
-        "{\"type\":\"divider\"}",
-        "],\"children\":[{\"id\":\"overview-rules\",\"title\":\"Rules\",\"blocks\":[",
-        "{\"type\":\"markdown\",\"text\":\"r1\"}",
-        "]}]},{\"id\":\"capa\",\"title\":\"Capabilities\",\"blocks\":[",
-        "{\"type\":\"callout\",\"level\":\"note\",\"text\":\"output truncated\"},",
-        "{\"type\":\"tree\",\"nodes\":[{\"label\":\"root\",\"children\":[{\"label\":\"leaf\"}]}],\"style\":\"plain\"}",
-        "],\"source\":\"capa\",\"collapsed\":true,\"view\":\"behavior\",\"topic\":\"capabilities\"}],",
-        "\"sources\":[{\"id\":\"capa\",\"display_name\":\"capa\",\"version\":\"7.0\",",
-        "\"verdict\":{\"classification\":\"suspicious\"},\"failed\":true}],",
-        "\"views\":[{\"id\":\"behavior\",\"title\":\"Behavior\",\"icon\":\"activity\"}]",
-        "}"
-    );
+    /// Parity golden `tests/fixtures/report.json`, shared with the C++
+    /// `test_report.cpp`: if either SDK's serializer drifts, its test fails.
+    const PARITY_GOLDEN: &str = include_str!("../../tests/fixtures/report.json");
 
     #[test]
     fn parity_golden_matches_rust_serialization() {
@@ -817,12 +821,13 @@ mod tests {
             .build();
 
         let got = serde_json::to_string(&r).unwrap();
+        let golden = PARITY_GOLDEN
+            .strip_suffix('\n')
+            .expect("fixture ends in one LF");
         assert_eq!(
-            got, PARITY_GOLDEN,
-            "Rust Report serialization drifted from parity golden.\n\
-             If this is intentional, update BOTH:\n\
-             - `PARITY_GOLDEN` in this file\n\
-             - `GOLDEN_JSON` in malbox-plugin-sdk-cpp/tests/cpp/test_report.cpp"
+            got, golden,
+            "Rust Report serialization drifted from tests/fixtures/report.json, which the \
+             C++ SDK test also checks"
         );
     }
 }

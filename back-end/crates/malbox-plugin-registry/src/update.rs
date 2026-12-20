@@ -9,7 +9,7 @@ use crate::resolve::{
 use malbox_installer::Channel;
 use malbox_installer::github::GitHubClient;
 use malbox_installer::progress::ProgressObserver;
-use malbox_plugin_manifest::Capabilities;
+use malbox_plugin_core::manifest::Capabilities;
 use std::path::Path;
 
 /// Whether an update proceeds only when something newer exists.

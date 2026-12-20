@@ -1,5 +1,5 @@
 use crate::error::ConfigError;
-use malbox_plugin_manifest::parse_egress;
+use malbox_plugin_core::data::parse_egress;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;

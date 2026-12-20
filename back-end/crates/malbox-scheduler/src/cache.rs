@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use malbox_plugin_manifest::ConnectorConfig;
+use malbox_plugin_core::manifest::ConnectorConfig;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 

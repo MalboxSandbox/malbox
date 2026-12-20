@@ -265,7 +265,7 @@ struct FakeStarter {
 
 /// A report with one section called `boot<n>`.
 fn boot_report(boot: u32) -> PluginOutput {
-    let report = malbox_plugin_sdk::report::ReportBuilder::new("mon", "1.0.0")
+    let report = malbox_plugin_core::report::ReportBuilder::new("mon", "1.0.0")
         .section(format!("boot{boot}"), "Boot", |s| s.markdown("seen"))
         .build();
     PluginOutput {
@@ -1039,7 +1039,7 @@ async fn plugin_helper_must_cover_the_guest_platform() {
 #[tokio::test(start_paused = true)]
 async fn a_creator_lacking_a_needed_capability_is_refused_before_launching() {
     let exit_rule = crate::package::CapabilityNeed {
-        capability: malbox_plugin_manifest::DetonatorCapability::Exit,
+        capability: malbox_plugin_core::manifest::DetonatorCapability::Exit,
         because: crate::package::NeedReason::Rule {
             index: 0,
             event: bus::PROCESS_EXIT,
@@ -1059,7 +1059,7 @@ async fn a_creator_lacking_a_needed_capability_is_refused_before_launching() {
         CreatorPlugin {
             kind: CreatorKind::Guest,
             capabilities: crate::capabilities::Capabilities::from([
-                malbox_plugin_manifest::DetonatorCapability::Pid,
+                malbox_plugin_core::manifest::DetonatorCapability::Pid,
             ]),
         },
     );
@@ -2071,7 +2071,7 @@ async fn runner_reboots_twice_and_the_third_is_refused() {
     let (name, result) = &out.result.guests[0];
     let outputs = result.as_ref().expect("guest succeeded");
     assert_eq!((name.as_str(), outputs.len()), ("mon", 1));
-    let report: malbox_plugin_sdk::report::Report =
+    let report: malbox_plugin_core::report::Report =
         serde_json::from_slice(&outputs[0].data).expect("merged report");
     let sections: Vec<&str> = report.sections.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(sections, ["boot-1", "boot-2", "boot3"]);
@@ -2443,7 +2443,7 @@ async fn run_package_is_refused_when_the_creator_cannot_serve_its_rules() {
         ..rule("process.exit", vec![Action::Stop])
     }];
     launch.needs = vec![crate::package::CapabilityNeed {
-        capability: malbox_plugin_manifest::DetonatorCapability::Exit,
+        capability: malbox_plugin_core::manifest::DetonatorCapability::Exit,
         because: crate::package::NeedReason::Rule {
             index: 0,
             event: bus::PROCESS_EXIT,

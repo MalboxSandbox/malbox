@@ -87,7 +87,7 @@ pub(crate) async fn check_rescan(
 
 #[cfg(test)]
 mod tests {
-    use malbox_plugin_manifest::Stage;
+    use malbox_plugin_core::manifest::Stage;
     use time::OffsetDateTime;
 
     use super::*;

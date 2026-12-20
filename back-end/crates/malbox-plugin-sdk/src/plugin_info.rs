@@ -5,8 +5,8 @@
 //! [`info_record`].
 
 #[cfg(not(feature = "quiet"))]
-use malbox_plugin_transport::api::info_record;
-use malbox_plugin_transport::api::{ApiVersion, PLUGIN_API};
+use malbox_plugin_core::api::info_record;
+use malbox_plugin_core::api::{ApiVersion, PLUGIN_API};
 
 // SAFETY (`link_section`): a dedicated, data-only section holding this one
 // immutable `[u8; 16]`; nothing else is placed there and no code runs from it.

@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use malbox_plugin_transport::jobs::PluginJob;
+use malbox_plugin_core::jobs::PluginJob;
 
 use crate::context::Context;
 use crate::detonation::Detonation;

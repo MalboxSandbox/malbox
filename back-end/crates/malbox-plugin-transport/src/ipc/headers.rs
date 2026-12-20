@@ -11,7 +11,7 @@
 
 use iceoryx2::prelude::ZeroCopySend;
 
-use crate::api::ApiVersion;
+use malbox_plugin_core::api::ApiVersion;
 
 /// Header for task requests (daemon -> plugin via request/response).
 #[derive(Debug, Clone, Copy, Default, ZeroCopySend)]

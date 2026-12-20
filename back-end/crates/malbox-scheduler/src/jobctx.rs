@@ -1,4 +1,4 @@
-//! The per-job config map sent to plugins (`malbox_plugin_transport::job_config`).
+//! The per-job config map sent to plugins (`malbox_plugin_core::job_config`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -7,10 +7,10 @@ use malbox_database::repositories::artifacts::{self, ArtifactEdge, TaskArtifact}
 use malbox_database::repositories::jobs::{self, Job};
 use malbox_database::repositories::plugin_reports::{self, DbClassification, PluginReport};
 use malbox_database::repositories::tasks::Task;
-use malbox_plugin_manifest::{ConnectorConfig, Stage};
-use malbox_plugin_sdk::report::{Classification, TaskSummary};
-use malbox_plugin_transport::job_config;
-use serde_json::{Value, json};
+use malbox_plugin_core::job_config::{self, AncestryEntry};
+use malbox_plugin_core::manifest::{ConnectorConfig, Stage};
+use malbox_plugin_core::report::{Classification, TaskSummary};
+use serde_json::Value;
 
 use crate::OrchestratorCore;
 use crate::aggregate::rollup_plugin_reports;
@@ -145,17 +145,19 @@ pub(crate) async fn build_job_config_with(
         .saturating_sub(stored);
 
     let lineage = ancestry(edges, artifact.id);
-    let ancestry_json: Vec<Value> = lineage
+    let ancestry_entries: Vec<AncestryEntry<&str>> = lineage
         .iter()
         .filter_map(|(id, relation)| {
             let a = by_id.get(id)?;
-            Some(json!({
-                "sha256": a.sha256,
-                "artifact_type": a.artifact_type,
-                "relation": relation,
-            }))
+            Some(AncestryEntry::new(
+                a.sha256.as_str(),
+                a.artifact_type.as_str(),
+                relation.as_str(),
+            ))
         })
         .collect();
+    let ancestry_json =
+        serde_json::to_string(&ancestry_entries).expect("ancestry entries are plain strings");
 
     let resolved = spec
         .map(|s| resolve_plugin_params(s, &params))
@@ -201,10 +203,7 @@ pub(crate) async fn build_job_config_with(
             params.deep_scan.to_string(),
         ),
         (job_config::SHARED.to_string(), task.shared_data.to_string()),
-        (
-            job_config::ANCESTRY.to_string(),
-            Value::Array(ancestry_json).to_string(),
-        ),
+        (job_config::ANCESTRY.to_string(), ancestry_json),
         (
             job_config::PARAMS.to_string(),
             Value::Object(resolved).to_string(),

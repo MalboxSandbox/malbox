@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 
 use globset::GlobBuilder;
 use malbox_database::repositories::machinery::MachinePlatform;
-use malbox_plugin_manifest::{DetonatorCapability, ParameterConfig};
+use malbox_plugin_core::manifest::{DetonatorCapability, ParameterConfig};
 use regex::Regex;
 use serde::Deserialize;
 

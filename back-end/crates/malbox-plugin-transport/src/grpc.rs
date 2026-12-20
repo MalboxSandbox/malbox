@@ -5,7 +5,7 @@
 
 pub mod conversions;
 
-use crate::api::ApiVersion;
+use malbox_plugin_core::api::ApiVersion;
 
 /// Largest gRPC message either side decodes, in bytes.
 pub const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;

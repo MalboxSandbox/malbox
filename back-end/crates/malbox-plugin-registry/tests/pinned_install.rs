@@ -350,7 +350,7 @@ async fn guest_archives_are_merged_into_one_directory() {
     let mut files: Vec<String> = std::fs::read_dir(&installed)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name != malbox_plugin_manifest::PINS_FILE)
+        .filter(|name| name != malbox_plugin_core::manifest::PINS_FILE)
         .collect();
     files.sort();
     assert_eq!(files, ["agent", "agent.exe", "plugin.toml"]);
@@ -444,7 +444,7 @@ async fn merged_archives_cannot_escape_or_overwrite() {
     let manifest = |name: &str| {
         format!(
             "[plugin]\nname = \"{name}\"\nversion = \"0.1.0\"\ntype = \"guest\"\napi = \"{}\"\n\n[runtime]\nstate = \"ephemeral\"\nexecution = \"exclusive\"\n",
-            malbox_plugin_manifest::api::PLUGIN_API
+            malbox_plugin_core::api::PLUGIN_API
         )
     };
     let dist = fixture.dist();

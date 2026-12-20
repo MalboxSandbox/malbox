@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use malbox_plugin_transport::DROP_RESULT_NAME;
-use malbox_plugin_transport::artifact::{ArtifactMeta, ArtifactRelation};
+use malbox_plugin_core::DROP_RESULT_NAME;
+use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
 use tracing::warn;
 use wasmtime::ResourceLimiter;
 use wasmtime::component::ResourceTable;

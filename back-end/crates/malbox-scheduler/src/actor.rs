@@ -12,7 +12,7 @@ use malbox_database::repositories::jobs::{self, Job, NewJob};
 use malbox_database::repositories::plugin_reports;
 use malbox_database::repositories::result_cache;
 use malbox_database::repositories::tasks::{self, Task, TaskFinalization, TaskState};
-use malbox_plugin_manifest::Stage;
+use malbox_plugin_core::manifest::Stage;
 use malbox_plugin_transport::messages::events::Event;
 use time::OffsetDateTime;
 use tokio::sync::{mpsc, oneshot};

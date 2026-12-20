@@ -12,7 +12,6 @@
 
 mod handlers_impl;
 mod manifest_codegen;
-mod metadata;
 
 use proc_macro::TokenStream;
 

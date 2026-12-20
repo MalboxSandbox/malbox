@@ -14,10 +14,10 @@ testkit = []
 quiet = ["tracing/max_level_off", "tracing/release_max_level_off", "malbox-guest/quiet"]
 
 [dependencies]
-malbox-plugin-transport = { path = "../malbox-plugin-transport" }
-malbox-plugin-macros = { path = "../malbox-plugin-macros" }
-malbox-report = { path = "../malbox-report" }
-malbox-launch = { path = "../malbox-launch" }
+malbox-plugin-transport = { workspace = true }
+malbox-plugin-macros = { workspace = true }
+malbox-plugin-core = { workspace = true, features = ["report"] }
+malbox-guest = { workspace = true, features = ["process"] }
 
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -41,8 +41,8 @@ hex = { workspace = true }
 sha2 = { workspace = true }
 tempfile = "3.27"
 futures = { workspace = true }
-malbox-plugin-manifest = { path = "../malbox-plugin-manifest", features = ["binary"] }
-malbox-plugin-transport = { path = "../malbox-plugin-transport", features = ["ipc", "grpc-tls"] }
+malbox-plugin-core = { workspace = true, features = ["binary"] }
+malbox-plugin-transport = { workspace = true, features = ["ipc", "grpc-tls"] }
 syn = { version = "2.0.117", features = ["full"] }
 quote = "1.0.45"
 

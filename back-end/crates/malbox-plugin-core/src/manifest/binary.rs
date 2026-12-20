@@ -1,7 +1,7 @@
 //! Reading the plugin API a plugin was built against, without running it.
 //!
 //! Compiled plugins (Rust, C++) carry the SDK's
-//! [`info_record`](malbox_plugin_transport::api::info_record) in a dedicated
+//! [`info_record`](crate::api::info_record) in a dedicated
 //! section of their ELF, PE or Mach-O binary. Interpreted plugins (Python) have
 //! no such binary and declare `[plugin] api` in `plugin.toml` instead.
 
@@ -9,12 +9,12 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use malbox_plugin_transport::api::info_record::{self, DecodeError};
-use malbox_plugin_transport::api::{ApiVersion, IncompatibleApi, check_compatible};
+use crate::api::info_record::{self, DecodeError};
+use crate::api::{ApiVersion, IncompatibleApi, check_compatible};
 use serde::Deserialize;
 
-use crate::error::ManifestError;
-use crate::manifest::{PluginManifest, entry_point_in, parse_manifest};
+use super::error::ManifestError;
+use super::{PluginManifest, entry_point_in, parse_manifest};
 use object::read::ReadCache;
 use object::{FileKind, Object, ObjectSection};
 
@@ -244,7 +244,7 @@ fn embedded_incompatibility(plugin_dir: &Path, manifest: &Path) -> Option<Incomp
 #[cfg(test)]
 mod tests {
     use super::*;
-    use malbox_plugin_transport::api::PLUGIN_API;
+    use crate::api::PLUGIN_API;
 
     #[test]
     fn script_entry_point_needs_a_declaration() {

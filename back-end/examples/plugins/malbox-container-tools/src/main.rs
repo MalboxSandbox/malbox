@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use malbox::prelude::*;
 use malbox_machinery::{ExecOptions, ExecResult};
-use malbox_plugin_transport::job_config;
+use malbox_plugin_core::job_config;
 use malbox_provider_container::ContainerError;
 use tokio::sync::Mutex;
 

@@ -271,7 +271,9 @@ impl Session<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use malbox_plugin_sdk::report::{Classification, Indicator, IndicatorKind, ReportBuilder, Ttp};
+    use malbox_plugin_core::report::{
+        Classification, Indicator, IndicatorKind, ReportBuilder, Ttp,
+    };
     use tokio::net::TcpListener;
 
     fn report(section: &str, build: impl FnOnce(ReportBuilder) -> ReportBuilder) -> Vec<u8> {

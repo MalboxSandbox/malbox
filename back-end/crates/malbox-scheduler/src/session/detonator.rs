@@ -182,7 +182,7 @@ mod registry_tests {
 
     use super::*;
     use crate::routing::RoutingTable;
-    use malbox_plugin_manifest::DetonatorCapability::{Exit, Kill, Pid};
+    use malbox_plugin_core::manifest::DetonatorCapability::{Exit, Kill, Pid};
 
     #[test]
     fn only_the_agent_and_exec_are_built_in() {
@@ -298,7 +298,7 @@ mod registry_tests {
         let desktop = CreatorPlugin {
             kind: CreatorKind::Host,
             capabilities: Capabilities::from([
-                malbox_plugin_manifest::DetonatorCapability::Suspend,
+                malbox_plugin_core::manifest::DetonatorCapability::Suspend,
             ]),
         };
         assert_eq!(

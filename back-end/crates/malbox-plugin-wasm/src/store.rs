@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 
-use crate::RateLimit;
+use malbox_plugin_core::manifest::RateLimit;
 
 /// Keys a plugin may hold in [`MemoryStore`].
 const MEMORY_STORE_MAX_KEYS: usize = 10_000;

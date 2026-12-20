@@ -1,25 +1,16 @@
 //! Proto <-> Event conversions.
 
 use super::proto;
-use crate::artifact::{ArtifactMeta, ArtifactRelation};
 use crate::messages::events::Event;
+use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
 
 impl From<ArtifactMeta> for proto::ArtifactMeta {
     fn from(m: ArtifactMeta) -> Self {
-        let relation = match m.relation {
-            // Plugins never send Root; map it to UNSPECIFIED so the daemon
-            // drops the metadata instead of trusting it.
-            ArtifactRelation::Root => proto::ArtifactRelation::Unspecified,
-            ArtifactRelation::Extracted => proto::ArtifactRelation::Extracted,
-            ArtifactRelation::Dropped => proto::ArtifactRelation::Dropped,
-            ArtifactRelation::Unpacked => proto::ArtifactRelation::Unpacked,
-            ArtifactRelation::Memdump => proto::ArtifactRelation::Memdump,
-            ArtifactRelation::Downloaded => proto::ArtifactRelation::Downloaded,
-            ArtifactRelation::Pcap => proto::ArtifactRelation::Pcap,
-            ArtifactRelation::Output => proto::ArtifactRelation::Output,
-        };
+        // The proto numbers are the relation wire values. Plugins never send
+        // Root (0); it lands on UNSPECIFIED so the daemon drops the metadata
+        // instead of trusting it.
         proto::ArtifactMeta {
-            relation: relation.into(),
+            relation: i32::from(u8::from(m.relation)),
             analyze: m.analyze,
             allow_dynamic_recursion: m.allow_dynamic_recursion,
         }
@@ -165,6 +156,26 @@ mod tests {
         assert_eq!(
             artifact_meta_from_proto(&proto::ArtifactMeta::default()),
             None
+        );
+    }
+
+    /// The encoding writes relation wire values as proto numbers; each must
+    /// be the proto value of the same name, and root must be UNSPECIFIED.
+    #[test]
+    fn relation_wire_values_match_proto_names() {
+        for relation in ArtifactRelation::EMITTABLE {
+            let number = i32::from(u8::from(*relation));
+            let named = proto::ArtifactRelation::try_from(number)
+                .unwrap_or_else(|_| panic!("{relation:?} has no proto value {number}"));
+            assert_eq!(
+                named.as_str_name(),
+                format!("ARTIFACT_RELATION_{}", relation.as_str().to_uppercase()),
+                "{relation:?}"
+            );
+        }
+        assert_eq!(
+            i32::from(u8::from(ArtifactRelation::Root)),
+            i32::from(proto::ArtifactRelation::Unspecified)
         );
     }
 

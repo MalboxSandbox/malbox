@@ -5,9 +5,9 @@ edition = "2024"
 
 [dependencies]
 utoipa.workspace = true
-malbox-config = { path = "../malbox-config" }
-malbox-database = { path = "../malbox-database" }
-malbox-plugin-sdk = { path = "../malbox-plugin-sdk" }
+malbox-config = { workspace = true }
+malbox-database = { workspace = true }
+malbox-plugin-core = { workspace = true, features = ["report"] }
 sqlx = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

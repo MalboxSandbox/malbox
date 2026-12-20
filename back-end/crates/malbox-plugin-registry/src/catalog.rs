@@ -9,10 +9,8 @@
 use crate::error::{RegistryError, Result, validate_plugin_name};
 use crate::target::Target;
 use malbox_installer::Channel;
-use malbox_plugin_manifest::api::{
-    ApiVersion, PLUGIN_API, PLUGIN_API_MIN_SUPPORTED, check_compatible,
-};
-use malbox_plugin_manifest::{Capabilities, PluginTypeConfig};
+use malbox_plugin_core::api::{ApiVersion, PLUGIN_API, PLUGIN_API_MIN_SUPPORTED, check_compatible};
+use malbox_plugin_core::manifest::{Capabilities, PluginTypeConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};

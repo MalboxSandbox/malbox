@@ -106,7 +106,7 @@ interface connector-types {
   record completed-task {
     /// The task's root artifact.
     artifact: artifact,
-    /// JSON task summary (`malbox_report::TaskSummary`).
+    /// JSON task summary (`malbox_plugin_core::report::TaskSummary`).
     summary: string,
   }
 

@@ -248,8 +248,8 @@ mod tests {
     use super::*;
     use crate::ffi_events::MalboxEventTag;
     use crate::ffi_types::{MalboxContext, MalboxPluginVtable, MalboxResultBuilder};
+    use malbox_plugin_sdk::PluginJob;
     use malbox_plugin_sdk::event::SampleProcess;
-    use malbox_plugin_transport::jobs::PluginJob;
     use std::ffi::CString;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};

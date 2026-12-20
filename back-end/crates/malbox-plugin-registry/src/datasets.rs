@@ -4,7 +4,8 @@
 
 use crate::error::{RegistryError, Result};
 use malbox_installer::progress::ProgressObserver;
-use malbox_plugin_manifest::{DatasetArchive, DatasetConfig, Pins, PluginManifest, write_pins};
+use malbox_plugin_core::data::{DatasetArchive, DatasetConfig};
+use malbox_plugin_core::manifest::{PINS_FILE, Pins, PluginManifest};
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -38,6 +39,12 @@ pub async fn prepare(
     }
     write_pins(staged, &pins)?;
     Ok(pins)
+}
+
+/// Write `pins` into `plugin_dir` as pretty-printed JSON.
+fn write_pins(plugin_dir: &Path, pins: &Pins) -> std::io::Result<()> {
+    let json = serde_json::to_string_pretty(pins).map_err(std::io::Error::other)?;
+    std::fs::write(plugin_dir.join(PINS_FILE), json)
 }
 
 async fn download_dataset(staged: &Path, name: &str, dataset: &DatasetConfig) -> Result<()> {
@@ -124,6 +131,16 @@ fn url_file_name(url: &str) -> Option<&str> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn written_pins_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut pins = Pins::default();
+        pins.datasets.insert("rules".into(), "ab".repeat(32));
+        write_pins(dir.path(), &pins).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(PINS_FILE)).unwrap();
+        assert_eq!(serde_json::from_str::<Pins>(&text).unwrap(), pins);
+    }
 
     fn dataset(bytes: &[u8], archive: DatasetArchive) -> DatasetConfig {
         DatasetConfig {

@@ -69,7 +69,7 @@ pub enum SdkError {
     },
 
     /// A session event's JSON payload plus kind exceeds
-    /// [`MAX_SESSION_EVENT_BYTES`](malbox_plugin_transport::MAX_SESSION_EVENT_BYTES).
+    /// [`MAX_SESSION_EVENT_BYTES`](malbox_plugin_core::MAX_SESSION_EVENT_BYTES).
     #[error("session event of {bytes} bytes exceeds the {limit}-byte limit")]
     SessionEventTooLarge {
         /// Encoded payload bytes plus kind bytes.

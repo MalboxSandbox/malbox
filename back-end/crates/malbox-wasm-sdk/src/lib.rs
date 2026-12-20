@@ -51,7 +51,7 @@ pub mod sample;
 pub use bindings::Guest as Plugin;
 pub use bindings::export_plugin;
 pub use bindings::malbox::plugin::types::{Artifact, Deferral, Failure, Job, Outcome, Retry};
-pub use malbox_report as report;
+pub use malbox_plugin_core::report;
 pub use wit_bindgen;
 
 use serde::Serialize;

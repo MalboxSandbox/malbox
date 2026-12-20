@@ -9,7 +9,7 @@ use malbox_database::repositories::artifacts::fetch_root_artifact_ids;
 use malbox_database::repositories::samples::{SampleEntity, fetch_sample_by_id};
 use malbox_database::repositories::tasks::{Task, TaskVisibility};
 use malbox_database::utc_rfc3339;
-use malbox_plugin_sdk::report::{Indicator, Ttp};
+use malbox_plugin_core::report::{Indicator, Ttp};
 use malbox_scheduler::aggregate::ReportRollup;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -225,7 +225,7 @@ pub(crate) struct Aggregate {
 #[derive(utoipa::ToSchema)]
 #[expect(
     dead_code,
-    reason = "OpenAPI description of `malbox_report::Indicator`"
+    reason = "OpenAPI description of `malbox_plugin_core::report::Indicator`"
 )]
 pub(crate) struct ReportIndicator {
     /// Indicator kind, a dotted wire name such as `hash.sha256` or
@@ -247,7 +247,10 @@ pub(crate) struct ReportIndicator {
 ///
 /// See [Ttp](/reference/plugins/results#ttp) in the plugin report reference.
 #[derive(utoipa::ToSchema)]
-#[expect(dead_code, reason = "OpenAPI description of `malbox_report::Ttp`")]
+#[expect(
+    dead_code,
+    reason = "OpenAPI description of `malbox_plugin_core::report::Ttp`"
+)]
 pub(crate) struct ReportTtp {
     /// Technique id, `T####` or `T####.###` for a sub-technique.
     #[schema(example = "T1055")]

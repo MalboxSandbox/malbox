@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use malbox_database::repositories::machinery::{MachineArch, MachinePlatform};
-use malbox_plugin_manifest::{ConnectorConfig, Stage};
+use malbox_plugin_core::manifest::{ConnectorConfig, Stage};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;

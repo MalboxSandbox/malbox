@@ -9,7 +9,7 @@ default = []
 connector = []
 
 [dependencies]
-malbox-report = { path = "../malbox-report" }
+malbox-plugin-core = { workspace = true, features = ["report"] }
 wit-bindgen = "0.64"
 serde = { workspace = true }
 serde_json = { workspace = true }

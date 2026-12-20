@@ -200,7 +200,7 @@ unsafe fn convert_auto_collect_rule(
     let Some((wire, relation)) = u8::try_from(r.relation).ok().and_then(|wire| {
         ArtifactRelation::try_from(wire)
             .ok()
-            .filter(|rel| *rel != ArtifactRelation::Root)
+            .filter(|rel| rel.is_emittable())
             .map(|rel| (wire, rel))
     }) else {
         set_last_error(&format!(

@@ -16,7 +16,7 @@ use crate::plugin::guest::{LaunchOutcome, LaunchSpec};
 use crate::plugin_info::embedded_api;
 use crate::stash::{ResultStash, StashConfig};
 
-use malbox_plugin_transport::api::ApiVersion;
+use malbox_plugin_core::api::ApiVersion;
 use malbox_plugin_transport::grpc::conversions::event_from_proto;
 use malbox_plugin_transport::grpc::{MAX_MESSAGE_BYTES, proto};
 use malbox_plugin_transport::messages::events::Event;
@@ -977,7 +977,7 @@ mod agent {
 #[cfg(test)]
 mod tests {
     use super::{MAX_MESSAGE_BYTES, check_host_api, inline_threshold};
-    use malbox_plugin_transport::api::ApiVersion;
+    use malbox_plugin_core::api::ApiVersion;
 
     #[test]
     fn inline_threshold_stays_below_message_limit() {

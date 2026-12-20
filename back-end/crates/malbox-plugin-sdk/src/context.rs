@@ -7,6 +7,7 @@
 pub mod message;
 mod result_sink;
 
+pub use malbox_plugin_core::job_config::AncestryEntry;
 pub use result_sink::ResultSink;
 
 use crate::error::{Result, SdkError};
@@ -14,10 +15,10 @@ use crate::job_key::{JobKey, job_key};
 use crate::result::PluginResult;
 use message::{ResultFormat, ResultKind, TaskResultMessage};
 
-use malbox_plugin_transport::traits::TransportEmitter;
-use malbox_plugin_transport::{
+use malbox_plugin_core::{
     DROP_RESULT_NAME, MAX_SESSION_EVENT_BYTES, SHARED_RESULT_NAME, job_config,
 };
+use malbox_plugin_transport::traits::TransportEmitter;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::collections::{HashMap, HashSet};
@@ -290,7 +291,7 @@ impl Context {
     ///
     /// Returns [`SdkError::SessionEventTooLarge`] if the encoded `data` plus
     /// `kind` exceed
-    /// [`MAX_SESSION_EVENT_BYTES`](malbox_plugin_transport::MAX_SESSION_EVENT_BYTES),
+    /// [`MAX_SESSION_EVENT_BYTES`],
     /// [`SdkError::InvalidContext`] outside a detonation (a host plugin's
     /// `analyze_artifact` included),
     /// [`SdkError::Session`] if the daemon refuses the event,
@@ -587,7 +588,7 @@ impl TaskInfo<'_> {
 }
 
 /// The artifact a job analyses.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 #[non_exhaustive]
 pub struct ArtifactInfo {
     /// Database id of the artifact.
@@ -600,19 +601,6 @@ pub struct ArtifactInfo {
     pub name: String,
     /// Distance from the submitted sample (the root is 0).
     pub depth: u32,
-}
-
-/// One ancestor of the current artifact.
-#[derive(Debug, Clone, serde::Deserialize)]
-#[non_exhaustive]
-pub struct AncestryEntry {
-    /// Hex SHA-256 of the ancestor's content.
-    pub sha256: String,
-    /// Detected type of the ancestor.
-    pub artifact_type: String,
-    /// Database label of how the ancestor relates to its own parent
-    /// (see [`ArtifactRelation::as_str`](crate::ArtifactRelation::as_str)).
-    pub relation: String,
 }
 
 #[cfg(test)]
@@ -802,6 +790,33 @@ mod tests {
                 crate::report::IndicatorKind::HashSha256,
                 "abc"
             )]
+        );
+    }
+
+    #[test]
+    fn ancestry_keeps_root_and_unfamiliar_relations() {
+        let mut config = HashMap::new();
+        config.insert(
+            job_config::ANCESTRY.to_string(),
+            r#"[{"sha256":"aa","artifact_type":"pe","relation":"root"},
+                {"sha256":"bb","artifact_type":"zip","relation":"teleported"}]"#
+                .to_string(),
+        );
+        let ctx = Context::new(
+            1,
+            PathBuf::from("/tmp/s.bin"),
+            config,
+            noop_emitter(),
+            None,
+            #[cfg(feature = "rpc")]
+            None,
+        );
+        assert_eq!(
+            ctx.task().ancestry(),
+            [
+                AncestryEntry::new("aa".to_owned(), "pe".to_owned(), "root".to_owned()),
+                AncestryEntry::new("bb".to_owned(), "zip".to_owned(), "teleported".to_owned()),
+            ]
         );
     }
 }

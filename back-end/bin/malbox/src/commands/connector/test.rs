@@ -10,13 +10,15 @@ use malbox_cli_common::context::Context;
 use malbox_cli_common::error::{CliError, Result};
 use malbox_cli_common::types::OutputFormat;
 use malbox_config::storage::PathConfig;
-use malbox_plugin_manifest::{PluginManifest, parse_manifest};
-use malbox_plugin_wasm::{
-    Component, ConnectorConfig, DEFER_RESULT_NAME, DROP_RESULT_NAME, Grants, MemoryStore, Output,
-    OutputLimits, REPORT_RESULT_NAME, RunError, RunRequest, Runtime, SAMPLE_RESULT_NAME,
-    WasmSettings, job_config,
+use malbox_plugin_core::manifest::{ConnectorConfig, PluginManifest, parse_manifest};
+use malbox_plugin_core::report::{IndicatorKind, Report, TaskSummary};
+use malbox_plugin_core::{
+    DEFER_RESULT_NAME, DROP_RESULT_NAME, REPORT_RESULT_NAME, SAMPLE_RESULT_NAME, job_config,
 };
-use malbox_report::{IndicatorKind, Report, TaskSummary};
+use malbox_plugin_wasm::{
+    Component, Grants, MemoryStore, Output, OutputLimits, RunError, RunRequest, Runtime,
+    WasmSettings,
+};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 

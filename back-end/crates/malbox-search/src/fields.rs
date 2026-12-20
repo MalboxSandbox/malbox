@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::str::FromStr;
 
 use malbox_database::Viewer;
-use malbox_plugin_sdk::IndicatorKind;
+use malbox_plugin_core::report::IndicatorKind;
 
 use crate::index::SearchIndex;
 

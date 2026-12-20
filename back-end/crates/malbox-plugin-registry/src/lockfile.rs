@@ -1,6 +1,6 @@
 use crate::error::{RegistryError, Result};
 use crate::target::Target;
-use malbox_plugin_manifest::api::ApiVersion;
+use malbox_plugin_core::api::ApiVersion;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;

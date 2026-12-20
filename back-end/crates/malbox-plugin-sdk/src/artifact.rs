@@ -3,9 +3,7 @@
 //! Use [`ResultSink::push_artifact`](crate::ResultSink::push_artifact) with
 //! an [`ArtifactSource`] and [`ArtifactOpts`].
 
-pub use malbox_plugin_transport::artifact::{
-    ArtifactMeta, ArtifactRelation, UnknownArtifactRelation,
-};
+pub use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation, UnknownArtifactRelation};
 
 /// Where the artifact's bytes come from.
 #[derive(Debug, Clone)]

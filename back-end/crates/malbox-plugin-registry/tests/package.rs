@@ -4,7 +4,7 @@ mod common;
 
 use common::write_script_plugin;
 use malbox_installer::progress::NullObserver;
-use malbox_plugin_manifest::api::PLUGIN_API;
+use malbox_plugin_core::api::PLUGIN_API;
 use malbox_plugin_registry::RegistryError;
 use malbox_plugin_registry::build::PackageKind;
 use malbox_plugin_registry::package::{PackageOptions, ReleaseDraft, describe, package_plugin};

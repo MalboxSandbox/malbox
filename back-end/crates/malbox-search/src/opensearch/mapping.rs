@@ -1,7 +1,7 @@
 //! Index settings and mappings.
 
 use malbox_config::OpenSearchConfig;
-use malbox_plugin_sdk::IndicatorKind;
+use malbox_plugin_core::report::IndicatorKind;
 use serde_json::{Map, Value, json};
 
 use crate::fields::{

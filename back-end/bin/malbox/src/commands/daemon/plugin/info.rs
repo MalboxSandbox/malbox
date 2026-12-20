@@ -36,7 +36,7 @@ impl Command for InfoCommand {
         let manifest_path = plugins_dir.join(&self.name).join("plugin.toml");
         let installed_manifest = manifest_path
             .exists()
-            .then(|| malbox_plugin_manifest::parse_manifest(&manifest_path).ok())
+            .then(|| malbox_plugin_core::manifest::parse_manifest(&manifest_path).ok())
             .flatten();
         let print_capabilities = || {
             if let Some(manifest) = installed_manifest.as_ref().filter(|m| m.is_wasm()) {

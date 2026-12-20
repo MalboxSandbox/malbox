@@ -12,7 +12,7 @@ use crate::source::{
 use crate::target::Target;
 use crate::variants::executable;
 use malbox_installer::progress::ProgressObserver;
-use malbox_plugin_manifest::{PluginManifest, PluginTypeConfig};
+use malbox_plugin_core::manifest::{PluginManifest, PluginTypeConfig};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

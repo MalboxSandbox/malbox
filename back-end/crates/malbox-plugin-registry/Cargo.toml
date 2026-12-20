@@ -4,11 +4,11 @@ version.workspace = true
 edition = "2024"
 
 [dependencies]
-malbox-config = { path = "../malbox-config" }
-malbox-installer = { path = "../malbox-installer" }
-malbox-plugin-manifest = { path = "../malbox-plugin-manifest", features = ["binary"] }
-malbox-plugin-transport = { path = "../malbox-plugin-transport" }
-malbox-build-preset = { path = "../malbox-build-preset" }
+malbox-config = { workspace = true }
+malbox-installer = { workspace = true }
+malbox-plugin-core = { workspace = true, features = ["binary"] }
+malbox-plugin-transport = { workspace = true }
+malbox-guest = { workspace = true, features = ["build"] }
 getrandom = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }

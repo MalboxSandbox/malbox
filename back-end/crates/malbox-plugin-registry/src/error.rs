@@ -1,8 +1,8 @@
 //! Registry error type and plugin name validation.
 
 use crate::catalog::ReleaseInfo;
-use malbox_plugin_manifest::api::{ApiVersion, IncompatibleApi, PLUGIN_API};
-use malbox_plugin_manifest::binary::PluginApiError;
+use malbox_plugin_core::api::{ApiVersion, IncompatibleApi, PLUGIN_API};
+use malbox_plugin_core::manifest::binary::PluginApiError;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -110,7 +110,7 @@ pub enum RegistryError {
 
     /// The plugin's `plugin.toml` failed to load or validate.
     #[error("manifest error: {0}")]
-    Manifest(#[from] malbox_plugin_manifest::ManifestError),
+    Manifest(#[from] malbox_plugin_core::manifest::ManifestError),
 
     /// Shared installer helpers (download, extract, checksum) failed.
     #[error("installer error: {0}")]

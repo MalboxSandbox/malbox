@@ -4,7 +4,7 @@ mod common;
 
 use common::{edit_json, release_path, write_registry};
 use malbox_installer::Channel;
-use malbox_plugin_manifest::api::{ApiVersion, PLUGIN_API};
+use malbox_plugin_core::api::{ApiVersion, PLUGIN_API};
 use malbox_plugin_registry::RegistryError;
 use malbox_plugin_registry::catalog::{Catalog, PluginRecord, ReleasePolicy};
 use serde_json::json;

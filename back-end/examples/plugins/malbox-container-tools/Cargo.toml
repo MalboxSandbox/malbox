@@ -8,8 +8,7 @@ publish = false
 
 [dependencies]
 malbox-plugin-sdk = { path = "../../../crates/malbox-plugin-sdk", features = ["host"] }
-malbox-plugin-manifest = { path = "../../../crates/malbox-plugin-manifest" }
-malbox-plugin-transport = { path = "../../../crates/malbox-plugin-transport", default-features = false }
+malbox-plugin-core = { path = "../../../crates/malbox-plugin-core" }
 malbox-machinery = { path = "../../../crates/malbox-machinery" }
 malbox-provider-container = { path = "../../../crates/malbox-provider-container" }
 malbox-config = { path = "../../../crates/malbox-config" }

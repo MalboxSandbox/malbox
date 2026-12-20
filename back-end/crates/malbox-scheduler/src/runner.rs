@@ -1394,8 +1394,8 @@ mod tests {
             ManagerError::PluginNotFound(id()),
             ManagerError::IncompatibleApi(
                 id(),
-                malbox_plugin_transport::api::IncompatibleApi {
-                    plugin: malbox_plugin_transport::api::ApiVersion::new(3, 0),
+                malbox_plugin_core::api::IncompatibleApi {
+                    plugin: malbox_plugin_core::api::ApiVersion::new(3, 0),
                 },
             ),
         ] {

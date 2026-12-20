@@ -6,6 +6,8 @@ on:
     paths:
       - 'back-end/crates/malbox-plugin-sdk/**'
       - 'back-end/crates/malbox-plugin-transport/**'
+      - 'back-end/crates/malbox-plugin-core/**'
+      - 'back-end/crates/malbox-plugin-macros/**'
       - 'flake.nix'
       - 'flake.lock'
       - '.github/workflows/rust-plugin-sdk.yml'
@@ -14,6 +16,8 @@ on:
     paths:
       - 'back-end/crates/malbox-plugin-sdk/**'
       - 'back-end/crates/malbox-plugin-transport/**'
+      - 'back-end/crates/malbox-plugin-core/**'
+      - 'back-end/crates/malbox-plugin-macros/**'
       - 'flake.nix'
       - 'flake.lock'
       - '.github/workflows/rust-plugin-sdk.yml'

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
-use malbox_plugin_manifest::DatasetConfig;
+use malbox_plugin_core::data::DatasetConfig;
 use regex::Regex;
 use serde::Deserialize;
 use tracing::{error, warn};

@@ -1,7 +1,7 @@
 //! Tests for offline verification of plugin directories and release assets.
 
-use malbox_plugin_manifest::api::{ApiVersion, PLUGIN_API};
-use malbox_plugin_manifest::binary::PluginApiSource;
+use malbox_plugin_core::api::{ApiVersion, PLUGIN_API};
+use malbox_plugin_core::manifest::binary::PluginApiSource;
 use malbox_plugin_registry::verify::verify_plugin;
 use std::path::Path;
 use tempfile::TempDir;

@@ -10,8 +10,7 @@ description = "Sandboxed WebAssembly component plugins for malbox, run by wasmti
 redirect = []
 
 [dependencies]
-malbox-plugin-manifest = { path = "../malbox-plugin-manifest" }
-malbox-plugin-transport = { path = "../malbox-plugin-transport" }
+malbox-plugin-core = { workspace = true, features = ["manifest"] }
 
 wasmtime = { version = "51", default-features = false, features = ["component-model", "cranelift", "runtime", "cache", "parallel-compilation", "anyhow"] }
 wasmtime-wasi = "51"
@@ -23,8 +22,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-malbox-plugin-wasm = { path = ".", features = ["redirect"] }
-malbox-report = { path = "../malbox-report" }
+malbox-plugin-wasm = { workspace = true, features = ["redirect"] }
 tempfile = { workspace = true }
 
 [lints]

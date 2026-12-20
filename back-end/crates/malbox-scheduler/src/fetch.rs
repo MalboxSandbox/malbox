@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use malbox_plugin_transport::job_config;
+use malbox_plugin_core::job_config;
 use malbox_utils::hashing;
 use serde_json::Value;
 use tracing::warn;

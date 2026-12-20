@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use malbox_plugin_manifest::ConnectorConfig;
-use malbox_plugin_transport::job_config;
-use malbox_plugin_transport::{DEFER_RESULT_NAME, REPORT_RESULT_NAME, SAMPLE_RESULT_NAME};
+use malbox_plugin_core::job_config;
+use malbox_plugin_core::manifest::ConnectorConfig;
+use malbox_plugin_core::{DEFER_RESULT_NAME, REPORT_RESULT_NAME, SAMPLE_RESULT_NAME};
 use wasmtime::{Engine, Store, Trap, UpdateDeadline};
 
 use crate::bindings::PluginPre;

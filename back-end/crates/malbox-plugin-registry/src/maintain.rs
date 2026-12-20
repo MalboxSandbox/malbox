@@ -12,7 +12,7 @@ use crate::registries::RegistrySet;
 use crate::target::Target;
 use crate::verify::verify_plugin;
 use malbox_installer::progress::ProgressObserver;
-use malbox_plugin_manifest::{PluginTypeConfig, parse_manifest_unchecked};
+use malbox_plugin_core::manifest::{PluginTypeConfig, parse_manifest_unchecked};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

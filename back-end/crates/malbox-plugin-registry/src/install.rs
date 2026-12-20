@@ -16,9 +16,13 @@ use crate::source;
 use crate::target::Target;
 use malbox_installer::github::{GitHubClient, Release, ReleaseAsset};
 use malbox_installer::progress::ProgressObserver;
-use malbox_plugin_manifest::api::{ApiVersion, check_compatible};
-use malbox_plugin_manifest::binary::{PluginApiError, parse_plugin_manifest, resolve_plugin_api};
-use malbox_plugin_manifest::{Capabilities, ManifestError, Pins, PluginManifest, PluginTypeConfig};
+use malbox_plugin_core::api::{ApiVersion, check_compatible};
+use malbox_plugin_core::manifest::binary::{
+    PluginApiError, parse_plugin_manifest, resolve_plugin_api,
+};
+use malbox_plugin_core::manifest::{
+    Capabilities, ManifestError, Pins, PluginManifest, PluginTypeConfig,
+};
 use std::path::{Path, PathBuf};
 
 /// Progress step listing the capabilities a WASM plugin is granted.
@@ -927,7 +931,7 @@ pub fn validate_extracted_plugin(plugin_dir: &Path) -> Result<PluginManifest> {
 pub(crate) fn load_manifest(plugin_dir: &Path, api_check: ApiCheck) -> Result<PluginManifest> {
     let path = manifest_path(plugin_dir)?;
     match (
-        malbox_plugin_manifest::parse_manifest_unchecked(&path),
+        malbox_plugin_core::manifest::parse_manifest_unchecked(&path),
         api_check,
     ) {
         (Ok(manifest), _) => Ok(manifest),

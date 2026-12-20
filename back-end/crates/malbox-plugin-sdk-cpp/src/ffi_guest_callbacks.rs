@@ -175,7 +175,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::Mutex;
 
-    use malbox_plugin_transport::jobs::PluginJob;
+    use malbox_plugin_sdk::PluginJob;
 
     use malbox_plugin_sdk::plugin::guest::LaunchSpec;
 

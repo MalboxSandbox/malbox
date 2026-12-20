@@ -37,7 +37,7 @@ pub const INDICATORS: &str = "malbox.indicators";
 pub const PARAMS: &str = "malbox.params";
 /// State the job returned in its previous deferral; absent on a first run.
 pub const CONTINUATION: &str = "malbox.continuation";
-/// JSON task summary (`malbox_report::TaskSummary`); task connectors only.
+/// JSON task summary (`malbox_plugin_core::report::TaskSummary`); task connectors only.
 pub const TASK_SUMMARY: &str = "malbox.task_summary";
 /// Lowercase hex MD5, SHA-1 or SHA-256 to fetch; fetch connectors only.
 pub const FETCH_HASH: &str = "malbox.fetch_hash";
@@ -46,3 +46,61 @@ pub const BOOT: &str = "malbox.boot";
 /// Present on detonation tasks of host plugins: comma-separated jobs this plugin does in
 /// the detonation (`run_detonation`, `create_process`); empty when it only receives events.
 pub const DETONATION_JOBS: &str = "malbox.detonation_jobs";
+
+/// One ancestor of the current artifact in the [`ANCESTRY`] array.
+///
+/// `S` is `String` for a decoded record; producers may serialize borrowed
+/// `&str` fields instead of copying them. Only owned records deserialize,
+/// since borrowed fields cannot hold escaped JSON strings.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(bound(deserialize = "S: serde::de::DeserializeOwned"))]
+#[non_exhaustive]
+pub struct AncestryEntry<S = String> {
+    /// Hex SHA-256 of the ancestor's content.
+    pub sha256: S,
+    /// Detected type of the ancestor.
+    pub artifact_type: S,
+    /// Database label of how the ancestor relates to its own parent
+    /// (see [`ArtifactRelation::as_str`](crate::artifact::ArtifactRelation::as_str)).
+    pub relation: S,
+}
+
+impl<S> AncestryEntry<S> {
+    /// An ancestry entry from its three fields.
+    pub fn new(sha256: S, artifact_type: S, relation: S) -> Self {
+        Self {
+            sha256,
+            artifact_type,
+            relation,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AncestryEntry;
+
+    #[test]
+    fn borrowed_ancestry_round_trips_as_owned() {
+        let chain = vec![
+            AncestryEntry::new("aa", "pe", "root"),
+            AncestryEntry::new("bb", "zip", "extracted"),
+        ];
+        let text = serde_json::to_string(&chain).unwrap();
+        assert_eq!(
+            text,
+            r#"[{"sha256":"aa","artifact_type":"pe","relation":"root"},{"sha256":"bb","artifact_type":"zip","relation":"extracted"}]"#
+        );
+        let owned: Vec<AncestryEntry> = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            owned,
+            [
+                AncestryEntry::new("aa".to_owned(), "pe".to_owned(), "root".to_owned()),
+                AncestryEntry::new("bb".to_owned(), "zip".to_owned(), "extracted".to_owned()),
+            ]
+        );
+
+        let empty: Vec<AncestryEntry<&str>> = Vec::new();
+        assert_eq!(serde_json::to_string(&empty).unwrap(), "[]");
+    }
+}

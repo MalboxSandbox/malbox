@@ -17,9 +17,10 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use malbox_plugin_sdk::report::{MIN_SUPPORTED_SCHEMA_VERSION, SCHEMA_VERSION};
-use malbox_plugin_transport::api::{ApiVersion, PLUGIN_API, info_record};
-use malbox_plugin_transport::artifact::{ArtifactMeta, ArtifactRelation};
+use malbox_plugin_core::api::{ApiVersion, PLUGIN_API, info_record};
+use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
+use malbox_plugin_core::event::EventKind;
+use malbox_plugin_core::report::{MIN_SUPPORTED_SCHEMA_VERSION, SCHEMA_VERSION};
 use malbox_plugin_transport::ipc::encode_artifact_meta;
 use malbox_plugin_transport::ipc::headers::{EventHeader, TaskRequestHeader, TaskResponseHeader};
 use malbox_plugin_transport::ipc::task_payload::{TaskRequestPayload, encode_task_request};
@@ -105,6 +106,13 @@ fn collect(label: &str, items: Vec<Item>, structs: Structs, out: &mut Vec<String
                 let mut sig = f.vis.to_token_stream();
                 f.sig.to_tokens(&mut sig);
                 sig
+            }
+            // `enum_with_all! { enum ... }` wraps one enum; read it as written.
+            Item::Macro(m) if m.mac.path.is_ident("enum_with_all") => {
+                let item = syn::parse2::<Item>(m.mac.tokens)
+                    .unwrap_or_else(|e| panic!("parsing enum_with_all! in {label}: {e}"));
+                collect(label, vec![item], structs, out);
+                continue;
             }
             Item::Mod(m) if !is_cfg_test(&m.attrs) => {
                 if let Some((_, items)) = m.content {
@@ -239,6 +247,8 @@ fn runtime_facts(out: &mut Vec<String>) {
     out.push(format!(
         "report: schema {MIN_SUPPORTED_SCHEMA_VERSION}..={SCHEMA_VERSION}"
     ));
+    // `syn` does not expand the macro declaring the event kinds.
+    out.push(format!("events: {}", EventKind::NAMES.join(", ")));
 }
 
 fn surface() -> String {
@@ -247,10 +257,7 @@ fn surface() -> String {
         "malbox-plugin-transport",
         &[
             "src/lib.rs",
-            "src/api.rs",
             "src/env.rs",
-            "src/artifact.rs",
-            "src/job_config.rs",
             "src/session.rs",
             "src/messages/events.rs",
             "src/ipc/headers.rs",
@@ -274,12 +281,20 @@ fn surface() -> String {
         &mut out,
     );
     rust_items(
-        "malbox-plugin-manifest",
+        "malbox-plugin-core",
         &[
-            "src/manifest.rs",
-            "src/runtime.rs",
+            "src/lib.rs",
+            "src/api.rs",
+            "src/artifact.rs",
+            "src/job_config.rs",
+            "src/jobs.rs",
             "src/data.rs",
-            "src/capabilities.rs",
+            "src/manifest/mod.rs",
+            "src/manifest/runtime.rs",
+            "src/manifest/capabilities.rs",
+            "src/manifest/connector.rs",
+            "src/report/mod.rs",
+            "src/report/indicator_kind.rs",
         ],
         Structs::Include,
         &mut out,
@@ -341,7 +356,7 @@ fn plugin_api_surface_matches_snapshot() {
         assert!(
             committed.is_empty() || !surface_changed || api_bumped || acknowledged,
             "the plugin API surface changed but PLUGIN_API is still {PLUGIN_API}: bump it \
-             (crates/malbox-plugin-transport/src/api.rs), or set MALBOX_API_NO_BUMP=1 if \
+             (crates/malbox-plugin-core/src/api.rs), or set MALBOX_API_NO_BUMP=1 if \
              plugins cannot observe the change\n{}",
             first_difference(committed_surface, &current)
         );
@@ -356,7 +371,7 @@ fn plugin_api_surface_matches_snapshot() {
     assert!(
         !surface_changed || api_bumped,
         "the plugin API surface changed but PLUGIN_API is still {PLUGIN_API}. Bump PLUGIN_API \
-         (minor: additive, major: breaking) in crates/malbox-plugin-transport/src/api.rs, then \
+         (minor: additive, major: breaking) in crates/malbox-plugin-core/src/api.rs, then \
          regenerate with UPDATE_PLUGIN_API_SNAPSHOT=1. First difference:\n{}",
         first_difference(committed_surface, &current)
     );

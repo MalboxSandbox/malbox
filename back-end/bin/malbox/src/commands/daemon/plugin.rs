@@ -16,7 +16,7 @@ use malbox_cli_common::error::Result;
 use malbox_cli_common::utils::format::Brand;
 use malbox_config::PluginsConfig;
 use malbox_installer::Channel;
-use malbox_plugin_manifest::api::{ApiVersion, check_compatible};
+use malbox_plugin_core::api::{ApiVersion, check_compatible};
 use malbox_plugin_registry::RegistryError;
 use malbox_plugin_registry::lock::{self, InstallLock};
 use malbox_plugin_registry::registries::{RefreshMode, RegistrySet};

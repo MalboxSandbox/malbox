@@ -2,7 +2,7 @@
 #![expect(dead_code, reason = "each test binary uses some of the fixtures")]
 
 use malbox_config::RegistrySourceConfig;
-use malbox_plugin_manifest::api::PLUGIN_API;
+use malbox_plugin_core::api::PLUGIN_API;
 use malbox_plugin_registry::lockfile::{InstallMethod, InstallSource, LockedPlugin, PinKind};
 use malbox_plugin_registry::package::pack_dir;
 use serde_json::{Value, json};

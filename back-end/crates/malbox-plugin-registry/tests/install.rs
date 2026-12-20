@@ -103,7 +103,7 @@ async fn install_guest(tmp: &TempDir, source: &Path) -> Result<Vec<String>, Regi
                 .to_string_lossy()
                 .into_owned()
         })
-        .filter(|name| name != malbox_plugin_manifest::PINS_FILE)
+        .filter(|name| name != malbox_plugin_core::manifest::PINS_FILE)
         .collect();
     files.sort();
     Ok(files)

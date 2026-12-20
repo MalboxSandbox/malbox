@@ -7,10 +7,10 @@
 //! results are read and sent inline, up to
 //! [`HOST_FILE_RESULT_MAX_BYTES`].
 
-use crate::artifact::{ArtifactMeta, ArtifactOpts, ArtifactRelation, ArtifactSource};
+use crate::artifact::{ArtifactMeta, ArtifactOpts, ArtifactSource};
 use crate::error::{Result, SdkError};
 use crate::result::PluginResult;
-use malbox_plugin_transport::job_config;
+use malbox_plugin_core::job_config;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -84,7 +84,7 @@ impl ResultSink<'_> {
         source: ArtifactSource,
         opts: ArtifactOpts,
     ) -> Result<()> {
-        if opts.relation == ArtifactRelation::Root {
+        if !opts.relation.is_emittable() {
             return Err(SdkError::InvalidContext(
                 "artifact relation root is reserved",
             ));
@@ -379,6 +379,7 @@ fn build_ref_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::artifact::ArtifactRelation;
     use crate::context::Context;
     use malbox_plugin_transport::traits::TransportEmitter;
     use std::collections::HashMap;

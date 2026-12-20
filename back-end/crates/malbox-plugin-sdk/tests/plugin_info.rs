@@ -1,8 +1,8 @@
 //! The SDK's plugin info record survives linking and is readable from disk.
 
-use malbox_plugin_manifest::ManifestError;
-use malbox_plugin_manifest::api::{ApiVersion, PLUGIN_API, info_record};
-use malbox_plugin_manifest::binary::{parse_plugin_manifest, read_info_record};
+use malbox_plugin_core::api::{ApiVersion, PLUGIN_API, info_record};
+use malbox_plugin_core::manifest::ManifestError;
+use malbox_plugin_core::manifest::binary::{parse_plugin_manifest, read_info_record};
 
 #[test]
 fn linked_binary_carries_readable_record() {

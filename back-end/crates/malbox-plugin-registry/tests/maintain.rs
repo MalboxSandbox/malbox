@@ -125,7 +125,7 @@ fn changed_capabilities_are_a_sensitive_change() {
         schema_version: ReleaseDraft::SCHEMA_VERSION,
         name: "conn".into(),
         version: version.parse().unwrap(),
-        api: malbox_plugin_manifest::api::PLUGIN_API,
+        api: malbox_plugin_core::api::PLUGIN_API,
         commit: "c".repeat(40),
         runtime: Runtime::Wasm,
         capabilities: Some(ReleaseCapabilities {
@@ -304,7 +304,7 @@ fn drafts_of_another_schema_are_refused() {
         schema_version: ReleaseDraft::SCHEMA_VERSION + 1,
         name: "conn".into(),
         version: "1.0.0".parse().unwrap(),
-        api: malbox_plugin_manifest::api::PLUGIN_API,
+        api: malbox_plugin_core::api::PLUGIN_API,
         commit: "c".repeat(40),
         runtime: Runtime::Python,
         capabilities: None,

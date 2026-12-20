@@ -12,8 +12,8 @@ use malbox_guest::build::{
     validate, variant_id,
 };
 use malbox_installer::progress::ProgressObserver;
-use malbox_plugin_manifest::binary::resolve_plugin_api;
-use malbox_plugin_manifest::{BuildConfig, PluginManifest, PluginTypeConfig, parse_manifest};
+use malbox_plugin_core::manifest::binary::resolve_plugin_api;
+use malbox_plugin_core::manifest::{BuildConfig, PluginManifest, PluginTypeConfig, parse_manifest};
 use malbox_plugin_transport::embedded_config::{
     self, BLOCK_LEN, DEFAULT_MARKER, EmbeddedConfigError, MARKER_LEN,
 };

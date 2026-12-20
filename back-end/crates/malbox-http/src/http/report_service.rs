@@ -8,7 +8,7 @@ use malbox_database::repositories::{
     jobs::{Job, fetch_task_jobs},
     plugin_reports::{PluginReport, fetch_plugin_report, fetch_plugin_reports_for_artifact},
 };
-use malbox_plugin_sdk::report::{ArtifactRef, Block, PluginInfo, Report, SCHEMA_VERSION, Section};
+use malbox_plugin_core::report::{ArtifactRef, Block, PluginInfo, Report, SCHEMA_VERSION, Section};
 use malbox_utils::BlobStore;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -747,7 +747,7 @@ pub(crate) struct SinglePluginView {
 mod tests {
     use super::*;
     use malbox_database::repositories::plugin_reports::DbClassification;
-    use malbox_plugin_sdk::report::{Indicator, Ttp};
+    use malbox_plugin_core::report::{Indicator, Ttp};
     use time::OffsetDateTime;
 
     fn make_report(

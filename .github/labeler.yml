@@ -75,6 +75,7 @@
           - 'back-end/crates/malbox-plugin-sdk*/**'
           - 'back-end/crates/malbox-plugin-macros/**'
           - 'back-end/crates/malbox-plugin-transport/**'
+          - 'back-end/crates/malbox-plugin-core/**'
           - 'back-end/crates/malbox-codegen/**'
           - 'back-end/crates/malbox-wasm-sdk/**'
           - 'back-end/scripts/test-python-plugins.sh'
@@ -130,9 +131,9 @@
 'area: analysis':
   - changed-files:
       - any-glob-to-any-file:
-          - 'back-end/crates/malbox-identify/**'
-          - 'back-end/crates/malbox-extract/**'
-          - 'back-end/crates/malbox-report/**'
+          - 'back-end/crates/malbox-file-identification/**'
+          - 'back-end/crates/malbox-plugin-extraction/**'
+          - 'back-end/crates/malbox-plugin-core/src/report/**'
           - 'back-end/crates/malbox-search/**'
           - 'docs/results/**'
           - 'docs/reference/results/**'

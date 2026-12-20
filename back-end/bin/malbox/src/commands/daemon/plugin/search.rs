@@ -5,7 +5,7 @@ use malbox_cli_common::context::Context;
 use malbox_cli_common::error::Result;
 use malbox_cli_common::utils::format::{Table, truncate};
 use malbox_installer::Channel;
-use malbox_plugin_manifest::PluginTypeConfig;
+use malbox_plugin_core::manifest::PluginTypeConfig;
 use malbox_plugin_registry::catalog::ReleasePolicy;
 
 /// Widest description printed before it is shortened.

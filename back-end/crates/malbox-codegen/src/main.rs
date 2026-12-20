@@ -6,11 +6,11 @@
 )]
 
 use clap::{Parser, ValueEnum};
-use malbox_plugin_manifest::{
-    ExecutionContextConfig, PluginInfo, PluginManifest, PluginStateConfig, ResolvedAutoCollectRule,
-    ResolvedRuntimeConfig, api::PLUGIN_API, parse_manifest_unchecked,
+use malbox_plugin_core::api::PLUGIN_API;
+use malbox_plugin_core::manifest::{
+    PluginInfo, PluginManifest, ResolvedAutoCollectRule, ResolvedRuntimeConfig,
+    parse_manifest_unchecked,
 };
-use malbox_plugin_transport::artifact::ArtifactRelation;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 

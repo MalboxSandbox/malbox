@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use malbox_database::repositories::plugin_reports::{DbClassification, PluginReport};
-use malbox_plugin_sdk::report::{Indicator, IndicatorKind, Ttp};
+use malbox_plugin_core::report::{Indicator, IndicatorKind, Ttp};
 
 /// What a set of plugin reports says together.
 #[derive(Debug, Default)]

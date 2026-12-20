@@ -4,7 +4,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use malbox_plugin_manifest::{DatasetArchive, DatasetConfig};
+use malbox_plugin_core::data::{DatasetArchive, DatasetConfig};
 use sha2::{Digest, Sha256};
 
 /// Largest dataset download accepted, in bytes.

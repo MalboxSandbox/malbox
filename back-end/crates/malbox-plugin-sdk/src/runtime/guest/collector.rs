@@ -39,7 +39,7 @@ impl AutoCollectRule {
     pub(crate) fn compile(rule: &AutoCollectRuleRuntime) -> Option<Self> {
         let Some(relation) = ArtifactRelation::try_from(rule.relation)
             .ok()
-            .filter(|r| *r != ArtifactRelation::Root)
+            .filter(|r| r.is_emittable())
         else {
             warn!(
                 relation = rule.relation,

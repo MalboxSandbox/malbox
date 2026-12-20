@@ -1,6 +1,6 @@
 //! Tests for `plugin.toml` parsing, validation and runtime resolution.
 
-use malbox_plugin_manifest::{
+use malbox_plugin_core::manifest::{
     AutoCollectConfig, ConnectorConfig, DetonationConfig, DetonatorCapability, ManifestError,
     ParameterKind, PluginManifest, PluginStateConfig, PluginTypeConfig, ResolvedRuntimeConfig,
     RoutingConfig, RuntimeConfig, Stage, StashConfig, parse_manifest, validate_manifest,
@@ -120,10 +120,10 @@ execution = "parallel"
 
 #[test]
 fn parse_accepts_supported_api() {
-    let api = malbox_plugin_manifest::api::PLUGIN_API;
+    let api = malbox_plugin_core::api::PLUGIN_API;
     let f = write_toml(&manifest_with_plugin_lines(&format!(r#"api = "{api}""#)));
     let m = parse_manifest(f.path()).unwrap();
-    assert_eq!(m.plugin.api, Some(malbox_plugin_manifest::api::PLUGIN_API));
+    assert_eq!(m.plugin.api, Some(malbox_plugin_core::api::PLUGIN_API));
 }
 
 #[test]
@@ -155,7 +155,7 @@ fn parse_reports_unsupported_api_before_unknown_keys() {
         ManifestError::UnsupportedApi(incompatible) => {
             assert_eq!(
                 incompatible.plugin,
-                malbox_plugin_manifest::api::ApiVersion::new(4, 0)
+                malbox_plugin_core::api::ApiVersion::new(4, 0)
             );
             assert!(incompatible.to_string().contains("upgrade malbox"));
         }
@@ -232,7 +232,7 @@ fn resolve_fills_defaults_when_all_none() {
 fn resolve_respects_explicit_fields() {
     let raw = RuntimeConfig {
         state: PluginStateConfig::Ephemeral,
-        execution: malbox_plugin_manifest::ExecutionContextConfig::Exclusive,
+        execution: malbox_plugin_core::manifest::ExecutionContextConfig::Exclusive,
         stash: StashConfig {
             threshold_bytes: Some(2_000_000),
             ttl_secs: Some(300),
@@ -430,7 +430,7 @@ fn parses_auto_collect_rules() {
     assert_eq!(rules[0].include, vec!["drops/**"]);
     assert_eq!(
         rules[0].relation,
-        malbox_plugin_transport::artifact::ArtifactRelation::Dropped
+        malbox_plugin_core::artifact::ArtifactRelation::Dropped
     );
     assert!(rules[0].analyze);
 }
@@ -493,7 +493,7 @@ fn runtime_python_parses_with_defaults() {
     );
     assert_eq!(
         python.requires_python(),
-        malbox_plugin_manifest::DEFAULT_REQUIRES_PYTHON
+        malbox_plugin_core::manifest::DEFAULT_REQUIRES_PYTHON
     );
     assert_eq!(
         m.python_interpreter(Path::new("/p/py")),
@@ -568,7 +568,7 @@ fn rejects_bad_datasets() {
     .unwrap();
     assert_eq!(
         m.data["d"].archive,
-        malbox_plugin_manifest::DatasetArchive::None
+        malbox_plugin_core::data::DatasetArchive::None
     );
 }
 

@@ -1,0 +1,37 @@
+[package]
+name = "malbox-plugin-core"
+version.workspace = true
+edition = "2024"
+description = "Contracts shared by malbox, its plugin SDKs and plugin tooling"
+
+[features]
+default = []
+# The report envelope plugins produce.
+report = ["dep:serde_json", "dep:tracing"]
+# The `plugin.toml` parser; validates indicator kinds against the report.
+manifest = ["report", "dep:semver", "dep:toml", "dep:regex", "dep:globset", "dep:tracing-subscriber"]
+# Read the plugin info record from compiled plugin binaries.
+binary = ["manifest", "dep:object"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true, optional = true }
+thiserror = { workspace = true }
+tracing = { workspace = true, optional = true }
+semver = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
+regex = { workspace = true, optional = true }
+globset = { workspace = true, optional = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
+object = { version = "0.37", default-features = false, features = ["read", "std"], optional = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+
+[[test]]
+name = "parse"
+required-features = ["manifest"]
+
+[lints]
+workspace = true

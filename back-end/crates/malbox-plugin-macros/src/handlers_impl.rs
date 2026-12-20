@@ -9,27 +9,29 @@ use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::{self, ImplItem, ItemImpl};
 
-use crate::manifest_codegen;
-use crate::metadata::PluginKind;
+use malbox_plugin_core::event::EventKind;
+use malbox_plugin_core::manifest::PluginTypeConfig;
 
-/// Variants `#[malbox::on_event(...)]` accepts, with what a handler's third
-/// parameter receives.
-const EVENT_VARIANTS: &[(&str, Payload)] = &[
-    ("TaskCreated", Payload::Field("task_id")),
-    ("TaskStarting", Payload::Field("task_id")),
-    ("TaskCompleted", Payload::Field("task_id")),
-    ("TaskFailed", Payload::Field("task_id")),
-    ("TaskCanceled", Payload::Field("task_id")),
-    ("PluginStarted", Payload::Field("plugin_id")),
-    ("PluginStopped", Payload::Field("plugin_id")),
-    ("ConfigReloaded", Payload::None),
-    ("DetonationStarted", Payload::None),
-    ("SampleCreated", Payload::Ref),
-    ("ProcessExited", Payload::Ref),
-    ("Reboot", Payload::Copy),
-    ("DetonationStopped", Payload::Ref),
-    ("Custom", Payload::Ref),
-];
+use crate::manifest_codegen;
+
+/// What a `#[malbox::on_event(...)]` handler's third parameter receives for
+/// events of `kind`.
+fn payload(kind: EventKind) -> Payload {
+    match kind {
+        EventKind::TaskCreated
+        | EventKind::TaskStarting
+        | EventKind::TaskCompleted
+        | EventKind::TaskFailed
+        | EventKind::TaskCanceled => Payload::Field("task_id"),
+        EventKind::PluginStarted | EventKind::PluginStopped => Payload::Field("plugin_id"),
+        EventKind::ConfigReloaded | EventKind::DetonationStarted => Payload::None,
+        EventKind::Reboot => Payload::Copy,
+        EventKind::SampleCreated
+        | EventKind::ProcessExited
+        | EventKind::DetonationStopped
+        | EventKind::Custom => Payload::Ref,
+    }
+}
 
 /// How an event variant's payload reaches a handler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +81,7 @@ struct Found {
     create_process: Option<Marked>,
     resume_process: Option<Marked>,
     /// Handlers by variant, variants in order of first appearance.
-    events: Vec<(String, Vec<EventHandler>)>,
+    events: Vec<(EventKind, Vec<EventHandler>)>,
 }
 
 /// Parsed arguments of `#[on_event(Variant, kind = "...", source = "...")]`.
@@ -193,7 +195,7 @@ impl Found {
         }
     }
 
-    fn add_event(&mut self, variant: String, handler: EventHandler) {
+    fn add_event(&mut self, variant: EventKind, handler: EventHandler) {
         match self.events.iter_mut().find(|(v, _)| *v == variant) {
             Some((_, handlers)) => handlers.push(handler),
             None => self.events.push((variant, vec![handler])),
@@ -205,10 +207,10 @@ impl Found {
 ///
 /// Only the matching feature is required: cargo unifies features across a
 /// workspace, so a crate building both host and guest plugins sees both.
-fn require_feature(kind: PluginKind, input: &syn::Type) -> syn::Result<()> {
+fn require_feature(kind: PluginTypeConfig, input: &syn::Type) -> syn::Result<()> {
     let (enabled, name) = match kind {
-        PluginKind::Host => (cfg!(feature = "host"), "host"),
-        PluginKind::Guest => (cfg!(feature = "guest"), "guest"),
+        PluginTypeConfig::Host => (cfg!(feature = "host"), "host"),
+        PluginTypeConfig::Guest => (cfg!(feature = "guest"), "guest"),
     };
     if enabled {
         return Ok(());
@@ -262,10 +264,7 @@ fn strip_markers(input: &mut ItemImpl) {
 fn expand(mut input: ItemImpl) -> syn::Result<TokenStream> {
     let struct_ty = &*input.self_ty;
     let (manifest, toml_path) = manifest_codegen::read_manifest(struct_ty)?;
-    let kind = match manifest.plugin.plugin_type {
-        malbox_plugin_manifest::PluginTypeConfig::Host => PluginKind::Host,
-        malbox_plugin_manifest::PluginTypeConfig::Guest => PluginKind::Guest,
-    };
+    let kind = manifest.plugin.plugin_type;
     require_feature(kind, struct_ty)?;
     manifest_codegen::check_declared_api(&manifest, struct_ty)?;
     let found = scan(&mut input, kind)?;
@@ -275,11 +274,11 @@ fn expand(mut input: ItemImpl) -> syn::Result<TokenStream> {
     let toml_path = toml_path.to_string_lossy().into_owned();
 
     let impls = match kind {
-        PluginKind::Host => host_impls(struct_ty, &found),
-        PluginKind::Guest => guest_impls(struct_ty, &found),
+        PluginTypeConfig::Host => host_impls(struct_ty, &found),
+        PluginTypeConfig::Guest => guest_impls(struct_ty, &found),
     };
     let main = match kind {
-        PluginKind::Host => {
+        PluginTypeConfig::Host => {
             let meta = manifest_codegen::meta(&manifest);
             quote! {
                 fn main() {
@@ -289,7 +288,7 @@ fn expand(mut input: ItemImpl) -> syn::Result<TokenStream> {
                 }
             }
         }
-        PluginKind::Guest => {
+        PluginTypeConfig::Guest => {
             let runtime = manifest_codegen::runtime_config(&manifest, struct_ty)?;
             quote! {
                 fn main() {
@@ -316,7 +315,7 @@ fn expand(mut input: ItemImpl) -> syn::Result<TokenStream> {
 }
 
 /// Find the tagged methods, check their shapes and strip the markers.
-fn scan(input: &mut ItemImpl, kind: PluginKind) -> syn::Result<Found> {
+fn scan(input: &mut ItemImpl, kind: PluginTypeConfig) -> syn::Result<Found> {
     let mut found = Found::default();
     for item in &mut input.items {
         let ImplItem::Fn(method) = item else {
@@ -337,7 +336,7 @@ fn scan(input: &mut ItemImpl, kind: PluginKind) -> syn::Result<Found> {
                 continue;
             };
             attr.meta.require_path_only()?;
-            if host_only && kind == PluginKind::Guest {
+            if host_only && kind == PluginTypeConfig::Guest {
                 return Err(syn::Error::new_spanned(
                     &attr,
                     format!("#[malbox::{marker}] is only available to host plugins"),
@@ -371,7 +370,7 @@ fn scan(input: &mut ItemImpl, kind: PluginKind) -> syn::Result<Found> {
             "#[malbox::resume_process] needs a #[malbox::create_process] handler",
         ));
     }
-    if kind == PluginKind::Host
+    if kind == PluginTypeConfig::Host
         && found.resume_process.is_none()
         && let Some(create) = &found.create_process
     {
@@ -389,18 +388,21 @@ fn add_event_handler(
     args: EventAttrArgs,
 ) -> syn::Result<()> {
     let variant = args.variant.to_string();
-    let Some(&(_, payload)) = EVENT_VARIANTS.iter().find(|(v, _)| *v == variant) else {
-        let names: Vec<&str> = EVENT_VARIANTS.iter().map(|(v, _)| *v).collect();
+    let Ok(event) = variant.parse::<EventKind>() else {
         return Err(syn::Error::new_spanned(
             &args.variant,
             format!(
                 "unknown event {variant}; expected one of: {}",
-                names.join(", ")
+                EventKind::NAMES.join(", ")
             ),
         ));
     };
     let handler = marked(method);
-    let max = if payload == Payload::None { 1 } else { 2 };
+    let max = if payload(event) == Payload::None {
+        1
+    } else {
+        2
+    };
     if handler.params > max {
         return Err(syn::Error::new(
             handler.span,
@@ -415,7 +417,7 @@ fn add_event_handler(
         ));
     }
     found.add_event(
-        variant,
+        event,
         EventHandler {
             method: handler.method,
             params: handler.params,
@@ -501,21 +503,17 @@ fn base_methods(found: &Found) -> TokenStream {
 
 /// The generated `on_event`: one match arm per variant calling its handlers
 /// in source order.
-fn on_event(events: &[(String, Vec<EventHandler>)]) -> Option<TokenStream> {
+fn on_event(events: &[(EventKind, Vec<EventHandler>)]) -> Option<TokenStream> {
     if events.is_empty() {
         return None;
     }
-    let arms = events.iter().map(|(variant, handlers)| {
-        let payload = EVENT_VARIANTS
-            .iter()
-            .find(|(v, _)| v == variant)
-            .map_or(Payload::None, |(_, p)| *p);
-        let ident = syn::Ident::new(variant, Span::call_site());
+    let arms = events.iter().map(|&(variant, ref handlers)| {
+        let ident = syn::Ident::new(variant.as_str(), Span::call_site());
         let uses_payload = handlers.iter().any(|h| h.params == 2)
             || handlers
                 .iter()
                 .any(|h| h.kind.is_some() || h.source.is_some());
-        let (pattern, value) = match payload {
+        let (pattern, value) = match payload(variant) {
             Payload::None => (quote! { #ident }, TokenStream::new()),
             Payload::Field(field) => {
                 let field = syn::Ident::new(field, Span::call_site());
@@ -707,7 +705,7 @@ fn guest_impls(struct_ty: &syn::Type, found: &Found) -> TokenStream {
 mod tests {
     use super::*;
 
-    fn scan_err(kind: PluginKind, item: TokenStream) -> String {
+    fn scan_err(kind: PluginTypeConfig, item: TokenStream) -> String {
         let mut input: ItemImpl = syn::parse2(item).expect("test input parses");
         match scan(&mut input, kind) {
             Ok(_) => panic!("scan accepted invalid input"),
@@ -718,7 +716,7 @@ mod tests {
     #[test]
     fn duplicate_marker() {
         let err = scan_err(
-            PluginKind::Host,
+            PluginTypeConfig::Host,
             quote! { impl P {
                 #[malbox::on_stop] fn a(&self) {}
                 #[malbox::on_stop] fn b(&self) {}
@@ -729,7 +727,7 @@ mod tests {
 
     #[test]
     fn resume_without_create() {
-        for kind in [PluginKind::Host, PluginKind::Guest] {
+        for kind in [PluginTypeConfig::Host, PluginTypeConfig::Guest] {
             let err = scan_err(
                 kind,
                 quote! { impl P { #[malbox::resume_process] fn r(&self, c: &C, p: u32) {} } },
@@ -741,16 +739,16 @@ mod tests {
     #[test]
     fn host_create_without_resume() {
         let item = quote! { impl P { #[malbox::create_process] fn c(&self, c: &C, s: &S) {} } };
-        let err = scan_err(PluginKind::Host, item.clone());
+        let err = scan_err(PluginTypeConfig::Host, item.clone());
         assert!(err.contains("need a #[malbox::resume_process]"), "{err}");
         let mut input: ItemImpl = syn::parse2(item).expect("test input parses");
-        assert!(scan(&mut input, PluginKind::Guest).is_ok());
+        assert!(scan(&mut input, PluginTypeConfig::Guest).is_ok());
     }
 
     #[test]
     fn guest_rejects_host_only_marker() {
         let err = scan_err(
-            PluginKind::Guest,
+            PluginTypeConfig::Guest,
             quote! { impl P { #[malbox::analyze_artifact] fn a(&self, c: &C) {} } },
         );
         assert!(err.contains("only available to host plugins"), "{err}");
@@ -759,7 +757,7 @@ mod tests {
     #[test]
     fn unknown_event_variant() {
         let err = scan_err(
-            PluginKind::Host,
+            PluginTypeConfig::Host,
             quote! { impl P { #[malbox::on_event(Nope)] fn e(&self) {} } },
         );
         assert!(err.contains("unknown event Nope"), "{err}");
@@ -768,7 +766,7 @@ mod tests {
     #[test]
     fn filter_on_non_custom_variant() {
         let err = scan_err(
-            PluginKind::Host,
+            PluginTypeConfig::Host,
             quote! { impl P { #[malbox::on_event(TaskCreated, kind = "x")] fn e(&self) {} } },
         );
         assert!(err.contains("only apply to Custom"), "{err}");
@@ -777,7 +775,7 @@ mod tests {
     #[test]
     fn duplicate_filter() {
         let err = scan_err(
-            PluginKind::Host,
+            PluginTypeConfig::Host,
             quote! { impl P { #[malbox::on_event(Custom, kind = "a", kind = "b")] fn e(&self) {} } },
         );
         assert!(err.contains("duplicate filter"), "{err}");
@@ -786,12 +784,12 @@ mod tests {
     #[test]
     fn too_many_params() {
         let err = scan_err(
-            PluginKind::Host,
+            PluginTypeConfig::Host,
             quote! { impl P { #[malbox::on_event(ConfigReloaded)] fn e(&self, c: &C, x: u8) {} } },
         );
         assert!(err.contains("handlers take"), "{err}");
         let err = scan_err(
-            PluginKind::Host,
+            PluginTypeConfig::Host,
             quote! { impl P { #[malbox::on_stop] fn s(&self, x: u8) {} } },
         );
         assert!(err.contains("wrong number of parameters"), "{err}");
@@ -803,7 +801,7 @@ mod tests {
             #[malbox_plugin_sdk::analyze_artifact] fn a(&self, c: &C) {}
         } })
         .expect("test input parses");
-        let found = scan(&mut input, PluginKind::Host).expect("valid input");
+        let found = scan(&mut input, PluginTypeConfig::Host).expect("valid input");
         assert!(found.analyze_artifact.is_some());
         let ImplItem::Fn(method) = &input.items[0] else {
             panic!("expected a method");
@@ -814,7 +812,7 @@ mod tests {
     #[test]
     fn marker_with_arguments_rejected() {
         let err = scan_err(
-            PluginKind::Host,
+            PluginTypeConfig::Host,
             quote! { impl P { #[malbox::on_stop(now)] fn s(&self) {} } },
         );
         assert!(err.contains("unexpected token"), "{err}");

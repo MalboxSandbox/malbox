@@ -1,11 +1,11 @@
 //! The `Report` envelope - a structured, frontend-renderable result.
 //!
-//! The types live in [`malbox_report`] (re-exported here) so non-SDK
+//! The types live in [`malbox_plugin_core::report`] (re-exported here) so non-SDK
 //! consumers, WASM guests included, share them; this module adds the
 //! conversion into a [`PluginResult`].
 
-pub use malbox_plugin_transport::REPORT_RESULT_NAME;
-pub use malbox_report::*;
+pub use malbox_plugin_core::REPORT_RESULT_NAME;
+pub use malbox_plugin_core::report::*;
 
 use crate::error::Result;
 use crate::result::PluginResult;

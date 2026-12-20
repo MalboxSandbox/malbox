@@ -5,8 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::artifact::{ArtifactMeta, ArtifactRelation};
 use crate::error::TransportError;
+use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
 
 #[derive(Serialize, Deserialize)]
 struct ArtifactMetaWire {

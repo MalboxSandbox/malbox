@@ -58,5 +58,5 @@ pub struct TaskResultMessage {
     /// For `ResultRef`: byte size of the stashed data.
     pub stash_size: u64,
     /// Artifact metadata when this result is an artifact push.
-    pub artifact: Option<malbox_plugin_transport::artifact::ArtifactMeta>,
+    pub artifact: Option<malbox_plugin_core::artifact::ArtifactMeta>,
 }

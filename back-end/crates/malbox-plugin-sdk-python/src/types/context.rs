@@ -22,6 +22,13 @@ pub(crate) fn json_to_py(py: Python<'_>, value: &serde_json::Value) -> PyResult<
     Ok(py.import("json")?.call_method1("loads", (text,))?.unbind())
 }
 
+/// Convert a serializable value into a Python object through its JSON form.
+fn to_py<T: serde::Serialize>(py: Python<'_>, value: &T) -> PyResult<Py<PyAny>> {
+    let value = serde_json::to_value(value)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    json_to_py(py, &value)
+}
+
 /// Convert a Python object into a JSON value via the stdlib `json` module.
 pub(crate) fn py_to_json(value: &Bound<'_, PyAny>) -> PyResult<serde_json::Value> {
     let text: String = value
@@ -37,7 +44,7 @@ fn parse_relation(relation: &str) -> PyResult<ArtifactRelation> {
     relation
         .parse::<ArtifactRelation>()
         .ok()
-        .filter(|r| *r != ArtifactRelation::Root)
+        .filter(|r| r.is_emittable())
         .ok_or_else(|| {
             pyo3::exceptions::PyValueError::new_err(format!(
                 "unknown artifact relation: {relation}"
@@ -45,14 +52,18 @@ fn parse_relation(relation: &str) -> PyResult<ArtifactRelation> {
         })
 }
 
-/// Check that exactly one artifact source is given and the relation label is valid.
-fn check_artifact_args(data: Option<&[u8]>, path: Option<&Path>, relation: &str) -> PyResult<()> {
+/// Check that exactly one artifact source is given and resolve the relation label.
+fn check_artifact_args(
+    data: Option<&[u8]>,
+    path: Option<&Path>,
+    relation: &str,
+) -> PyResult<ArtifactRelation> {
     if data.is_some() == path.is_some() {
         return Err(pyo3::exceptions::PyValueError::new_err(
             "exactly one of data or path is required",
         ));
     }
-    parse_relation(relation).map(|_| ())
+    parse_relation(relation)
 }
 
 /// Validate `ResultSink.push_artifact` arguments without a live context.
@@ -67,7 +78,7 @@ pub(crate) fn validate_artifact_args(
     path: Option<PathBuf>,
     relation: &str,
 ) -> PyResult<()> {
-    check_artifact_args(data, path.as_deref(), relation)
+    check_artifact_args(data, path.as_deref(), relation).map(drop)
 }
 
 fn ctx_from_ptr(ptr: *const (), valid: &AtomicBool) -> PyResult<&'static Context> {
@@ -140,14 +151,7 @@ impl PyTaskInfo {
         let Some(a) = ctx_from_ptr(self.ptr, &self.valid)?.task().artifact() else {
             return Ok(None);
         };
-        let value = serde_json::json!({
-            "id": a.id,
-            "sha256": a.sha256,
-            "artifact_type": a.artifact_type,
-            "name": a.name,
-            "depth": a.depth,
-        });
-        json_to_py(py, &value).map(Some)
+        to_py(py, &a).map(Some)
     }
 
     #[getter]
@@ -169,19 +173,8 @@ impl PyTaskInfo {
 
     #[getter]
     fn ancestry(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let entries: Vec<serde_json::Value> = ctx_from_ptr(self.ptr, &self.valid)?
-            .task()
-            .ancestry()
-            .into_iter()
-            .map(|e| {
-                serde_json::json!({
-                    "sha256": e.sha256,
-                    "artifact_type": e.artifact_type,
-                    "relation": e.relation,
-                })
-            })
-            .collect();
-        json_to_py(py, &serde_json::Value::Array(entries))
+        let ancestry = ctx_from_ptr(self.ptr, &self.valid)?.task().ancestry();
+        to_py(py, &ancestry)
     }
 
     #[getter]
@@ -199,9 +192,7 @@ impl PyTaskInfo {
     #[getter]
     fn indicators(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let indicators = ctx_from_ptr(self.ptr, &self.valid)?.task().indicators();
-        let value = serde_json::to_value(indicators)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-        json_to_py(py, &value)
+        to_py(py, &indicators)
     }
 
     fn __repr__(&self) -> PyResult<String> {
@@ -288,9 +279,8 @@ impl PyResultSink {
         analyze: Option<bool>,
         allow_dynamic_recursion: bool,
     ) -> PyResult<()> {
-        check_artifact_args(data.as_deref(), path.as_deref(), relation)?;
-        let mut opts = ArtifactOpts::new(parse_relation(relation)?)
-            .allow_dynamic_recursion(allow_dynamic_recursion);
+        let relation = check_artifact_args(data.as_deref(), path.as_deref(), relation)?;
+        let mut opts = ArtifactOpts::new(relation).allow_dynamic_recursion(allow_dynamic_recursion);
         if let Some(v) = analyze {
             opts = opts.analyze(v);
         }

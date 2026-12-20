@@ -32,7 +32,7 @@ use crate::{error::Result, meta::PluginMeta, plugin::HostPlugin};
 /// Run a host plugin on the daemon's iceoryx2 channel. Blocks until the
 /// daemon shuts the plugin down or drops its connection.
 ///
-/// Run with [`DESCRIBE_FLAG`](malbox_plugin_transport::jobs::DESCRIBE_FLAG)
+/// Run with [`DESCRIBE_FLAG`](malbox_plugin_core::jobs::DESCRIBE_FLAG)
 /// among its arguments, the plugin prints its jobs as one JSON line and
 /// returns instead.
 ///
@@ -45,7 +45,7 @@ use crate::{error::Result, meta::PluginMeta, plugin::HostPlugin};
 /// cannot start, plus the plugin's own `on_start` error.
 #[cfg(feature = "host")]
 pub fn run_host<P: HostPlugin>(plugin: P, meta: PluginMeta) -> Result<()> {
-    use malbox_plugin_transport::jobs::{DESCRIBE_FLAG, PluginJobs};
+    use malbox_plugin_core::jobs::{DESCRIBE_FLAG, PluginJobs};
     if std::env::args_os().skip(1).any(|arg| arg == DESCRIBE_FLAG) {
         let jobs = serde_json::to_string(&PluginJobs::new(plugin.jobs().list()))?;
         #[expect(

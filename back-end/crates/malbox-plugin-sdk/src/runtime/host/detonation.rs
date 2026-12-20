@@ -27,7 +27,7 @@ use crate::context::Context;
 use crate::detonation::{CALL_SLACK, Detonation, decode_response, unexpected};
 use crate::error::{Result, SdkError, SessionErrorCode};
 use crate::event::{DetonationStop, Event, SessionMapped, from_session};
-use crate::plugin::host::{HostJobs, HostPlugin};
+use crate::plugin::host::{HostJobs, HostPlugin, LaunchOutcome, LaunchSpec};
 
 /// How long the dispatcher's parked wait lasts on the daemon side.
 const WAIT_MILLIS: u64 = 500;

@@ -44,6 +44,23 @@ impl From<ArtifactRelation> for u8 {
 }
 
 impl ArtifactRelation {
+    /// Relations a plugin may give the artifacts it pushes, in wire order.
+    /// Root is reserved for the daemon.
+    pub const EMITTABLE: &'static [Self] = &[
+        Self::Extracted,
+        Self::Dropped,
+        Self::Unpacked,
+        Self::Memdump,
+        Self::Downloaded,
+        Self::Pcap,
+        Self::Output,
+    ];
+
+    /// Whether a plugin may push an artifact with this relation.
+    pub fn is_emittable(self) -> bool {
+        Self::EMITTABLE.contains(&self)
+    }
+
     /// Database label of this relation.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -133,6 +150,19 @@ mod tests {
             "unknown artifact relation 8"
         );
         assert!("Extracted".parse::<ArtifactRelation>().is_err());
+    }
+
+    #[test]
+    fn every_relation_but_root_is_emittable() {
+        for v in 0..=7u8 {
+            let r = ArtifactRelation::try_from(v).unwrap();
+            assert_eq!(r.is_emittable(), r != ArtifactRelation::Root, "{r:?}");
+        }
+        let wire: Vec<u8> = ArtifactRelation::EMITTABLE
+            .iter()
+            .map(|r| u8::from(*r))
+            .collect();
+        assert_eq!(wire, [1, 2, 3, 4, 5, 6, 7]);
     }
 
     #[test]

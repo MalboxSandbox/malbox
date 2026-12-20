@@ -1,11 +1,34 @@
-//! `plugin.toml` schema types and structural validation.
+//! `plugin.toml` schema types, parsing and structural validation.
+//!
+//! Consumed by the plugin registry at scan time, the plugin macros at
+//! expansion time and `malbox-codegen` when emitting C++ runtime-config headers.
 
-use crate::capabilities::{Capabilities, parse_rate};
-use crate::connector::ConnectorConfig;
+/// Reading the plugin API from compiled plugin binaries.
+#[cfg(feature = "binary")]
+pub mod binary;
+/// `[capabilities]` of WASM plugins and rate entry parsing.
+pub mod capabilities;
+/// `[connector]` table of WASM plugins.
+pub mod connector;
+/// Manifest error type.
+pub mod error;
+/// Install-time pins of dataset hashes.
+pub mod pins;
+/// `[runtime]` section schema and default resolution.
+pub mod runtime;
+
+pub use capabilities::{Capabilities, DEFAULT_WASM_MEMORY_MB, RateLimit, parse_rate};
+pub use connector::ConnectorConfig;
+pub use error::ManifestError;
+pub use pins::{PINS_FILE, Pins};
+pub use runtime::{
+    AutoCollectConfig, AutoCollectRuleConfig, AutoCollectSectionConfig, DEFAULT_REQUIRES_PYTHON,
+    PYTHON_VENV_DIR, PythonConfig, ResolvedAutoCollectRule, ResolvedAutoCollectSection,
+    ResolvedRuntimeConfig, RuntimeConfig, StashConfig,
+};
+
+use crate::api::{ApiVersion, check_compatible};
 use crate::data::{DatasetConfig, parse_egress};
-use crate::error::ManifestError;
-use crate::runtime::RuntimeConfig;
-use malbox_plugin_transport::api::{ApiVersion, check_compatible};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -84,6 +107,16 @@ pub struct PluginInfo {
 }
 
 impl PluginManifest {
+    /// The declared `[plugin] api` when it differs from the API this build
+    /// implements; `None` when absent or equal.
+    ///
+    /// Build-time generators reject such a declaration: a plugin is built
+    /// against exactly one API, so any other declared value would make the
+    /// daemon reject it later.
+    pub fn mismatched_build_api(&self) -> Option<ApiVersion> {
+        self.plugin.api.filter(|v| *v != crate::api::PLUGIN_API)
+    }
+
     /// Effective routing rules: the `[routing]` table, else the defaults.
     #[must_use]
     pub fn routing(&self) -> &RoutingConfig {
@@ -138,7 +171,7 @@ impl PluginManifest {
         self.runtime
             .python
             .as_ref()
-            .map(|_| crate::runtime::PythonConfig::interpreter(plugin_dir))
+            .map(|_| runtime::PythonConfig::interpreter(plugin_dir))
     }
 }
 
@@ -173,7 +206,7 @@ pub enum PluginTypeConfig {
 #[serde(rename_all = "lowercase")]
 #[expect(
     clippy::exhaustive_enums,
-    reason = "lifecycle state matched exhaustively by malbox-plugin-internal and malbox-plugin-macros"
+    reason = "lifecycle state matched exhaustively by malbox-plugin-manager and malbox-plugin-macros"
 )]
 pub enum PluginStateConfig {
     /// One long-lived process serves all tasks.
@@ -182,6 +215,17 @@ pub enum PluginStateConfig {
     Ephemeral,
     /// Process lifetime is bound to the `[scope]` section.
     Scoped,
+}
+
+impl PluginStateConfig {
+    /// The variant's `PascalCase` name, as SDK bindings spell it.
+    pub fn variant_name(self) -> &'static str {
+        match self {
+            Self::Persistent => "Persistent",
+            Self::Ephemeral => "Ephemeral",
+            Self::Scoped => "Scoped",
+        }
+    }
 }
 
 /// Concurrency policy for tasks dispatched to a plugin.
@@ -200,6 +244,18 @@ pub enum ExecutionContextConfig {
     Parallel,
     /// No concurrency restrictions at all.
     Unrestricted,
+}
+
+impl ExecutionContextConfig {
+    /// The variant's `PascalCase` name, as SDK bindings spell it.
+    pub fn variant_name(self) -> &'static str {
+        match self {
+            Self::Exclusive => "Exclusive",
+            Self::Sequential => "Sequential",
+            Self::Parallel => "Parallel",
+            Self::Unrestricted => "Unrestricted",
+        }
+    }
 }
 
 /// Restricts which plugins and task types a scoped plugin is bound to.
@@ -619,7 +675,7 @@ fn validate_detonation(manifest: &PluginManifest) -> Result<(), ManifestError> {
                 "[detonation] helper: unknown platform '{platform}'"
             )));
         }
-        if !crate::runtime::is_relative_inside(Path::new(path)) {
+        if !runtime::is_relative_inside(Path::new(path)) {
             return Err(invalid(
                 "[detonation] helper paths must stay inside the plugin directory",
             ));
@@ -685,7 +741,7 @@ fn validate_connector(manifest: &PluginManifest) -> Result<(), ManifestError> {
                 ));
             }
             for kind in kinds {
-                if kind.parse::<malbox_report::IndicatorKind>().is_err() {
+                if kind.parse::<crate::report::IndicatorKind>().is_err() {
                     return Err(invalid(format!(
                         "[connector] kinds: unknown indicator kind '{kind}'"
                     )));
@@ -789,7 +845,7 @@ fn validate_wasm(manifest: &PluginManifest) -> Result<(), ManifestError> {
             "[data] is not available to WASM plugins: a component has no filesystem",
         ));
     }
-    if !crate::runtime::is_relative_inside(Path::new(component)) {
+    if !runtime::is_relative_inside(Path::new(component)) {
         return Err(invalid(format!(
             "[plugin] component must be a relative path inside the plugin directory, got {component:?}"
         )));

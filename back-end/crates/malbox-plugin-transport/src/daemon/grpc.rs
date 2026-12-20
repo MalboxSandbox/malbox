@@ -5,13 +5,13 @@
 //! certificate and accepts only a server certificate issued by the guest CA
 //! for the machine it is connecting to). All methods are async.
 
-use crate::api::PLUGIN_API;
 use crate::error::{Result, TransportError};
 use crate::grpc::proto::guest_agent_service_client::GuestAgentServiceClient;
 use crate::grpc::proto::plugin_service_client::PluginServiceClient;
 use crate::grpc::{MAX_MESSAGE_BYTES, conversions, proto};
 use crate::messages::events::Event;
-use malbox_launch::{LaunchOutcome, LaunchSpec, WaitOutcome};
+use malbox_guest::launch::{LaunchOutcome, LaunchSpec, WaitOutcome};
+use malbox_plugin_core::api::PLUGIN_API;
 use std::collections::{BTreeMap, HashMap};
 #[cfg(feature = "grpc-tls")]
 use std::net::SocketAddr;

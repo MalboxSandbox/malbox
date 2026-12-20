@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use malbox_database::Viewer;
-use malbox_plugin_sdk::IndicatorKind;
+use malbox_plugin_core::report::IndicatorKind;
 use serde::Serialize;
 use sqlx::PgPool;
 use time::OffsetDateTime;

@@ -7,11 +7,12 @@ use std::process::Command;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use malbox_plugin_transport::artifact::{ArtifactMeta, ArtifactRelation};
-use malbox_plugin_transport::job_config;
+use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
+use malbox_plugin_core::job_config;
+use malbox_plugin_core::manifest::{ConnectorConfig, RateLimit};
 use malbox_plugin_wasm::{
-    Component, ConnectorConfig, Grants, MemoryStore, Output, OutputLimits, RateLimit, RunError,
-    RunRequest, Runtime, WasmError, WasmSettings,
+    Component, Grants, MemoryStore, Output, OutputLimits, RunError, RunRequest, Runtime, WasmError,
+    WasmSettings,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -39,6 +40,7 @@ fn build_fixture(name: &str, file: &str) -> PathBuf {
     let status = Command::new(env!("CARGO"))
         .args([
             "build",
+            "--locked",
             "--quiet",
             "--release",
             "--target",
@@ -162,7 +164,7 @@ fn summary(outputs: &[Output]) -> String {
         panic!("expected one output, got {outputs:?}");
     };
     assert_eq!(report.name, "report", "the only output is the report");
-    let report: malbox_report::Report =
+    let report: malbox_plugin_core::report::Report =
         serde_json::from_slice(&report.data).expect("a valid report");
     report.summary.unwrap_or_default()
 }
@@ -181,7 +183,7 @@ fn connector_grants(component: PathBuf, connector: Option<ConnectorConfig>) -> G
 }
 
 /// The single report among `outputs`.
-fn report(outputs: &[Output]) -> malbox_report::Report {
+fn report(outputs: &[Output]) -> malbox_plugin_core::report::Report {
     let [output] = outputs else {
         panic!("expected one output, got {outputs:?}");
     };
@@ -226,9 +228,12 @@ async fn connector_indicators_merge_into_one_report() {
     let verdict = report.verdict.expect("a verdict");
     assert_eq!(
         verdict.classification,
-        malbox_report::Classification::Malicious
+        malbox_plugin_core::report::Classification::Malicious
     );
-    assert_eq!(verdict.confidence, Some(malbox_report::Confidence::Low));
+    assert_eq!(
+        verdict.confidence,
+        Some(malbox_plugin_core::report::Confidence::Low)
+    );
     assert_eq!(report.sections.len(), 1);
     assert_eq!(report.sections[0].topic.as_deref(), Some("intel"));
 }
@@ -240,7 +245,7 @@ async fn task_report_loses_its_verdict() {
     }
     let env = Env::new();
     let connector = env.load_connector(ConnectorConfig::Task {}).await;
-    let summary_json = serde_json::to_string(&malbox_report::TaskSummary {
+    let summary_json = serde_json::to_string(&malbox_plugin_core::report::TaskSummary {
         task_id: 7,
         target: "sample.exe".to_owned(),
         sha256: "ab".repeat(32),

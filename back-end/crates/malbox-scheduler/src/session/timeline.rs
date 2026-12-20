@@ -1,7 +1,7 @@
 //! What happened during a detonation session, reported as the
 //! `malbox.detonation` plugin report.
 
-use malbox_plugin_sdk::report::{KvPair, ReportBuilder, TimelineEvent};
+use malbox_plugin_core::report::{KvPair, ReportBuilder, TimelineEvent};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -129,7 +129,7 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use malbox_plugin_sdk::report::{Report, SCHEMA_VERSION};
+    use malbox_plugin_core::report::{Report, SCHEMA_VERSION};
 
     #[test]
     fn report_is_a_current_schema_plugin_report() {

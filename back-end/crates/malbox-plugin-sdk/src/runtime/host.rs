@@ -17,6 +17,8 @@ use crate::meta::PluginMeta;
 use crate::plugin::HostPlugin;
 use crate::plugin_info::embedded_api;
 use detonation::Granted;
+use malbox_plugin_core::job_config;
+use malbox_plugin_core::jobs::PluginJob;
 use malbox_plugin_transport::ipc::headers::{
     EventKind, FLAG_IS_FINAL, ResponseKind, TaskResponseHeader,
 };
@@ -27,8 +29,6 @@ use malbox_plugin_transport::ipc::{
 use malbox_plugin_transport::ipc::{
     CallbackProgression, IpcService, Node, NodeBuilder, WaitSetBuilder,
 };
-use malbox_plugin_transport::job_config;
-use malbox_plugin_transport::jobs::PluginJob;
 use malbox_plugin_transport::traits::TransportEmitter;
 
 use std::collections::{BTreeSet, HashMap};

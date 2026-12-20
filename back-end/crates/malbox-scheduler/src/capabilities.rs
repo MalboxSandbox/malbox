@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use malbox_plugin_manifest::DetonatorCapability;
+use malbox_plugin_core::manifest::DetonatorCapability;
 
 use crate::package::{CapabilityNeed, NeedReason, merge_plugins};
 use crate::routing::{PluginChoice, RoutingTable};

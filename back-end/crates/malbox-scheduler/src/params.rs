@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 use malbox_config::OrchestrationConfig;
-use malbox_plugin_manifest::{ParameterConfig, ParameterKind};
+use malbox_plugin_core::manifest::{ParameterConfig, ParameterKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tracing::warn;
@@ -488,7 +488,7 @@ mod tests {
     use super::*;
     use crate::routing::{DetonationProfile, anchored};
     use malbox_database::repositories::machinery::MachinePlatform;
-    use malbox_plugin_manifest::{ParameterConfig, Stage};
+    use malbox_plugin_core::manifest::{ParameterConfig, Stage};
     use std::collections::BTreeSet;
     use std::time::Duration;
 
@@ -689,7 +689,7 @@ mod tests {
     #[test]
     fn participants_are_runners_creators_and_parameter_owners() {
         use crate::routing::ParticipantSpec;
-        use malbox_plugin_transport::jobs::PluginJob;
+        use malbox_plugin_core::jobs::PluginJob;
 
         let participant = |name: &str, job| {
             ParticipantSpec::new(

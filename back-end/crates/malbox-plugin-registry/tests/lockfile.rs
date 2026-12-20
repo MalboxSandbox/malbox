@@ -1,6 +1,6 @@
 //! Tests for lockfile serialization, loading and pin labels.
 
-use malbox_plugin_manifest::api::ApiVersion;
+use malbox_plugin_core::api::ApiVersion;
 use malbox_plugin_registry::RegistryError;
 use malbox_plugin_registry::lockfile::{
     InstallMethod, InstallSource, LockedAsset, LockedPlugin, LockedRegistry, Lockfile, PinKind,

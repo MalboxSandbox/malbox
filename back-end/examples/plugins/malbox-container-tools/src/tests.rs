@@ -10,7 +10,7 @@ use std::sync::Arc;
 use malbox::Context;
 use malbox::context::message::TaskResultMessage;
 use malbox::report::{Block, CalloutLevel};
-use malbox_plugin_manifest::{DatasetArchive, DatasetConfig};
+use malbox_plugin_core::data::{DatasetArchive, DatasetConfig};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;

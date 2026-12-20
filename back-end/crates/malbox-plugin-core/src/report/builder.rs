@@ -133,13 +133,64 @@ impl ReportView {
     }
 }
 
+// ---------- Report mutation rules shared by every builder ----------
+
+impl Report {
+    /// Set the verdict's classification, score and confidence, keeping any
+    /// labels already on it. `None` clears a previous score or confidence; a
+    /// score above 100 is capped at 100.
+    pub fn set_verdict(
+        &mut self,
+        classification: Classification,
+        score: Option<u8>,
+        confidence: Option<Confidence>,
+    ) {
+        let score = score.map(|s| s.min(100));
+        match &mut self.verdict {
+            Some(verdict) => {
+                verdict.classification = classification;
+                verdict.score = score;
+                verdict.confidence = confidence;
+            }
+            None => {
+                self.verdict = Some(Verdict {
+                    classification,
+                    score,
+                    confidence,
+                    labels: Vec::new(),
+                });
+            }
+        }
+    }
+
+    /// Append labels to the verdict in order, duplicates included. The first
+    /// label creates an `Unknown` verdict when there is none; no labels leave
+    /// the report unchanged.
+    pub fn append_labels<I, S>(&mut self, labels: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut labels = labels.into_iter().map(Into::into).peekable();
+        if labels.peek().is_none() {
+            return;
+        }
+        let verdict = self.verdict.get_or_insert_with(|| Verdict {
+            classification: Classification::Unknown,
+            score: None,
+            confidence: None,
+            labels: Vec::new(),
+        });
+        verdict.labels.extend(labels);
+    }
+}
+
 // ---------- ReportBuilder ----------
 
 /// Fluent builder for a [`Report`]. Finalise with [`ReportBuilder::build`].
 #[derive(Debug)]
 pub struct ReportBuilder {
     report: Report,
-    pending_labels: Vec<String>,
 }
 
 impl ReportBuilder {
@@ -164,7 +215,6 @@ impl ReportBuilder {
                 views: Vec::new(),
                 raw: None,
             },
-            pending_labels: Vec::new(),
         }
     }
 
@@ -183,7 +233,8 @@ impl ReportBuilder {
     }
 
     /// Set the verdict. `score` is optional (pass `None` when the plugin
-    /// has no numeric score). Can be called before or after [`labels`](Self::labels).
+    /// has no numeric score). Can be called before or after
+    /// [`labels`](Self::labels); see [`Report::set_verdict`].
     #[must_use]
     pub fn verdict(
         mut self,
@@ -191,25 +242,19 @@ impl ReportBuilder {
         score: Option<u8>,
         confidence: Option<Confidence>,
     ) -> Self {
-        self.report.verdict = Some(Verdict {
-            classification,
-            score: score.map(|s| s.min(100)),
-            confidence,
-            labels: Vec::new(),
-        });
+        self.report.set_verdict(classification, score, confidence);
         self
     }
 
     /// Append labels to the verdict. Can be called before or after
-    /// [`verdict`](Self::verdict) - labels are merged at [`build`](Self::build) time.
+    /// [`verdict`](Self::verdict); see [`Report::append_labels`].
     #[must_use]
     pub fn labels<I, S>(mut self, labels: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.pending_labels
-            .extend(labels.into_iter().map(Into::into));
+        self.report.append_labels(labels);
         self
     }
 
@@ -273,17 +318,8 @@ impl ReportBuilder {
         self
     }
 
-    /// Finalize and return the [`Report`]. Merges any pending labels into the verdict.
-    pub fn build(mut self) -> Report {
-        if !self.pending_labels.is_empty() {
-            let verdict = self.report.verdict.get_or_insert_with(|| Verdict {
-                classification: Classification::Unknown,
-                score: None,
-                confidence: None,
-                labels: Vec::new(),
-            });
-            verdict.labels.extend(self.pending_labels);
-        }
+    /// Finalize and return the [`Report`].
+    pub fn build(self) -> Report {
         self.report
     }
 }
@@ -597,6 +633,52 @@ mod tests {
         assert_eq!(r.indicators[0].context.as_deref(), Some("sample"));
         assert_eq!(r.ttps[0].evidence.as_deref(), Some("memdump"));
         assert_eq!(r.artifacts[0].kind, "pcap");
+    }
+
+    /// `report-labels.json`, shared with the C++ and Python builder tests.
+    const LABELS_GOLDEN: &str = include_str!("../../tests/fixtures/report-labels.json");
+
+    #[test]
+    fn labels_survive_verdict_replacement_in_order() {
+        let r = ReportBuilder::new("p", "1")
+            .labels(["first"])
+            .verdict(Classification::Suspicious, Some(150), None)
+            .labels(["second", "first"])
+            .build();
+        let golden = LABELS_GOLDEN
+            .strip_suffix('\n')
+            .expect("fixture ends in one LF");
+        assert_eq!(serde_json::to_string(&r).unwrap(), golden);
+    }
+
+    #[test]
+    fn empty_labels_alone_add_no_verdict() {
+        let r = ReportBuilder::new("p", "1")
+            .labels(Vec::<String>::new())
+            .build();
+        assert!(r.verdict.is_none());
+    }
+
+    #[test]
+    fn labels_alone_make_an_unknown_verdict() {
+        let r = ReportBuilder::new("p", "1").labels(["x"]).build();
+        let v = r.verdict.unwrap();
+        assert_eq!(v.classification, Classification::Unknown);
+        assert_eq!(v.labels, ["x"]);
+    }
+
+    #[test]
+    fn zero_score_is_kept_and_none_clears() {
+        let r = ReportBuilder::new("p", "1")
+            .verdict(Classification::Clean, Some(0), None)
+            .build();
+        assert_eq!(serde_json::to_value(&r).unwrap()["verdict"]["score"], 0);
+        let r = ReportBuilder::new("p", "1")
+            .verdict(Classification::Clean, Some(5), Some(Confidence::Low))
+            .verdict(Classification::Clean, None, None)
+            .build();
+        let v = r.verdict.unwrap();
+        assert_eq!((v.score, v.confidence), (None, None));
     }
 
     #[test]

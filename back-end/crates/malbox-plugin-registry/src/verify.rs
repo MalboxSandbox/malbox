@@ -1,9 +1,11 @@
 use crate::error::Result;
 use crate::install::{extract_tarball, find_extracted_subdir, same_version};
 use crate::target::Target;
-use malbox_plugin_manifest::api::{ApiVersion, check_compatible};
-use malbox_plugin_manifest::binary::{PluginApiSource, parse_plugin_manifest, resolve_plugin_api};
-use malbox_plugin_manifest::{ManifestError, PluginManifest};
+use malbox_plugin_core::api::{ApiVersion, check_compatible};
+use malbox_plugin_core::manifest::binary::{
+    PluginApiSource, parse_plugin_manifest, resolve_plugin_api,
+};
+use malbox_plugin_core::manifest::{ManifestError, PluginManifest};
 use serde::{Serialize, Serializer};
 use std::path::Path;
 
@@ -97,7 +99,7 @@ fn verify_tarball(path: &Path, asset: &str, report: &mut VerifyReport) -> Result
 /// Load the manifest in `dir` into `report`, recording why it failed if not.
 fn read_manifest(dir: &Path, report: &mut VerifyReport) -> Option<PluginManifest> {
     let path = dir.join("plugin.toml");
-    match malbox_plugin_manifest::parse_manifest_unchecked(&path) {
+    match malbox_plugin_core::manifest::parse_manifest_unchecked(&path) {
         Ok(manifest) => {
             report.name = Some(manifest.plugin.name.clone());
             report.version = Some(manifest.plugin.version.clone());
@@ -108,7 +110,7 @@ fn read_manifest(dir: &Path, report: &mut VerifyReport) -> Option<PluginManifest
             // A plugin written for a newer plugin API may use manifest keys
             // this build does not know; name the API mismatch instead, from
             // the declaration or else the binary's embedded record.
-            let diagnosis = match malbox_plugin_manifest::parse_manifest(&path) {
+            let diagnosis = match malbox_plugin_core::manifest::parse_manifest(&path) {
                 Err(ManifestError::UnsupportedApi(incompatible)) => {
                     Some((incompatible, PluginApiSource::Manifest))
                 }

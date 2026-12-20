@@ -32,7 +32,7 @@ pub(crate) fn routes() -> Routes {
 }
 
 // Schema mirrors of the plugin manifest enums, which live in the
-// plugin-facing `malbox-plugin-manifest` crate and cannot derive `ToSchema`.
+// plugin-facing `malbox-plugin-core` crate and cannot derive `ToSchema`.
 
 /// Where a plugin runs.
 #[derive(utoipa::ToSchema)]

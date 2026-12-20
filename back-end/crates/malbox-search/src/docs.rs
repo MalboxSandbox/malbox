@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::str::FromStr;
 
-use malbox_plugin_sdk::IndicatorKind;
+use malbox_plugin_core::report::IndicatorKind;
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, Row};
 use tracing::debug;

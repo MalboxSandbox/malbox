@@ -10,7 +10,7 @@ use crate::install::{
 use crate::resolve::SourceRef;
 use crate::target::Target;
 use malbox_installer::progress::ProgressObserver;
-use malbox_plugin_manifest::PluginManifest;
+use malbox_plugin_core::manifest::PluginManifest;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;

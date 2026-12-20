@@ -4,6 +4,7 @@
 //! every plugin; detonation events reach the plugins taking part in a
 //! detonation.
 
+use malbox_plugin_core::event::EventKind;
 use malbox_plugin_transport::messages::events::Event as SystemEvent;
 
 /// An event a plugin receives through `on_event`.
@@ -177,22 +178,7 @@ impl CustomEvent {
 
 impl Event {
     /// Every value [`name`](Self::name) returns, in variant order.
-    pub const NAMES: &'static [&'static str] = &[
-        "TaskCreated",
-        "TaskStarting",
-        "TaskCompleted",
-        "TaskFailed",
-        "TaskCanceled",
-        "PluginStarted",
-        "PluginStopped",
-        "ConfigReloaded",
-        "DetonationStarted",
-        "SampleCreated",
-        "ProcessExited",
-        "Reboot",
-        "DetonationStopped",
-        "Custom",
-    ];
+    pub const NAMES: &'static [&'static str] = EventKind::NAMES;
 
     /// The event a system event becomes; `None` for the daemon shutdown,
     /// which the runtime handles itself.
@@ -212,22 +198,23 @@ impl Event {
 
     /// The variant's name, as `#[malbox::on_event(...)]` spells it.
     pub fn name(&self) -> &'static str {
-        match self {
-            Self::TaskCreated { .. } => "TaskCreated",
-            Self::TaskStarting { .. } => "TaskStarting",
-            Self::TaskCompleted { .. } => "TaskCompleted",
-            Self::TaskFailed { .. } => "TaskFailed",
-            Self::TaskCanceled { .. } => "TaskCanceled",
-            Self::PluginStarted { .. } => "PluginStarted",
-            Self::PluginStopped { .. } => "PluginStopped",
-            Self::ConfigReloaded => "ConfigReloaded",
-            Self::DetonationStarted => "DetonationStarted",
-            Self::SampleCreated(_) => "SampleCreated",
-            Self::ProcessExited(_) => "ProcessExited",
-            Self::Reboot(_) => "Reboot",
-            Self::DetonationStopped(_) => "DetonationStopped",
-            Self::Custom(_) => "Custom",
-        }
+        let kind = match self {
+            Self::TaskCreated { .. } => EventKind::TaskCreated,
+            Self::TaskStarting { .. } => EventKind::TaskStarting,
+            Self::TaskCompleted { .. } => EventKind::TaskCompleted,
+            Self::TaskFailed { .. } => EventKind::TaskFailed,
+            Self::TaskCanceled { .. } => EventKind::TaskCanceled,
+            Self::PluginStarted { .. } => EventKind::PluginStarted,
+            Self::PluginStopped { .. } => EventKind::PluginStopped,
+            Self::ConfigReloaded => EventKind::ConfigReloaded,
+            Self::DetonationStarted => EventKind::DetonationStarted,
+            Self::SampleCreated(_) => EventKind::SampleCreated,
+            Self::ProcessExited(_) => EventKind::ProcessExited,
+            Self::Reboot(_) => EventKind::Reboot,
+            Self::DetonationStopped(_) => EventKind::DetonationStopped,
+            Self::Custom(_) => EventKind::Custom,
+        };
+        kind.as_str()
     }
 }
 

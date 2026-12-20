@@ -23,11 +23,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use component::Component;
-pub use malbox_plugin_manifest::{ConnectorConfig, RateLimit};
-use malbox_plugin_manifest::{DEFAULT_WASM_MEMORY_MB, PluginManifest, parse_egress, parse_rate};
-pub use malbox_plugin_transport::artifact::ArtifactMeta;
-pub use malbox_plugin_transport::{
-    DEFER_RESULT_NAME, DROP_RESULT_NAME, REPORT_RESULT_NAME, SAMPLE_RESULT_NAME, job_config,
+use malbox_plugin_core::artifact::ArtifactMeta;
+use malbox_plugin_core::data::parse_egress;
+use malbox_plugin_core::manifest::{
+    ConnectorConfig, DEFAULT_WASM_MEMORY_MB, PluginManifest, RateLimit, parse_rate,
 };
 pub use runtime::Runtime;
 pub use store::{HostStore, MemoryStore, StoreError};
@@ -112,7 +111,7 @@ pub struct RunRequest {
     pub task_id: i32,
     /// The sample (artifact) file.
     pub sample_path: PathBuf,
-    /// The job config map (`malbox_plugin_transport::job_config` keys).
+    /// The job config map (`malbox_plugin_core::job_config` keys).
     pub config: HashMap<String, String>,
     /// Time the job may run, host calls included.
     pub timeout: Duration,

@@ -1,9 +1,9 @@
 //! `[runtime]` manifest section and its resolution into concrete defaults.
 
-use crate::error::ManifestError;
-use crate::manifest::{ExecutionContextConfig, PluginStateConfig};
+use super::error::ManifestError;
+use super::{ExecutionContextConfig, PluginStateConfig};
 
-use malbox_plugin_transport::artifact::ArtifactRelation;
+use crate::artifact::ArtifactRelation;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -336,5 +336,5 @@ fn relation_from_label(label: &str) -> Option<ArtifactRelation> {
     label
         .parse::<ArtifactRelation>()
         .ok()
-        .filter(|r| *r != ArtifactRelation::Root)
+        .filter(|r| r.is_emittable())
 }

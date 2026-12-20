@@ -358,7 +358,7 @@ fn artifact(name: &str, data: &[u8], relation: ArtifactRelation) -> PluginOutput
 
 fn report(plugin: &str, labels: &[&str]) -> PluginOutput {
     let body = json!({
-        "schema_version": malbox_plugin_sdk::report::SCHEMA_VERSION,
+        "schema_version": malbox_plugin_core::report::SCHEMA_VERSION,
         "plugin": {"id": plugin, "version": "1.0.0"},
         "verdict": {"classification": "unknown", "labels": labels},
     });
@@ -377,7 +377,7 @@ fn ioc_report(plugin: &str, indicators: &[(&str, &str)]) -> PluginOutput {
         .map(|(kind, value)| json!({"kind": kind, "value": value}))
         .collect();
     let body = json!({
-        "schema_version": malbox_plugin_sdk::report::SCHEMA_VERSION,
+        "schema_version": malbox_plugin_core::report::SCHEMA_VERSION,
         "plugin": {"id": plugin, "version": "1.0.0"},
         "indicators": indicators,
     });
@@ -391,7 +391,7 @@ fn ioc_report(plugin: &str, indicators: &[(&str, &str)]) -> PluginOutput {
 
 fn deferral(state: &str, after_secs: u64) -> PluginOutput {
     PluginOutput {
-        result_name: malbox_plugin_transport::DEFER_RESULT_NAME.into(),
+        result_name: malbox_plugin_core::DEFER_RESULT_NAME.into(),
         data: serde_json::to_vec(&json!({"state": state, "after_secs": after_secs})).unwrap(),
         format: OutputFormat::Json,
         artifact: None,
@@ -1647,7 +1647,7 @@ async fn task_connector_runs_after_everything_else() {
 
     let configs = host.configs.lock().unwrap().clone();
     let last = configs.last().expect("runner calls");
-    let summary: malbox_plugin_sdk::report::TaskSummary =
+    let summary: malbox_plugin_core::report::TaskSummary =
         serde_json::from_str(&last[job_config::TASK_SUMMARY]).expect("a task summary");
     assert_eq!(summary.task_id, task_id);
     assert_eq!(summary.target, "a.zip");
@@ -1759,7 +1759,7 @@ async fn rescan_pushes_again() {
     // The second push does not read the first one's report.
     let configs = host.configs.lock().unwrap().clone();
     let last = configs.last().expect("runner calls");
-    let summary: malbox_plugin_sdk::report::TaskSummary =
+    let summary: malbox_plugin_core::report::TaskSummary =
         serde_json::from_str(&last[job_config::TASK_SUMMARY]).unwrap();
     assert!(
         summary.indicators.iter().all(|i| i.value != "push.example"),

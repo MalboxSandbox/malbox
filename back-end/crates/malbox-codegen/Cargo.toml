@@ -8,8 +8,7 @@ name = "malbox-codegen"
 path = "src/main.rs"
 
 [dependencies]
-malbox-plugin-manifest = { path = "../malbox-plugin-manifest" }
-malbox-plugin-transport = { path = "../malbox-plugin-transport", default-features = false }
+malbox-plugin-core = { workspace = true, features = ["manifest"] }
 clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]

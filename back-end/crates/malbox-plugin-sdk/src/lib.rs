@@ -94,7 +94,7 @@ pub mod prelude {
         Section, SectionBuilder, TimelineEvent, TreeNode, TreeStyle, Ttp, Verdict,
     };
     pub use crate::result::PluginResult;
-    pub use malbox_plugin_transport::jobs::PluginJob;
+    pub use malbox_plugin_core::jobs::PluginJob;
 
     pub use serde::{Deserialize, Serialize};
     pub use tracing::{debug, error, info, warn};
@@ -108,7 +108,7 @@ pub use detonation::{Detonation, ExecOutput};
 pub use error::{Result, SdkError, SessionErrorCode};
 pub use event::{CustomEvent, DetonationStop, Event, ProcessExit, RebootPhase, SampleProcess};
 pub use health::HealthStatus;
-pub use malbox_plugin_transport::jobs::PluginJob;
+pub use malbox_plugin_core::jobs::PluginJob;
 pub use meta::{ExecutionContext, PluginMeta, PluginState};
 pub use paths::{data_dir, plugin_dir};
 pub use plugin::{

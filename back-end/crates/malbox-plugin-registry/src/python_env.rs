@@ -8,7 +8,7 @@
 
 use crate::error::{RegistryError, Result};
 use malbox_installer::progress::ProgressObserver;
-use malbox_plugin_manifest::{PluginManifest, PythonConfig};
+use malbox_plugin_core::manifest::{PluginManifest, PythonConfig};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

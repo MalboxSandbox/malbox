@@ -40,7 +40,6 @@ use malbox_plugin_registry::resolve::{
 };
 use malbox_plugin_registry::target::Target;
 use malbox_plugin_registry::update::{UpdateMode, UpdateOptions, update_plugin};
-use malbox_plugin_transport::api::check_compatible;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
