@@ -4,6 +4,9 @@
 //! implementations depend on. Actual implementations live in separate
 //! `malbox-provider-*` and `malbox-provisioner-*` crates.
 
+#[doc(hidden)]
+pub use inventory::submit as __submit_provider;
+
 pub mod machine;
 pub mod provider;
 pub mod provisioner;

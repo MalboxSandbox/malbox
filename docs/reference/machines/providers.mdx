@@ -117,7 +117,15 @@ Providers implement capability traits. **Allocate** is mandatory; the other capa
 | `Migrate` | No | Move machines between hosts. | No | No |
 | `GuestAccess` | No | Transfer files and execute commands inside a guest. | No | Yes |
 
-`ProviderHandle` wraps the trait objects for a provider's supported capabilities. The `#[derive(RegisterProvider)]` macro creates the handle and registers `ProviderMetadata` through the `inventory` crate at compile time. Metadata contains the provider name and a factory that creates a handle from provider-specific TOML configuration. Provider implementations can live in their own crates, but must be compiled into the daemon to be available.
+`ProviderHandle` wraps the trait objects for a provider's supported capabilities. The `malbox_machinery::register_provider!` macro creates the handle and registers `ProviderMetadata` through the `inventory` crate at compile time. Metadata contains the provider name and a factory that creates a handle from provider-specific TOML configuration. Provider implementations can live in their own crates, but must be compiled into the daemon to be available.
+
+```rust
+malbox_machinery::register_provider!(
+    ContainerProvider,
+    name = "container",
+    capabilities = [Snapshot, GuestAccess],
+);
+```
 
 At runtime, `create_provider(name, config)` finds the registered metadata and calls its factory. It fails if the name is not registered or the factory rejects the configuration.
 

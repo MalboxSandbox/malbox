@@ -17,7 +17,6 @@ use std::path::PathBuf;
 use bollard::Docker;
 use malbox_machinery::MachineId;
 use malbox_machinery::provider::TomlValue;
-use malbox_machinery_macros::RegisterProvider;
 
 mod capabilities;
 mod error;
@@ -45,10 +44,6 @@ pub(crate) const SNAPSHOT_REPO: &str = "malbox-snapshot";
 pub(crate) const BASE_REPO: &str = "malbox-base";
 
 /// Container provider (Docker/Podman Engine API).
-#[derive(RegisterProvider)]
-#[provider(name = "container")]
-#[capability(Snapshot)]
-#[capability(GuestAccess)]
 pub struct ContainerProvider {
     /// Un-negotiated client built by [`ContainerProvider::new`].
     base: Docker,
@@ -62,6 +57,12 @@ pub struct ContainerProvider {
     /// Serialises image archive loading.
     image_lock: tokio::sync::Mutex<()>,
 }
+
+malbox_machinery::register_provider!(
+    ContainerProvider,
+    name = "container",
+    capabilities = [Snapshot, GuestAccess]
+);
 
 /// The provider once its engine is reachable.
 pub(crate) struct Ready {

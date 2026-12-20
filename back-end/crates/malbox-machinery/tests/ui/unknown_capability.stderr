@@ -1,0 +1,11 @@
+error: unsupported provider capability: Teleport
+ --> tests/ui/unknown_capability.rs:5:1
+  |
+5 | / malbox_machinery::register_provider!(
+6 | |     Provider,
+7 | |     name = "unknown",
+8 | |     capabilities = [Snapshot, Teleport],
+9 | | );
+  | |_^
+  |
+  = note: this error originates in the macro `$crate::register_provider` which comes from the expansion of the macro `malbox_machinery::register_provider` (in Nightly builds, run with -Z macro-backtrace for more info)

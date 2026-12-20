@@ -14,7 +14,6 @@ pub use error::LibvirtError;
 
 use domain_xml::Domain as XmlDomain;
 use malbox_machinery::{CreateMachineParams, MachineId};
-use malbox_machinery_macros::RegisterProvider;
 
 /// Libvirt/KVM provider for managing virtual machines.
 ///
@@ -22,16 +21,18 @@ use malbox_machinery_macros::RegisterProvider;
 /// - Machine allocation and deallocation (via `Allocate` capability)
 /// - VM snapshots (via Snapshot capability)
 /// - VM cloning (via Clone capability)
-#[derive(RegisterProvider)]
-#[provider(name = "libvirt")]
-#[capability(Snapshot)]
-#[capability(Clone)]
 pub struct LibvirtProvider {
     conn: Arc<Connect>,
     config: LibvirtConfig,
     storage_pool: Arc<StoragePool>,
     allocated: Arc<RwLock<HashSet<MachineId>>>,
 }
+
+malbox_machinery::register_provider!(
+    LibvirtProvider,
+    name = "libvirt",
+    capabilities = [Snapshot, Clone]
+);
 
 impl std::fmt::Debug for LibvirtProvider {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -291,5 +292,25 @@ fn install_libvirt_error_handler() {
     // the handler is a `'static` function that never dereferences `_data`.
     unsafe {
         virt::sys::virSetErrorFunc(std::ptr::null_mut(), Some(libvirt_error_handler));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use malbox_machinery::provider::TomlValue;
+
+    #[test]
+    fn factory_preserves_malformed_config_error() {
+        // Deserialization fails before a libvirt connection is attempted.
+        let err = malbox_machinery::create_provider("libvirt", &TomlValue::String(String::new()))
+            .unwrap_err();
+        assert!(
+            matches!(
+                err.downcast_ref::<LibvirtError>(),
+                Some(LibvirtError::Libvirt(_))
+            ),
+            "{err}"
+        );
     }
 }

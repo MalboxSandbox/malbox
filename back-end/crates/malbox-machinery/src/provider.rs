@@ -20,7 +20,7 @@ pub use toml::Value as TomlValue;
 /// This struct holds trait objects for each capability that a provider implements.
 /// The Allocate capability is mandatory, while others are optional.
 ///
-/// This struct is created by the derive macro and should not be constructed manually.
+/// This struct is created by [`crate::register_provider!`] and should not be constructed manually.
 pub struct ProviderHandle {
     /// Provider name (e.g., "libvirt", "vmware").
     name: String,
@@ -49,7 +49,7 @@ impl ProviderHandle {
     /// Create a new provider handle with required Allocate capability.
     ///
     /// This is called by the macro-generated code. Provider authors should not
-    /// call this directly - use the `#[derive(RegisterProvider)]` macro instead.
+    /// call this directly - use [`crate::register_provider!`] instead.
     pub fn new(
         name: String,
         allocate: Arc<dyn Allocate>,
@@ -142,6 +142,85 @@ pub struct ProviderMetadata {
     /// Function to create a provider handle with capabilities.
     /// Takes provider-specific configuration as TOML value and returns a `ProviderHandle`.
     pub create: fn(&TomlValue) -> Result<ProviderHandle, Box<dyn std::error::Error + Send + Sync>>,
+}
+
+/// Register a provider and its optional machinery capabilities at compile time.
+///
+/// Every provider implements [`Allocate`]. Optional capabilities are `Snapshot`,
+/// `Clone`, `Migrate` and `GuestAccess`; the factory preserves constructor errors.
+/// The provider type needs `fn new(&TomlValue) -> Result<Self, E>` and must
+/// implement each listed capability trait.
+///
+/// # Examples
+///
+/// ```ignore
+/// malbox_machinery::register_provider!(
+///     ContainerProvider,
+///     name = "container",
+///     capabilities = [Snapshot, GuestAccess],
+/// );
+/// ```
+///
+/// Each capability may be listed once; the name must be a string literal.
+#[macro_export]
+macro_rules! register_provider {
+    // Internal rules first, so `@...` input never reaches the `ty` matcher.
+    (@validate Snapshot) => {};
+    (@validate Clone) => {};
+    (@validate Migrate) => {};
+    (@validate GuestAccess) => {};
+    (@validate $cap:ident) => {
+        compile_error!(concat!("unsupported provider capability: ", stringify!($cap)));
+    };
+    (@unique [$($seen:ident)*]) => {};
+    (@unique [$($seen:ident)*] $cap:ident $($rest:ident)*) => {
+        $($crate::register_provider!(@distinct $seen $cap);)*
+        $crate::register_provider!(@unique [$($seen)* $cap] $($rest)*);
+    };
+    (@distinct Snapshot Snapshot) => { $crate::register_provider!(@duplicate Snapshot); };
+    (@distinct Clone Clone) => { $crate::register_provider!(@duplicate Clone); };
+    (@distinct Migrate Migrate) => { $crate::register_provider!(@duplicate Migrate); };
+    (@distinct GuestAccess GuestAccess) => { $crate::register_provider!(@duplicate GuestAccess); };
+    (@distinct $a:ident $b:ident) => {};
+    (@duplicate $cap:ident) => {
+        compile_error!(concat!("duplicate provider capability: ", stringify!($cap)));
+    };
+    ($ty:ty, name = $name:literal, capabilities = [$($cap:ident),* $(,)?] $(,)?) => {
+        const _: &str = $name;
+        $($crate::register_provider!(@validate $cap);)*
+        $crate::register_provider!(@unique [] $($cap)*);
+        $crate::__submit_provider! {
+            $crate::ProviderMetadata {
+                name: $name,
+                create: |config| {
+                    let provider = ::std::sync::Arc::new(<$ty>::new(config)?);
+                    macro_rules! capability {
+                        $(($cap) => {
+                            ::std::option::Option::Some(
+                                ::std::sync::Arc::clone(&provider) as ::std::sync::Arc<dyn $crate::$cap>
+                            )
+                        };)*
+                        (Snapshot) => { ::std::option::Option::None };
+                        (Clone) => { ::std::option::Option::None };
+                        (Migrate) => { ::std::option::Option::None };
+                        (GuestAccess) => { ::std::option::Option::None };
+                    }
+                    let snapshot = capability!(Snapshot);
+                    let clone = capability!(Clone);
+                    let migrate = capability!(Migrate);
+                    let guest_access = capability!(GuestAccess);
+                    ::std::result::Result::Ok($crate::ProviderHandle::new(
+                        $name.to_owned(),
+                        provider,
+                        snapshot,
+                        clone,
+                        migrate,
+                        guest_access,
+                    ))
+                },
+            }
+        }
+    };
 }
 
 // Collect all registered providers at compile time

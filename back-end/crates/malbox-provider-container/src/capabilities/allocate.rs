@@ -357,6 +357,44 @@ mod tests {
         value
     }
 
+    #[test]
+    fn factory_preserves_capabilities_and_guest_access() {
+        // Constructing the provider must not contact the engine.
+        let socket = tempfile::NamedTempFile::new().unwrap();
+        let provider = malbox_machinery::create_provider(
+            "container",
+            &table(&[(
+                "socket",
+                TomlValue::String(format!("unix://{}", socket.path().display())),
+            )]),
+        )
+        .unwrap();
+        assert_eq!(
+            provider.list_capabilities(),
+            ["allocate", "snapshot", "guest_access"]
+        );
+        assert!(
+            provider
+                .guest_access()
+                .expect("container supports guest access")
+                .supported_transports()
+                .contains(&"docker-exec")
+        );
+    }
+
+    #[test]
+    fn factory_preserves_config_errors() {
+        let err = malbox_machinery::create_provider(
+            "container",
+            &table(&[("socket", TomlValue::String("http://invalid".into()))]),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err.downcast_ref::<ContainerError>(), Some(ContainerError::Config(message)) if message.contains("unix://")),
+            "{err}"
+        );
+    }
+
     #[tokio::test]
     async fn conflicting_image_sources_are_rejected() {
         // Never dialed: the conflict is rejected before any engine call.
