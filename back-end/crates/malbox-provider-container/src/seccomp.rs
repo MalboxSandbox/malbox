@@ -15,7 +15,7 @@ const PODMAN_DEFAULT: &str = include_str!("../seccomp/podman-default.json");
 const PROFILE_FILE: &str = "malbox-plugin-seccomp.json";
 
 /// Syscalls removed from every allow rule of the Podman default profile.
-pub const DENIED_SYSCALLS: &[&str] = &[
+pub(crate) const DENIED_SYSCALLS: &[&str] = &[
     "io_uring_setup",
     "io_uring_enter",
     "io_uring_register",
@@ -57,7 +57,7 @@ const ENOSYS: u64 = 38;
 ///
 /// Panics if the vendored profile is not valid JSON, which is fixed at
 /// compile time.
-pub fn malbox_profile() -> serde_json::Value {
+pub(crate) fn malbox_profile() -> serde_json::Value {
     let mut profile: serde_json::Value =
         serde_json::from_str(PODMAN_DEFAULT).expect("vendored seccomp profile is valid JSON");
     if let Some(rules) = profile
@@ -121,7 +121,7 @@ fn clone_rules() -> [serde_json::Value; 3] {
 /// # Errors
 ///
 /// Fails when the file cannot be written or its mode cannot be set.
-pub fn write_profile(dir: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn write_profile(dir: &Path) -> std::io::Result<PathBuf> {
     let path = dir.join(PROFILE_FILE);
     let json = serde_json::to_vec_pretty(&malbox_profile()).map_err(std::io::Error::other)?;
     std::fs::write(&path, json)?;

@@ -6,12 +6,14 @@ use bollard::query_parameters::CreateImageOptions;
 use futures::TryStreamExt;
 use tracing::info;
 
-use crate::EngineError;
+use crate::error::ContainerError;
 use crate::error::tolerate;
+
+pub(crate) mod image;
 
 /// Version-negotiated client for a Docker/Podman engine on a unix socket.
 #[derive(Clone)]
-pub struct Engine {
+pub(crate) struct Engine {
     docker: Docker,
 }
 
@@ -23,18 +25,18 @@ impl std::fmt::Debug for Engine {
 
 /// Facts about the engine relevant to sandboxing.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EngineInfo {
+pub(crate) struct EngineInfo {
     /// Whether the engine runs rootless.
-    pub rootless: bool,
+    pub(crate) rootless: bool,
     /// Names of the OCI runtimes the engine offers, sorted.
-    pub runtimes: Vec<String>,
+    pub(crate) runtimes: Vec<String>,
     /// Cgroup version (`"1"` or `"2"`), if reported.
-    pub cgroup_version: Option<String>,
+    pub(crate) cgroup_version: Option<String>,
 }
 
 impl Engine {
     /// Wrap an already version-negotiated client.
-    pub fn from_docker(docker: Docker) -> Self {
+    pub(crate) fn from_docker(docker: Docker) -> Self {
         Self { docker }
     }
 
@@ -43,7 +45,7 @@ impl Engine {
     /// # Errors
     ///
     /// Fails when the engine's `/info` request fails.
-    pub async fn info(&self) -> Result<EngineInfo, EngineError> {
+    pub(crate) async fn info(&self) -> Result<EngineInfo, ContainerError> {
         let info = self.docker.info().await?;
         let rootless = info
             .security_options
@@ -73,12 +75,12 @@ impl Engine {
     ///
     /// Fails when a `localhost/` image is missing, the pull fails, or the
     /// engine reports neither a matching digest nor an id.
-    pub async fn ensure_image(&self, reference: &str) -> Result<String, EngineError> {
+    pub(crate) async fn ensure_image(&self, reference: &str) -> Result<String, ContainerError> {
         if let Some(image) = tolerate(self.docker.inspect_image(reference).await, &[404])? {
             return pinned_reference(reference, &image);
         }
         if reference.starts_with("localhost/") {
-            return Err(EngineError::Image(format!(
+            return Err(ContainerError::Image(format!(
                 "local image {reference} not found"
             )));
         }
@@ -97,7 +99,7 @@ impl Engine {
         );
         while let Some(event) = events.try_next().await? {
             if let Some(detail) = event.error_detail {
-                return Err(EngineError::Image(
+                return Err(ContainerError::Image(
                     detail
                         .message
                         .unwrap_or_else(|| format!("pulling {reference} failed")),
@@ -112,7 +114,7 @@ impl Engine {
 
 /// Pinned reference for `reference`: the first repository digest of the
 /// same repository, else the image id.
-fn pinned_reference(reference: &str, image: &ImageInspect) -> Result<String, EngineError> {
+fn pinned_reference(reference: &str, image: &ImageInspect) -> Result<String, ContainerError> {
     let repo = repository(reference);
     image
         .repo_digests
@@ -121,7 +123,7 @@ fn pinned_reference(reference: &str, image: &ImageInspect) -> Result<String, Eng
         .find(|digest| repository(digest) == repo)
         .or(image.id.as_ref())
         .cloned()
-        .ok_or_else(|| EngineError::Image(format!("engine reported no id for {reference}")))
+        .ok_or_else(|| ContainerError::Image(format!("engine reported no id for {reference}")))
 }
 
 /// Repository part of an image reference: the text before `@`, else before

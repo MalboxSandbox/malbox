@@ -15,7 +15,7 @@ sha2.workspace = true
 hex.workspace = true
 uuid.workspace = true
 tokio.workspace = true
-malbox-container.path = "../malbox-container"
+tokio-util = { workspace = true, features = ["io"] }
 bollard = "0.21"
 bytes = "1"
 tar = "0.4"

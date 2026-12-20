@@ -6,7 +6,7 @@ use bollard::Docker;
 use bollard::query_parameters::ImportImageOptions;
 use futures::TryStreamExt;
 
-use crate::EngineError;
+use crate::error::ContainerError;
 
 /// Load the image archive at `path` and return the loaded image reference.
 ///
@@ -14,7 +14,7 @@ use crate::EngineError;
 ///
 /// Fails when the archive cannot be read, the engine rejects it, or it does
 /// not contain exactly one image.
-pub async fn import_archive(docker: &Docker, path: &Path) -> Result<String, EngineError> {
+pub(crate) async fn import_archive(docker: &Docker, path: &Path) -> Result<String, ContainerError> {
     let file = tokio::fs::File::open(path).await?;
     let body = bollard::body_try_stream(tokio_util::io::ReaderStream::new(file));
     let mut events = docker.import_image(ImportImageOptions::default(), body, None);
@@ -22,7 +22,7 @@ pub async fn import_archive(docker: &Docker, path: &Path) -> Result<String, Engi
     let mut lines = Vec::new();
     while let Some(event) = events.try_next().await? {
         if let Some(detail) = event.error_detail {
-            return Err(EngineError::Image(
+            return Err(ContainerError::Image(
                 detail
                     .message
                     .unwrap_or_else(|| "image load failed".to_string()),
@@ -41,13 +41,13 @@ pub async fn import_archive(docker: &Docker, path: &Path) -> Result<String, Engi
 /// # Errors
 ///
 /// Fails when the engine cannot inspect `image`.
-pub async fn volumes(docker: &Docker, image: &str) -> Result<Vec<String>, EngineError> {
+pub(crate) async fn volumes(docker: &Docker, image: &str) -> Result<Vec<String>, ContainerError> {
     let inspect = docker.inspect_image(image).await?;
     Ok(inspect.config.and_then(|c| c.volumes).unwrap_or_default())
 }
 
 /// Extract the single loaded image from `docker load` output lines.
-pub(crate) fn parse_loaded(lines: &[String]) -> Result<String, EngineError> {
+pub(crate) fn parse_loaded(lines: &[String]) -> Result<String, ContainerError> {
     let loaded: Vec<&str> = lines
         .iter()
         .map(|line| line.trim())
@@ -60,7 +60,7 @@ pub(crate) fn parse_loaded(lines: &[String]) -> Result<String, EngineError> {
 
     match loaded.as_slice() {
         [image] => Ok((*image).to_string()),
-        _ => Err(EngineError::Image(
+        _ => Err(ContainerError::Image(
             "archive must contain exactly one image".to_string(),
         )),
     }

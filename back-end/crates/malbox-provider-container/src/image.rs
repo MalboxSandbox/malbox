@@ -42,7 +42,7 @@ impl ContainerProvider {
 
         info!(archive = %path, %reference, "Loading image archive");
         let loaded =
-            malbox_container::image::import_archive(docker, std::path::Path::new(path)).await?;
+            crate::engine::image::import_archive(docker, std::path::Path::new(path)).await?;
         docker
             .tag_image(
                 &loaded,

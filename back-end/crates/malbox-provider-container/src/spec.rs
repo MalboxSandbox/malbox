@@ -4,10 +4,10 @@ use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::path::Path;
 
+use crate::hardened::{HardenedSpec, SpecUser};
 use bollard::models::{
     ContainerCreateBody, EndpointIpamConfig, EndpointSettings, HostConfig, NetworkingConfig,
 };
-use malbox_container::{HardenedSpec, SpecUser};
 use serde::{Deserialize, Serialize};
 
 use crate::{

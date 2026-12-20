@@ -72,13 +72,13 @@ impl ContainerProvider {
             }
             (Some(archive), None) => self.ensure_image(archive).await?,
             (None, Some(reference)) => {
-                malbox_container::Engine::from_docker(self.docker().await?.clone())
+                crate::engine::Engine::from_docker(self.docker().await?.clone())
                     .ensure_image(reference)
                     .await?
             }
         };
         if self.config.hardened.is_some() {
-            let volumes = malbox_container::image::volumes(self.docker().await?, &image).await?;
+            let volumes = crate::engine::image::volumes(self.docker().await?, &image).await?;
             if !volumes.is_empty() {
                 return Err(ContainerError::Config(format!(
                     "image {image} declares VOLUME {volumes:?}; hardened containers cannot run images with volumes"

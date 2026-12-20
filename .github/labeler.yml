@@ -42,7 +42,6 @@
       - any-glob-to-any-file:
           - 'back-end/crates/malbox-provider-*/**'
           - 'back-end/crates/malbox-machinery*/**'
-          - 'back-end/crates/malbox-container/**'
           - 'docs/machines/providers.mdx'
           - 'docs/reference/machinery/**'
           - 'docs/reference/machines/**'

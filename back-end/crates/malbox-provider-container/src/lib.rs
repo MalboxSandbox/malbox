@@ -19,9 +19,13 @@ use malbox_machinery::MachineId;
 use malbox_machinery::provider::TomlValue;
 
 mod capabilities;
+mod engine;
 mod error;
+/// Locked-down container specs for untrusted workloads.
+pub mod hardened;
 mod image;
 mod network;
+mod seccomp;
 mod session;
 mod spec;
 
@@ -215,7 +219,7 @@ impl ContainerProvider {
             .get_or_try_init(|| async {
                 let docker = self.base.clone().negotiate_version().await?;
                 let seccomp_profile = if let Some(hardened) = &self.config.hardened {
-                    let info = malbox_container::Engine::from_docker(docker.clone())
+                    let info = crate::engine::Engine::from_docker(docker.clone())
                         .info()
                         .await?;
                     if !info.rootless {
@@ -225,9 +229,7 @@ impl ContainerProvider {
                         )));
                     }
                     std::fs::create_dir_all(&hardened.seccomp_dir)?;
-                    Some(malbox_container::seccomp::write_profile(
-                        &hardened.seccomp_dir,
-                    )?)
+                    Some(crate::seccomp::write_profile(&hardened.seccomp_dir)?)
                 } else {
                     network::ensure(&docker, &self.config, &self.subnet).await?;
                     None
