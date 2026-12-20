@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use super::manifest::{ExecutionContextConfig, PluginTypeConfig};
 use super::types::{PluginEntry, PluginId};
+use malbox_plugin_core::manifest::{ExecutionContextConfig, PluginTypeConfig};
 
 /// Immutable, cheaply cloneable snapshot of all registered plugins.
 #[derive(Clone)]
@@ -103,7 +103,10 @@ impl PluginSnapshotInner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::manifest::*;
+    use malbox_plugin_core::manifest::{
+        ExecutionContextConfig, PluginInfo, PluginManifest, PluginStateConfig, PluginTypeConfig,
+        RuntimeConfig,
+    };
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::time::SystemTime;
@@ -113,14 +116,14 @@ mod tests {
         plugin_type: PluginTypeConfig,
         execution: ExecutionContextConfig,
     ) -> PluginEntry {
-        use malbox_plugin_manifest::{ResolvedRuntimeConfig, StashConfig};
+        use malbox_plugin_core::manifest::{ResolvedRuntimeConfig, StashConfig};
         let runtime = RuntimeConfig {
             state: PluginStateConfig::Ephemeral,
             execution,
             log_filter: None,
             analysis_timeout: None,
             stash: StashConfig::default(),
-            auto_collect: malbox_plugin_manifest::AutoCollectConfig::default(),
+            auto_collect: malbox_plugin_core::manifest::AutoCollectConfig::default(),
             python: None,
         };
         PluginEntry {
@@ -143,28 +146,28 @@ mod tests {
                 parameters: std::collections::BTreeMap::default(),
                 runtime,
                 data: std::collections::BTreeMap::default(),
-                capabilities: malbox_plugin_manifest::Capabilities::default(),
+                capabilities: malbox_plugin_core::manifest::Capabilities::default(),
                 connector: None,
-                detonation: malbox_plugin_manifest::DetonationConfig::default(),
+                detonation: malbox_plugin_core::manifest::DetonationConfig::default(),
                 build: None,
             },
             binary_path: PathBuf::from(format!("/plugins/{name}/{name}")),
             plugin_dir: PathBuf::from(format!("/plugins/{name}")),
             registered_at: SystemTime::now(),
-            api: malbox_plugin_manifest::api::PLUGIN_API,
-            launch: crate::registry::types::Launch::Process {
+            api: malbox_plugin_core::api::PLUGIN_API,
+            launch: crate::discovery::types::Launch::Process {
                 program: PathBuf::from(format!("/plugins/{name}/{name}")),
                 interpreter: None,
             },
-            pool: crate::registry::types::PoolPolicy {
+            pool: crate::discovery::types::PoolPolicy {
                 min: 0,
                 max: 1,
                 recycle_after: None,
             },
             fingerprint: String::new(),
-            pins: malbox_plugin_manifest::Pins::default(),
+            pins: malbox_plugin_core::manifest::Pins::default(),
             jobs: std::collections::BTreeSet::from([
-                malbox_plugin_transport::jobs::PluginJob::AnalyzeArtifact,
+                malbox_plugin_core::jobs::PluginJob::AnalyzeArtifact,
             ]),
         }
     }

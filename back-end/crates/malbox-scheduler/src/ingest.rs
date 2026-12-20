@@ -10,12 +10,12 @@ use malbox_database::repositories::plugin_reports::{
     self, DbClassification, DbConfidence, InsertPluginReport,
 };
 use malbox_database::repositories::tasks::Task;
-use malbox_plugin_internal::manager::handle::{OutputFormat, PluginOutput};
-use malbox_plugin_sdk::report::{
+use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
+use malbox_plugin_core::report::{
     Classification, Confidence, MIN_SUPPORTED_SCHEMA_VERSION, Report, SCHEMA_VERSION,
 };
-use malbox_plugin_transport::artifact::{ArtifactMeta, ArtifactRelation};
-use malbox_plugin_transport::{DROP_RESULT_NAME, REPORT_RESULT_NAME, SHARED_RESULT_NAME};
+use malbox_plugin_core::{DROP_RESULT_NAME, REPORT_RESULT_NAME, SHARED_RESULT_NAME};
+use malbox_plugin_manager::manager::handle::{OutputFormat, PluginOutput};
 use malbox_utils::hashing;
 use serde_json::{Map, Value};
 use tracing::warn;

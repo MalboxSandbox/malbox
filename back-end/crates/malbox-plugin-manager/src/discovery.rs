@@ -1,5 +1,4 @@
 pub mod error;
-pub mod manifest;
 mod scanner;
 pub mod settings;
 pub mod snapshot;

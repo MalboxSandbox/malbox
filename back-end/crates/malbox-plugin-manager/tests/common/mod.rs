@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use malbox_plugin_internal::manager::PluginManager;
-use malbox_plugin_internal::manager::ipc_reactor::{IpcReactor, IpcReactorHandle};
-use malbox_plugin_internal::registry::PluginRegistry;
-use malbox_plugin_internal::transport::daemon::GuestClientTls;
+use malbox_plugin_manager::discovery::PluginRegistry;
+use malbox_plugin_manager::manager::PluginManager;
+use malbox_plugin_manager::manager::ipc_reactor::{IpcReactor, IpcReactorHandle};
+use malbox_plugin_transport::daemon::GuestClientTls;
 use malbox_plugin_wasm::{MemoryStore, Runtime, WasmSettings};
 use tokio_util::sync::CancellationToken;
 

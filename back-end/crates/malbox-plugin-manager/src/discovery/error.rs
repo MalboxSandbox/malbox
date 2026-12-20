@@ -1,7 +1,7 @@
 //! Error types raised while discovering and watching plugins on disk.
 
-use malbox_plugin_manifest::ManifestError;
-use malbox_plugin_manifest::api::IncompatibleApi;
+use malbox_plugin_core::api::IncompatibleApi;
+use malbox_plugin_core::manifest::ManifestError;
 use std::path::PathBuf;
 use thiserror::Error;
 

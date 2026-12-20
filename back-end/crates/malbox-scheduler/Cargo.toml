@@ -12,13 +12,11 @@ malbox-machinery = { workspace = true }
 malbox-resources = { workspace = true }
 malbox-guest = { workspace = true, features = ["profile", "build", "launch"] }
 getrandom = { workspace = true }
-malbox-plugin-internal = { path = "../malbox-plugin-internal" }
-malbox-plugin-manifest = { path = "../malbox-plugin-manifest" }
-malbox-pki = { path = "../malbox-pki" }
-malbox-plugin-sdk = { path = "../malbox-plugin-sdk" }
-malbox-plugin-transport = { path = "../malbox-plugin-transport" }
-malbox-utils = { path = "../malbox-utils" }
-malbox-identify = { path = "../malbox-identify" }
+malbox-plugin-manager = { workspace = true }
+malbox-plugin-core = { workspace = true, features = ["manifest"] }
+malbox-plugin-transport = { workspace = true, features = ["grpc"] }
+malbox-utils = { workspace = true, features = ["blob", "hashing"] }
+malbox-file-identification = { workspace = true }
 arc-swap = "1.9.1"
 async-trait.workspace = true
 futures.workspace = true

@@ -13,19 +13,19 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use malbox_config::plugins::{PluginDefaults, PluginOverride};
-use malbox_plugin_manifest::api::{ApiVersion, check_compatible};
-use malbox_plugin_manifest::binary::{parse_plugin_manifest, resolve_plugin_api};
-use malbox_plugin_manifest::{Pins, parse_egress, read_pins};
+use malbox_plugin_core::api::{ApiVersion, check_compatible};
+use malbox_plugin_core::data::parse_egress;
+use malbox_plugin_core::jobs::{DESCRIBE_FLAG, PluginJob, PluginJobs};
+use malbox_plugin_core::manifest::binary::{parse_plugin_manifest, resolve_plugin_api};
+use malbox_plugin_core::manifest::{
+    ExecutionContextConfig, PINS_FILE, Pins, PluginManifest, PluginStateConfig, PluginTypeConfig,
+};
 use malbox_plugin_transport::env::{DATA_DIR_NAME, PLUGIN_DIR};
-use malbox_plugin_transport::jobs::{DESCRIBE_FLAG, PluginJob, PluginJobs};
 use malbox_plugin_wasm::Grants;
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
 use super::error::ScanError;
-use super::manifest::{
-    ExecutionContextConfig, PluginManifest, PluginStateConfig, PluginTypeConfig,
-};
 use super::settings::RegistrySettings;
 use super::types::{Launch, PluginEntry, PluginId, PoolPolicy};
 
@@ -112,12 +112,12 @@ impl Scanner {
 
         let binary_path = manifest.entry_point(dir);
         let runtime_config =
-            malbox_plugin_manifest::ResolvedRuntimeConfig::from_raw(&manifest.runtime);
+            malbox_plugin_core::manifest::ResolvedRuntimeConfig::from_raw(&manifest.runtime);
         runtime_config
             .validate()
             .map_err(|e| invalid(format!("invalid runtime config: {e}")))?;
 
-        let pins = read_pins(dir).map_err(|e| invalid(e.to_string()))?;
+        let pins = read_pins(dir).map_err(invalid)?;
         let plugins = &self.settings.plugins;
         let overrides = plugins.overrides.get(name);
         let (launch, api) = self.resolve_launch(dir, &manifest, &binary_path, overrides)?;
@@ -575,13 +575,62 @@ fn check_binary(
     Ok(())
 }
 
+/// Read the pins of the plugin in `plugin_dir`; no file means nothing pinned.
+fn read_pins(plugin_dir: &Path) -> Result<Pins, String> {
+    let path = plugin_dir.join(PINS_FILE);
+    let bad = |reason: String| format!("bad pins record {}: {reason}", path.display());
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Pins::default()),
+        Err(e) => return Err(bad(e.to_string())),
+    };
+    serde_json::from_str(&text).map_err(|e| bad(format!("malformed JSON: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use malbox_config::plugins::PluginOverride;
-    use malbox_plugin_manifest::{ConnectorConfig, DEFAULT_WASM_MEMORY_MB, write_pins};
+    use malbox_plugin_core::manifest::{ConnectorConfig, DEFAULT_WASM_MEMORY_MB};
     use std::os::unix::fs::PermissionsExt;
     use tempfile::TempDir;
+
+    /// Store `pins` as the plugin's pins record.
+    fn store_pins(dir: &Path, pins: &Pins) {
+        std::fs::write(dir.join(PINS_FILE), serde_json::to_vec(pins).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn missing_pins_record_pins_nothing() {
+        let tmp = TempDir::new().unwrap();
+        assert_eq!(read_pins(tmp.path()).unwrap(), Pins::default());
+    }
+
+    #[test]
+    fn pins_record_round_trips() {
+        let tmp = TempDir::new().unwrap();
+        let mut pins = Pins::default();
+        pins.datasets.insert("rules".into(), "ab".repeat(32));
+        store_pins(tmp.path(), &pins);
+        assert_eq!(read_pins(tmp.path()).unwrap(), pins);
+    }
+
+    #[test]
+    fn malformed_pins_record_is_invalid() {
+        let tmp = TempDir::new().unwrap();
+        let dir = create_plugin_dir(tmp.path(), "ds", &valid_manifest("ds"));
+        std::fs::write(dir.join(PINS_FILE), "{").unwrap();
+        match scanner().scan_one(&dir) {
+            Err(ScanError::Invalid { reason, .. }) => assert!(
+                reason.starts_with(&format!(
+                    "bad pins record {}: malformed JSON: ",
+                    dir.join(PINS_FILE).display()
+                )),
+                "{reason}"
+            ),
+            other => panic!("expected Invalid, got {other:?}"),
+        }
+    }
 
     /// A scanner resolving plugins against `configure`d settings.
     fn scanner_with(configure: impl FnOnce(&mut RegistrySettings)) -> Scanner {
@@ -827,7 +876,7 @@ execution = "exclusive"
             "{}\n[detonation]\nhelper = {{ linux-x64 = \"h\" }}\n",
             guest_manifest("guest-detonator").replace(
                 "api = \"3.0\"",
-                &format!("api = \"{}\"", malbox_plugin_manifest::api::PLUGIN_API)
+                &format!("api = \"{}\"", malbox_plugin_core::api::PLUGIN_API)
             )
         );
         std::fs::write(dir.join("plugin.toml"), manifest).unwrap();
@@ -841,7 +890,7 @@ execution = "exclusive"
         std::fs::write(dir.join("h"), b"\x7fELF").unwrap();
         let entry = scanner().scan_one(&dir).unwrap();
         assert!(matches!(entry.launch, Launch::Guest));
-        assert_eq!(entry.api, malbox_plugin_manifest::api::PLUGIN_API);
+        assert_eq!(entry.api, malbox_plugin_core::api::PLUGIN_API);
         assert_eq!(entry.jobs, BTreeSet::from([PluginJob::CreateProcess]));
     }
 
@@ -1104,7 +1153,7 @@ requirements = "requirements.txt"
             std::fs::create_dir_all(dir.join(DATA_DIR_NAME).join("rules")).unwrap();
             let mut pins = Pins::default();
             pins.datasets.insert("rules".to_owned(), sha.to_owned());
-            write_pins(&dir, &pins).unwrap();
+            store_pins(&dir, &pins);
             scanner().scan_one(&dir).unwrap().fingerprint
         };
 
@@ -1148,7 +1197,7 @@ requirements = "requirements.txt"
         std::fs::create_dir_all(dir.join(DATA_DIR_NAME).join("rules")).unwrap();
         let mut pins = Pins::default();
         pins.datasets.insert("rules".to_owned(), "b".repeat(64));
-        write_pins(&dir, &pins).unwrap();
+        store_pins(&dir, &pins);
         match scanner().scan_one(&dir) {
             Err(ScanError::Invalid { reason, .. }) => assert_eq!(
                 reason,
@@ -1205,7 +1254,7 @@ rate = ["30/min"]
         assert_eq!(grants.secrets, ["auth_key"]);
         assert_eq!(
             grants.rate,
-            [malbox_plugin_manifest::RateLimit {
+            [malbox_plugin_core::manifest::RateLimit {
                 count: 30,
                 window_secs: 60
             }]

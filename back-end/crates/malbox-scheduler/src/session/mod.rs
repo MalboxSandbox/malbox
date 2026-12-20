@@ -17,10 +17,11 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use malbox_database::repositories::machinery::MachinePlatform;
-use malbox_guest_profile::DetonationNames;
-use malbox_launch::{LaunchOutcome, LaunchSpec, WaitOutcome};
-use malbox_plugin_internal::manager::handle::{EventSink, PluginEvent, PluginOutput};
-use malbox_plugin_transport::jobs::{PluginJob, PluginJobs};
+use malbox_guest::build::VariantStore;
+use malbox_guest::launch::{LaunchOutcome, LaunchSpec, WaitOutcome};
+use malbox_guest::profile::DetonationNames;
+use malbox_plugin_core::jobs::{PluginJob, PluginJobs};
+use malbox_plugin_manager::manager::handle::{EventSink, PluginEvent, PluginOutput};
 use malbox_plugin_transport::session::{SessionEvent, SessionRequest};
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};

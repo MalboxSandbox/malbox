@@ -21,11 +21,11 @@ use malbox_database::repositories::jobs::{self, Job, NewJob};
 use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_database::repositories::samples::{self, Sample};
 use malbox_database::repositories::tasks::{self, Task, TaskState, TaskVisibility};
-use malbox_identify::{Identification, Identify, IdentifyTrace};
-use malbox_plugin_internal::manager::handle::{OutputFormat, PluginOutput, TaskProgress};
-use malbox_plugin_manifest::{ConnectorConfig, Stage};
-use malbox_plugin_transport::artifact::{ArtifactMeta, ArtifactRelation};
-use malbox_plugin_transport::job_config;
+use malbox_file_identification::{Identification, Identify, IdentifyTrace};
+use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
+use malbox_plugin_core::job_config;
+use malbox_plugin_core::manifest::{ConnectorConfig, Stage};
+use malbox_plugin_manager::manager::handle::{OutputFormat, PluginOutput, TaskProgress};
 use malbox_scheduler::fetch::FetchError;
 use malbox_scheduler::routing::anchored;
 use malbox_scheduler::{

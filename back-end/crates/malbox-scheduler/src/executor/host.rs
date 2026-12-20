@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use malbox_database::repositories::jobs::{self, Job};
-use malbox_plugin_internal::manager::handle::{OutputFormat, PluginOutput};
-use malbox_plugin_manifest::ConnectorConfig;
-use malbox_plugin_transport::{DEFER_RESULT_NAME, job_config};
+use malbox_plugin_core::manifest::ConnectorConfig;
+use malbox_plugin_core::{DEFER_RESULT_NAME, job_config};
+use malbox_plugin_manager::manager::handle::{OutputFormat, PluginOutput};
 use malbox_utils::blob::StorageError;
 use tokio::task::JoinSet;
 use tracing::{debug, warn};
@@ -210,7 +210,7 @@ mod tests {
     use super::*;
     use crate::runner::JobRunError;
     use async_trait::async_trait;
-    use malbox_plugin_internal::manager::handle::PluginOutput;
+    use malbox_plugin_manager::manager::handle::PluginOutput;
     use tokio_util::sync::CancellationToken;
 
     struct TwoSlots;

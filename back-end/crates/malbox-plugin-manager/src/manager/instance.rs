@@ -17,12 +17,12 @@ use nix::unistd::Pid;
 use tokio::sync::Mutex;
 use tracing::{debug, warn};
 
+use crate::discovery::types::{PluginEntry, PluginId};
 use crate::manager::error::{ManagerError, Result};
 use crate::manager::handle::{PluginOutput, TaskObservers};
 use crate::manager::limits::RPC_LIMITS;
 use crate::manager::workload::{Channel, Workload};
-use crate::registry::types::{PluginEntry, PluginId};
-use crate::transport::daemon::GrpcClient;
+use malbox_plugin_transport::daemon::GrpcClient;
 
 /// Lifecycle state machine for a plugin instance.
 ///

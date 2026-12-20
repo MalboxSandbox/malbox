@@ -1,5 +1,5 @@
 use malbox_database::error::DatabaseError;
-use malbox_plugin_internal::manager::error::ManagerError;
+use malbox_plugin_manager::manager::error::ManagerError;
 use malbox_resources::ResourceError;
 use malbox_utils::blob::StorageError;
 use thiserror::Error;

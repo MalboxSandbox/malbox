@@ -8,15 +8,15 @@ edition = "2024"
 
 [dependencies]
 utoipa.workspace = true
-malbox-auth = { path = "../malbox-auth" }
-malbox-database = { path = "../malbox-database" }
-malbox-utils = { path = "../malbox-utils" }
-malbox-identify = { path = "../malbox-identify" }
-malbox-config = { path = "../malbox-config" }
-malbox-resources = { path = "../malbox-resources" }
-malbox-plugin-internal = { path = "../malbox-plugin-internal" }
-malbox-plugin-registry = { path = "../malbox-plugin-registry" }
-malbox-installer = { path = "../malbox-installer" }
+malbox-auth = { workspace = true }
+malbox-database = { workspace = true }
+malbox-utils = { workspace = true, features = ["blob", "hashing"] }
+malbox-file-identification = { workspace = true }
+malbox-config = { workspace = true }
+malbox-resources = { workspace = true }
+malbox-plugin-manager = { workspace = true }
+malbox-plugin-registry = { workspace = true }
+malbox-installer = { workspace = true }
 semver = { workspace = true }
 malbox-plugin-core = { workspace = true, features = ["manifest"] }
 malbox-scheduler = { workspace = true }

@@ -9,18 +9,18 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use malbox_plugin_transport::artifact::ArtifactMeta;
+use malbox_plugin_core::artifact::ArtifactMeta;
 use tokio::sync::{Mutex, oneshot};
 use tracing::{debug, instrument};
 
+use crate::discovery::types::{PluginEntry, PluginId, PoolPolicy};
 use crate::manager::error::{ManagerError, Result};
 use crate::manager::instance::{PluginInstance, PluginLifecycle, stop_instance};
 use crate::manager::pool::Pool;
-use crate::registry::manifest::PluginStateConfig;
-use crate::registry::types::{PluginEntry, PluginId, PoolPolicy};
-use crate::transport::daemon::GrpcClient;
-use crate::transport::error::TransportError;
-use crate::transport::grpc::proto;
+use malbox_plugin_core::manifest::PluginStateConfig;
+use malbox_plugin_transport::daemon::GrpcClient;
+use malbox_plugin_transport::error::TransportError;
+use malbox_plugin_transport::grpc::proto;
 
 /// Format of a plugin output payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,7 +135,7 @@ pub trait SessionHandler: Send + Sync {
 pub struct TaskObservers {
     /// Fires on the plugin's first READY message with the jobs it reports.
     /// Only guest plugins send READY; host runtimes drop it.
-    pub ready: Option<oneshot::Sender<malbox_plugin_transport::jobs::PluginJobs>>,
+    pub ready: Option<oneshot::Sender<malbox_plugin_core::jobs::PluginJobs>>,
     /// Receives every progress update the plugin reports during the run.
     pub progress: Option<ProgressSink>,
     /// Receives every session event the plugin publishes during the run.
@@ -318,7 +318,7 @@ impl PluginHandle {
     }
 
     /// Ask a guest detonator plugin to create the sample process described
-    /// by `spec_json` (a JSON-encoded `malbox_launch::LaunchSpec`).
+    /// by `spec_json` (a JSON-encoded `malbox_guest::launch::LaunchSpec`).
     ///
     /// # Errors
     ///

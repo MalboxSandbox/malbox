@@ -9,7 +9,7 @@ use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
 
 use crate::manager::ipc_reactor::IpcReactorHandle;
-use crate::transport::daemon::GrpcClient;
+use malbox_plugin_transport::daemon::GrpcClient;
 
 /// What runs the plugin process.
 pub(crate) enum Workload {

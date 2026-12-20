@@ -10,9 +10,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use malbox_guest::launch::{LaunchOutcome, LaunchSpec, WaitOutcome};
 use malbox_machinery::{ExecOptions, GuestSession};
-use malbox_plugin_internal::transport::daemon::{
-    ExecMode, GrpcClient, GuestClientTls, GuestEndpoint,
-};
+use malbox_plugin_transport::daemon::{ExecMode, GrpcClient, GuestClientTls, GuestEndpoint};
 
 use super::reboot;
 use tracing::warn;

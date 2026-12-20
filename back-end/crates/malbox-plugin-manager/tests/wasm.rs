@@ -11,12 +11,12 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use common::LiveManager;
-use malbox_plugin_internal::manager::error::ManagerError;
-use malbox_plugin_internal::manager::handle::{OutputFormat, TaskObservers};
-use malbox_plugin_internal::registry::PluginRegistry;
-use malbox_plugin_internal::registry::settings::RegistrySettings;
-use malbox_plugin_internal::registry::types::{Launch, PluginId};
-use malbox_plugin_transport::job_config;
+use malbox_plugin_core::job_config;
+use malbox_plugin_manager::discovery::PluginRegistry;
+use malbox_plugin_manager::discovery::settings::RegistrySettings;
+use malbox_plugin_manager::discovery::types::{Launch, PluginId};
+use malbox_plugin_manager::manager::error::ManagerError;
+use malbox_plugin_manager::manager::handle::{OutputFormat, TaskObservers};
 use tempfile::TempDir;
 
 const TIMEOUT: Duration = Duration::from_secs(30);

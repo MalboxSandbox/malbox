@@ -13,7 +13,7 @@ use std::time::Duration;
 use malbox_database::repositories::artifacts::TaskArtifact;
 use malbox_database::repositories::jobs::Job;
 use malbox_database::repositories::tasks::TaskState;
-use malbox_plugin_internal::manager::handle::{ProgressSink, TaskProgress};
+use malbox_plugin_manager::manager::handle::{ProgressSink, TaskProgress};
 use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
 use tokio::time::Instant;

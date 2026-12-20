@@ -5,9 +5,9 @@ mod common;
 use std::sync::Arc;
 
 use common::LiveManager;
-use malbox_plugin_internal::manager::error::ManagerError;
-use malbox_plugin_internal::registry::PluginRegistry;
-use malbox_plugin_internal::registry::types::PluginId;
+use malbox_plugin_manager::discovery::PluginRegistry;
+use malbox_plugin_manager::discovery::types::PluginId;
+use malbox_plugin_manager::manager::error::ManagerError;
 use tempfile::TempDir;
 use tokio::time::Duration;
 

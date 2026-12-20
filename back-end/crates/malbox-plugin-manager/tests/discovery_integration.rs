@@ -1,6 +1,6 @@
 //! Integration test for the plugin registry end-to-end flow.
 
-use malbox_plugin_internal::registry::PluginRegistry;
+use malbox_plugin_manager::discovery::PluginRegistry;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;

@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use malbox_plugin_transport::MAX_SESSION_EVENT_BYTES;
-use malbox_plugin_transport::jobs::PluginJobs;
+use malbox_plugin_core::MAX_SESSION_EVENT_BYTES;
+use malbox_plugin_core::jobs::PluginJobs;
 use malbox_plugin_wasm::{OutputLimits, RunError, RunRequest};
 
 use prost::Message as _;
@@ -14,6 +14,7 @@ use tokio_stream::{Stream, StreamExt as _};
 use tonic::Status;
 use tracing::{debug, info, warn};
 
+use crate::discovery::types::PluginId;
 use crate::manager::error::{ManagerError, Result};
 use crate::manager::handle::{
     EventSink, OutputFormat, PluginEvent, PluginOutput, TaskObservers, TaskProgress,
@@ -21,10 +22,9 @@ use crate::manager::handle::{
 };
 use crate::manager::limits::{OutputBudget, RpcLimits, sanitize_name};
 use crate::manager::workload::Channel;
-use crate::registry::types::PluginId;
-use crate::transport::daemon::GrpcClient;
-use crate::transport::grpc::conversions::artifact_meta_from_proto;
-use crate::transport::grpc::proto::{self, ResultKind};
+use malbox_plugin_transport::daemon::GrpcClient;
+use malbox_plugin_transport::grpc::conversions::artifact_meta_from_proto;
+use malbox_plugin_transport::grpc::proto::{self, ResultKind};
 
 /// How long an rpc health check may take before the plugin counts as unresponsive.
 const RPC_HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
@@ -376,8 +376,8 @@ async fn pull_result_chunks(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transport::daemon::{GuestClientTls, GuestEndpoint};
-    use crate::transport::plugin::{
+    use malbox_plugin_transport::daemon::{GuestClientTls, GuestEndpoint};
+    use malbox_plugin_transport::plugin::{
         LogEntryStream, PluginService, PluginServiceServer, ResultChunkStream, TaskResultStream,
         guest_server_tls,
     };
@@ -396,9 +396,7 @@ mod tests {
         assert!(ready_jobs(&id, b"").jobs.is_empty(), "no payload, no jobs");
         assert_eq!(
             ready_jobs(&id, br#"{"jobs":["create_process"]}"#).jobs,
-            std::collections::BTreeSet::from([
-                malbox_plugin_transport::jobs::PluginJob::CreateProcess
-            ])
+            std::collections::BTreeSet::from([malbox_plugin_core::jobs::PluginJob::CreateProcess])
         );
         assert!(
             ready_jobs(&id, b"\xffnot json").jobs.is_empty(),
@@ -620,7 +618,7 @@ mod tests {
     #[tokio::test]
     async fn stalled_result_pull_times_out() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let pki = malbox_pki::GuestPki::load_or_create(dir.path()).expect("guest CA");
+        let pki = malbox_guest::pki::GuestPki::load_or_create(dir.path()).expect("guest CA");
         let cert = pki.issue_guest_server("guest.test").expect("server cert");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await

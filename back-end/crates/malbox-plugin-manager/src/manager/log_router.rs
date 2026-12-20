@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use tokio::task::JoinHandle;
 use tracing::{debug, error, info, trace, warn};
 
-use crate::registry::types::PluginId;
-use crate::transport::grpc::proto;
+use crate::discovery::types::PluginId;
+use malbox_plugin_transport::grpc::proto;
 
 /// Spawn a background task that consumes a guest plugin's log stream.
 ///

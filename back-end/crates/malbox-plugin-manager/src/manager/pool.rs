@@ -1,5 +1,5 @@
 //! Instance pools: every registered host plugin runs as between `min` and
-//! `max` instances of its [`PoolPolicy`](crate::registry::types::PoolPolicy),
+//! `max` instances of its [`PoolPolicy`](crate::discovery::types::PoolPolicy),
 //! each serving one task at a time.
 
 use std::sync::Arc;

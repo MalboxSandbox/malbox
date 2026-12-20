@@ -20,15 +20,15 @@ use malbox_guest::launch::{LaunchOutcome, LaunchSpec};
 use malbox_machinery::{
     Machine as RuntimeMachine, MachineEndpoint, MachineId, MachineState, Platform,
 };
-use malbox_plugin_internal::manager::PluginManager;
-use malbox_plugin_internal::manager::error::ManagerError;
-use malbox_plugin_internal::manager::handle::{
+use malbox_plugin_core::jobs::PluginJob;
+use malbox_plugin_core::{REPORT_RESULT_NAME, SAMPLE_RESULT_NAME, job_config};
+use malbox_plugin_manager::discovery::types::PluginId;
+use malbox_plugin_manager::manager::PluginManager;
+use malbox_plugin_manager::manager::error::ManagerError;
+use malbox_plugin_manager::manager::handle::{
     OutputFormat, PluginHandle, PluginOutput, SessionHandler, TaskObservers,
 };
-use malbox_plugin_internal::registry::types::PluginId;
-use malbox_plugin_internal::transport::daemon::GuestEndpoint;
-use malbox_plugin_transport::jobs::PluginJob;
-use malbox_plugin_transport::{REPORT_RESULT_NAME, SAMPLE_RESULT_NAME, job_config};
+use malbox_plugin_transport::daemon::GuestEndpoint;
 use malbox_resources::{AcquireOutcome, MachinePool, MachineRequest, ResolvedTransport};
 use thiserror::Error;
 use tokio::sync::{Semaphore, oneshot};

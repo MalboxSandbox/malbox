@@ -7,11 +7,9 @@ use axum::{
     response::IntoResponse,
 };
 use malbox_database::PgPool;
-use malbox_plugin_internal::registry::manifest::{
-    ExecutionContextConfig, PluginStateConfig, PluginTypeConfig,
-};
-use malbox_plugin_internal::registry::types::{Launch, PluginEntry};
-use malbox_plugin_transport::api::ApiVersion;
+use malbox_plugin_core::api::ApiVersion;
+use malbox_plugin_core::manifest::{ExecutionContextConfig, PluginStateConfig, PluginTypeConfig};
+use malbox_plugin_manager::discovery::types::{Launch, PluginEntry};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;

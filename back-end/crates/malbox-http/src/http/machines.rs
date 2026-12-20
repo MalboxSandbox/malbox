@@ -258,8 +258,8 @@ async fn provision_machine(
     let mut guest_binaries = BTreeMap::new();
     if !plugin_names.is_empty() {
         let registry_snapshot = state.plugin_registry.snapshot();
-        let guest_plugins = registry_snapshot
-            .by_type(malbox_plugin_internal::registry::manifest::PluginTypeConfig::Guest);
+        let guest_plugins =
+            registry_snapshot.by_type(malbox_plugin_core::manifest::PluginTypeConfig::Guest);
         for name in &plugin_names {
             let found = guest_plugins
                 .iter()

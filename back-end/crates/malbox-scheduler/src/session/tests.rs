@@ -6,8 +6,8 @@ use std::sync::Mutex;
 use serde_json::json;
 use tokio::sync::Notify;
 
-use malbox_plugin_internal::manager::handle::SessionHandler;
-use malbox_plugin_internal::registry::types::PluginId;
+use malbox_plugin_manager::discovery::types::PluginId;
+use malbox_plugin_manager::manager::handle::SessionHandler;
 use malbox_plugin_transport::session::SessionResponse;
 
 use super::host::{Handler, refusal};
@@ -271,7 +271,7 @@ fn boot_report(boot: u32) -> PluginOutput {
     PluginOutput {
         result_name: "report".into(),
         data: serde_json::to_vec(&report).expect("report encodes"),
-        format: malbox_plugin_internal::manager::handle::OutputFormat::Json,
+        format: malbox_plugin_manager::manager::handle::OutputFormat::Json,
         artifact: None,
     }
 }

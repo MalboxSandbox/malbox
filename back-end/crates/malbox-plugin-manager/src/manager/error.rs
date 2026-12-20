@@ -2,9 +2,9 @@
 
 use thiserror::Error;
 
-use crate::registry::types::PluginId;
-use crate::transport::error::TransportError;
-use malbox_plugin_transport::api::IncompatibleApi;
+use crate::discovery::types::PluginId;
+use malbox_plugin_core::api::IncompatibleApi;
+use malbox_plugin_transport::error::TransportError;
 
 /// Failure while spawning, acquiring, or running a plugin instance.
 #[derive(Debug, Error)]

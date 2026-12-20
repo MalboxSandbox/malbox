@@ -6,9 +6,9 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use malbox_database::repositories::machinery::MachinePlatform;
-use malbox_plugin_internal::manager::handle::{OutputFormat, PluginOutput};
-use malbox_plugin_sdk::report::{Report, Section, Verdict};
-use malbox_plugin_transport::REPORT_RESULT_NAME;
+use malbox_plugin_core::REPORT_RESULT_NAME;
+use malbox_plugin_core::report::{Report, Section, Verdict};
+use malbox_plugin_manager::manager::handle::{OutputFormat, PluginOutput};
 use serde_json::json;
 use tokio::net::TcpStream;
 use tokio::time::Instant;

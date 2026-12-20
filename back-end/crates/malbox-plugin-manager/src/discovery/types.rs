@@ -6,9 +6,9 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use malbox_plugin_manifest::api::ApiVersion;
-use malbox_plugin_manifest::{Pins, ResolvedRuntimeConfig};
-use malbox_plugin_transport::jobs::PluginJob;
+use malbox_plugin_core::api::ApiVersion;
+use malbox_plugin_core::jobs::PluginJob;
+use malbox_plugin_core::manifest::{Pins, ResolvedRuntimeConfig};
 
 /// Unique identifier for a plugin, derived from its manifest name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -39,7 +39,7 @@ pub struct PluginEntry {
     /// Identifier derived from the manifest's plugin name.
     pub id: PluginId,
     /// Parsed `plugin.toml` contents.
-    pub manifest: super::manifest::PluginManifest,
+    pub manifest: malbox_plugin_core::manifest::PluginManifest,
     /// Resolved path of the plugin executable.
     pub binary_path: PathBuf,
     /// Directory containing the plugin's manifest and binary.

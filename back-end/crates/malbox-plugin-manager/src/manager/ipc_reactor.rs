@@ -19,10 +19,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, error, info, warn};
 
-use malbox_plugin_transport::api::{
-    ApiVersion, PLUGIN_API, PLUGIN_API_MIN_SUPPORTED, check_compatible,
-};
-use malbox_plugin_transport::artifact::ArtifactMeta;
+use malbox_plugin_core::api::{ApiVersion, PLUGIN_API, PLUGIN_API_MIN_SUPPORTED, check_compatible};
+use malbox_plugin_core::artifact::ArtifactMeta;
 use malbox_plugin_transport::error::TransportError;
 use malbox_plugin_transport::ipc::headers::{
     EventKind, FLAG_HAS_MORE_CHUNKS, FLAG_IS_FINAL, ResponseKind, ResultFormat, TaskRequestHeader,
@@ -40,11 +38,11 @@ use malbox_plugin_transport::messages::events::Event;
 use malbox_plugin_transport::session::SessionResponse;
 use malbox_plugin_transport::traits::TransportEmitter;
 
+use crate::discovery::types::PluginId;
 use crate::manager::error::{ManagerError, Result};
 use crate::manager::handle::{
     OutputFormat, PluginOutput, ProgressSink, SessionHandler, forward_progress,
 };
-use crate::registry::types::PluginId;
 
 /// Tick driving deadline sweeps and disconnect detection. Data-path latency
 /// does not depend on this: every send is followed by a notify wake.

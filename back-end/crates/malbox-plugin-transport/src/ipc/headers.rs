@@ -105,7 +105,7 @@ pub const FLAG_HAS_MORE_CHUNKS: u8 = 0b0000_0010;
 #[repr(u8)]
 #[expect(
     clippy::exhaustive_enums,
-    reason = "wire protocol discriminant matched exhaustively by malbox-plugin-internal's IPC reactor"
+    reason = "wire protocol discriminant matched exhaustively by malbox-plugin-manager's IPC reactor"
 )]
 pub enum ResponseKind {
     /// A (possibly chunked) plugin result payload.

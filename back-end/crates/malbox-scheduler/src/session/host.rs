@@ -9,9 +9,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use malbox_launch::LaunchSpec;
-use malbox_plugin_internal::manager::handle::SessionHandler;
-use malbox_plugin_internal::registry::types::PluginId;
+use malbox_guest::launch::LaunchSpec;
+use malbox_plugin_manager::discovery::types::PluginId;
+use malbox_plugin_manager::manager::handle::SessionHandler;
 use malbox_plugin_transport::session::{SessionEvent, SessionRequest, SessionResponse};
 use serde_json::json;
 use tokio::sync::oneshot;

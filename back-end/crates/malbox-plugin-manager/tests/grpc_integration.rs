@@ -1,17 +1,15 @@
 //! Integration tests for the daemon gRPC client against an in-process guest
 //! plugin server, including the mutual-TLS handshake in both directions.
 
-use malbox_pki::GuestPki;
-use malbox_plugin_internal::transport::daemon::{
-    GrpcClient, GuestClientTls, GuestEndpoint, LogReplay,
-};
-use malbox_plugin_internal::transport::grpc::proto;
-use malbox_plugin_internal::transport::grpc::proto::plugin_service_client::PluginServiceClient;
-use malbox_plugin_internal::transport::plugin::{
+use malbox_guest::pki::GuestPki;
+use malbox_plugin_core::api::{ApiVersion, PLUGIN_API, check_compatible};
+use malbox_plugin_transport::daemon::{GrpcClient, GuestClientTls, GuestEndpoint, LogReplay};
+use malbox_plugin_transport::grpc::proto;
+use malbox_plugin_transport::grpc::proto::plugin_service_client::PluginServiceClient;
+use malbox_plugin_transport::plugin::{
     FileChunkStream, GuestAgentService, GuestAgentServiceServer, LogEntryStream, PluginService,
     PluginServiceServer, ResultChunkStream, TaskResultStream, guest_server_tls,
 };
-use malbox_plugin_transport::api::{ApiVersion, PLUGIN_API, check_compatible};
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

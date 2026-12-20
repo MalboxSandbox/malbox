@@ -6,12 +6,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use malbox_database::repositories::machinery::MachinePlatform;
-use malbox_guest_profile::fnv1a64;
-use malbox_plugin_internal::registry::manifest::PluginTypeConfig;
-use malbox_plugin_internal::registry::snapshot::PluginSnapshot;
-use malbox_plugin_internal::registry::types::PluginEntry;
-use malbox_plugin_transport::jobs::PluginJob;
-use malbox_plugin_transport::rng::SplitMix64;
+use malbox_guest::build::{VariantKind, VariantStore};
+use malbox_guest::profile::fnv1a64;
+use malbox_guest::rng::SplitMix64;
+use malbox_plugin_core::jobs::PluginJob;
+use malbox_plugin_core::manifest::PluginTypeConfig;
+use malbox_plugin_manager::discovery::snapshot::PluginSnapshot;
+use malbox_plugin_manager::discovery::types::PluginEntry;
 
 use crate::capabilities::{self, Capabilities};
 
@@ -176,9 +177,9 @@ mod registry_tests {
     use std::path::Path;
     use std::time::SystemTime;
 
-    use malbox_plugin_internal::registry::types::{Launch, PluginEntry, PluginId, PoolPolicy};
-    use malbox_plugin_manifest::{Pins, PluginManifest, ResolvedRuntimeConfig};
-    use malbox_plugin_transport::api::PLUGIN_API;
+    use malbox_plugin_core::api::PLUGIN_API;
+    use malbox_plugin_core::manifest::{Pins, PluginManifest, ResolvedRuntimeConfig};
+    use malbox_plugin_manager::discovery::types::{Launch, PluginEntry, PluginId, PoolPolicy};
 
     use super::*;
     use crate::routing::RoutingTable;

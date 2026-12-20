@@ -6,8 +6,8 @@
 
 use malbox_plugin_wasm::OutputLimits;
 
+use crate::discovery::types::PluginId;
 use crate::manager::error::{ManagerError, Result};
-use crate::registry::types::PluginId;
 
 /// Caps on the outputs of one rpc task.
 #[derive(Debug)]

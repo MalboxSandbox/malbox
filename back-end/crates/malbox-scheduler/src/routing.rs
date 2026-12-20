@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use malbox_config::DetonationProfileConfig;
 use malbox_database::repositories::machinery::{MachineArch, MachinePlatform};
-use malbox_plugin_internal::registry::manifest::PluginTypeConfig;
-use malbox_plugin_internal::registry::snapshot::PluginSnapshot;
-use malbox_plugin_internal::registry::types::Launch;
-use malbox_plugin_manifest::{ConnectorConfig, DetonatorCapability, ParameterConfig, Stage};
-use malbox_plugin_transport::jobs::PluginJob;
+use malbox_plugin_core::jobs::PluginJob;
+use malbox_plugin_core::manifest::PluginTypeConfig;
+use malbox_plugin_core::manifest::{ConnectorConfig, DetonatorCapability, ParameterConfig, Stage};
+use malbox_plugin_manager::discovery::snapshot::PluginSnapshot;
+use malbox_plugin_manager::discovery::types::Launch;
 use regex::Regex;
 
 use crate::capabilities::{self, Capabilities};

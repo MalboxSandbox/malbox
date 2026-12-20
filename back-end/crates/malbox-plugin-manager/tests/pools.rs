@@ -14,14 +14,14 @@ use std::time::{Duration, Instant};
 
 use common::LiveManager;
 use malbox_config::plugins::PluginOverride;
-use malbox_plugin_internal::manager::error::ManagerError;
-use malbox_plugin_internal::manager::handle::{
+use malbox_plugin_core::job_config;
+use malbox_plugin_manager::discovery::PluginRegistry;
+use malbox_plugin_manager::discovery::settings::RegistrySettings;
+use malbox_plugin_manager::discovery::types::PluginId;
+use malbox_plugin_manager::manager::error::ManagerError;
+use malbox_plugin_manager::manager::handle::{
     PluginHandle, PluginOutput, SessionHandler, TaskObservers,
 };
-use malbox_plugin_internal::registry::PluginRegistry;
-use malbox_plugin_internal::registry::settings::RegistrySettings;
-use malbox_plugin_internal::registry::types::PluginId;
-use malbox_plugin_transport::job_config;
 use malbox_plugin_transport::session::{SessionEvent, SessionRequest, SessionResponse};
 use nix::errno::Errno;
 use nix::sys::signal::{Signal, kill};

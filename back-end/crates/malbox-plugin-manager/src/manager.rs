@@ -19,7 +19,7 @@ mod log_router;
 mod pool;
 mod workload;
 
-pub use crate::registry::types::PoolPolicy;
+pub use crate::discovery::types::PoolPolicy;
 pub use events::EventFanout;
 
 use std::path::{Path, PathBuf};
@@ -28,13 +28,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use dashmap::DashMap;
-use malbox_plugin_transport::api::check_compatible;
+use malbox_plugin_core::api::check_compatible;
 use malbox_plugin_transport::env;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, instrument, warn};
 
+use crate::discovery::PluginRegistry;
+use crate::discovery::snapshot::PluginSnapshot;
+use crate::discovery::types::{Launch, PluginEntry, PluginId};
 use crate::manager::error::{ManagerError, Result};
 use crate::manager::handle::PluginHandle;
 use crate::manager::health::spawn_health_check_loop;
@@ -42,11 +45,8 @@ use crate::manager::instance::{PluginInstance, PluginLifecycle, stop_instance};
 use crate::manager::ipc_reactor::IpcReactorHandle;
 use crate::manager::pool::Pool;
 use crate::manager::workload::{Channel, Workload};
-use crate::registry::PluginRegistry;
-use crate::registry::manifest::{PluginStateConfig, PluginTypeConfig};
-use crate::registry::snapshot::PluginSnapshot;
-use crate::registry::types::{Launch, PluginEntry, PluginId};
-use crate::transport::daemon::{GrpcClient, GuestClientTls, GuestEndpoint, LogReplay};
+use malbox_plugin_core::manifest::{PluginStateConfig, PluginTypeConfig};
+use malbox_plugin_transport::daemon::{GrpcClient, GuestClientTls, GuestEndpoint, LogReplay};
 
 /// Central plugin lifecycle manager.
 ///
