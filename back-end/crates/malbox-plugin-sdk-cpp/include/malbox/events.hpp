@@ -3,32 +3,10 @@
 #include <cstdint>
 #include <optional>
 #include <string>
-#include "../../generated/malbox_plugin.h"
+#include <malbox/catalogue.hpp>
 #include <malbox/types.hpp>
 
 namespace malbox {
-
-/// Discriminant for events, mirroring MalboxEventTag.
-enum class EventTag : int32_t {
-    // Task events
-    TaskCreated       = MALBOX_EVENT_TAG_TASK_CREATED,
-    TaskStarting      = MALBOX_EVENT_TAG_TASK_STARTING,
-    TaskCompleted     = MALBOX_EVENT_TAG_TASK_COMPLETED,
-    TaskFailed        = MALBOX_EVENT_TAG_TASK_FAILED,
-    TaskCanceled      = MALBOX_EVENT_TAG_TASK_CANCELED,
-    // Plugin events
-    PluginStarted     = MALBOX_EVENT_TAG_PLUGIN_STARTED,
-    PluginStopped     = MALBOX_EVENT_TAG_PLUGIN_STOPPED,
-    // Daemon events
-    ConfigReloaded    = MALBOX_EVENT_TAG_CONFIG_RELOADED,
-    // Detonation events
-    DetonationStarted = MALBOX_EVENT_TAG_DETONATION_STARTED,
-    SampleCreated     = MALBOX_EVENT_TAG_SAMPLE_CREATED,
-    ProcessExited     = MALBOX_EVENT_TAG_PROCESS_EXITED,
-    Reboot            = MALBOX_EVENT_TAG_REBOOT,
-    DetonationStopped = MALBOX_EVENT_TAG_DETONATION_STOPPED,
-    Custom            = MALBOX_EVENT_TAG_CUSTOM,
-};
 
 /// Where a guest reboot stands.
 enum class RebootPhase : uint8_t {

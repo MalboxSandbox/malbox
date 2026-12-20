@@ -11,6 +11,11 @@ use malbox_plugin_sdk::report::{
     TreeStyle, Ttp, Verdict,
 };
 
+/// The enum value whose serde wire string is `label`.
+fn from_label<T: serde::de::DeserializeOwned>(label: &str) -> Option<T> {
+    serde_json::from_value(serde_json::Value::String(label.to_owned())).ok()
+}
+
 // ─── Enums ───────────────────────────────────────────────────────────────────
 
 #[pyclass(
@@ -695,18 +700,11 @@ impl PyBlock {
 
     #[staticmethod]
     fn callout(level: &str, text: String) -> PyResult<Self> {
-        let lvl = match level {
-            "info" => CalloutLevel::Info,
-            "success" => CalloutLevel::Success,
-            "warn" => CalloutLevel::Warn,
-            "error" => CalloutLevel::Error,
-            "note" => CalloutLevel::Note,
-            _ => {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "Invalid callout level '{level}'. Must be one of: info, success, warn, error, note"
-                )));
-            }
-        };
+        let lvl: CalloutLevel = from_label(level).ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "Invalid callout level '{level}'. Must be one of: info, success, warn, error, note"
+            ))
+        })?;
         Ok(Self {
             inner: Block::Callout { level: lvl, text },
         })
@@ -842,13 +840,12 @@ impl PyBlock {
     #[pyo3(signature = (nodes, style=None))]
     fn tree(nodes: Vec<PyTreeNode>, style: Option<&str>) -> PyResult<Self> {
         let style = match style {
-            None | Some("process") => TreeStyle::Process,
-            Some("plain") => TreeStyle::Plain,
-            Some(other) => {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "Invalid tree style '{other}'. Must be one of: process, plain"
-                )));
-            }
+            None => TreeStyle::Process,
+            Some(label) => from_label(label).ok_or_else(|| {
+                pyo3::exceptions::PyValueError::new_err(format!(
+                    "Invalid tree style '{label}'. Must be one of: process, plain"
+                ))
+            })?,
         };
         Ok(Self {
             inner: Block::Tree {

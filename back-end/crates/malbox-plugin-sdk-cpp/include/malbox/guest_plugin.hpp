@@ -5,7 +5,7 @@
 #include <string>
 #include <unordered_map>
 
-#include "../../generated/malbox_plugin.h"
+#include <malbox/catalogue.hpp>
 #include <malbox/context.hpp>
 #include <malbox/events.hpp>
 #include <malbox/types.hpp>

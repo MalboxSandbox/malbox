@@ -1,9 +1,11 @@
 //! `malbox-codegen`: emits compile-time plugin metadata and runtime-config headers for native
-//! plugins from `plugin.toml`.
+//! plugins from `plugin.toml`, and the C++ and Python catalogues of the plugin contract.
 #![expect(
     clippy::print_stderr,
     reason = "CLI reports fatal errors to the user on stderr"
 )]
+
+mod catalogue;
 
 use clap::{Parser, ValueEnum};
 use malbox_plugin_core::api::PLUGIN_API;
@@ -14,19 +16,25 @@ use malbox_plugin_core::manifest::{
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-#[derive(Debug, Clone, ValueEnum)]
+#[derive(Debug, Clone, Copy, ValueEnum)]
 enum Lang {
+    /// A plugin's C++ metadata and runtime-config header (needs `--manifest`).
     Cpp,
+    /// The C++ SDK's `malbox/catalogue.hpp`.
+    CppCatalogue,
+    /// The Python SDK's `_catalogue.pyi` stub.
+    PythonCatalogue,
 }
 
 #[derive(Parser)]
 #[command(
     version,
-    about = "Emit compile-time plugin metadata and runtime-config headers from plugin.toml"
+    about = "Emit plugin metadata headers from plugin.toml and the SDK contract catalogues"
 )]
 struct Cli {
-    #[arg(long)]
-    manifest: PathBuf,
+    /// The plugin's `plugin.toml`; only for `--lang cpp`.
+    #[arg(long, required_if_eq("lang", "cpp"))]
+    manifest: Option<PathBuf>,
     #[arg(long)]
     lang: Lang,
     #[arg(long)]
@@ -45,15 +53,14 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli) -> Result<(), String> {
-    let manifest = parse_manifest_unchecked(&cli.manifest).map_err(|e| e.to_string())?;
-    check_declared_api(&manifest, &cli.manifest)?;
-    let resolved = ResolvedRuntimeConfig::from_raw(&manifest.runtime);
-    resolved
-        .validate()
-        .map_err(|e| format!("invalid [runtime] in {}: {e}", cli.manifest.display()))?;
-
-    let output = match cli.lang {
-        Lang::Cpp => emit_cpp(&manifest, &resolved),
+    let output = match (cli.lang, &cli.manifest) {
+        (Lang::Cpp, Some(path)) => plugin_header(path)?,
+        (Lang::Cpp, None) => return Err("--lang cpp needs --manifest".to_owned()),
+        (Lang::CppCatalogue | Lang::PythonCatalogue, Some(_)) => {
+            return Err("--manifest is only accepted with --lang cpp".to_owned());
+        }
+        (Lang::CppCatalogue, None) => catalogue::cpp()?,
+        (Lang::PythonCatalogue, None) => catalogue::python()?,
     };
     if let Some(parent) = cli.output.parent() {
         std::fs::create_dir_all(parent)
@@ -64,42 +71,44 @@ fn run(cli: &Cli) -> Result<(), String> {
     Ok(())
 }
 
+/// The C++ header of the plugin whose manifest is at `path`.
+fn plugin_header(path: &Path) -> Result<String, String> {
+    let manifest = parse_manifest_unchecked(path).map_err(|e| e.to_string())?;
+    check_declared_api(&manifest, path)?;
+    let resolved = ResolvedRuntimeConfig::from_raw(&manifest.runtime);
+    resolved
+        .validate()
+        .map_err(|e| format!("invalid [runtime] in {}: {e}", path.display()))?;
+    Ok(emit_cpp(&manifest, &resolved))
+}
+
 /// Reject a `[plugin] api` that differs from the API this SDK implements,
 /// matching the Rust `#[malbox::handlers]` macro. This also
 /// covers the manifest-level supported-range check, since a C++ build only
 /// links the SDK version it was generated for.
 fn check_declared_api(manifest: &PluginManifest, path: &Path) -> Result<(), String> {
-    match manifest.plugin.api {
-        Some(declared) if declared != PLUGIN_API => Err(format!(
+    match manifest.mismatched_build_api() {
+        Some(declared) => Err(format!(
             "{} declares api = \"{declared}\" but this malbox SDK implements plugin API \
              {PLUGIN_API}; set `api = \"{PLUGIN_API}\"` or remove the line",
             path.display()
         )),
-        _ => Ok(()),
+        None => Ok(()),
     }
 }
 
 /// `malbox::generated::plugin_meta`: the plugin's identity (`[plugin]`) and
 /// lifecycle (`[runtime]`), so plugin.toml is its single source.
 fn emit_cpp_meta(manifest: &PluginManifest) -> String {
+    let info = &manifest.plugin;
     let PluginInfo {
         name,
         version,
         description,
-        authors,
         ..
-    } = &manifest.plugin;
-    let state = match manifest.runtime.state {
-        PluginStateConfig::Persistent => "Persistent",
-        PluginStateConfig::Ephemeral => "Ephemeral",
-        PluginStateConfig::Scoped => "Scoped",
-    };
-    let execution = match manifest.runtime.execution {
-        ExecutionContextConfig::Exclusive => "Exclusive",
-        ExecutionContextConfig::Sequential => "Sequential",
-        ExecutionContextConfig::Parallel => "Parallel",
-        ExecutionContextConfig::Unrestricted => "Unrestricted",
-    };
+    } = info;
+    let state = manifest.runtime.state.variant_name();
+    let execution = manifest.runtime.execution.variant_name();
 
     format!(
         "inline const ::malbox::PluginMeta plugin_meta{{\n\
@@ -111,7 +120,7 @@ fn emit_cpp_meta(manifest: &PluginManifest) -> String {
          \x20   .execution   = ::malbox::ExecutionContext::{execution},\n\
          }};\n",
         description = description.as_deref().unwrap_or_default(),
-        authors = authors.join(", "),
+        authors = info.authors.join(", "),
     )
 }
 
@@ -188,19 +197,10 @@ fn format_cpp_rules(rules: &[ResolvedAutoCollectRule]) -> String {
                 "{{.include = {}, .exclude = {}, .relation = ::malbox::ArtifactRelation::{}, .analyze = {}}}",
                 format_cpp_vector(&rule.include),
                 format_cpp_vector(&rule.exclude),
-                cpp_relation_name(rule.relation),
+                catalogue::pascal(rule.relation.as_str()),
                 i32::from(rule.analyze),
             )
         })
         .collect();
     format!("{{{}}}", items.join(", "))
-}
-
-/// C++ enumerator name: the capitalised database label (`extracted` -> `Extracted`).
-fn cpp_relation_name(relation: ArtifactRelation) -> String {
-    let label = relation.as_str();
-    let mut chars = label.chars();
-    chars.next().map_or_else(String::new, |first| {
-        format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
-    })
 }

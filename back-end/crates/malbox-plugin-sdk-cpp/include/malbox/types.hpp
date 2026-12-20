@@ -5,7 +5,7 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include "../../generated/malbox_plugin.h"
+#include <malbox/catalogue.hpp>
 
 namespace malbox {
 

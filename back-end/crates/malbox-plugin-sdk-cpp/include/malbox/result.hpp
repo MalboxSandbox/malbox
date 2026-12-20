@@ -4,7 +4,7 @@
 #include <span>
 #include <string>
 #include <vector>
-#include "../../generated/malbox_plugin.h"
+#include <malbox/catalogue.hpp>
 #include <malbox/error.hpp>
 
 namespace malbox {

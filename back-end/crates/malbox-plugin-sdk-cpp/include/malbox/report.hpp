@@ -1,7 +1,7 @@
 #pragma once
 
-// Malbox plugin report envelope — C++ mirror of `malbox-plugin-sdk`'s Rust
-// `Report` type (see `crates/malbox-plugin-sdk/src/types/report/mod.rs`).
+// Malbox plugin report envelope — C++ mirror of the Rust `Report` type
+// (see `crates/malbox-plugin-core/src/report/mod.rs`).
 //
 // The JSON produced by `to_json(Report)` is byte-compatible with what the
 // Rust SDK emits for an equivalent Report. The scheduler tags the resulting
@@ -24,65 +24,15 @@
 #include <variant>
 #include <vector>
 
-#include "../../generated/malbox_plugin.h"
+#include <malbox/catalogue.hpp>
 #include <malbox/error.hpp>
 #include <malbox/result.hpp>
 
 namespace malbox::report {
 
-// Keep in sync with `SCHEMA_VERSION` in
-// `crates/malbox-plugin-sdk/src/report.rs`.
-constexpr uint32_t SCHEMA_VERSION = 3;
-constexpr const char* REPORT_RESULT_NAME = "report";
-
 // --------------------------------------------------------------------------
 // Leaf types
 // --------------------------------------------------------------------------
-
-enum class Classification { Clean, Suspicious, Malicious, Unknown };
-enum class Confidence { Low, Medium, High };
-/// `Error` = malicious, `Warn` = suspicious, `Info`/`Success` = informational.
-/// `Note` is not a signal: a remark about the analysis itself (tool failed,
-/// output truncated, check could not run).
-enum class CalloutLevel { Info, Success, Warn, Error, Note };
-/// How a tree block is drawn. `Process` (default) parses `(PID n)` and
-/// `[tag]` in labels; `Plain` is a generic hierarchy with labels verbatim.
-enum class TreeStyle { Process, Plain };
-
-inline const char* to_snake(Classification c) {
-    switch (c) {
-        case Classification::Clean:      return "clean";
-        case Classification::Suspicious: return "suspicious";
-        case Classification::Malicious:  return "malicious";
-        case Classification::Unknown:    return "unknown";
-    }
-    return "unknown";
-}
-inline const char* to_snake(Confidence c) {
-    switch (c) {
-        case Confidence::Low:    return "low";
-        case Confidence::Medium: return "medium";
-        case Confidence::High:   return "high";
-    }
-    return "low";
-}
-inline const char* to_snake(CalloutLevel l) {
-    switch (l) {
-        case CalloutLevel::Info:    return "info";
-        case CalloutLevel::Success: return "success";
-        case CalloutLevel::Warn:    return "warn";
-        case CalloutLevel::Error:   return "error";
-        case CalloutLevel::Note:    return "note";
-    }
-    return "info";
-}
-inline const char* to_snake(TreeStyle t) {
-    switch (t) {
-        case TreeStyle::Process: return "process";
-        case TreeStyle::Plain:   return "plain";
-    }
-    return "process";
-}
 
 struct PluginInfo {
     std::string id;
@@ -128,87 +78,6 @@ struct ReportView {
     ReportView(std::string i, std::string t) : id(std::move(i)), title(std::move(t)) {}
     ReportView& with_icon(std::string name) { icon = std::move(name); return *this; }
 };
-
-enum class IndicatorKind {
-    HashMd5,
-    HashSha1,
-    HashSha256,
-    HashSha512,
-    HashSsdeep,
-    HashTlsh,
-    NetworkIpv4,
-    NetworkIpv6,
-    NetworkDomain,
-    NetworkUrl,
-    NetworkEmail,
-    NetworkPort,
-    NetworkUserAgent,
-    NetworkJa3,
-    HostMutex,
-    HostRegistryKey,
-    HostFilePath,
-    HostProcessName,
-    HostCommandLine,
-    HostServiceName,
-    HostPipeName,
-    FileName,
-    FilePeImphash,
-    FilePePdbPath,
-    FilePeExport,
-    FilePeImport,
-    FileCertThumbprint,
-    FileCertSubject,
-    FileString,
-    DetectionYaraRule,
-    DetectionAvLabel,
-    DetectionSignature,
-    AttributionFamily,
-    AttributionActor,
-    AttributionCampaign,
-    CryptoWallet,
-};
-
-inline const char* to_dotted(IndicatorKind k) {
-    switch (k) {
-        case IndicatorKind::HashMd5: return "hash.md5";
-        case IndicatorKind::HashSha1: return "hash.sha1";
-        case IndicatorKind::HashSha256: return "hash.sha256";
-        case IndicatorKind::HashSha512: return "hash.sha512";
-        case IndicatorKind::HashSsdeep: return "hash.ssdeep";
-        case IndicatorKind::HashTlsh: return "hash.tlsh";
-        case IndicatorKind::NetworkIpv4: return "network.ipv4";
-        case IndicatorKind::NetworkIpv6: return "network.ipv6";
-        case IndicatorKind::NetworkDomain: return "network.domain";
-        case IndicatorKind::NetworkUrl: return "network.url";
-        case IndicatorKind::NetworkEmail: return "network.email";
-        case IndicatorKind::NetworkPort: return "network.port";
-        case IndicatorKind::NetworkUserAgent: return "network.user_agent";
-        case IndicatorKind::NetworkJa3: return "network.ja3";
-        case IndicatorKind::HostMutex: return "host.mutex";
-        case IndicatorKind::HostRegistryKey: return "host.registry_key";
-        case IndicatorKind::HostFilePath: return "host.file_path";
-        case IndicatorKind::HostProcessName: return "host.process_name";
-        case IndicatorKind::HostCommandLine: return "host.command_line";
-        case IndicatorKind::HostServiceName: return "host.service_name";
-        case IndicatorKind::HostPipeName: return "host.pipe_name";
-        case IndicatorKind::FileName: return "file.name";
-        case IndicatorKind::FilePeImphash: return "file.pe.imphash";
-        case IndicatorKind::FilePePdbPath: return "file.pe.pdb_path";
-        case IndicatorKind::FilePeExport: return "file.pe.export";
-        case IndicatorKind::FilePeImport: return "file.pe.import";
-        case IndicatorKind::FileCertThumbprint: return "file.cert.thumbprint";
-        case IndicatorKind::FileCertSubject: return "file.cert.subject";
-        case IndicatorKind::FileString: return "file.string";
-        case IndicatorKind::DetectionYaraRule: return "detection.yara_rule";
-        case IndicatorKind::DetectionAvLabel: return "detection.av_label";
-        case IndicatorKind::DetectionSignature: return "detection.signature";
-        case IndicatorKind::AttributionFamily: return "attribution.family";
-        case IndicatorKind::AttributionActor: return "attribution.actor";
-        case IndicatorKind::AttributionCampaign: return "attribution.campaign";
-        case IndicatorKind::CryptoWallet: return "crypto.wallet";
-    }
-    throw std::invalid_argument("invalid IndicatorKind value");
-}
 
 struct Indicator {
     /// Dotted wire kind (e.g. "hash.sha256" or "custom.<name>").

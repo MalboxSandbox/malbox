@@ -1,12 +1,12 @@
 from pathlib import Path
 from typing import Any, Literal, TypeAlias
 
-CalloutLevel: TypeAlias = Literal["info", "success", "warn", "error", "note"]
-"""``error`` = malicious, ``warn`` = suspicious, ``info``/``success`` = informational;
-``note`` is not a signal: a remark about the analysis itself (tool failed, output truncated)."""
-
-TreeStyle: TypeAlias = Literal["process", "plain"]
-"""``process`` (default) parses ``(PID n)``/``[tag]`` labels; ``plain`` shows a generic hierarchy."""
+from ._catalogue import ArtifactRelation as _ArtifactRelation
+from ._catalogue import CalloutLevel as CalloutLevel
+from ._catalogue import Classification as Classification
+from ._catalogue import Confidence as Confidence
+from ._catalogue import EventKind as EventKind
+from ._catalogue import TreeStyle as TreeStyle
 
 ColumnType: TypeAlias = Literal["string", "number", "bool", "datetime", "mono", "hex", "link"]
 
@@ -56,7 +56,7 @@ class ResultSink:
         name: str,
         data: bytes | None = None,
         path: str | Path | None = None,
-        relation: str = "extracted",
+        relation: _ArtifactRelation = "extracted",
         analyze: bool | None = None,
         allow_dynamic_recursion: bool = False,
     ) -> None: ...
@@ -75,23 +75,6 @@ class Context:
     def mark_collected(self, path: str | Path) -> None: ...
     def shared_put(self, key: str, value: Any) -> None: ...
     def drop_artifact(self) -> None: ...
-
-EventKind: TypeAlias = Literal[
-    "TaskCreated",
-    "TaskStarting",
-    "TaskCompleted",
-    "TaskFailed",
-    "TaskCanceled",
-    "PluginStarted",
-    "PluginStopped",
-    "ConfigReloaded",
-    "DetonationStarted",
-    "SampleCreated",
-    "ProcessExited",
-    "Reboot",
-    "DetonationStopped",
-    "Custom",
-]
 
 class Event:
     """An event delivered to ``HostPlugin.on_event``."""
@@ -175,17 +158,6 @@ class PluginResult:
     def bytes(name: str, data: bytes) -> PluginResult: ...
     @staticmethod
     def file(name: str, path: str | Path) -> PluginResult: ...
-
-class Classification:
-    Clean: Classification
-    Suspicious: Classification
-    Malicious: Classification
-    Unknown: Classification
-
-class Confidence:
-    Low: Confidence
-    Medium: Confidence
-    High: Confidence
 
 class Indicator:
     def __init__(

@@ -9,7 +9,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-#include "../../generated/malbox_plugin.h"
+#include <malbox/catalogue.hpp>
 #include <malbox/error.hpp>
 #include <malbox/result.hpp>
 #include <malbox/types.hpp>
@@ -20,10 +20,6 @@ void malbox_context_drop(MalboxContext* ctx);
 }
 
 namespace malbox {
-
-/// How a pushed artifact relates to the artifact being analysed.
-/// Values match the C ABI (`relation` 1-7); root is reserved for submissions.
-enum class ArtifactRelation : int32_t { Extracted = 1, Dropped, Unpacked, Memdump, Downloaded, Pcap, Output };
 
 /// Options for ResultSink::push_artifact / push_artifact_file.
 ///

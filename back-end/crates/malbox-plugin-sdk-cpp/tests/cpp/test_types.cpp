@@ -1,6 +1,8 @@
 #include <malbox/plugin.hpp>
+#include <malbox/report.hpp>
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 
 int main() {
     // Enum size checks
@@ -126,6 +128,20 @@ int main() {
     assert(exit_evt.pid() == 9 && exit_evt.exit_code() == -3);
     c_exit.has_exit_code = false;
     assert(!malbox::Event{c_exit}.exit_code().has_value());
+
+    // Tags after the retired 7-11 keep their C ABI numbers.
+    static_assert(static_cast<int32_t>(malbox::EventTag::ConfigReloaded) == 12);
+    static_assert(static_cast<int32_t>(malbox::ArtifactRelation::Output) == 7);
+    MalboxEvent c_reload{};
+    c_reload.tag = MALBOX_EVENT_TAG_CONFIG_RELOADED;
+    const malbox::Event reload_evt{c_reload};
+    assert(reload_evt.tag() == malbox::EventTag::ConfigReloaded);
+    assert(reload_evt.task_id() == 0 && reload_evt.plugin_id() == 0);
+
+    // Generated indicator kinds keep their dotted wire names.
+    using malbox::report::IndicatorKind;
+    assert(std::strcmp(malbox::report::to_dotted(IndicatorKind::NetworkIpv4), "network.ipv4") == 0);
+    assert(std::strcmp(malbox::report::to_dotted(IndicatorKind::FilePeImphash), "file.pe.imphash") == 0);
 
     MalboxEvent c_reboot{};
     c_reboot.tag = MALBOX_EVENT_TAG_REBOOT;
