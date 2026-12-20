@@ -6,12 +6,11 @@ edition = "2024"
 
 [dependencies]
 utoipa.workspace = true
-malbox-database = { path = "../malbox-database" }
-malbox-config = { path = "../malbox-config" }
-malbox-machinery = { path = "../malbox-machinery" }
-malbox-resources = { path = "../malbox-resources" }
-malbox-guest-profile = { path = "../malbox-guest-profile" }
-malbox-build-preset = { path = "../malbox-build-preset" }
+malbox-database = { workspace = true }
+malbox-config = { workspace = true }
+malbox-machinery = { workspace = true }
+malbox-resources = { workspace = true }
+malbox-guest = { workspace = true, features = ["profile", "build", "launch"] }
 getrandom = { workspace = true }
 malbox-plugin-internal = { path = "../malbox-plugin-internal" }
 malbox-plugin-manifest = { path = "../malbox-plugin-manifest" }
@@ -37,7 +36,6 @@ tokio-util = { workspace = true }
 toml.workspace = true
 tempfile.workspace = true
 directories = "6.0.0"
-malbox-launch = { path = "../malbox-launch" }
 tracing = { workspace = true }
 uuid.workspace = true
 

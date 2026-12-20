@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::{LaunchError, LaunchOutcome, PreparedLaunch, WaitOutcome};
+use super::{LaunchError, LaunchOutcome, PreparedLaunch, WaitOutcome};
 
 /// Environment variable names are case-sensitive.
 pub(super) const ENV_NAMES: super::NameCase = super::NameCase::Sensitive;

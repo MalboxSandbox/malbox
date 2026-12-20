@@ -237,7 +237,7 @@ pub(crate) use session::{SessionMapped, from_session};
 #[cfg(feature = "host")]
 mod session {
     use super::{CustomEvent, DetonationStop, Event, ProcessExit, RebootPhase, SampleProcess};
-    use malbox_launch::LaunchSpec;
+    use malbox_guest::launch::LaunchSpec;
     use malbox_plugin_transport::session::SessionEvent;
     use serde::Deserialize;
 

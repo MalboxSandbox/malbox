@@ -28,8 +28,8 @@ use windows_sys::Win32::System::Threading::{
     STARTUPINFOW, THREAD_SUSPEND_RESUME, WaitForSingleObject,
 };
 
-use crate::windows_args;
-use crate::{LaunchError, LaunchOutcome, PreparedLaunch, WaitOutcome};
+use super::{LaunchError, LaunchOutcome, PreparedLaunch, WaitOutcome};
+use crate::launch::windows_args;
 
 /// Environment variable names are case-insensitive.
 pub(super) const ENV_NAMES: super::NameCase = super::NameCase::Insensitive;

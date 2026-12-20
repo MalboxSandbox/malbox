@@ -10,7 +10,7 @@
 //! key. That is obfuscation against fixed-string search of the configured binary,
 //! **not encryption**: the key sits in the block itself.
 
-use crate::rng::SplitMix64;
+use malbox_guest::rng::SplitMix64;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 

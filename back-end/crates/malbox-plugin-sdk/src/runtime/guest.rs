@@ -235,7 +235,7 @@ impl<P: GuestPlugin> TaskDriver for GuestDriver<P> {
             return Err(NOT_A_CREATOR.into());
         };
         resolve_launch_cwd(&self.sample_dir, &mut spec)?;
-        let launch = malbox_launch::platform::prepare(&spec).map_err(|e| e.to_string())?;
+        let launch = malbox_guest::launch::platform::prepare(&spec).map_err(|e| e.to_string())?;
         create(self.plugin.as_ref(), &ctx, &launch).map_err(|e| e.to_string())
     }
 

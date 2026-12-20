@@ -1,6 +1,6 @@
 //! Operator hooks: host commands that post-process a built or bound binary.
 
-use crate::{HookStage, Preset, PresetError};
+use crate::build::{HookStage, Preset, PresetError};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
@@ -251,7 +251,7 @@ fn kill_group(child: &mut tokio::process::Child, pid: Option<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Preset;
+    use crate::build::Preset;
 
     fn preset(run: &str) -> Preset {
         Preset::parse(

@@ -1,9 +1,9 @@
 //! Profile instances: the resolved names of one snapshot and of one task.
 
-use crate::slot::{Scope, Slot};
-use crate::template::slot_error;
-use crate::{GuestPlatform, ProfileError, fnv1a64};
-use malbox_plugin_transport::rng::SplitMix64;
+use crate::profile::slot::{Scope, Slot};
+use crate::profile::template::slot_error;
+use crate::profile::{GuestPlatform, ProfileError, fnv1a64};
+use crate::rng::SplitMix64;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

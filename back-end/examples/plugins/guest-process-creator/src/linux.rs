@@ -206,7 +206,7 @@ mod tests {
     fn unsuspended_launch_runs_and_reports_its_exit() {
         let mut spec = LaunchSpec::new(vec!["sh".into(), "-c".into(), "exit 3".into()]);
         spec.suspended = false;
-        let launch = malbox_launch::platform::prepare(&spec).unwrap();
+        let launch = malbox_guest::launch::platform::prepare(&spec).unwrap();
         let dir = std::env::temp_dir().join(format!(
             "malbox-guest-process-creator-test-{}",
             std::process::id()
@@ -237,7 +237,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         spec.cwd = Some(dir.to_string_lossy().into_owned());
-        let launch = malbox_launch::platform::prepare(&spec).unwrap();
+        let launch = malbox_guest::launch::platform::prepare(&spec).unwrap();
         // The directory vanishes between prepare and create.
         std::fs::remove_dir(&dir).unwrap();
         let out = dir.with_extension("out");

@@ -91,9 +91,8 @@
 'area: guest':
   - changed-files:
       - any-glob-to-any-file:
-          - 'back-end/crates/malbox-guest-profile/**'
-          - 'back-end/crates/malbox-build-preset/**'
-          - 'back-end/crates/malbox-launch/**'
+          - 'back-end/crates/malbox-guest/**'
+          - 'back-end/bin/malbox-launch/**'
           - 'back-end/examples/plugins/guest-*/**'
           - 'docs/guest-plugins/**'
           - 'docs/reference/guest/**'
@@ -124,8 +123,8 @@
       - any-glob-to-any-file:
           - 'SECURITY.md'
           - 'back-end/crates/malbox-auth/**'
-          - 'back-end/crates/malbox-pki/**'
-          - 'back-end/crates/malbox-container/seccomp/**'
+          - 'back-end/crates/malbox-guest/src/pki.rs'
+          - 'back-end/crates/malbox-provider-container/seccomp/**'
           - 'docs/authentication/**'
 
 'area: analysis':

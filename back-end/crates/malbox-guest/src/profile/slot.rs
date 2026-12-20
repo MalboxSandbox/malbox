@@ -1,7 +1,7 @@
 //! Slot values: patterns and generators, compiled from a template and frozen
 //! into guest profile instances.
 
-use malbox_plugin_transport::rng::SplitMix64;
+use crate::rng::SplitMix64;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;

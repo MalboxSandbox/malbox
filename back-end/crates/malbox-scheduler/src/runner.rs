@@ -8,15 +8,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use malbox_build_preset::VariantStore;
 use malbox_database::PgPool;
 use malbox_database::repositories::artifacts::TaskArtifact;
 use malbox_database::repositories::jobs::{self, Job};
 use malbox_database::repositories::machinery::{Machine as DbMachine, MachinePlatform};
 use malbox_database::repositories::snapshots::{self, MachineSnapshot};
 use malbox_database::repositories::tasks::Task;
-use malbox_identify::Identify;
-use malbox_launch::{LaunchOutcome, LaunchSpec};
+use malbox_file_identification::Identify;
+use malbox_guest::build::VariantStore;
+use malbox_guest::launch::{LaunchOutcome, LaunchSpec};
 use malbox_machinery::{
     Machine as RuntimeMachine, MachineEndpoint, MachineId, MachineState, Platform,
 };
@@ -52,7 +52,7 @@ use crate::session::{
     SessionInputs, detonator,
 };
 use crate::submission::task_params;
-use malbox_guest_profile::{DetonationNames, ProfileInstance};
+use malbox_guest::profile::{DetonationNames, ProfileInstance};
 
 /// How long a host runner retries a busy plugin before giving up.
 const PLUGIN_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);

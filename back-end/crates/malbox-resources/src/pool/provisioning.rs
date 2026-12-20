@@ -5,7 +5,7 @@ use malbox_config::MachineConfig;
 use malbox_database::repositories::machinery::{self, MachinePlatform, MachineStatusDb};
 use malbox_database::repositories::provision_runs::{self, ProvisionRun};
 use malbox_database::repositories::snapshots;
-use malbox_guest_profile::{GuestPlatform, ProfileInstance};
+use malbox_guest::profile::{GuestPlatform, ProfileInstance};
 use malbox_machinery::Machine;
 use malbox_machinery::machine::{CreateMachineParams, ManagementAccess};
 use malbox_machinery::provider::capabilities::{Allocate, StopMode};
@@ -707,7 +707,7 @@ impl MachinePool {
         step: &malbox_config::provisioning::ProvisionStep,
     ) -> Result<ProfileInstance> {
         let invalid =
-            |e: malbox_guest_profile::ProfileError| ResourceError::GuestProfile(e.to_string());
+            |e: malbox_guest::profile::ProfileError| ResourceError::GuestProfile(e.to_string());
         let inherited = base
             .and_then(|snap| snap.guest_profile.clone().map(|p| (snap.name.clone(), p)))
             .map(|(snap, value)| {
@@ -750,7 +750,7 @@ impl MachinePool {
                     .profiles
                     .load(template)
                     .and_then(|t| {
-                        t.instantiate(platform, &malbox_pki::dns_label(&target.name), seed)
+                        t.instantiate(platform, &malbox_guest::pki::dns_label(&target.name), seed)
                     })
                     .map_err(invalid)?
             }

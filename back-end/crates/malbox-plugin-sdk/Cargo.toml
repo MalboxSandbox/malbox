@@ -11,7 +11,7 @@ guest = ["rpc", "malbox-plugin-transport/grpc-tls", "tonic/tls-aws-lc", "dep:glo
 testkit = []
 # Guest artefact builds only (build presets); never enable from a workspace member:
 # Cargo unifies tracing features into the whole build.
-quiet = ["tracing/max_level_off", "tracing/release_max_level_off", "malbox-launch/quiet"]
+quiet = ["tracing/max_level_off", "tracing/release_max_level_off", "malbox-guest/quiet"]
 
 [dependencies]
 malbox-plugin-transport = { path = "../malbox-plugin-transport" }

@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use malbox_build_preset::{VariantKind, VariantStore};
 use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_guest_profile::fnv1a64;
 use malbox_plugin_internal::registry::manifest::PluginTypeConfig;
@@ -33,7 +32,7 @@ pub(crate) enum Detonator {
     Exec,
     /// The guest agent creates, resumes, waits for and kills the process.
     Agent,
-    /// A helper plugin binary speaking the `malbox_launch::cli` protocol,
+    /// A helper plugin binary speaking the `malbox_guest::launch::cli` protocol,
     /// staged in the guest under detonation guest profile names for its
     /// `launch` call.
     Helper {

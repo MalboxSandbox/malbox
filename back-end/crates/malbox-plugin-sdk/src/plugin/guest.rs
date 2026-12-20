@@ -20,7 +20,7 @@ use crate::error::{Result, SdkError};
 use crate::event::Event;
 use crate::health::HealthStatus;
 
-pub use malbox_launch::{LaunchOutcome, LaunchSpec, PreparedLaunch};
+pub use malbox_guest::launch::{LaunchOutcome, LaunchSpec, PreparedLaunch};
 
 /// Create the prepared process with the platform-native process creation
 /// API, the way the stock launch helper does.
@@ -29,7 +29,7 @@ pub use malbox_launch::{LaunchOutcome, LaunchSpec, PreparedLaunch};
 ///
 /// Returns [`SdkError::Plugin`] if the process cannot be created.
 pub fn default_create(launch: &PreparedLaunch) -> Result<LaunchOutcome> {
-    malbox_launch::platform::create(launch).map_err(|e| SdkError::Plugin(Box::new(e)))
+    platform::create(launch).map_err(|e| SdkError::Plugin(Box::new(e)))
 }
 
 /// Resume a process [`default_create`] created suspended, through the
@@ -39,7 +39,7 @@ pub fn default_create(launch: &PreparedLaunch) -> Result<LaunchOutcome> {
 ///
 /// Returns [`SdkError::Plugin`] if the process cannot be resumed.
 pub fn default_resume(pid: u32) -> Result<()> {
-    malbox_launch::platform::resume(pid).map_err(|e| SdkError::Plugin(Box::new(e)))
+    platform::resume(pid).map_err(|e| SdkError::Plugin(Box::new(e)))
 }
 
 /// The trait every malbox guest plugin implements.
@@ -98,7 +98,7 @@ pub trait GuestPlugin: Send + Sync + 'static {
 /// Job: create the sample process inside the guest.
 pub trait CreateProcess: GuestPlugin {
     /// Create the process `launch` describes. The SDK interpreted the
-    /// daemon's [`LaunchSpec`] with [`malbox_launch::platform::prepare`]:
+    /// daemon's [`LaunchSpec`] with [`platform::prepare`]:
     /// the program, arguments, environment and working directory are
     /// decided, and the plugin chooses only how the process is created.
     /// Honour `launch.suspended()` when possible and report the actual

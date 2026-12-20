@@ -5,7 +5,7 @@
 //! (`malbox/plugin/{key}/session`) and gets one [`SessionResponse`] per
 //! request. Both are JSON-encoded.
 
-use malbox_launch::LaunchSpec;
+use malbox_guest::launch::LaunchSpec;
 use serde::{Deserialize, Serialize};
 
 /// A request a host plugin sends to the detonation session.

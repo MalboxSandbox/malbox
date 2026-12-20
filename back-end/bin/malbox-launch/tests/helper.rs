@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-use malbox_launch::{LaunchOutcome, LaunchSpec, WaitOutcome};
+use malbox_guest::launch::{LaunchOutcome, LaunchSpec, WaitOutcome};
 
 fn helper(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_malbox-launch"))

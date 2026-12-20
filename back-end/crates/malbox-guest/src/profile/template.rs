@@ -1,12 +1,12 @@
 //! Guest profile templates: parsing, validation and snapshot instantiation.
 
-use crate::instance::{
+use crate::profile::instance::{
     Bind, DetonationPatterns, GuestDirs, GuestUser, PluginPatterns, ProfileInstance, absolute_path,
     is_valid_dns_name,
 };
-use crate::slot::{FOLDER_TOKENS, RenderError, Scope, Slot, is_identifier};
-use crate::{GuestPlatform, ProfileError};
-use malbox_plugin_transport::rng::SplitMix64;
+use crate::profile::slot::{FOLDER_TOKENS, RenderError, Scope, Slot, is_identifier};
+use crate::profile::{GuestPlatform, ProfileError};
+use crate::rng::SplitMix64;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;

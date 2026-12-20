@@ -18,7 +18,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::{LaunchError, LaunchOutcome, LaunchSpec, PreparedLaunch, platform};
+use super::{LaunchError, LaunchOutcome, LaunchSpec, PreparedLaunch, platform};
 
 #[cfg(not(feature = "quiet"))]
 const USAGE: &str = "usage: malbox-launch launch --spec <file>

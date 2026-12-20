@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use malbox_launch::LaunchSpec;
+use malbox_guest::launch::LaunchSpec;
 
 use crate::error::{Result, SdkError, SessionErrorCode};
 use crate::event::{DetonationStop, Event, SampleProcess};

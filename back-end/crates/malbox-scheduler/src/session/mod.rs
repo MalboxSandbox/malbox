@@ -16,7 +16,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use malbox_build_preset::VariantStore;
 use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_guest_profile::DetonationNames;
 use malbox_launch::{LaunchOutcome, LaunchSpec, WaitOutcome};

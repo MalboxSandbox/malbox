@@ -1,6 +1,6 @@
 //! Build preset files and the build preset directory.
 
-use crate::PresetError;
+use crate::build::PresetError;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -327,7 +327,7 @@ impl Preset {
                 return Err(invalid("[[hook]] run must not be empty".to_string()));
             }
             for arg in &hook.run {
-                crate::hook::check(arg, hook.stage).map_err(&invalid)?;
+                crate::build::hook::check(arg, hook.stage).map_err(&invalid)?;
             }
         }
         Ok(Self {

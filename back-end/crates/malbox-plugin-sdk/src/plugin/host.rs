@@ -22,7 +22,7 @@ use crate::error::Result;
 use crate::event::Event;
 use crate::health::HealthStatus;
 
-pub use malbox_launch::{LaunchOutcome, LaunchSpec};
+pub use malbox_guest::launch::{LaunchOutcome, LaunchSpec};
 
 /// The trait every malbox host plugin implements.
 ///

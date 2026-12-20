@@ -17,6 +17,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use malbox_detonator_conformance::{Helper, cases, host_platform, run};
+use malbox_guest::launch::{cli, platform};
 use malbox_scheduler::package::PackageSet;
 
 const USAGE: &str =
@@ -32,10 +33,7 @@ fn value(args: &[String], flag: &str) -> Option<String> {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some(AS_HELPER) {
-        std::process::exit(malbox_launch::cli::run(
-            args.into_iter().skip(1),
-            malbox_launch::platform::create,
-        ));
+        std::process::exit(cli::run(args.into_iter().skip(1), platform::create));
     }
     std::process::exit(match check(&args) {
         Ok(true) => 0,

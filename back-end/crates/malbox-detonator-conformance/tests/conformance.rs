@@ -8,7 +8,7 @@ use std::time::Duration;
 use malbox_detonator_conformance::{
     Case, CaseReport, ConformanceError, Detonator, DetonatorCall, Helper, cases, host_platform, run,
 };
-use malbox_launch::{LaunchOutcome, LaunchSpec, WaitOutcome, platform};
+use malbox_guest::launch::{LaunchOutcome, LaunchSpec, WaitOutcome, platform};
 use malbox_scheduler::package::PackageSet;
 
 fn probe() -> &'static Path {

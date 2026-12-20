@@ -15,5 +15,5 @@ libc = "0.2"
 
 [dev-dependencies]
 malbox-plugin-sdk = { path = "../../../crates/malbox-plugin-sdk", features = ["guest", "testkit"] }
-malbox-launch = { path = "../../../crates/malbox-launch" }
+malbox-guest = { path = "../../../crates/malbox-guest", features = ["process"] }
 tokio = { version = "1", features = ["sync"] }

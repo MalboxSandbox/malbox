@@ -9,14 +9,14 @@ mod revert;
 pub use acquire::{AcquireOutcome, MachineRequest};
 
 use crate::error::{ResourceError, Result};
-use malbox_build_preset::{PresetStore, VariantStore};
 use malbox_database::PgPool;
 use malbox_database::repositories::machinery::{self, MachinePlatform, MachineStatusDb};
-use malbox_guest_profile::ProfileStore;
+use malbox_guest::build::{PresetStore, VariantStore};
+use malbox_guest::pki::GuestPki;
+use malbox_guest::profile::ProfileStore;
 use malbox_machinery::ProviderHandle;
 use malbox_machinery::machine::MachineEndpoint;
 use malbox_machinery::{Machine as RuntimeMachine, MachineId, Platform};
-use malbox_pki::GuestPki;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, RwLock};

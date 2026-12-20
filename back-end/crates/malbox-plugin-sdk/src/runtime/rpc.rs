@@ -545,7 +545,7 @@ pub(crate) use agent::GuestAgentImpl;
 #[cfg(feature = "guest")]
 mod agent {
     use super::super::guest::{files, resolve_launch_cwd};
-    use malbox_launch::{LaunchError, LaunchSpec};
+    use malbox_guest::launch::{LaunchError, LaunchSpec, platform};
     use malbox_plugin_transport::grpc::proto;
     use malbox_plugin_transport::plugin::{FileChunkStream, GuestAgentService};
     use std::collections::HashMap;
@@ -742,8 +742,8 @@ mod agent {
                 .map_err(|e| Status::invalid_argument(format!("bad launch spec: {e}")))?;
             resolve_launch_cwd(&self.sample_dir, &mut spec).map_err(Status::failed_precondition)?;
             let outcome = blocking(move || {
-                let launch = malbox_launch::platform::prepare(&spec)?;
-                malbox_launch::platform::create(&launch)
+                let launch = platform::prepare(&spec)?;
+                platform::create(&launch)
             })
             .await?;
             info!(
@@ -762,7 +762,7 @@ mod agent {
             request: Request<proto::ProcessRequest>,
         ) -> std::result::Result<Response<proto::ProcessResponse>, Status> {
             let pid = request.into_inner().pid;
-            blocking(move || malbox_launch::platform::resume(pid)).await?;
+            blocking(move || platform::resume(pid)).await?;
             Ok(Response::new(proto::ProcessResponse {}))
         }
 
@@ -772,7 +772,7 @@ mod agent {
         ) -> std::result::Result<Response<proto::WaitProcessResponse>, Status> {
             let req = request.into_inner();
             let timeout = Duration::from_millis(req.timeout_ms);
-            let outcome = blocking(move || malbox_launch::platform::wait(req.pid, timeout)).await?;
+            let outcome = blocking(move || platform::wait(req.pid, timeout)).await?;
             Ok(Response::new(proto::WaitProcessResponse {
                 exited: outcome.exited,
                 exit_code: outcome.exit_code,
@@ -784,7 +784,7 @@ mod agent {
             request: Request<proto::ProcessRequest>,
         ) -> std::result::Result<Response<proto::ProcessResponse>, Status> {
             let pid = request.into_inner().pid;
-            blocking(move || malbox_launch::platform::kill(pid)).await?;
+            blocking(move || platform::kill(pid)).await?;
             Ok(Response::new(proto::ProcessResponse {}))
         }
 

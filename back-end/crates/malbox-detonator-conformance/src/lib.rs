@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use malbox_database::repositories::machinery::MachinePlatform;
-use malbox_launch::{LaunchOutcome, LaunchSpec, WaitOutcome, platform};
+use malbox_guest::launch::{LaunchOutcome, LaunchSpec, WaitOutcome, platform};
 use malbox_scheduler::DetonationRequest;
 use malbox_scheduler::package::{LaunchInputs, PackageSet, resolve};
 use serde::Deserialize;
@@ -165,7 +165,7 @@ impl Detonator for Stock {
     }
 }
 
-/// A helper executable speaking the `malbox_launch::cli` protocol, as a
+/// A helper executable speaking the `malbox_guest::launch::cli` protocol, as a
 /// helper detonator plugin ships it.
 #[derive(Debug)]
 pub struct Helper {

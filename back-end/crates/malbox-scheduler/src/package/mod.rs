@@ -5,7 +5,7 @@
 //! overrides into the [`LaunchSpec`] a process creator executes.
 
 use malbox_database::repositories::machinery::MachinePlatform;
-use malbox_launch::LaunchSpec;
+use malbox_guest::launch::LaunchSpec;
 
 use crate::params::{kind_name, value_matches};
 use crate::plan::DetonationRequest;

@@ -419,7 +419,7 @@ impl GrpcClient {
     }
 
     /// Ask the guest plugin to launch the sample described by `spec_json`
-    /// (a JSON-encoded `malbox_launch::LaunchSpec`).
+    /// (a JSON-encoded `malbox_guest::launch::LaunchSpec`).
     ///
     /// # Errors
     ///

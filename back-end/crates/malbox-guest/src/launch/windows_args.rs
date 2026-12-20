@@ -2,7 +2,7 @@
 //!
 //! Kept free of Windows APIs so the encoding is tested on every platform.
 
-use crate::LaunchError;
+use super::LaunchError;
 
 const QUOTE: u16 = 0x22; // "
 const BACKSLASH: u16 = 0x5C; // \
@@ -17,7 +17,7 @@ const EQUALS: u16 = 0x3D; // =
 /// # Errors
 ///
 /// [`LaunchError::Invalid`] when `argv[0]` contains a quote.
-pub(crate) fn command_line(argv: &[Vec<u16>]) -> Result<Vec<u16>, LaunchError> {
+pub(super) fn command_line(argv: &[Vec<u16>]) -> Result<Vec<u16>, LaunchError> {
     let mut line = Vec::new();
     if let Some((program, args)) = argv.split_first() {
         if program.contains(&QUOTE) {
@@ -64,7 +64,7 @@ fn append_arg(line: &mut Vec<u16>, arg: &[u16]) {
 
 /// `env` as a `CREATE_UNICODE_ENVIRONMENT` block: `NAME=VALUE` entries, each
 /// NUL-terminated, then one more NUL.
-pub(crate) fn environment_block(env: &[(Vec<u16>, Vec<u16>)]) -> Vec<u16> {
+pub(super) fn environment_block(env: &[(Vec<u16>, Vec<u16>)]) -> Vec<u16> {
     let mut block = Vec::new();
     for (key, value) in env {
         block.extend_from_slice(key);

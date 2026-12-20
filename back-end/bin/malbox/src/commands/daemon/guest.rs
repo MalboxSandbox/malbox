@@ -6,7 +6,8 @@ use malbox_cli_common::context::Context;
 use malbox_cli_common::error::{CliError, Result};
 use malbox_cli_common::utils::format::{self, Table};
 use malbox_config::GuestConfig;
-use malbox_guest_profile::{GuestPlatform, ProfileStore};
+use malbox_guest::build::{PresetStore, VariantStore};
+use malbox_guest::profile::{GuestPlatform, ProfileStore};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -161,7 +162,7 @@ fn example_folders(platform: GuestPlatform, sample_dir: &str) -> BTreeMap<String
 
 async fn preview_profile(args: ProfileArgs) -> Result<()> {
     let guest = load_guest_config().await?;
-    let failed = |e: malbox_guest_profile::ProfileError| CliError::CommandFailed(e.to_string());
+    let failed = |e: malbox_guest::profile::ProfileError| CliError::CommandFailed(e.to_string());
     let platform = GuestPlatform::from(args.platform);
     let template = ProfileStore::new(guest.profiles_dir)
         .load(&args.name)
@@ -169,7 +170,7 @@ async fn preview_profile(args: ProfileArgs) -> Result<()> {
     let mut profile = template
         .instantiate(
             platform,
-            &malbox_pki::dns_label(&args.machine),
+            &malbox_guest::pki::dns_label(&args.machine),
             random_seed()?,
         )
         .map_err(failed)?;
@@ -187,7 +188,7 @@ async fn preview_profile(args: ProfileArgs) -> Result<()> {
     Ok(())
 }
 
-fn preset_error(e: &malbox_build_preset::PresetError) -> CliError {
+fn preset_error(e: &malbox_guest::build::PresetError) -> CliError {
     CliError::CommandFailed(e.to_string())
 }
 
@@ -296,7 +297,7 @@ async fn validate(args: ValidateArgs) -> Result<()> {
         .map_err(|e| preset_error(&e))?;
     let bytes = std::fs::read(&args.file)?;
     let deny = malbox_plugin_registry::variants::deny_list(&preset, None).await;
-    let findings = malbox_build_preset::validate(&bytes, &deny, preset.strips_symbols());
+    let findings = malbox_guest::build::validate(&bytes, &deny, preset.strips_symbols());
     if findings.is_empty() {
         println!("{}: no findings (build preset {name})", args.file.display());
         return Ok(());
@@ -332,7 +333,7 @@ async fn variants(args: VariantsArgs) -> Result<()> {
     ]);
     for v in &variants {
         let kind = match v.meta.kind {
-            malbox_build_preset::VariantKind::Agent => "agent",
+            malbox_guest::build::VariantKind::Agent => "agent",
             _ => "helper",
         };
         table.add_row(vec![

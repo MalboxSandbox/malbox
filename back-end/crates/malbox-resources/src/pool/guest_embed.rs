@@ -1,13 +1,13 @@
 //! Embedding a snapshot guest profile into guest plugin binaries before deployment.
 
 use crate::error::{ResourceError, Result};
-use malbox_build_preset::{HookStage, HookVars, Preset, VariantKind, VariantStore, run_hooks};
-use malbox_guest_profile::{Bind, PluginSlots, ProfileInstance, fnv1a64};
+use malbox_guest::build::{HookStage, HookVars, Preset, VariantKind, VariantStore, run_hooks};
+use malbox_guest::profile::{Bind, PluginSlots, ProfileInstance, fnv1a64};
+use malbox_guest::rng::SplitMix64;
 use malbox_machinery::provisioner::DeployedGuestPlugin;
 use malbox_plugin_transport::embedded_config::{
     self, DEFAULT_MARKER, EmbeddedConfig, EmbeddedConfigError, MARKER_LEN,
 };
-use malbox_plugin_transport::rng::SplitMix64;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 

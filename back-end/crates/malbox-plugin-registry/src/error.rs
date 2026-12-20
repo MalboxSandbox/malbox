@@ -212,7 +212,7 @@ pub enum RegistryError {
 
     /// A build preset, hook or the variant store failed.
     #[error(transparent)]
-    BuildPreset(#[from] malbox_build_preset::PresetError),
+    BuildPreset(#[from] malbox_guest::build::PresetError),
 
     /// A `git` command on a registry's local copy failed or timed out.
     #[error("{context}: {stderr}")]

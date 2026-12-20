@@ -15,9 +15,9 @@ name = "malbox-detonator-probe"
 path = "src/bin/probe.rs"
 
 [dependencies]
-malbox-database = { path = "../malbox-database" }
-malbox-launch = { path = "../malbox-launch" }
-malbox-scheduler = { path = "../malbox-scheduler" }
+malbox-database = { workspace = true }
+malbox-guest = { workspace = true, features = ["process"] }
+malbox-scheduler = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile.workspace = true

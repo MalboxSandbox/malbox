@@ -14,7 +14,7 @@ iceoryx2 = { workspace = true, optional = true }
 postcard = { version = "1", features = ["alloc"], optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-malbox-launch = { path = "../malbox-launch" }
+malbox-guest = { workspace = true, features = ["launch"] }
 
 tonic = { version = "0.14.6", optional = true, default-features = false, features = ["transport", "codegen", "router"] }
 prost = { version = "0.14.3", optional = true }

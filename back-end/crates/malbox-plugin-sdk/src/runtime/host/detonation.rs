@@ -338,7 +338,7 @@ fn dispatch<'scope, P: HostPlugin>(
 }
 
 type CreatorFns<P> = (
-    fn(&P, &Context, &malbox_launch::LaunchSpec) -> Result<malbox_launch::LaunchOutcome>,
+    fn(&P, &Context, &LaunchSpec) -> Result<LaunchOutcome>,
     fn(&P, &Context, u32) -> Result<()>,
 );
 

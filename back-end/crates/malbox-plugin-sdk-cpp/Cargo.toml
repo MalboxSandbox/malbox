@@ -22,8 +22,8 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-malbox-launch = { path = "../malbox-launch" }
-malbox-plugin-sdk = { path = "../malbox-plugin-sdk", features = ["testkit"] }
+malbox-guest = { workspace = true, features = ["process"] }
+malbox-plugin-sdk = { workspace = true, features = ["testkit"] }
 
 [build-dependencies]
 cbindgen = "0.29"

@@ -226,7 +226,7 @@ mod tests {
         let mut spec = LaunchSpec::new(argv.iter().map(|s| (*s).to_owned()).collect());
         spec.suspended = suspended;
         spec.env.insert("API_TOKEN".into(), "secret".into());
-        malbox_launch::platform::prepare(&spec).expect("prepare")
+        malbox_guest::launch::platform::prepare(&spec).expect("prepare")
     }
 
     #[test]

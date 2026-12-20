@@ -7,7 +7,7 @@
 use crate::error::{RegistryError, Result};
 use crate::source::{BuildSystem, check_tool, detect_build_system, run_streaming};
 use crate::target::Target;
-use malbox_build_preset::{
+use malbox_guest::build::{
     HookStage, HookVars, Preset, Variant, VariantKind, VariantMeta, VariantStore, run_hooks,
     validate, variant_id,
 };

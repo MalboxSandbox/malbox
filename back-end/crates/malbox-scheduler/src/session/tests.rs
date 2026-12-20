@@ -14,7 +14,7 @@ use super::host::{Handler, refusal};
 use super::io::{FileMode, PushError};
 use super::*;
 use crate::package::{Rule, Vars};
-use malbox_build_preset::VariantKind;
+use malbox_guest::build::VariantKind;
 
 /// Calls on the channel and the guests, in the order they happened.
 type Log = Arc<Mutex<Vec<String>>>;
@@ -989,7 +989,7 @@ async fn build_preset_profiles_stage_a_helper_variant() {
 
     let built = dir.path().join("built");
     std::fs::write(&built, b"helper").expect("write");
-    let meta = malbox_build_preset::VariantMeta {
+    let meta = malbox_guest::build::VariantMeta {
         plugin: "injector".into(),
         plugin_version: "1.0.0".into(),
         kind: VariantKind::Helper,

@@ -13,7 +13,85 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::{LaunchError, LaunchOutcome, LaunchSpec, PreparedLaunch, WaitOutcome};
+use super::{LaunchOutcome, LaunchSpec, WaitOutcome};
+
+/// A [`LaunchSpec`] interpreted for this guest by [`prepare`]:
+/// what to run, with which arguments, environment and working directory.
+/// How the process is created (flags, parent, token, standard streams,
+/// the suspension mechanism) is left to the creator.
+///
+/// There is no public constructor, so every detonator works from what
+/// `prepare` decided. `Debug` shows how many environment variables there
+/// are, not their values, so logging a launch does not leak them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PreparedLaunch {
+    program: PathBuf,
+    argv: Vec<OsString>,
+    env: Vec<(OsString, OsString)>,
+    cwd: PathBuf,
+    suspended: bool,
+    /// The arguments quoted into one command line (Windows), without the
+    /// terminating NUL.
+    #[cfg(windows)]
+    command_line: Vec<u16>,
+}
+
+impl std::fmt::Debug for PreparedLaunch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedLaunch")
+            .field("program", &self.program)
+            .field("argv", &self.argv)
+            .field("env_vars", &self.env.len())
+            .field("cwd", &self.cwd)
+            .field("suspended", &self.suspended)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PreparedLaunch {
+    /// Absolute path of the executable file to run.
+    pub fn program(&self) -> &Path {
+        &self.program
+    }
+
+    /// The arguments the process receives; `argv[0]` is the program as the
+    /// detonation package named it (an absolute path when it was found in the
+    /// working directory).
+    pub fn argv(&self) -> &[OsString] {
+        &self.argv
+    }
+
+    /// The complete environment of the process: the launching process's own
+    /// overlaid with the spec's variables, sorted by name.
+    pub fn env(&self) -> &[(OsString, OsString)] {
+        &self.env
+    }
+
+    /// Absolute working directory; it exists.
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// Whether the process should be created stopped, to run once resumed.
+    pub fn suspended(&self) -> bool {
+        self.suspended
+    }
+}
+
+/// Why a launch, resume, wait or kill failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum LaunchError {
+    /// The request itself is unusable (empty argv, bad PID, bad spec file).
+    #[error("{0}")]
+    Invalid(String),
+    /// Reading the spec or spawning the process failed.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    /// An operating system call failed.
+    #[error("{0}")]
+    Os(String),
+}
 
 #[cfg(unix)]
 #[path = "platform/unix.rs"]

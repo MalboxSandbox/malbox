@@ -280,7 +280,7 @@ mod tests {
 
     fn prepared(argv: &[&str]) -> PreparedLaunch {
         let spec = LaunchSpec::new(argv.iter().map(ToString::to_string).collect());
-        malbox_launch::platform::prepare(&spec).expect("spec prepares")
+        malbox_guest::launch::platform::prepare(&spec).expect("spec prepares")
     }
 
     /// The default creator starts a real process, whose pid is not the
@@ -318,7 +318,7 @@ mod tests {
         spec.cwd = Some(dir.path().to_string_lossy().into_owned());
         spec.env = BTreeMap::from([("MALBOX_TEST_A".to_string(), "1".to_string())]);
         spec.suspended = true;
-        let launch = malbox_launch::platform::prepare(&spec).expect("spec prepares");
+        let launch = malbox_guest::launch::platform::prepare(&spec).expect("spec prepares");
         let outcome = plugin
             .create_process(&ctx(), &launch)
             .expect("callback creates");

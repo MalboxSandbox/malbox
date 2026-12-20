@@ -20,7 +20,6 @@ pub mod jobs;
 pub mod messages;
 #[cfg(feature = "grpc")]
 pub mod plugin;
-pub mod rng;
 pub mod session;
 pub mod traits;
 

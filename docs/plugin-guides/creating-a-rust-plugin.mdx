@@ -423,7 +423,7 @@ To make files your plugin writes during a detonation analysable child artifacts 
 
 ### Creating the sample process
 
-A process creator customizes process creation, not the package's command. Before calling it, the SDK resolves the daemon's spec with `malbox_launch::platform::prepare`. The resulting `PreparedLaunch` contains the executable, arguments, environment and working directory to use.
+A process creator customizes process creation, not the package's command. Before calling it, the SDK resolves the daemon's spec with `malbox_guest::launch::platform::prepare`. The resulting `PreparedLaunch` contains the executable, arguments, environment and working directory to use.
 
 Only `prepare` can construct a `PreparedLaunch`. Use its values rather than resolving the package yourself, so your plugin preserves the behavior of stock and custom [detonation packages](/reference/orchestration/detonation-packages).
 
@@ -436,17 +436,17 @@ Only `prepare` can construct a `PreparedLaunch`. Use its values rather than reso
 | `suspended()` | Whether to create the process suspended. |
 | `command_line()`, `wide_program()`, `wide_command_line()`, `wide_environment()`, `wide_cwd()` | Windows only: the arguments quoted into one command line, and NUL-terminated UTF-16 buffers ready for `CreateProcessW` or `CreateProcessAsUserW` (with `CREATE_UNICODE_ENVIRONMENT`). |
 
-You can choose creation flags, the parent process, the security token, standard streams and the suspension mechanism. The stock implementation is `malbox_launch::platform::create`. Return the created program's process ID and its actual suspension state in `LaunchOutcome`.
+You can choose creation flags, the parent process, the security token, standard streams and the suspension mechanism. The stock implementation is `malbox_guest::launch::platform::create`. Return the created program's process ID and its actual suspension state in `LaunchOutcome`.
 
 #### Choose a deployment model
 
 - **Snapshot plugin:** mark `create_process` (and optionally `resume_process`) in a guest plugin provisioned into the snapshot. The SDK prepares the spec before calling it. The plugin reports the `CreateProcess` job when ready.
 - **Helper executable:** declare `helper` in [`[detonation]`](/reference/plugins/manifest#detonation). List the plugin in a detonation's `plugins` to use it. The daemon stages it under the guest profile's detonation names, runs it once, and deletes it after launch. The guest agent handles subsequent resume, wait and kill operations.
 
-For a helper written in Rust, pass the process creator to `malbox_launch::cli::run`. It prepares the spec and implements the helper's command protocol:
+For a helper written in Rust, depend on `malbox-guest` with the `process` feature and pass the process creator to `malbox_guest::launch::cli::run`. It prepares the spec and implements the helper's command protocol:
 
 ```rust src/bin/helper.rs
-use malbox_launch::{LaunchError, LaunchOutcome, PreparedLaunch, cli, platform};
+use malbox_guest::launch::{LaunchError, LaunchOutcome, PreparedLaunch, cli, platform};
 
 fn create(launch: &PreparedLaunch) -> Result<LaunchOutcome, LaunchError> {
     // Your own process creation; the stock one as a placeholder.
