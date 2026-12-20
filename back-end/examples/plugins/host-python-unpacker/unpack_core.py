@@ -2,7 +2,7 @@
 
 Every handler returns a :class:`Result`; third-party libraries are imported
 lazily so a missing package only disables its own format. Password candidates,
-harvesting and the heuristic catalog mirror the Rust ``malbox-extract`` crate.
+harvesting and the heuristic catalog mirror the Rust ``malbox-plugin-extraction`` crate.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ _ENTRY_POINT = re.compile(r"Possible entry point: (\S+)")
 
 @dataclass(frozen=True)
 class Heuristic:
-    """One extraction heuristic; ids, labels, names and scores match ``malbox-extract``."""
+    """One extraction heuristic; ids, labels, names and scores match ``malbox-plugin-extraction``."""
 
     id: str
     label: str

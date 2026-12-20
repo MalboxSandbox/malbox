@@ -2,7 +2,7 @@
 
 use crate::{Job, io_err};
 use malbox::prelude::*;
-use malbox_extract::sink::EntryMeta;
+use malbox_plugin_extraction::sink::EntryMeta;
 use std::fs::File;
 use std::path::Path;
 

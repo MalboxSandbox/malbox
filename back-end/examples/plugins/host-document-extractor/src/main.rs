@@ -12,10 +12,10 @@ mod uu;
 mod vbe_tables;
 
 use malbox::prelude::*;
-use malbox_extract::heuristics::catalog;
-use malbox_extract::names::{ExecKind, base_name, exec_kind};
-use malbox_extract::passwords;
-use malbox_extract::sink::{EntryMeta, EntrySink, Outcome};
+use malbox_plugin_extraction::heuristics::catalog;
+use malbox_plugin_extraction::names::{ExecKind, base_name, exec_kind};
+use malbox_plugin_extraction::passwords;
+use malbox_plugin_extraction::sink::{EntryMeta, EntrySink, Outcome};
 use std::io::Read;
 use uu::Alphabet;
 

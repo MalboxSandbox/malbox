@@ -3,8 +3,8 @@
 
 use crate::{Job, io_err, unix_datetime};
 use malbox::prelude::*;
-use malbox_extract::heuristics::catalog;
-use malbox_extract::sink::{EntryMeta, Outcome};
+use malbox_plugin_extraction::heuristics::catalog;
+use malbox_plugin_extraction::sink::{EntryMeta, Outcome};
 use sevenz_rust2::{ArchiveReader, Error as SzError, Password};
 use std::collections::HashSet;
 use std::path::Path;

@@ -5,10 +5,10 @@
 
 use crate::{Job, io_err};
 use malbox::prelude::*;
-use malbox_extract::debloat;
-use malbox_extract::heuristics::catalog;
-use malbox_extract::names::base_name;
-use malbox_extract::sink::EntryMeta;
+use malbox_plugin_extraction::debloat;
+use malbox_plugin_extraction::heuristics::catalog;
+use malbox_plugin_extraction::names::base_name;
+use malbox_plugin_extraction::sink::EntryMeta;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;

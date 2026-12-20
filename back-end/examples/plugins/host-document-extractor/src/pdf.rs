@@ -4,8 +4,8 @@
 use crate::{Job, Parse};
 use lopdf::{DecompressError, Dictionary, Document, Object, ObjectId};
 use malbox::prelude::*;
-use malbox_extract::debloat::MAX_INPUT;
-use malbox_extract::sink::{EntryMeta, Outcome};
+use malbox_plugin_extraction::debloat::MAX_INPUT;
+use malbox_plugin_extraction::sink::{EntryMeta, Outcome};
 use std::collections::HashSet;
 
 /// Name-tree nesting bound.

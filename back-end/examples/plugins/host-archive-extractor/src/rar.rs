@@ -3,9 +3,9 @@
 
 use crate::{Job, dos_datetime, io_err};
 use malbox::prelude::*;
-use malbox_extract::debloat;
-use malbox_extract::heuristics::catalog;
-use malbox_extract::sink::{EntryMeta, Outcome};
+use malbox_plugin_extraction::debloat;
+use malbox_plugin_extraction::heuristics::catalog;
+use malbox_plugin_extraction::sink::{EntryMeta, Outcome};
 use std::collections::HashSet;
 use std::path::Path;
 use unrar::Archive;

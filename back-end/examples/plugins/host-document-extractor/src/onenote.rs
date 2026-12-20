@@ -2,7 +2,7 @@
 
 use crate::Job;
 use malbox::prelude::*;
-use malbox_extract::sink::Outcome;
+use malbox_plugin_extraction::sink::Outcome;
 
 /// `FileDataStoreObject` header GUID as stored on disk.
 const GUID: [u8; 16] = [

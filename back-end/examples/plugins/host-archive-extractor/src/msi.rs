@@ -2,9 +2,9 @@
 
 use crate::{Job, cabx};
 use malbox::prelude::*;
-use malbox_extract::debloat;
-use malbox_extract::heuristics::catalog;
-use malbox_extract::sink::EntryMeta;
+use malbox_plugin_extraction::debloat;
+use malbox_plugin_extraction::heuristics::catalog;
+use malbox_plugin_extraction::sink::EntryMeta;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 

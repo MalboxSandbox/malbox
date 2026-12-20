@@ -13,9 +13,9 @@ mod tests;
 mod zipx;
 
 use malbox::prelude::*;
-use malbox_extract::heuristics::catalog;
-use malbox_extract::passwords;
-use malbox_extract::sink::EntrySink;
+use malbox_plugin_extraction::heuristics::catalog;
+use malbox_plugin_extraction::passwords;
+use malbox_plugin_extraction::sink::EntrySink;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};

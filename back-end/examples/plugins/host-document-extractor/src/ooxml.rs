@@ -2,9 +2,9 @@
 
 use crate::{Job, Parse};
 use malbox::prelude::*;
-use malbox_extract::heuristics::catalog;
-use malbox_extract::names::{ExecKind, exec_kind};
-use malbox_extract::sink::{EntryMeta, Outcome};
+use malbox_plugin_extraction::heuristics::catalog;
+use malbox_plugin_extraction::names::{ExecKind, exec_kind};
+use malbox_plugin_extraction::sink::{EntryMeta, Outcome};
 use regex::Regex;
 use std::io::{Cursor, Read};
 use zip::ZipArchive;

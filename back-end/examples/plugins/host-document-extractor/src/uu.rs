@@ -2,7 +2,7 @@
 
 use crate::Job;
 use malbox::prelude::*;
-use malbox_extract::sink::{EntryMeta, Outcome};
+use malbox_plugin_extraction::sink::{EntryMeta, Outcome};
 
 const XX: &[u8; 64] = b"+-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 

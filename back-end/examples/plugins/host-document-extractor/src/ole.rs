@@ -5,8 +5,8 @@ use crate::msg::read_stream;
 use crate::{Job, Parse, le_u32};
 use cfb::CompoundFile;
 use malbox::prelude::*;
-use malbox_extract::names::base_name;
-use malbox_extract::sink::{EntryMeta, Outcome};
+use malbox_plugin_extraction::names::base_name;
+use malbox_plugin_extraction::sink::{EntryMeta, Outcome};
 use std::io::{Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 

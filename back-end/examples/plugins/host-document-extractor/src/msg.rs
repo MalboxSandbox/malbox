@@ -3,7 +3,7 @@
 use crate::{Job, Parse};
 use cfb::CompoundFile;
 use malbox::prelude::*;
-use malbox_extract::sink::{EntryMeta, Outcome};
+use malbox_plugin_extraction::sink::{EntryMeta, Outcome};
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 

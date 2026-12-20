@@ -3,7 +3,7 @@
 use crate::{Job, Parse};
 use mail_parser::MessageParser;
 use malbox::prelude::*;
-use malbox_extract::sink::Outcome;
+use malbox_plugin_extraction::sink::Outcome;
 use regex::Regex;
 
 pub(crate) fn extract(job: &mut Job) -> Result<Parse<()>> {

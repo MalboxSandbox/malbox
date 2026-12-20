@@ -4,8 +4,8 @@
 use crate::{Job, clip_comment, find_all, find_first, io_err};
 use flate2::read::DeflateDecoder;
 use malbox::prelude::*;
-use malbox_extract::heuristics::catalog;
-use malbox_extract::sink::EntryMeta;
+use malbox_plugin_extraction::heuristics::catalog;
+use malbox_plugin_extraction::sink::EntryMeta;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;

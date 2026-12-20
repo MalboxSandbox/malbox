@@ -5,8 +5,8 @@ use flate2::read::ZlibDecoder;
 use liblzma::read::XzDecoder;
 use liblzma::stream::Stream;
 use malbox::prelude::*;
-use malbox_extract::debloat::MAX_INPUT;
-use malbox_extract::sink::EntryMeta;
+use malbox_plugin_extraction::debloat::MAX_INPUT;
+use malbox_plugin_extraction::sink::EntryMeta;
 use std::io::{self, Cursor, Read};
 
 /// Turns a decoder error into end of stream once some output was produced,

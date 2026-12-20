@@ -3,9 +3,9 @@
 
 use crate::{Job, cabx, copy_tail, find_first, rar, sevenz, sevenzip_cli, zipx};
 use malbox::prelude::*;
-use malbox_extract::debloat::{self, debloat_file, pe_image_end};
-use malbox_extract::heuristics::catalog;
-use malbox_extract::sink::HOST_TRANSFER_MAX;
+use malbox_plugin_extraction::debloat::{self, debloat_file, pe_image_end};
+use malbox_plugin_extraction::heuristics::catalog;
+use malbox_plugin_extraction::sink::HOST_TRANSFER_MAX;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;

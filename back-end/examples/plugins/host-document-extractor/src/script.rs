@@ -3,8 +3,8 @@
 use crate::Job;
 use crate::vbe_tables::{COMBINATION, DECODE};
 use malbox::prelude::*;
-use malbox_extract::heuristics::catalog;
-use malbox_extract::sink::{EntryMeta, Outcome};
+use malbox_plugin_extraction::heuristics::catalog;
+use malbox_plugin_extraction::sink::{EntryMeta, Outcome};
 use regex::bytes::Regex;
 use std::collections::BTreeSet;
 

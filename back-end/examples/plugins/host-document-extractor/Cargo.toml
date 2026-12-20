@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 malbox-plugin-sdk = { path = "../../../crates/malbox-plugin-sdk", features = ["host"] }
-malbox-extract = { path = "../../../crates/malbox-extract" }
+malbox-plugin-extraction = { path = "../../../crates/malbox-plugin-extraction" }
 mail-parser = "1.0"
 cfb = "0.16"
 lopdf = "0.47"
