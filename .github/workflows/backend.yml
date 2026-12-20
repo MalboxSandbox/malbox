@@ -40,7 +40,7 @@ jobs:
       run: nix develop .#backend --command cargo fmt --manifest-path back-end/Cargo.toml --all -- --check
 
     - name: Lint
-      run: nix develop .#backend --command cargo clippy --manifest-path back-end/Cargo.toml --all-targets --all -- -D warnings
+      run: nix develop .#backend --command cargo clippy --manifest-path back-end/Cargo.toml --all-targets --all --features malbox-wasm-sdk/connector -- -D warnings
 
     - name: Build
       run: nix develop .#backend --command cargo build --manifest-path back-end/Cargo.toml --verbose
@@ -55,7 +55,7 @@ jobs:
     - name: Run tests
       env:
         MALBOX_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
-      run: nix develop .#backend --command cargo nextest run --manifest-path back-end/Cargo.toml --all --no-tests pass
+      run: nix develop .#backend --command cargo nextest run --manifest-path back-end/Cargo.toml --all --features malbox-wasm-sdk/connector --no-tests pass
 
     - name: Run database-backed ignored tests
       env:

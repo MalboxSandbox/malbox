@@ -1,9 +1,8 @@
 //! A connector answering every trigger, for the host tests.
 
-use malbox_connector_sdk::report::{Classification, Indicator};
-use malbox_connector_sdk::{
-    Artifact, Connector, Context, Enrichment, Failure, Hash, Outcome, TaskSummary,
-};
+use malbox_wasm_sdk::connector::{Connector, Context, Enrichment, Hash, Outcome};
+use malbox_wasm_sdk::report::{Classification, Indicator, TaskSummary};
+use malbox_wasm_sdk::{Artifact, Failure};
 
 struct Probe;
 
@@ -55,4 +54,4 @@ impl Connector for Probe {
 }
 
 // A path, to keep `export_connector!` accepting one.
-malbox_connector_sdk::export_connector!(crate::Probe);
+malbox_wasm_sdk::export_connector!(crate::Probe);

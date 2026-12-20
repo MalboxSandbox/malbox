@@ -10,7 +10,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-malbox-connector-sdk = { path = "../../../crates/malbox-connector-sdk" }
+malbox-wasm-sdk = { path = "../../../crates/malbox-wasm-sdk", features = ["connector"] }
 serde = { version = "1", features = ["derive"] }
 
 [profile.release]

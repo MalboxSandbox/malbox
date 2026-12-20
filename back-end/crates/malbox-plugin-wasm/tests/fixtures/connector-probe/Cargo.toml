@@ -9,7 +9,7 @@ description = "Test fixture: a connector answering every trigger"
 crate-type = ["cdylib"]
 
 [dependencies]
-malbox-connector-sdk = { path = "../../../../malbox-connector-sdk" }
+malbox-wasm-sdk = { path = "../../../../malbox-wasm-sdk", features = ["connector"] }
 serde_json = "1"
 
 [profile.release]

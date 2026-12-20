@@ -7,9 +7,10 @@
 
 use std::fmt::Write as _;
 
-use malbox_connector_sdk::http::Request;
-use malbox_connector_sdk::report::Classification;
-use malbox_connector_sdk::{Connector, Context, Failure, Outcome, TaskSummary};
+use malbox_wasm_sdk::connector::{Connector, Context, Outcome};
+use malbox_wasm_sdk::http::Request;
+use malbox_wasm_sdk::report::{Classification, TaskSummary};
+use malbox_wasm_sdk::Failure;
 use serde::Deserialize;
 
 const WEBHOOK: &str = "https://hooks.slack.com/services/{secret.webhook_path}";
@@ -100,4 +101,4 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-malbox_connector_sdk::export_connector!(SlackNotify);
+malbox_wasm_sdk::export_connector!(SlackNotify);

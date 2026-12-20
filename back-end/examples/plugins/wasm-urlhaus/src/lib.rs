@@ -6,9 +6,10 @@
 //! are cached for six hours, so an indicator seen in many tasks costs one
 //! request. The API key is filled in by the host (`{secret.auth_key}`).
 
-use malbox_connector_sdk::http::Request;
-use malbox_connector_sdk::report::{Classification, Indicator, IndicatorKind};
-use malbox_connector_sdk::{Artifact, Connector, Context, Enrichment, Failure};
+use malbox_wasm_sdk::connector::{Connector, Context, Enrichment};
+use malbox_wasm_sdk::http::Request;
+use malbox_wasm_sdk::report::{Classification, Indicator, IndicatorKind};
+use malbox_wasm_sdk::{Artifact, Failure};
 use serde::Deserialize;
 
 const API: &str = "https://urlhaus-api.abuse.ch/v1";
@@ -146,4 +147,4 @@ fn enrichment(answer: Answer) -> Enrichment {
     e
 }
 
-malbox_connector_sdk::export_connector!(UrlHaus);
+malbox_wasm_sdk::export_connector!(UrlHaus);

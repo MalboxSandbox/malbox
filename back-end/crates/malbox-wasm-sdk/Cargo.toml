@@ -4,6 +4,10 @@ version.workspace = true
 edition = "2024"
 description = "Guest SDK for malbox WASM plugins (wasm32-wasip2 components)"
 
+[features]
+default = []
+connector = []
+
 [dependencies]
 malbox-report = { path = "../malbox-report" }
 wit-bindgen = "0.64"

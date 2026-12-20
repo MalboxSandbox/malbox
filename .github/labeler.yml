@@ -84,7 +84,7 @@
 'area: connectors':
   - changed-files:
       - any-glob-to-any-file:
-          - 'back-end/crates/malbox-connector-sdk/**'
+          - 'back-end/crates/malbox-wasm-sdk/src/connector/**'
           - 'docs/host-plugins/connectors.mdx'
           - 'docs/plugin-guides/creating-a-connector.mdx'
 

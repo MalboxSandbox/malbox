@@ -21,7 +21,7 @@ Connectors use the sandbox, secrets, egress, rate limits and key/value store of 
 ## Prerequisites
 
 - A Rust toolchain with the `wasm32-wasip2` target: `rustup target add wasm32-wasip2`
-- The `malbox-connector-sdk` crate from `back-end/crates/malbox-connector-sdk` in the Malbox repository
+- The `malbox-wasm-sdk` crate from `back-end/crates/malbox-wasm-sdk` in the Malbox repository, with its `connector` feature enabled
 
 ## Example: an indicator connector
 
@@ -37,7 +37,7 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-malbox-connector-sdk = { path = "../malbox/back-end/crates/malbox-connector-sdk" }
+malbox-wasm-sdk = { path = "../malbox/back-end/crates/malbox-wasm-sdk", features = ["connector"] }
 serde_json = "1"
 ```
 
@@ -75,9 +75,10 @@ rate = ["60/min"]
 Implement the `Connector` method of the trigger and export the type with `export_connector!`:
 
 ```rust
-use malbox_connector_sdk::http::Request;
-use malbox_connector_sdk::report::{Classification, Indicator};
-use malbox_connector_sdk::{Artifact, Connector, Context, Enrichment, Failure};
+use malbox_wasm_sdk::connector::{Connector, Context, Enrichment};
+use malbox_wasm_sdk::http::Request;
+use malbox_wasm_sdk::report::{Classification, Indicator};
+use malbox_wasm_sdk::{Artifact, Failure};
 
 struct IntelLookup;
 
@@ -110,7 +111,7 @@ impl Connector for IntelLookup {
     }
 }
 
-malbox_connector_sdk::export_connector!(IntelLookup);
+malbox_wasm_sdk::export_connector!(IntelLookup);
 ```
 
 The SDK calls `indicator` once per indicator and merges the answers into one report: the worst classification and highest score with low confidence, the summary `N of M indicators known`, and one section per known indicator under the [Threat intelligence](/reference/plugins/results#topics) topic. Without a known indicator, nothing is reported. With no matching indicator on an artifact, the job is skipped.

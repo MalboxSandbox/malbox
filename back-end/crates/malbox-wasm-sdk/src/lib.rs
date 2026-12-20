@@ -41,6 +41,8 @@ pub mod bindings {
 }
 
 pub mod artifact;
+#[cfg(feature = "connector")]
+pub mod connector;
 pub mod http;
 pub mod kv;
 pub mod log;

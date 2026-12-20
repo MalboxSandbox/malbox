@@ -1,16 +1,17 @@
-//! Guest SDK for malbox connectors.
+//! Implement and export malbox WASM connectors with the `connector` SDK feature.
 //!
 //! A connector is a WASM plugin whose `plugin.toml` has a `[connector]`
 //! table naming its one trigger. It is a `wasm32-wasip2` component
 //! implementing the `connector` world of `malbox:plugin`
 //! (`malbox-wasm-sdk/wit/plugin.wit`), with the same host imports as a
-//! plugin: [`http`], [`kv`], [`sample`], [`log`] and [`artifact`] work as in
-//! `malbox-wasm-sdk`.
+//! plugin: [`http`](crate::http), [`kv`](crate::kv), [`sample`](crate::sample),
+//! [`log`](crate::log) and [`artifact`](crate::artifact) work unchanged.
 //!
 //! Implement [`Connector`] for the trigger in the manifest and export it:
 //!
 //! ```ignore
-//! use malbox_connector_sdk::{Artifact, Connector, Context, Failure, Outcome};
+//! use malbox_wasm_sdk::{Artifact, Failure};
+//! use malbox_wasm_sdk::connector::{Connector, Context, Outcome};
 //!
 //! struct Lookup;
 //!
@@ -20,7 +21,7 @@
 //!     }
 //! }
 //!
-//! malbox_connector_sdk::export_connector!(Lookup);
+//! malbox_wasm_sdk::export_connector!(Lookup);
 //! ```
 //!
 //! | `[connector] trigger` | Method | Called |
@@ -40,15 +41,15 @@
 )]
 pub mod bindings {
     wit_bindgen::generate!({
-        path: "../malbox-wasm-sdk/wit",
+        path: "wit",
         world: "connector",
         with: {
-            "malbox:plugin/host@1.0.0": malbox_wasm_sdk::bindings::malbox::plugin::host,
-            "malbox:plugin/types@1.0.0": malbox_wasm_sdk::bindings::malbox::plugin::types,
+            "malbox:plugin/host@1.0.0": crate::bindings::malbox::plugin::host,
+            "malbox:plugin/types@1.0.0": crate::bindings::malbox::plugin::types,
         },
         pub_export_macro: true,
         export_macro_name: "export_bindings",
-        default_bindings_module: "malbox_connector_sdk::bindings",
+        default_bindings_module: "malbox_wasm_sdk::connector::bindings",
     });
 }
 
@@ -56,8 +57,9 @@ pub mod cache;
 mod enrichment;
 
 pub use enrichment::Enrichment;
-pub use malbox_wasm_sdk::report::TaskSummary;
-pub use malbox_wasm_sdk::{Artifact, Failure, artifact, http, kv, log, report, sample};
+
+use crate::report::TaskSummary;
+use crate::{Artifact, Failure, report};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -147,7 +149,7 @@ impl From<report::Report> for Outcome {
     }
 }
 
-/// Algorithm of a [`Hash`].
+/// Algorithm of a [`struct@Hash`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
@@ -190,7 +192,7 @@ impl Hash {
 
 /// A connector: implement the method of the trigger in `[connector]
 /// trigger`; the others are never called. Export it with
-/// [`export_connector!`].
+/// [`crate::export_connector!`].
 pub trait Connector {
     /// Seconds an [`indicator`](Self::indicator) answer (found or not) is
     /// cached in the plugin's key/value store; 0 disables the cache.
@@ -255,7 +257,7 @@ fn unhandled(trigger: &str) -> Failure {
     ))
 }
 
-/// Run `C` for one event. Called by [`export_connector!`].
+/// Run `C` for one event. Called by [`crate::export_connector!`].
 ///
 /// # Errors
 ///
@@ -300,7 +302,7 @@ pub fn dispatch<C: Connector>(
         ),
         Outcome::Nothing => wire::Outcome::Nothing,
         Outcome::Later { state, after_secs } => {
-            wire::Outcome::Deferred(malbox_wasm_sdk::Deferral { state, after_secs })
+            wire::Outcome::Deferred(crate::Deferral { state, after_secs })
         }
     })
 }
@@ -330,7 +332,7 @@ fn indicators<C: Connector>(
     })
 }
 
-/// Export `$ty`, a [`Connector`] type (a path works too), as the
+/// Export `$ty`, a [`Connector`](crate::connector::Connector) type (a path works too), as the
 /// component's `connector` world.
 #[macro_export]
 macro_rules! export_connector {
@@ -338,15 +340,15 @@ macro_rules! export_connector {
         const _: () = {
             struct __MalboxConnector;
 
-            impl $crate::bindings::Guest for __MalboxConnector {
+            impl $crate::connector::bindings::Guest for __MalboxConnector {
                 fn handle(
-                    ctx: $crate::bindings::malbox::plugin::connector_types::Context,
-                    event: $crate::bindings::malbox::plugin::connector_types::Event,
+                    ctx: $crate::connector::bindings::malbox::plugin::connector_types::Context,
+                    event: $crate::connector::bindings::malbox::plugin::connector_types::Event,
                 ) -> ::core::result::Result<
-                    $crate::bindings::malbox::plugin::connector_types::Outcome,
+                    $crate::connector::bindings::malbox::plugin::connector_types::Outcome,
                     $crate::Failure,
                 > {
-                    $crate::dispatch::<$ty>(
+                    $crate::connector::dispatch::<$ty>(
                         ctx,
                         event,
                         env!("CARGO_PKG_NAME"),
@@ -355,7 +357,7 @@ macro_rules! export_connector {
                 }
             }
 
-    $crate::bindings::export_bindings!(__MalboxConnector with_types_in $crate::bindings);
+            $crate::connector::bindings::export_bindings!(__MalboxConnector with_types_in $crate::connector::bindings);
         };
     };
 }
