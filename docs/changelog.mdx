@@ -53,6 +53,7 @@ keywords: ["changelog", "releases", "authentication", "RBAC"]
 - **Host plugins in detonations.** A host plugin listed in a detonation's `plugins` receives its events through `on_event`. In the Rust and Python SDKs, a host plugin can also run the whole detonation with `run_detonation` (launch the sample, run commands in the guest, stop or reboot it) or create the sample process with `create_process`. The daemon learns a plugin's jobs by running it with `--describe`, so no manifest section is needed. See [Detonation session API](/reference/orchestration/sessions).
 - **Guest reboots.** A package rule or the plugin running the detonation can reboot the guest up to twice in a detonation. See [Reboots](/reference/orchestration/detonation#reboots).
 - **Detonation lifecycle report.** Every detonation adds a `Detonation lifecycle` report with the package, process creator, command line and a timeline. A sample that could not be started no longer discards what the guest plugins collected. See [Launch results and failures](/reference/orchestration/detonation#launch-results-and-failures).
+- **Container installation.** Release tags publish Malbox container images and attach a Docker Compose bundle that runs the daemon and PostgreSQL, with an overlay for each provider and an optional OpenSearch overlay. A separate toolchain image builds plugins from source and guest variants. The hypervisor or container engine stays on the host. Inside the images, `malbox daemon install`, `upgrade`, `start` and `provider install|uninstall|rebuild` refuse to run. See [Container installation](/installation/container).
 
 ## Updates
 
@@ -61,10 +62,13 @@ keywords: ["changelog", "releases", "authentication", "RBAC"]
 - **Submissions paging.** The submissions list pages through results with previous and next controls. The dashboard no longer lists recent submissions.
 - **Report tables and values.** Long table cells and key-value values expand in place, table search is debounced, and code blocks highlight VBA and can expand to full height.
 - **Plugin API in settings.** Plugin settings in the web UI show each plugin's plugin API version.
+- **Any subset of compiled providers.** The daemon starts when `[providers] enabled` lists only some of the providers it was built with. `malbox daemon provider list` shows the enabled providers and the default, and on a bare-metal install flags enabled providers the binary was not built with. See [`provider list`](/reference/cli/malbox-daemon#provider-list).
+- **Plugin API 3.1.** Malbox now implements plugin API 3.1 and still runs plugins built for 3.0.
 
 ## Bug fixes
 
 - **Missing verdicts** are shown as no verdict instead of a zero score.
+- **Fixed several issues** with rescans, provisioning and CLI tables. A rescan that cannot run is refused before a finished task is reopened. Provisioning reports a missing machine or a snapshot name already taken on the machine. CLI table cells are truncated by display width and keep their colours.
 
 ## Breaking changes
 
@@ -92,6 +96,7 @@ keywords: ["changelog", "releases", "authentication", "RBAC"]
 - **Rebuild plugins from earlier SDKs.** The daemon skips a compiled plugin whose binary has no embedded plugin API and whose `plugin.toml` declares none, and a Python plugin without `[plugin] api`. Rebuild compiled plugins with the current SDK and add `api` to Python plugins. Skipped plugins are logged with the reason and no longer appear in plugin lists or plugin selection.
 - **Stricter `plugin.toml`.** Manifests with unknown keys, including the removed `[events]` section, are rejected instead of loading.
 - **Report builders agree on verdicts.** The Python and C++ `ReportBuilder`s follow the Rust one. In Python, `labels` appends to the labels of earlier calls instead of replacing them. In C++, `verdict` writes a score above 100 as 100, and `labels({})` adds no verdict.
+- **Connector SDK moved into `malbox-wasm-sdk`.** The `malbox-connector-sdk` crate is removed. Depend on `malbox-wasm-sdk` with its `connector` feature, import `Connector`, `Context` and `Enrichment` from `malbox_wasm_sdk::connector`, and call `malbox_wasm_sdk::export_connector!`. See [Create a connector](/plugin-guides/creating-a-connector).
 
 </Update>
 
