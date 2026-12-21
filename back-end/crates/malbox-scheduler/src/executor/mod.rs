@@ -11,11 +11,11 @@ use malbox_database::repositories::jobs::{self, Job};
 use malbox_database::repositories::result_cache;
 use malbox_database::repositories::tasks::{self, Task};
 use tokio::sync::Notify;
-use tracing::{error, warn};
+use tracing::{debug, error, warn};
 
 use crate::Shared;
 use crate::actor::{ErrorClass, JobFinished, JobOutcome};
-use crate::cache::is_cacheable;
+use crate::cache::{host_job_key, is_cacheable};
 use crate::config::{secs_from_now, to_i64};
 use crate::coordinator::Command;
 use crate::error::{Result, SchedulerError};
@@ -271,6 +271,16 @@ async fn store_cache_entry(
 ) {
     let job = &ctx.job;
     let params = task_params(&ctx.task);
+    // `key` was computed when the job was planned. A plugin reload since
+    // (a new version, or new operator parameter values) means the run does
+    // not match it, and storing it there would replay the wrong result.
+    if host_job_key(&ctx.artifact.sha256, spec, &params) != key {
+        debug!(
+            job_id = job.id,
+            "plugin changed since planning; result not cached"
+        );
+        return;
+    }
     if is_cacheable(spec, &params)
         && job.reruns == 0
         && !job.ignore_cache

@@ -6,7 +6,7 @@ use malbox_plugin_core::manifest::ConnectorConfig;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::params::SubmissionParams;
+use crate::params::{SubmissionParams, resolve_plugin_params};
 use crate::routing::AnalyzerSpec;
 
 /// Submission switches that change what a host job produces and so belong in its cache key.
@@ -38,6 +38,25 @@ pub(crate) fn cache_key(
         "v2|{artifact_sha256}|{plugin}|{fingerprint}|{params}|deep_scan={deep_scan}|ignore_filtering={ignore_filtering}"
     );
     hex::encode(Sha256::digest(input.as_bytes()))
+}
+
+/// Result-cache key of host plugin `spec` analysing the artifact
+/// `artifact_sha256` for a task submitted with `params`.
+pub(crate) fn host_job_key(
+    artifact_sha256: &str,
+    spec: &AnalyzerSpec,
+    params: &SubmissionParams,
+) -> String {
+    cache_key(
+        artifact_sha256,
+        &spec.name,
+        &spec.fingerprint,
+        &resolve_plugin_params(spec, params),
+        ScanFlags {
+            deep_scan: params.deep_scan,
+            ignore_filtering: params.ignore_filtering,
+        },
+    )
 }
 
 /// Whether a host job's result may be stored in and replayed from the result cache.
@@ -84,6 +103,50 @@ mod tests {
         );
         assert_ne!(k1, cache_key("abc", "zip", "fp-2", &p, PLAIN));
         assert_ne!(k1, cache_key("abc", "zip", "fp-1", &p, DEEP));
+    }
+
+    /// Host analyzer `zip` whose admin parameter `tool` is set to `tool`.
+    fn zip(tool: &str) -> AnalyzerSpec {
+        use malbox_plugin_core::manifest::{ParameterConfig, ParameterKind, ParameterScope, Stage};
+
+        AnalyzerSpec {
+            name: "zip".into(),
+            fingerprint: "fp".into(),
+            stage: Stage::Extract,
+            category: "extract".into(),
+            accepts: crate::routing::anchored("archive/zip").unwrap(),
+            rejects: None,
+            sources_exclude: vec![],
+            timeout: std::time::Duration::from_mins(1),
+            cacheable: true,
+            recursion_prevention: vec![],
+            uses_indicators: false,
+            monitored_keys: vec![],
+            parameters: BTreeMap::from([(
+                "tool".to_string(),
+                ParameterConfig {
+                    kind: ParameterKind::String,
+                    default: tool.into(),
+                    description: None,
+                    scope: ParameterScope::Admin,
+                },
+            )]),
+            connector: None,
+        }
+    }
+
+    #[test]
+    fn host_job_key_follows_the_effective_admin_value_but_not_other_plugins() {
+        let plain = SubmissionParams::default();
+        let other: SubmissionParams = serde_json::from_value(json!({
+            "plugin_params": {"alpha": {"enabled": false}, "zip": {"tool": "/bin/sh"}}
+        }))
+        .unwrap();
+        let planned = host_job_key("s", &zip("/opt/7z"), &plain);
+        assert_eq!(planned, host_job_key("s", &zip("/opt/7z"), &other));
+        // A job planned before the operator changed `tool` and run after it
+        // must not be stored under the key it was planned with.
+        assert_ne!(planned, host_job_key("s", &zip("/usr/bin/7z"), &plain));
     }
 
     #[test]

@@ -19,14 +19,14 @@ use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, error, info, warn};
 
 use crate::admission::{Admission, AdmissionInput, admit};
-use crate::cache::{ScanFlags, cache_key, is_cacheable};
+use crate::cache::{host_job_key, is_cacheable};
 use crate::config::{EffectiveLimits, secs_from_now};
 use crate::coordinator::Command;
 use crate::error::{Result, SchedulerError};
 use crate::ingest::IngestSummary;
 use crate::interest::{Candidate, order_candidates};
 use crate::live::LiveEvent;
-use crate::params::{ChildDetonation, SubmissionParams, pick_matches, resolve_plugin_params};
+use crate::params::{ChildDetonation, SubmissionParams, pick_matches};
 use crate::plan::{JobKindPlan, PlanInput, TaskSelection, plan_artifact};
 use crate::recursion::{DYNAMIC, ParentContext, RecursionOverrides, forbidden_for_child};
 use crate::rescan::{RescanPlan, plan_rescan};
@@ -733,16 +733,9 @@ impl TaskActor {
         spec: Option<&AnalyzerSpec>,
     ) -> Option<String> {
         match (kind, spec) {
-            (JobKindPlan::Host, Some(spec)) if is_cacheable(spec, &self.params) => Some(cache_key(
-                sha256,
-                &spec.name,
-                &spec.fingerprint,
-                &resolve_plugin_params(spec, &self.params),
-                ScanFlags {
-                    deep_scan: self.params.deep_scan,
-                    ignore_filtering: self.params.ignore_filtering,
-                },
-            )),
+            (JobKindPlan::Host, Some(spec)) if is_cacheable(spec, &self.params) => {
+                Some(host_job_key(sha256, spec, &self.params))
+            }
             _ => None,
         }
     }
