@@ -31,7 +31,7 @@ Every field is optional.
 | `ignore_filtering` | `bool` | `false` | Skip `filter`-stage plugins and ignore `drop_artifact()` requests. |
 | `ignore_size` | `bool` | `false` | Analyse artifacts above `max_file_size`. |
 | `detonate_alone` | `bool` | `false` | Detonate each file without copying its [archive siblings](/reference/orchestration/detonation#archive-siblings) into the guest. |
-| `plugin_params` | `object` | `{}` | Plugin parameter overrides, keyed by plugin then parameter name. Each parameter must be declared in the plugin's [`[parameters]`](/reference/plugins/manifest#parameters) with a matching type. |
+| `plugin_params` | `object` | `{}` | Plugin parameter overrides for host and guest plugins, keyed by plugin then parameter name. Each parameter must be one the plugin lets tasks set (`scope = "task"` in its [`[parameters]`](/reference/plugins/manifest#parameters)), with a matching type. `GET /v1/plugins` and `malbox plugin info <plugin>` list them. Setting a parameter does not select the plugin. |
 | `initial_data.passwords` | `string[]` | `[]` | Passwords for encrypted content, placed in [shared data](/reference/orchestration/jobs#shared-data-between-plugins) under `passwords`. |
 
 ### Detonation settings

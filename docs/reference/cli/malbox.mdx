@@ -107,7 +107,7 @@ malbox task submit <file> [options]
 | `--pick` | `string` | No | - | Archive member to detonate instead of the archive, as a glob matched against its full path or file name (repeatable). See [Picking archive members](/reference/orchestration/detonation#picking-archive-members). |
 | `--detonate-alone` | - | No | `false` | Detonate files without copying their [archive siblings](/reference/orchestration/detonation#archive-siblings) into the guest |
 | `--continue-after-extract` | - | No | `false` | Keep running later stages on an archive after `host-archive-extractor` extracted files from it, which it otherwise skips. Sets the plugin's `continue_after_extract` parameter; a `--param` for the same key wins. |
-| `--param` | `plugin.key=value` | No | - | Plugin parameter override (repeatable). The value is parsed as JSON, or used as a plain string if it is not valid JSON. |
+| `--param` | `plugin.key=value` | No | - | Plugin parameter override (repeatable). The value is parsed as JSON, or used as a plain string if it is not valid JSON. [`malbox plugin info <plugin>`](#plugin-info) lists a plugin's parameters. |
 
 If you pass `--platform`, `--snapshot-id`, or `--machine-id`, the sample is detonated on a matching machine. Otherwise, it is detonated only if a [detonation profile](/reference/orchestration/settings#detonation-profiles) matches its type. Host plugins run on the sample and on every analysed child artifact. See [Orchestration](/orchestration/overview) for how artifacts and jobs work, and [Submission parameters](/reference/orchestration/submission-parameters) for what the flags set.
 
@@ -381,6 +381,19 @@ malbox plugin list [options]
 | Flag | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | `--type` | `string` | No | - | Filter by plugin type (for example, `guest` or `host`) |
+
+### plugin info
+
+Show a plugin and the parameters a task may set for it with `--param`: name, type, default (as JSON) and description. `--format json` prints the plugin as JSON.
+
+```bash
+malbox plugin info <NAME>
+```
+
+```bash
+malbox plugin info guest-exec-checker
+malbox task submit sample.elf --param guest-exec-checker.include_process_listing=false
+```
 
 ## connector
 

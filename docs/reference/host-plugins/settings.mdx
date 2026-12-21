@@ -52,3 +52,11 @@ egress = ["mb-api.abuse.ch:443"]
 ## Per-plugin overrides
 
 Each `[plugins.overrides.<name>]` table replaces `instances_min`, `instances_max` or `recycle_after_tasks` for the plugin with that name. Its optional `egress` list narrows the destinations a WASM plugin may reach: the plugin gets only the `host:port` entries listed both here and in its manifest's `[capabilities] egress`. Without `egress`, the plugin gets its manifest's list; `egress = []` denies all.
+
+`[plugins.overrides.<name>.parameters]` sets the plugin's [`scope = "admin"` parameters](/reference/plugins/manifest#parameters), for host and guest plugins alike. Each value replaces the manifest default for every task. The daemon rejects the plugin, and logs the field, when a key is not a declared `admin` parameter, its value does not match the declared type, or the plugin is a launch-helper guest plugin. Settings for a plugin that is not installed take effect once it is.
+
+```toml
+[plugins.overrides.host-ssh-process-creator.parameters]
+ssh_target = "sandbox@10.0.0.5"
+ssh_options = ["StrictHostKeyChecking=accept-new", "Port=2222"]
+```

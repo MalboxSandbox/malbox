@@ -85,8 +85,9 @@ ArtifactOpts::new(ArtifactRelation::Extracted)  // analyze: relation default
 | `shared()` | `serde_json::Map<String, Value>` | Task-wide shared data written by earlier plugins. |
 | `indicators()` | `Vec<Indicator>` | Indicators from earlier reports on this artifact and its ancestors. Only sent to plugins with `uses_indicators = true`. |
 | `params()` | `serde_json::Map<String, Value>` | Resolved `[parameters]`: manifest defaults overlaid with submission overrides. |
+| `parse_params::<T>()` | `Result<T>` | The resolved `[parameters]` decoded into `T`; `{}` when the daemon sent none. Fails on invalid JSON or a value that does not fit `T`. |
 
-Each accessor returns its default (`None`, `false`, or empty) when the daemon did not send the value.
+Each accessor except `parse_params` returns its default (`None`, `false`, or empty) when the daemon did not send the value.
 
 ## Detonation events and jobs
 
@@ -359,6 +360,17 @@ std::optional<std::string> config_value(const char* key) const;
 ```
 
 The daemon describes the current job through `malbox.*` config keys, such as `malbox.artifact_type`, `malbox.shared`, `malbox.ancestry`, and `malbox.params`. See [Job context](/plugin-guides/creating-a-cpp-plugin#job-context) for the full list.
+
+### `params_json()`
+
+```cpp
+std::string params_json() const;
+#ifdef MALBOX_HAS_NLOHMANN_JSON
+nlohmann::json params() const;
+#endif
+```
+
+The plugin's resolved `[parameters]` as a JSON object, `{}` when the daemon sent none. With `MALBOX_HAS_NLOHMANN_JSON` defined and `nlohmann/json.hpp` on the include path, `params()` returns them parsed.
 
 ## ResultSink
 

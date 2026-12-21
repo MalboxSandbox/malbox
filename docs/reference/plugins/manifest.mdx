@@ -230,13 +230,18 @@ Host plugins only. Decides which artifacts the plugin runs on and in which stage
 
 ## `[parameters]`
 
-Host plugins only. Each `[parameters.<name>]` table declares a parameter that submissions can override through `params.plugin_params.<plugin>.<name>`. Plugins read the resolved values with `params()` on the task info.
+Each `[parameters.<name>]` table declares a parameter of a host or guest plugin. Plugins read the resolved values with `params()` on the task info; each plugin receives only its own parameters.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `type` | `string` | Yes | `"bool"`, `"int"`, `"string"`, or `"list"` (a list of strings). |
 | `default` | any | Yes | Default value. Must match `type`. |
 | `description` | `string` | No | Human-readable description. |
+| `scope` | `string` | No | Who may set the value: `"task"` (default) or `"admin"`. Added in plugin API 3.2. |
+
+A submission sets a `task` parameter through `params.plugin_params.<plugin>.<name>`, or `malbox task submit --param <plugin>.<name>=<value>`; a list value replaces the whole list. `GET /v1/plugins` and `malbox plugin info <plugin>` list a plugin's `task` parameters with their types, defaults and descriptions.
+
+Only the operator sets an `admin` parameter, in [`[plugins.overrides.<plugin>.parameters]`](/reference/host-plugins/settings#per-plugin-overrides); without one the plugin gets the manifest default. Submissions cannot set or see `admin` parameters. Use `admin` for paths, credentials, targets and other operator policy. Launch-helper guest plugins and fetch connectors receive no task, so submissions cannot set their parameters.
 
 <Note>
 The `[events]` section from earlier releases has been removed. Manifests that still contain it are rejected.
