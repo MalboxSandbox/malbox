@@ -395,3 +395,50 @@ impl PyContext {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// `task.params` of a context whose `malbox.params` entry is `raw`, as
+    /// sorted JSON, and whether it is refused after invalidation.
+    fn python_params(raw: Option<&str>) -> (String, bool) {
+        let config: HashMap<String, String> =
+            raw.map_or_default(|p| HashMap::from([("malbox.params".to_owned(), p.to_owned())]));
+        let ctx = Context::test_new_full(1, PathBuf::new(), config, Arc::new(()), None);
+        // SAFETY: `valid` is cleared below, before `ctx` is dropped.
+        let (py_ctx, valid) = unsafe { PyContext::from_ref(&ctx) };
+        Python::initialize();
+        let result = Python::attach(|py| {
+            let py_ctx = Bound::new(py, py_ctx).expect("creating Context");
+            let task = py_ctx.call_method0("task").expect("task()");
+            let params = task.getattr("params").expect("task.params");
+            let json = py.import("json").expect("json module");
+            let kwargs = pyo3::types::PyDict::new(py);
+            kwargs.set_item("sort_keys", true).unwrap();
+            let dumped: String = json
+                .call_method("dumps", (params,), Some(&kwargs))
+                .and_then(|s| s.extract())
+                .expect("dumps");
+            valid.store(false, Ordering::Release);
+            let stale = task.getattr("params").is_err();
+            (dumped, stale)
+        });
+        drop(ctx);
+        result
+    }
+
+    #[test]
+    fn task_params_reach_python_as_a_dict() {
+        let raw = r#"{"enabled":false,"items":["a","b\\c"],"label":"say \"hi\"","limit":-7}"#;
+        let (dumped, stale) = python_params(Some(raw));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&dumped).unwrap(),
+            serde_json::from_str::<serde_json::Value>(raw).unwrap()
+        );
+        assert!(stale, "params are refused once the context is invalidated");
+        assert_eq!(python_params(None).0, "{}");
+        assert_eq!(python_params(Some("{nope")).0, "{}");
+    }
+}

@@ -192,6 +192,7 @@ malbox-plugin-sdk-cpp/src/ffi_task.rs: pub unsafe extern "C" fn malbox_task_get_
 malbox-plugin-sdk-cpp/src/ffi_task.rs: pub unsafe extern "C" fn malbox_task_get_config_count (ctx : * const MalboxContext) -> usize
 malbox-plugin-sdk-cpp/src/ffi_task.rs: pub unsafe extern "C" fn malbox_task_get_config_entry (ctx : * const MalboxContext , index : usize , out_key : * mut * const c_char , out_value : * mut * const c_char ,) -> i32
 malbox-plugin-sdk-cpp/src/ffi_task.rs: pub unsafe extern "C" fn malbox_task_get_config_value (ctx : * const MalboxContext , key : * const c_char ,) -> * const c_char
+malbox-plugin-sdk-cpp/src/ffi_task.rs: pub unsafe extern "C" fn malbox_task_get_params_json (ctx : * const MalboxContext) -> * const c_char
 malbox-plugin-sdk-cpp/src/ffi_test.rs: pub unsafe extern "C" fn malbox_test_run_plugin (vtable : MalboxPluginVtable , config : MalboxTestConfig ,) -> i32
 malbox-plugin-sdk-cpp/src/ffi_types/enums.rs: # [repr (u8)] # [derive (Debug , Clone , Copy , PartialEq , Eq)] # [non_exhaustive] pub enum MalboxPluginState { Persistent = 0 , Ephemeral = 1 , Scoped = 2 , }
 malbox-plugin-sdk-cpp/src/ffi_types/enums.rs: # [repr (u8)] # [derive (Debug , Clone , Copy , PartialEq , Eq)] # [non_exhaustive] pub enum MalboxExecutionContext { Exclusive = 0 , Sequential = 1 , Parallel = 2 , Unrestricted = 3 , }

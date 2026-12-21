@@ -6,6 +6,9 @@
 #include <vector>
 #include <malbox/catalogue.hpp>
 #include <malbox/error.hpp>
+#ifdef MALBOX_HAS_NLOHMANN_JSON
+#include <nlohmann/json.hpp>
+#endif
 
 namespace malbox {
 

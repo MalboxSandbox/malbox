@@ -300,9 +300,39 @@ pub unsafe extern "C" fn malbox_task_get_config_value(
     }
 }
 
+/// Return the task's resolved plugin parameters as a JSON object.
+///
+/// The pointer is valid until `clear_temp_storage` is called. Absent or
+/// invalid parameters yield `{}`. Returns null and sets the last error if
+/// `ctx` is null or the JSON cannot be converted to a C string.
+///
+/// # Safety
+///
+/// `ctx` must be a valid `*const Context` cast to `*const MalboxContext`, or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn malbox_task_get_params_json(ctx: *const MalboxContext) -> *const c_char {
+    // SAFETY: forwarded from this function's caller contract on `ctx`.
+    let Some(c) = (unsafe { ctx_from_ptr(ctx) }) else {
+        return std::ptr::null();
+    };
+
+    let json = serde_json::Value::Object(c.task().params()).to_string();
+    match CString::new(json) {
+        Ok(cs) => {
+            clear_last_error();
+            store_string(cs)
+        }
+        Err(e) => {
+            set_last_error(&format!("params contain null byte: {e}"));
+            std::ptr::null()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::last_error_string;
     use malbox_plugin_sdk::context::Context;
     use std::collections::HashMap;
     use std::ffi::CStr;
@@ -475,6 +505,52 @@ mod tests {
         // SAFETY: context and key pointers borrow live locals.
         let ptr = unsafe { malbox_task_get_config_value(ctx_ptr(&ctx), key.as_ptr()) };
         assert!(ptr.is_null());
+    }
+
+    fn params_json(ctx: *const MalboxContext) -> Option<serde_json::Value> {
+        // SAFETY: callers pass a pointer to a live context or null.
+        let ptr = unsafe { malbox_task_get_params_json(ctx) };
+        if ptr.is_null() {
+            return None;
+        }
+        // SAFETY: non-null result points into temp storage, alive until
+        // `clear_temp_storage` below.
+        let s = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_owned();
+        clear_temp_storage();
+        Some(serde_json::from_str(&s).unwrap())
+    }
+
+    #[test]
+    fn task_params_json_round_trips_every_kind() {
+        let raw = r#"{"enabled":false,"limit":-7,"label":"say \"hi\"\n","items":["a","b\\c"]}"#;
+        let ctx = make_ctx(
+            1,
+            HashMap::from([("malbox.params".into(), raw.into())]),
+            "/tmp/s.bin",
+        );
+        assert_eq!(
+            params_json(ctx_ptr(&ctx)),
+            Some(serde_json::from_str::<serde_json::Value>(raw).unwrap())
+        );
+        assert_eq!(last_error_string(), None);
+    }
+
+    #[test]
+    fn task_params_json_absent_or_invalid_is_an_empty_object() {
+        let absent = make_ctx(1, HashMap::new(), "/tmp/s.bin");
+        assert_eq!(params_json(ctx_ptr(&absent)), Some(serde_json::json!({})));
+        let invalid = make_ctx(
+            1,
+            HashMap::from([("malbox.params".into(), "{nope".into())]),
+            "/tmp/s.bin",
+        );
+        assert_eq!(params_json(ctx_ptr(&invalid)), Some(serde_json::json!({})));
+    }
+
+    #[test]
+    fn task_params_json_null_ctx_sets_the_last_error() {
+        assert_eq!(params_json(std::ptr::null()), None);
+        assert_eq!(last_error_string().as_deref(), Some("null context pointer"));
     }
 
     #[test]

@@ -13,13 +13,23 @@ class TestPlugin : public malbox::HostPlugin, public malbox::AnalyzeArtifact {
 public:
     void on_start(const std::unordered_map<std::string, std::string>& config) override {
         start_count++;
-        assert(config.size() == 1);
+        assert(config.size() == 2);
         assert(config.at("key") == "value");
     }
 
     void analyze_artifact(const malbox::Context& ctx) override {
         analyze_count++;
         assert(ctx.task().id() == 42);
+        assert(ctx.task().params_json() ==
+               R"({"enabled":false,"items":["a","b"],"label":"say \"hi\"","limit":-7})");
+#ifdef MALBOX_HAS_NLOHMANN_JSON
+        const auto params = ctx.task().params();
+        assert(params.at("enabled").get<bool>() == false);
+        assert(params.at("limit").get<int64_t>() == -7);
+        assert(params.at("label").get<std::string>() == "say \"hi\"");
+        assert(params.at("items").get<std::vector<std::string>>() ==
+               (std::vector<std::string>{"a", "b"}));
+#endif
         ctx.progress(0.5, "halfway");
         std::string json = R"({"status": "ok"})";
         auto data = std::span<const uint8_t>(
@@ -56,7 +66,9 @@ int main() {
     // Use test_run_plugin to exercise the full lifecycle.
     // Sequence: on_start -> analyze_artifact -> health_check -> on_event -> on_stop
     malbox::test_run_plugin(std::move(plugin), 42, "/tmp/sample.bin",
-        {{"key", "value"}});
+        {{"key", "value"},
+         {"malbox.params",
+          R"({"enabled":false,"items":["a","b"],"label":"say \"hi\"","limit":-7})"}});
 
     assert(start_count == 1);
     assert(analyze_count == 1);

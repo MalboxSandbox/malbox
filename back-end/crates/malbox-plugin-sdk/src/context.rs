@@ -571,6 +571,20 @@ impl TaskInfo<'_> {
         self.json_value(job_key!(job_config::PARAMS))
     }
 
+    /// Resolved plugin parameters decoded into `T`.
+    ///
+    /// A context without parameters decodes from `{}`, so `T` should give
+    /// every field a serde default to run outside a task.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SdkError::Serialization`] if the parameters are not valid
+    /// JSON or do not match `T`.
+    pub fn parse_params<T: DeserializeOwned>(&self) -> Result<T> {
+        let raw = self.job_value(job_key!(job_config::PARAMS)).unwrap_or("{}");
+        Ok(serde_json::from_str(raw)?)
+    }
+
     /// The value of a daemon-owned key.
     fn job_value(&self, key: JobKey) -> Option<&str> {
         key.get(&self.inner.config)
@@ -681,6 +695,112 @@ mod tests {
                 "note is only available to host plugins during a detonation"
             ))
         ));
+    }
+
+    fn params_ctx(params: Option<&str>) -> Context {
+        let config = params
+            .map_or_default(|p| HashMap::from([(job_config::PARAMS.to_string(), p.to_string())]));
+        Context::new(
+            1,
+            PathBuf::new(),
+            config,
+            noop_emitter(),
+            None,
+            #[cfg(feature = "rpc")]
+            None,
+        )
+    }
+
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    struct AllKinds {
+        enabled: bool,
+        limit: i64,
+        label: String,
+        items: Vec<String>,
+    }
+
+    #[test]
+    fn task_params_decode_every_kind() {
+        let ctx = params_ctx(Some(
+            r#"{"enabled":false,"limit":-7,"label":"say \"hi\"\n","items":["a","b\\c"]}"#,
+        ));
+        assert_eq!(
+            ctx.task().parse_params::<AllKinds>().unwrap(),
+            AllKinds {
+                enabled: false,
+                limit: -7,
+                label: "say \"hi\"\n".into(),
+                items: vec!["a".into(), "b\\c".into()],
+            }
+        );
+        assert_eq!(ctx.task().params()["limit"], serde_json::json!(-7));
+    }
+
+    #[test]
+    fn task_params_absent_decode_from_an_empty_object() {
+        #[derive(Debug, PartialEq, serde::Deserialize)]
+        #[serde(default)]
+        struct Opts {
+            show: bool,
+        }
+        impl Default for Opts {
+            fn default() -> Self {
+                Self { show: true }
+            }
+        }
+        let ctx = params_ctx(None);
+        assert!(ctx.task().params().is_empty());
+        assert_eq!(
+            ctx.task().parse_params::<Opts>().unwrap(),
+            Opts { show: true }
+        );
+        assert!(matches!(
+            ctx.task().parse_params::<AllKinds>(),
+            Err(SdkError::Serialization(_))
+        ));
+    }
+
+    #[test]
+    fn task_params_malformed_is_tolerant_only_for_the_map() {
+        let ctx = params_ctx(Some("{not json"));
+        assert!(ctx.task().params().is_empty());
+        assert!(matches!(
+            ctx.task().parse_params::<serde_json::Value>(),
+            Err(SdkError::Serialization(_))
+        ));
+        let mistyped = params_ctx(Some(
+            r#"{"enabled":"false","limit":1,"label":"","items":[]}"#,
+        ));
+        assert!(matches!(
+            mistyped.task().parse_params::<AllKinds>(),
+            Err(SdkError::Serialization(_))
+        ));
+    }
+
+    #[test]
+    fn task_params_are_per_task() {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let config = |p: &str| HashMap::from([(job_config::PARAMS.to_string(), p.to_string())]);
+        let a = Context::guest_task(
+            1,
+            PathBuf::new(),
+            config(r#"{"enabled":true}"#),
+            noop_emitter(),
+            tx.clone(),
+            #[cfg(feature = "rpc")]
+            None,
+        );
+        let b = Context::guest_task(
+            2,
+            PathBuf::new(),
+            config(r#"{"enabled":false}"#),
+            noop_emitter(),
+            tx,
+            #[cfg(feature = "rpc")]
+            None,
+        );
+        assert_eq!(a.task().params()["enabled"], serde_json::json!(true));
+        assert_eq!(b.task().params()["enabled"], serde_json::json!(false));
     }
 
     #[test]

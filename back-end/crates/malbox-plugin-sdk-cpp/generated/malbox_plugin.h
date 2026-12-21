@@ -1053,6 +1053,19 @@ int32_t malbox_task_get_config_entry(const struct MalboxContext *ctx,
 const char *malbox_task_get_config_value(const struct MalboxContext *ctx, const char *key);
 
 /**
+ * Return the task's resolved plugin parameters as a JSON object.
+ *
+ * The pointer is valid until `clear_temp_storage` is called. Absent or
+ * invalid parameters yield `{}`. Returns null and sets the last error if
+ * `ctx` is null or the JSON cannot be converted to a C string.
+ *
+ * # Safety
+ *
+ * `ctx` must be a valid `*const Context` cast to `*const MalboxContext`, or null.
+ */
+const char *malbox_task_get_params_json(const struct MalboxContext *ctx);
+
+/**
  * Run a plugin through a synthetic lifecycle without starting any transport.
  *
  * Intended for unit-testing C++ plugin code.  The call sequence is:

@@ -198,6 +198,25 @@ public:
         return std::string{val};
     }
 
+    /// Return the resolved plugin parameters as a JSON object string
+    /// (`{}` when the task has none).
+    [[nodiscard]] std::string params_json() const {
+        const char* p = malbox_task_get_params_json(ptr_);
+        if (!p) {
+            const char* msg = nullptr;
+            malbox_last_error(&msg);
+            throw malbox::Error{ErrorKind::Unknown, msg ? msg : "malbox_task_get_params_json failed"};
+        }
+        return std::string{p};
+    }
+
+#ifdef MALBOX_HAS_NLOHMANN_JSON
+    /// Return the resolved plugin parameters as a JSON object.
+    [[nodiscard]] nlohmann::json params() const {
+        return nlohmann::json::parse(params_json());
+    }
+#endif
+
 private:
     MalboxContext* ptr_;  // non-owning, borrows from Context
 };
