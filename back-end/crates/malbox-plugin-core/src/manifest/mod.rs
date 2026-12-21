@@ -411,7 +411,7 @@ impl RoutingConfig {
 }
 
 /// Declaration of one user-tunable plugin parameter.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ParameterConfig {
     /// Value type the parameter accepts.
@@ -422,6 +422,24 @@ pub struct ParameterConfig {
     /// Optional human-readable explanation.
     #[serde(default)]
     pub description: Option<String>,
+    /// Who may set the value: task submissions or the operator.
+    #[serde(default)]
+    pub scope: ParameterScope,
+}
+
+/// Who may set a plugin parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "matched exhaustively by parameter validation and discovery"
+)]
+pub enum ParameterScope {
+    /// Task submissions may override the default.
+    #[default]
+    Task,
+    /// Only the operator may set it, in `malbox.toml`.
+    Admin,
 }
 
 /// Value type of a plugin parameter.

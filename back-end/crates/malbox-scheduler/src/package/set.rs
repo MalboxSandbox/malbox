@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 
 use globset::GlobBuilder;
 use malbox_database::repositories::machinery::MachinePlatform;
-use malbox_plugin_core::manifest::{DetonatorCapability, ParameterConfig};
+use malbox_plugin_core::manifest::{DetonatorCapability, ParameterConfig, ParameterScope};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -356,6 +356,11 @@ impl Package {
         for (key, parameter) in &file.parameters {
             if BUILTIN_VARS.contains(&key.as_str()) || key.starts_with("event.") {
                 return Err(format!("parameter name {key} is reserved"));
+            }
+            if parameter.scope == ParameterScope::Admin {
+                return Err(format!(
+                    "parameter {key}: admin scope is only valid for plugins"
+                ));
             }
             if !parameter.kind.matches(&parameter.default) {
                 return Err(format!(
@@ -710,6 +715,10 @@ mod tests {
             (
                 "[parameters.sample]\ntype = \"string\"\ndefault = \"x\"\n[launch]\nargv = [\"x\"]",
                 "reserved",
+            ),
+            (
+                "[parameters.n]\ntype = \"int\"\ndefault = 1\nscope = \"admin\"\n[launch]\nargv = [\"x\"]",
+                "admin scope is only valid for plugins",
             ),
             (
                 "prepare = [\"stop\"]\n[launch]\nargv = [\"x\"]",
