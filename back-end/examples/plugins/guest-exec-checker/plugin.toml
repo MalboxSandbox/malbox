@@ -17,6 +17,11 @@ analysis_timeout = 300
 threshold_bytes = 1048576
 ttl_secs = 120
 
+[parameters.include_process_listing]
+type = "bool"
+default = true
+description = "Show the full process listing in the report. The exec_status JSON is unchanged."
+
 [results.report]
 description = "Report envelope: whether the sample was running at the end of the analysis"
 user_visible = true

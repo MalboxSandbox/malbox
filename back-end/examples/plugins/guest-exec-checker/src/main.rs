@@ -75,6 +75,22 @@ struct ExecStatus {
     stop_reason: String,
 }
 
+/// What a task asks the report to include, from the plugin's parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+struct ReportOptions {
+    /// Show the full process listing in the report.
+    include_process_listing: bool,
+}
+
+impl Default for ReportOptions {
+    fn default() -> Self {
+        Self {
+            include_process_listing: true,
+        }
+    }
+}
+
 #[derive(Default)]
 struct ExecChecker {
     /// The current detonation's root process. Guest plugins run one
@@ -120,6 +136,14 @@ impl ExecChecker {
 
     #[malbox::on_event(DetonationStopped)]
     fn collect(&self, ctx: &Context, stop: &DetonationStop) -> Result<()> {
+        // A display option must not cost the result: fall back to defaults.
+        let options = ctx
+            .task()
+            .parse_params::<ReportOptions>()
+            .unwrap_or_else(|e| {
+                warn!(error = %e, "invalid task parameters, using the defaults");
+                ReportOptions::default()
+            });
         let target = ctx
             .task()
             .sample_path()
@@ -155,7 +179,7 @@ impl ExecChecker {
         }
 
         ctx.results()
-            .push(build_report(&status, root.as_ref()).into_plugin_result()?)?;
+            .push(build_report(&status, root.as_ref(), &options).into_plugin_result()?)?;
         ctx.results()
             .push(PluginResult::json("exec_status", &status)?)?;
         Ok(())
@@ -342,8 +366,10 @@ fn listing_text(processes: &[Process]) -> String {
 
 /// Report envelope for the UI. Whether the sample is still running says
 /// nothing about maliciousness, so the verdict is `Unknown`; the finding is
-/// carried by the summary, a label and the overview section.
-fn build_report(status: &ExecStatus, root: Option<&SampleRoot>) -> Report {
+/// carried by the summary, a label and the overview section. The processes
+/// section holds the running sample's tree and, unless `options` turn it
+/// off, the full listing; it is left out when it would be empty.
+fn build_report(status: &ExecStatus, root: Option<&SampleRoot>, options: &ReportOptions) -> Report {
     let summary = summary(status, root);
     let kv = |key: &str, value: String, mono: bool| KvPair {
         key: key.into(),
@@ -390,7 +416,7 @@ fn build_report(status: &ExecStatus, root: Option<&SampleRoot>) -> Report {
         kv("Detonation ended by", status.stop_reason.clone(), true),
     ]);
 
-    ReportBuilder::new("guest-exec-checker", env!("CARGO_PKG_VERSION"))
+    let report = ReportBuilder::new("guest-exec-checker", env!("CARGO_PKG_VERSION"))
         .display_name("Execution Checker")
         .summary(summary.clone())
         .verdict(Classification::Unknown, None, None)
@@ -410,7 +436,11 @@ fn build_report(status: &ExecStatus, root: Option<&SampleRoot>) -> Report {
                 CalloutLevel::Warn
             };
             s.kv(overview).callout(level, summary)
-        })
+        });
+    if !status.sample_running && !options.include_process_listing {
+        return report.build();
+    }
+    report
         .section("processes", "Processes", |s| {
             let s = if status.sample_running {
                 s.heading(3, "Sample processes")
@@ -418,8 +448,12 @@ fn build_report(status: &ExecStatus, root: Option<&SampleRoot>) -> Report {
             } else {
                 s
             };
-            s.heading(3, "All processes")
-                .code("text", listing_text(&status.processes))
+            if options.include_process_listing {
+                s.heading(3, "All processes")
+                    .code("text", listing_text(&status.processes))
+            } else {
+                s
+            }
         })
         .build()
 }
@@ -472,15 +506,110 @@ mod tests {
         assert!(s.sample_running);
         assert_eq!(pids(&s.sample_processes), [6, 9, 12]);
 
-        let report = build_report(&s, Some(&root));
+        let report = build_report(&s, Some(&root), &ReportOptions::default());
         let verdict = report.verdict.as_ref().unwrap();
         assert_eq!(verdict.classification, Classification::Unknown);
         assert_eq!(verdict.labels, vec!["sample-running"]);
-        assert!(report.summary.unwrap().contains("PID 6) was still running"));
+        assert!(
+            report
+                .summary
+                .as_deref()
+                .unwrap()
+                .contains("PID 6) was still running")
+        );
 
         let tree = tree_nodes(&s.sample_processes);
         assert_eq!(tree.len(), 1);
         assert_eq!(tree[0].children[0].children[0].label, "sh (PID 12)");
+
+        let text = |report: &Report| serde_json::to_string(report).unwrap();
+        assert!(text(&report).contains("All processes"));
+        let without_listing = ReportOptions {
+            include_process_listing: false,
+        };
+        let report = build_report(&s, Some(&root), &without_listing);
+        assert_eq!(section_ids(&report), ["overview", "processes"]);
+        assert!(text(&report).contains("Sample processes"));
+        assert!(!text(&report).contains("All processes"));
+    }
+
+    fn section_ids(report: &Report) -> Vec<&str> {
+        report.sections.iter().map(|s| s.id.as_str()).collect()
+    }
+
+    /// The report and `exec_status` the real handlers push for a sample that
+    /// matches no process, with `params` as the task's resolved parameters.
+    fn handled(params: Option<&str>) -> (Report, serde_json::Value) {
+        use malbox::context::message::TaskResultMessage;
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        let config: HashMap<String, String> =
+            params.map_or_default(|p| HashMap::from([("malbox.params".to_owned(), p.to_owned())]));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TaskResultMessage>();
+        let ctx = Context::test_new_full(
+            1,
+            "/tmp/malbox/samples/no-such-sample-7f3a.bin".into(),
+            config,
+            Arc::new(()),
+            Some(tx),
+        );
+        let plugin = ExecChecker::default();
+        plugin.on_event(&ctx, &Event::DetonationStarted).unwrap();
+        plugin
+            .on_event(
+                &ctx,
+                &Event::DetonationStopped(DetonationStop::new("timeout")),
+            )
+            .unwrap();
+        let messages: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        let data = |name: &str| {
+            let m = messages
+                .iter()
+                .find(|m| m.result_name == name)
+                .unwrap_or_else(|| panic!("{name} result"));
+            m.data.clone()
+        };
+        (
+            serde_json::from_slice(&data("report")).unwrap(),
+            serde_json::from_slice(&data("exec_status")).unwrap(),
+        )
+    }
+
+    #[test]
+    fn task_params_turn_off_the_listing_but_not_exec_status() {
+        let (report, status) = handled(Some(r#"{"include_process_listing":false}"#));
+        assert_eq!(section_ids(&report), ["overview"]);
+        assert!(
+            !serde_json::to_string(&report)
+                .unwrap()
+                .contains("All processes")
+        );
+        assert_eq!(status["sample_running"], false);
+        let listed = status["processes"].as_array().expect("full listing");
+        assert!(!listed.is_empty());
+        assert_eq!(status["process_count"], listed.len());
+
+        let (report, status) = handled(None);
+        assert_eq!(section_ids(&report), ["overview", "processes"]);
+        assert!(
+            serde_json::to_string(&report)
+                .unwrap()
+                .contains("All processes")
+        );
+        assert!(!status["processes"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn mistyped_task_params_fall_back_to_the_defaults() {
+        let (report, status) = handled(Some(r#"{"include_process_listing":"no"}"#));
+        assert_eq!(section_ids(&report), ["overview", "processes"]);
+        assert!(
+            serde_json::to_string(&report)
+                .unwrap()
+                .contains("All processes")
+        );
+        assert!(!status["processes"].as_array().unwrap().is_empty());
     }
 
     #[test]
@@ -491,7 +620,7 @@ mod tests {
         assert!(s.root_exited);
         assert_eq!(s.root_exit_code, Some(3));
 
-        let report = build_report(&s, Some(&root));
+        let report = build_report(&s, Some(&root), &ReportOptions::default());
         assert_eq!(report.verdict.unwrap().labels, vec!["sample-not-running"]);
         assert!(report.summary.unwrap().contains("exited with code 3"));
     }
