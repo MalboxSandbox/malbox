@@ -138,7 +138,7 @@ impl Default for WasmConfig {
 }
 
 /// `[plugins.overrides.<name>]`: per-plugin replacements of `defaults`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct PluginOverride {
     /// Instances kept running.
@@ -151,6 +151,9 @@ pub struct PluginOverride {
     /// manifest's list; a list grants the intersection with it, so
     /// `egress = []` denies all.
     pub egress: Option<Vec<String>>,
+    /// Values of the plugin's `scope = "admin"` parameters, replacing their
+    /// manifest defaults. Checked against the manifest when it is scanned.
+    pub parameters: BTreeMap<String, toml::Value>,
 }
 
 fn default_directory() -> PathBuf {
@@ -380,9 +383,23 @@ egress = ["example.com:443"]
 
 [overrides.quiet]
 egress = []
+
+[overrides.quiet.parameters]
+target = "user@10.0.0.5"
+passwords = ["a", "b"]
+ratio = 0.5
 "#,
         )
         .unwrap();
+        assert!(cfg.overrides["capa"].parameters.is_empty());
+        assert_eq!(
+            cfg.overrides["quiet"].parameters,
+            BTreeMap::from([
+                ("passwords".to_owned(), toml::Value::from(vec!["a", "b"])),
+                ("ratio".to_owned(), toml::Value::Float(0.5)),
+                ("target".to_owned(), toml::Value::from("user@10.0.0.5")),
+            ])
+        );
         assert_eq!(cfg.defaults.instances_min, 1);
         assert_eq!(cfg.defaults.instances_max, 4);
         assert_eq!(cfg.wasm.memory_mb, 64);

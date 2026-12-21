@@ -18,7 +18,8 @@ use malbox_plugin_core::data::parse_egress;
 use malbox_plugin_core::jobs::{DESCRIBE_FLAG, PluginJob, PluginJobs};
 use malbox_plugin_core::manifest::binary::{parse_plugin_manifest, resolve_plugin_api};
 use malbox_plugin_core::manifest::{
-    ExecutionContextConfig, PINS_FILE, Pins, PluginManifest, PluginStateConfig, PluginTypeConfig,
+    ExecutionContextConfig, PINS_FILE, ParameterScope, Pins, PluginManifest, PluginStateConfig,
+    PluginTypeConfig,
 };
 use malbox_plugin_transport::env::{DATA_DIR_NAME, PLUGIN_DIR};
 use malbox_plugin_wasm::Grants;
@@ -100,10 +101,17 @@ impl Scanner {
     pub(crate) fn scan_one(&self, dir: &Path) -> Result<PluginEntry, ScanError> {
         // Diagnoses a newer-API compiled plugin whose manifest uses keys this
         // build does not know as unsupported rather than malformed.
-        let manifest = parse_plugin_manifest(dir).map_err(|source| ScanError::Manifest {
+        let mut manifest = parse_plugin_manifest(dir).map_err(|source| ScanError::Manifest {
             path: dir.join("plugin.toml"),
             source,
         })?;
+        let plugins = &self.settings.plugins;
+        let overrides = plugins.overrides.get(&manifest.plugin.name);
+        apply_admin_parameters(&mut manifest, overrides).map_err(|reason| ScanError::Invalid {
+            plugin: manifest.plugin.name.clone(),
+            reason,
+        })?;
+        let manifest = manifest;
         let name = &manifest.plugin.name;
         let invalid = |reason: String| ScanError::Invalid {
             plugin: name.clone(),
@@ -118,8 +126,6 @@ impl Scanner {
             .map_err(|e| invalid(format!("invalid runtime config: {e}")))?;
 
         let pins = read_pins(dir).map_err(invalid)?;
-        let plugins = &self.settings.plugins;
-        let overrides = plugins.overrides.get(name);
         let (launch, api) = self.resolve_launch(dir, &manifest, &binary_path, overrides)?;
         check_datasets(dir, &manifest, &pins).map_err(invalid)?;
         let component_sha256 = match &launch {
@@ -287,6 +293,43 @@ impl Scanner {
         };
         Ok((launch, api))
     }
+}
+
+/// Replace the defaults of `manifest`'s admin parameters with the operator's
+/// `[plugins.overrides.<name>.parameters]` values. Errors name the field but
+/// never echo a value.
+fn apply_admin_parameters(
+    manifest: &mut PluginManifest,
+    overrides: Option<&PluginOverride>,
+) -> Result<(), String> {
+    let Some(values) = overrides
+        .map(|o| &o.parameters)
+        .filter(|values| !values.is_empty())
+    else {
+        return Ok(());
+    };
+    let field = format!("plugins.overrides.{}.parameters", manifest.plugin.name);
+    if manifest.plugin.plugin_type == PluginTypeConfig::Guest
+        && !manifest.detonation.helper.is_empty()
+    {
+        return Err(format!(
+            "{field}: launch helpers do not receive task parameters"
+        ));
+    }
+    for (key, value) in values {
+        let param = manifest
+            .parameters
+            .get_mut(key)
+            .ok_or_else(|| format!("{field}.{key}: unknown parameter"))?;
+        if param.scope != ParameterScope::Admin {
+            return Err(format!("{field}.{key}: expected admin scope"));
+        }
+        if !param.kind.matches(value) {
+            return Err(format!("{field}.{key}: type does not match declaration"));
+        }
+        param.default = value.clone();
+    }
+    Ok(())
 }
 
 /// How long `<plugin> --describe` may run.
@@ -892,6 +935,142 @@ execution = "exclusive"
         assert!(matches!(entry.launch, Launch::Guest));
         assert_eq!(entry.api, malbox_plugin_core::api::PLUGIN_API);
         assert_eq!(entry.jobs, BTreeSet::from([PluginJob::CreateProcess]));
+    }
+
+    const SCOPED_PARAMETERS: &str = r#"
+[parameters.target]
+type = "string"
+default = ""
+scope = "admin"
+
+[parameters.passwords]
+type = "list"
+default = ["infected"]
+scope = "admin"
+
+[parameters.verbose]
+type = "bool"
+default = false
+"#;
+
+    /// `scan_one` of a host plugin declaring [`SCOPED_PARAMETERS`] with the
+    /// operator `parameters` given.
+    fn scan_with_parameters(
+        parameters: &[(&str, toml::Value)],
+    ) -> (TempDir, Result<PluginEntry, ScanError>) {
+        let tmp = TempDir::new().unwrap();
+        let manifest = format!("{}{SCOPED_PARAMETERS}", valid_manifest("p"));
+        let dir = create_plugin_dir(tmp.path(), "p", &manifest);
+        let parameters = parameters
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect();
+        let scanner = scanner_with(|s| {
+            set_override(
+                s,
+                "p",
+                PluginOverride {
+                    parameters,
+                    ..PluginOverride::default()
+                },
+            );
+        });
+        let result = scanner.scan_one(&dir);
+        (tmp, result)
+    }
+
+    #[test]
+    fn admin_parameters_take_operator_values() {
+        let (_tmp, entry) = scan_with_parameters(&[]);
+        let entry = entry.unwrap();
+        assert_eq!(
+            entry.manifest.parameters["target"].default,
+            toml::Value::from("")
+        );
+
+        let sentinel = toml::Value::from("operator-sentinel@10.0.0.5");
+        let (tmp, entry) = scan_with_parameters(&[
+            ("target", sentinel.clone()),
+            ("passwords", toml::Value::Array(Vec::new())),
+        ]);
+        let entry = entry.unwrap();
+        let params = &entry.manifest.parameters;
+        assert_eq!(params["target"].default, sentinel);
+        assert_eq!(params["passwords"].default, toml::Value::Array(Vec::new()));
+        assert_eq!(params["verbose"].default, toml::Value::Boolean(false));
+        let on_disk = std::fs::read_to_string(tmp.path().join("p/plugin.toml")).unwrap();
+        assert!(!on_disk.contains("operator-sentinel"), "disk is unchanged");
+    }
+
+    #[test]
+    fn invalid_admin_parameters_are_rejected_without_their_value() {
+        let sentinel = || toml::Value::from("operator-sentinel");
+        for (key, value, reason) in [
+            (
+                "target",
+                toml::Value::Integer(7),
+                "plugins.overrides.p.parameters.target: type does not match declaration",
+            ),
+            (
+                "passwords",
+                toml::Value::Array(vec![toml::Value::Integer(1)]),
+                "plugins.overrides.p.parameters.passwords: type does not match declaration",
+            ),
+            (
+                "missing",
+                sentinel(),
+                "plugins.overrides.p.parameters.missing: unknown parameter",
+            ),
+            (
+                "verbose",
+                toml::Value::Boolean(true),
+                "plugins.overrides.p.parameters.verbose: expected admin scope",
+            ),
+        ] {
+            let (_tmp, result) = scan_with_parameters(&[(key, value)]);
+            match result {
+                Err(ScanError::Invalid {
+                    plugin,
+                    reason: got,
+                }) => {
+                    assert_eq!(plugin, "p");
+                    assert_eq!(got, reason);
+                }
+                other => panic!("expected Invalid for {key}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn helper_plugins_reject_operator_parameters() {
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path().join("helper");
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = format!(
+            "{}\n[detonation]\nhelper = {{ linux-x64 = \"h\" }}\n",
+            guest_manifest("helper").replace(
+                "api = \"3.0\"",
+                &format!("api = \"{}\"", malbox_plugin_core::api::PLUGIN_API)
+            )
+        );
+        std::fs::write(dir.join("plugin.toml"), manifest).unwrap();
+        std::fs::write(dir.join("h"), b"\x7fELF").unwrap();
+        let scanner = scanner_with(|s| {
+            set_override(
+                s,
+                "helper",
+                PluginOverride {
+                    parameters: [("x".to_owned(), toml::Value::Boolean(true))].into(),
+                    ..PluginOverride::default()
+                },
+            );
+        });
+        let err = scanner.scan_one(&dir).unwrap_err();
+        assert!(
+            matches!(&err, ScanError::Invalid { reason, .. }
+                if reason == "plugins.overrides.helper.parameters: launch helpers do not receive task parameters"),
+            "got {err:?}"
+        );
     }
 
     /// A host plugin directory whose entry point is the shell `script`.
