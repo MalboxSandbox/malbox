@@ -9506,7 +9506,8 @@
           "version",
           "execution",
           "provisioned",
-          "snapshot_ids"
+          "snapshot_ids",
+          "parameters"
         ],
         "properties": {
           "name": {
@@ -9539,6 +9540,16 @@
               "format": "uuid"
             },
             "description": "IDs of the snapshots the plugin is installed in."
+          },
+          "parameters": {
+            "type": "object",
+            "description": "Parameters a task may set for the plugin, by name.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ParameterInfo"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
@@ -9617,7 +9628,8 @@
           "name",
           "version",
           "execution",
-          "runtime"
+          "runtime",
+          "parameters"
         ],
         "properties": {
           "name": {
@@ -9642,6 +9654,16 @@
           "runtime": {
             "type": "string",
             "description": "`native` or `wasm`."
+          },
+          "parameters": {
+            "type": "object",
+            "description": "Parameters a task may set for the plugin, by name.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ParameterInfo"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
@@ -10768,6 +10790,40 @@
           "user"
         ]
       },
+      "ParameterInfo": {
+        "type": "object",
+        "description": "A plugin parameter a task may set in `params.plugin_params`.",
+        "required": [
+          "type",
+          "default"
+        ],
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/ParameterType",
+            "description": "Value type."
+          },
+          "default": {
+            "description": "Value used when the task does not set one; of `type`."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the parameter does."
+          }
+        }
+      },
+      "ParameterType": {
+        "type": "string",
+        "description": "Value type of a plugin parameter.",
+        "enum": [
+          "bool",
+          "int",
+          "string",
+          "list"
+        ]
+      },
       "Permission": {
         "type": "string",
         "description": "A permission name. `task:read`: list and read tasks, samples, reports, search and the event stream. `task:create`: submit samples and change the visibility of your own tasks. `task:control`: cancel, rescan and reprioritize tasks you own. `task:all`: see and change every task regardless of owner and visibility. `artifact:download`: download artifact content. `search:admin`: administer the search index. `recipe:write`: create recipes and change your own. `recipe:manage`: read, change and delete every recipe. `transform:manage`: create, change and delete transforms. `identify:manage`: change identification sources and run test identifications. `machine:manage`: manage images, machines and snapshots. `user:manage`: administer user accounts and registration requests. `audit:read`: read the audit log. `plugin:manage`: install, update and remove plugins, which can build and run code on the daemon host.",
@@ -10802,7 +10858,8 @@
           "api",
           "datasets",
           "instances_max",
-          "fingerprint"
+          "fingerprint",
+          "parameters"
         ],
         "properties": {
           "name": {
@@ -10881,6 +10938,16 @@
                 "type": "null"
               }
             ]
+          },
+          "parameters": {
+            "type": "object",
+            "description": "Parameters a task may set for the plugin, by name.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ParameterInfo"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
@@ -13236,7 +13303,7 @@
           },
           "plugin_params": {
             "type": "object",
-            "description": "Plugin parameter values, keyed by plugin name, then parameter name. Each\nparameter must be declared in the plugin's manifest with a matching type\n(`bool`, `int`, `string` or a list of strings).",
+            "description": "Plugin parameter values, keyed by plugin name, then parameter name. Each\nparameter must be one the plugin lets tasks set (listed under\n`parameters` by `GET /v1/plugins`), with a matching type (`bool`, `int`,\n`string` or a list of strings).",
             "default": {},
             "additionalProperties": {
               "type": "object",

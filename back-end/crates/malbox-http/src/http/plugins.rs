@@ -8,8 +8,11 @@ use axum::{
 };
 use malbox_database::PgPool;
 use malbox_plugin_core::api::ApiVersion;
-use malbox_plugin_core::manifest::{ExecutionContextConfig, PluginStateConfig, PluginTypeConfig};
+use malbox_plugin_core::manifest::{
+    ExecutionContextConfig, ParameterKind, ParameterScope, PluginStateConfig, PluginTypeConfig,
+};
 use malbox_plugin_manager::discovery::types::{Launch, PluginEntry};
+use malbox_scheduler::routing::RoutingTable;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -71,6 +74,66 @@ enum ExecutionContext {
     Unrestricted,
 }
 
+/// Value type of a plugin parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+enum ParameterType {
+    /// `true` or `false`.
+    Bool,
+    /// A signed 64-bit integer.
+    Int,
+    /// A string.
+    String,
+    /// A list of strings; a task's value replaces the whole list.
+    List,
+}
+
+impl From<ParameterKind> for ParameterType {
+    fn from(kind: ParameterKind) -> Self {
+        match kind {
+            ParameterKind::Bool => Self::Bool,
+            ParameterKind::Int => Self::Int,
+            ParameterKind::String => Self::String,
+            ParameterKind::List => Self::List,
+        }
+    }
+}
+
+/// A plugin parameter a task may set in `params.plugin_params`.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+struct ParameterInfo {
+    /// Value type.
+    #[serde(rename = "type")]
+    kind: ParameterType,
+    /// Value used when the task does not set one; of `type`.
+    default: serde_json::Value,
+    /// What the parameter does.
+    description: Option<String>,
+}
+
+/// The parameters tasks may set for `entry`, by name. Empty when the
+/// routing table does not route tasks to exactly these declarations (a
+/// launch helper, a fetch connector, or a reload in progress).
+fn task_parameters(entry: &PluginEntry, routing: &RoutingTable) -> BTreeMap<String, ParameterInfo> {
+    let declared = &entry.manifest.parameters;
+    if routing.plugin_parameters(&entry.manifest.plugin.name) != Some(declared) {
+        return BTreeMap::new();
+    }
+    declared
+        .iter()
+        .filter(|(_, p)| p.scope == ParameterScope::Task)
+        .map(|(name, p)| {
+            let info = ParameterInfo {
+                kind: p.kind.into(),
+                default: serde_json::to_value(&p.default)
+                    .expect("a validated default is a bool, int, string or list of strings"),
+                description: p.description.clone(),
+            };
+            (name.clone(), info)
+        })
+        .collect()
+}
+
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 struct PluginQuery {
@@ -116,6 +179,31 @@ struct PluginInfo {
     fingerprint: String,
     /// What a WASM plugin is granted; `null` for other plugins.
     capabilities: Option<CapabilitiesInfo>,
+    /// Parameters a task may set for the plugin, by name.
+    parameters: BTreeMap<String, ParameterInfo>,
+}
+
+impl PluginInfo {
+    fn of(e: &PluginEntry, routing: &RoutingTable) -> Self {
+        Self {
+            name: e.manifest.plugin.name.clone(),
+            version: e.manifest.plugin.version.clone(),
+            description: e.manifest.plugin.description.clone(),
+            plugin_type: e.manifest.plugin.plugin_type,
+            state: e.manifest.runtime.state,
+            execution: e.manifest.runtime.execution,
+            binary_path: e.binary_path.to_string_lossy().to_string(),
+            plugin_dir: e.plugin_dir.to_string_lossy().to_string(),
+            api: e.api,
+            runtime: (e.manifest.plugin.plugin_type == PluginTypeConfig::Host)
+                .then(|| e.launch.kind()),
+            datasets: e.pins.datasets.clone(),
+            instances_max: e.pool.max,
+            fingerprint: e.fingerprint.clone(),
+            capabilities: CapabilitiesInfo::of(e),
+            parameters: task_parameters(e, routing),
+        }
+    }
 }
 
 /// The grants of a WASM plugin.
@@ -174,6 +262,21 @@ struct HostPluginInfo {
     execution: ExecutionContextConfig,
     /// `native` or `wasm`.
     runtime: &'static str,
+    /// Parameters a task may set for the plugin, by name.
+    parameters: BTreeMap<String, ParameterInfo>,
+}
+
+impl HostPluginInfo {
+    fn of(e: &PluginEntry, routing: &RoutingTable) -> Self {
+        Self {
+            name: e.manifest.plugin.name.clone(),
+            version: e.manifest.plugin.version.clone(),
+            description: e.manifest.plugin.description.clone(),
+            execution: e.manifest.runtime.execution,
+            runtime: e.launch.kind(),
+            parameters: task_parameters(e, routing),
+        }
+    }
 }
 
 /// A guest plugin and the snapshots it is installed in.
@@ -192,6 +295,22 @@ struct GuestPluginInfo {
     provisioned: bool,
     /// IDs of the snapshots the plugin is installed in.
     snapshot_ids: Vec<Uuid>,
+    /// Parameters a task may set for the plugin, by name.
+    parameters: BTreeMap<String, ParameterInfo>,
+}
+
+impl GuestPluginInfo {
+    fn of(e: &PluginEntry, routing: &RoutingTable, snapshot_ids: Vec<Uuid>) -> Self {
+        Self {
+            name: e.manifest.plugin.name.clone(),
+            version: e.manifest.plugin.version.clone(),
+            description: e.manifest.plugin.description.clone(),
+            execution: e.manifest.runtime.execution,
+            provisioned: !snapshot_ids.is_empty(),
+            snapshot_ids,
+            parameters: task_parameters(e, routing),
+        }
+    }
 }
 
 /// Plugins you can select for a task.
@@ -223,6 +342,7 @@ async fn list_plugins(
     Query(query): Query<PluginQuery>,
 ) -> impl IntoResponse {
     let snapshot = state.plugin_registry.snapshot();
+    let routing = state.orchestrator.routing();
 
     let type_filter = query.plugin_type.as_deref().and_then(|t| match t {
         "guest" => Some(PluginTypeConfig::Guest),
@@ -237,23 +357,7 @@ async fn list_plugins(
                 .as_ref()
                 .is_none_or(|t| e.manifest.plugin.plugin_type == *t)
         })
-        .map(|e| PluginInfo {
-            name: e.manifest.plugin.name.clone(),
-            version: e.manifest.plugin.version.clone(),
-            description: e.manifest.plugin.description.clone(),
-            plugin_type: e.manifest.plugin.plugin_type,
-            state: e.manifest.runtime.state,
-            execution: e.manifest.runtime.execution,
-            binary_path: e.binary_path.to_string_lossy().to_string(),
-            plugin_dir: e.plugin_dir.to_string_lossy().to_string(),
-            api: e.api,
-            runtime: (e.manifest.plugin.plugin_type == PluginTypeConfig::Host)
-                .then(|| e.launch.kind()),
-            datasets: e.pins.datasets.clone(),
-            instances_max: e.pool.max,
-            fingerprint: e.fingerprint.clone(),
-            capabilities: CapabilitiesInfo::of(e),
-        })
+        .map(|e| PluginInfo::of(e, &routing))
         .collect();
 
     (StatusCode::OK, Json(entries))
@@ -281,17 +385,12 @@ async fn available_plugins(
     Query(query): Query<AvailablePluginsQuery>,
 ) -> Result<impl IntoResponse> {
     let registry_snapshot = state.plugin_registry.snapshot();
+    let routing = state.orchestrator.routing();
 
     let host: Vec<HostPluginInfo> = registry_snapshot
         .by_type(PluginTypeConfig::Host)
         .into_iter()
-        .map(|e| HostPluginInfo {
-            name: e.manifest.plugin.name.clone(),
-            version: e.manifest.plugin.version.clone(),
-            description: e.manifest.plugin.description.clone(),
-            execution: e.manifest.runtime.execution,
-            runtime: e.launch.kind(),
-        })
+        .map(|e| HostPluginInfo::of(e, &routing))
         .collect();
 
     let provisioned_map: std::collections::HashMap<String, Vec<Uuid>> =
@@ -303,19 +402,11 @@ async fn available_plugins(
         // Launch-helper plugins run from the host and are never provisioned.
         .filter(|e| e.manifest.detonation.helper.is_empty())
         .map(|e| {
-            let name = &e.manifest.plugin.name;
             let snapshot_ids = provisioned_map
-                .get(name.as_str())
+                .get(e.manifest.plugin.name.as_str())
                 .cloned()
                 .unwrap_or_default();
-            GuestPluginInfo {
-                name: name.clone(),
-                version: e.manifest.plugin.version.clone(),
-                description: e.manifest.plugin.description.clone(),
-                execution: e.manifest.runtime.execution,
-                provisioned: !snapshot_ids.is_empty(),
-                snapshot_ids,
-            }
+            GuestPluginInfo::of(e, &routing, snapshot_ids)
         })
         .collect();
 
@@ -362,4 +453,147 @@ async fn fetch_provisioned_guest_plugins(
         }
     }
     Ok(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use malbox_plugin_core::api::PLUGIN_API;
+    use malbox_plugin_core::jobs::PluginJob;
+    use malbox_plugin_core::manifest::{Pins, PluginManifest, ResolvedRuntimeConfig};
+    use malbox_plugin_manager::discovery::snapshot::PluginSnapshot;
+    use malbox_plugin_manager::discovery::types::{PluginId, PoolPolicy};
+    use serde_json::json;
+    use std::path::PathBuf;
+    use std::time::SystemTime;
+
+    /// Task parameters of every kind, plus an admin parameter whose name,
+    /// description and value carry a sentinel that must never be listed.
+    const MIXED: &str = r#"
+[parameters.enabled]
+type = "bool"
+default = true
+description = "Turn it on"
+
+[parameters.limit]
+type = "int"
+default = -7
+
+[parameters.label]
+type = "string"
+default = "say \"hi\""
+
+[parameters.items]
+type = "list"
+default = ["a", "b"]
+
+[parameters.sentinel_key]
+type = "string"
+default = "sentinel-value"
+description = "sentinel description"
+scope = "admin"
+"#;
+
+    const ADMIN_ONLY: &str = r#"
+[parameters.sentinel_key]
+type = "string"
+default = "sentinel-value"
+scope = "admin"
+"#;
+
+    fn entry(name: &str, kind: &str, extra: &str) -> PluginEntry {
+        let manifest: PluginManifest = toml::from_str(&format!(
+            "[plugin]\nname = \"{name}\"\nversion = \"1.0.0\"\ntype = \"{kind}\"\n\n\
+             [runtime]\nstate = \"ephemeral\"\nexecution = \"parallel\"\n{extra}"
+        ))
+        .expect("valid manifest");
+        let (launch, jobs) = if kind == "host" {
+            let launch = Launch::Process {
+                program: PathBuf::from("/plugins").join(name),
+                interpreter: None,
+            };
+            (launch, [PluginJob::AnalyzeArtifact].into())
+        } else {
+            (Launch::Guest, std::collections::BTreeSet::new())
+        };
+        PluginEntry {
+            id: PluginId::new(name),
+            runtime_config: ResolvedRuntimeConfig::from_raw(&manifest.runtime),
+            binary_path: PathBuf::from("/plugins").join(name),
+            plugin_dir: PathBuf::from("/plugins").join(name),
+            registered_at: SystemTime::now(),
+            api: PLUGIN_API,
+            launch,
+            pool: PoolPolicy {
+                min: 0,
+                max: 1,
+                recycle_after: None,
+            },
+            fingerprint: String::new(),
+            pins: Pins::default(),
+            jobs,
+            manifest,
+        }
+    }
+
+    fn entries() -> Vec<PluginEntry> {
+        vec![
+            entry("scanner", "host", MIXED),
+            entry("tracer", "guest", MIXED),
+            entry("quiet", "guest", ADMIN_ONLY),
+            entry(
+                "injector",
+                "guest",
+                &format!("{MIXED}\n[detonation]\nhelper = {{ linux-x64 = \"h\" }}\n"),
+            ),
+        ]
+    }
+
+    fn routing(entries: Vec<PluginEntry>) -> RoutingTable {
+        RoutingTable::from_registry(&PluginSnapshot::from_entries(entries), &[])
+            .expect("routing table")
+    }
+
+    fn listed(info: &impl Serialize) -> serde_json::Value {
+        let text = serde_json::to_string(info).expect("serializable");
+        assert!(!text.contains("sentinel"), "admin parameter leaked: {text}");
+        serde_json::from_str::<serde_json::Value>(&text).expect("JSON")["parameters"].clone()
+    }
+
+    #[test]
+    fn plugin_dtos_list_only_task_parameters() {
+        let routing = routing(entries());
+        let [scanner, tracer, quiet, injector]: [PluginEntry; 4] =
+            entries().try_into().expect("four entries");
+        let expected = json!({
+            "enabled": {"type": "bool", "default": true, "description": "Turn it on"},
+            "items": {"type": "list", "default": ["a", "b"], "description": null},
+            "label": {"type": "string", "default": "say \"hi\"", "description": null},
+            "limit": {"type": "int", "default": -7, "description": null},
+        });
+        assert_eq!(listed(&PluginInfo::of(&scanner, &routing)), expected);
+        assert_eq!(listed(&HostPluginInfo::of(&scanner, &routing)), expected);
+        assert_eq!(listed(&PluginInfo::of(&tracer, &routing)), expected);
+        assert_eq!(
+            listed(&GuestPluginInfo::of(&tracer, &routing, Vec::new())),
+            expected
+        );
+        assert_eq!(
+            listed(&GuestPluginInfo::of(&quiet, &routing, Vec::new())),
+            json!({})
+        );
+        assert_eq!(listed(&PluginInfo::of(&injector, &routing)), json!({}));
+    }
+
+    #[test]
+    fn declarations_routing_does_not_hold_list_nothing() {
+        let tracer = entry("tracer", "guest", MIXED);
+        let stale = routing(vec![entry("tracer", "guest", "")]);
+        assert!(task_parameters(&tracer, &stale).is_empty());
+        assert!(task_parameters(&tracer, &RoutingTable::default()).is_empty());
+        assert_eq!(
+            task_parameters(&tracer, &routing(vec![tracer.clone()])).len(),
+            4
+        );
+    }
 }
