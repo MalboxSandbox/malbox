@@ -252,7 +252,7 @@ mod tests {
         let packages = crate::package::PackageSet::load(dir.path()).expect("valid packages");
         let routing = RoutingTable::new(
             Vec::new(),
-            BTreeSet::new(),
+            std::collections::BTreeMap::new(),
             vec![
                 profile("lx", &[]),
                 profile("lx-exec", &[EXEC]),

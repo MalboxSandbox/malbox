@@ -856,6 +856,70 @@ mod tests {
     }
 
     #[test]
+    fn guest_parameters_are_checked_like_host_ones() {
+        use malbox_plugin_core::manifest::{ParameterConfig, ParameterKind, ParameterScope};
+        use std::collections::BTreeMap;
+
+        let declaration = |scope| ParameterConfig {
+            kind: ParameterKind::Bool,
+            default: true.into(),
+            description: None,
+            scope,
+        };
+        let routing = RoutingTable::new(
+            Vec::new(),
+            BTreeMap::from([(
+                "guest-exec-checker".to_string(),
+                BTreeMap::from([
+                    (
+                        "include_process_listing".to_string(),
+                        declaration(ParameterScope::Task),
+                    ),
+                    ("hidden".to_string(), declaration(ParameterScope::Admin)),
+                ]),
+            )]),
+            Vec::new(),
+        );
+        let submit = |values: serde_json::Value| {
+            let opts = SubmitOptions {
+                params: serde_json::from_value(serde_json::json!({
+                    "plugin_params": {"guest-exec-checker": values}
+                }))
+                .expect("params"),
+                ..SubmitOptions::from(SubmitOptionsBody::default())
+            };
+            opts.check(
+                &OrchestrationConfig::default(),
+                &routing,
+                FieldErrors::new(),
+            )
+        };
+        let valid = submit(serde_json::json!({"include_process_listing": false}))
+            .unwrap_or_else(|e| panic!("valid rejected: {e:?}"));
+        assert_eq!(
+            valid.params.plugin_params["guest-exec-checker"]["include_process_listing"],
+            serde_json::json!(false)
+        );
+        let Err(errors) = submit(serde_json::json!({
+            "include_process_listing": "false", "hidden": true, "missing": true
+        })) else {
+            panic!("invalid guest parameters were accepted");
+        };
+        let field = |key: &str| {
+            errors
+                .get(format!("params.plugin_params.guest-exec-checker.{key}").as_str())
+                .cloned()
+        };
+        assert_eq!(
+            field("include_process_listing"),
+            Some(vec!["expected bool".into()])
+        );
+        assert_eq!(field("hidden"), Some(vec!["unknown parameter".into()]));
+        assert_eq!(field("hidden"), field("missing"));
+        assert_eq!(errors.len(), 3);
+    }
+
+    #[test]
     fn an_earlier_problem_alone_rejects_valid_options() {
         let mut found = FieldErrors::new();
         push_error(&mut found, "machine_id", "unknown machine");

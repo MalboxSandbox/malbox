@@ -19,6 +19,9 @@ use crate::error::SchedulerError;
 use crate::package::PackageSet;
 use crate::session::detonator;
 
+/// A plugin's parameter declarations, by parameter name.
+pub type Declarations = BTreeMap<String, ParameterConfig>;
+
 /// A host plugin as the orchestrator sees it.
 #[derive(Debug, Clone)]
 pub struct AnalyzerSpec {
@@ -48,7 +51,7 @@ pub struct AnalyzerSpec {
     /// Shared-data keys whose change re-runs this plugin.
     pub monitored_keys: Vec<String>,
     /// Declared submission parameters, by name.
-    pub parameters: BTreeMap<String, ParameterConfig>,
+    pub parameters: Declarations,
     /// The connector trigger, for a WASM connector; `None` for a plugin.
     pub connector: Option<ConnectorConfig>,
 }
@@ -105,7 +108,7 @@ pub struct ParticipantSpec {
     /// Jobs the plugin does on top of receiving events.
     pub jobs: BTreeSet<PluginJob>,
     /// Declared submission parameters, by name.
-    pub parameters: BTreeMap<String, ParameterConfig>,
+    pub parameters: Declarations,
     /// What the plugin provides when it creates the sample process.
     pub capabilities: BTreeSet<DetonatorCapability>,
 }
@@ -115,7 +118,7 @@ impl ParticipantSpec {
     pub fn new(
         name: impl Into<String>,
         jobs: BTreeSet<PluginJob>,
-        parameters: BTreeMap<String, ParameterConfig>,
+        parameters: Declarations,
         capabilities: BTreeSet<DetonatorCapability>,
     ) -> Self {
         Self {
@@ -166,7 +169,8 @@ impl PluginListError {
 #[derive(Debug, Clone)]
 pub struct RoutingTable {
     analyzers: BTreeMap<String, AnalyzerSpec>,
-    guest_plugins: BTreeSet<String>,
+    /// Guest plugins and their declared parameters, by name.
+    guest_plugins: BTreeMap<String, Declarations>,
     profiles: Vec<DetonationProfile>,
     packages: Arc<PackageSet>,
     /// Registered process creator plugins (host plugins doing
@@ -179,7 +183,7 @@ pub struct RoutingTable {
 
 impl Default for RoutingTable {
     fn default() -> Self {
-        Self::new(Vec::new(), BTreeSet::new(), Vec::new())
+        Self::new(Vec::new(), BTreeMap::new(), Vec::new())
     }
 }
 
@@ -212,11 +216,12 @@ pub fn anchored(expr: &str) -> Result<Regex, regex::Error> {
 }
 
 impl RoutingTable {
-    /// Build a table from already-resolved analyzers, guest plugin names and profiles.
+    /// Build a table from already-resolved analyzers, guest plugins with
+    /// their declared parameters, and profiles.
     #[must_use]
     pub fn new(
         analyzers: Vec<AnalyzerSpec>,
-        guest_plugins: BTreeSet<String>,
+        guest_plugins: BTreeMap<String, Declarations>,
         profiles: Vec<DetonationProfile>,
     ) -> Self {
         Self {
@@ -241,7 +246,7 @@ impl RoutingTable {
         profiles: &[DetonationProfileConfig],
     ) -> Result<Self, SchedulerError> {
         let mut analyzers = Vec::new();
-        let mut guest_plugins = BTreeSet::new();
+        let mut guest_plugins = BTreeMap::new();
         let mut creators = BTreeMap::new();
         let mut participants = BTreeMap::new();
 
@@ -256,7 +261,7 @@ impl RoutingTable {
             }
             match manifest.plugin.plugin_type {
                 PluginTypeConfig::Guest => {
-                    guest_plugins.insert(name);
+                    guest_plugins.insert(name, manifest.parameters.clone());
                 }
                 PluginTypeConfig::Host => {
                     if matches!(entry.launch, Launch::Process { .. }) {
@@ -410,7 +415,7 @@ impl RoutingTable {
                 }
             } else if self.creators.contains_key(name) {
                 creators.push(name);
-            } else if self.guest_plugins.contains(name) {
+            } else if self.guest_plugins.contains_key(name) {
                 return Err(PluginListError::Guest(name.clone()));
             } else if self.analyzers.contains_key(name) {
                 return Err(PluginListError::Analyzer(name.clone()));
@@ -464,7 +469,24 @@ impl RoutingTable {
 
     /// Whether `name` is a registered guest plugin.
     pub fn is_guest_plugin(&self, name: &str) -> bool {
-        self.guest_plugins.contains(name)
+        self.guest_plugins.contains_key(name)
+    }
+
+    /// Declared parameters of `name` when a task can set them: a host
+    /// analyzer (not a fetch connector, which runs before any task), a host
+    /// participant or a guest plugin (not a launch helper, which gets no
+    /// task context). `None` for anything else.
+    pub fn plugin_parameters(&self, name: &str) -> Option<&Declarations> {
+        if let Some(spec) = self.analyzers.get(name) {
+            return (!matches!(spec.connector, Some(ConnectorConfig::Fetch { .. })))
+                .then_some(&spec.parameters);
+        }
+        if let Some(participant) = self.participants.get(name) {
+            return Some(&participant.parameters);
+        }
+        self.guest_plugins
+            .get(name)
+            .filter(|_| !self.creators.contains_key(name))
     }
 
     /// Detonation profile with the given name.

@@ -4,14 +4,14 @@ use std::collections::BTreeMap;
 
 use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 use malbox_config::OrchestrationConfig;
-use malbox_plugin_core::manifest::{ParameterConfig, ParameterKind};
+use malbox_plugin_core::manifest::{ParameterKind, ParameterScope};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::capabilities::{self, Controlled};
 use crate::package::merge_plugins;
-use crate::routing::{AnalyzerSpec, RoutingTable};
+use crate::routing::{AnalyzerSpec, Declarations, RoutingTable};
 
 /// Whether the submitted sample is detonated: `auto` (the default) when a
 /// detonation profile matches its type, `always` (a sample no profile matches
@@ -137,8 +137,9 @@ pub struct SubmissionParams {
     /// guest. Defaults to `false`.
     pub detonate_alone: bool,
     /// Plugin parameter values, keyed by plugin name, then parameter name. Each
-    /// parameter must be declared in the plugin's manifest with a matching type
-    /// (`bool`, `int`, `string` or a list of strings).
+    /// parameter must be one the plugin lets tasks set (listed under
+    /// `parameters` by `GET /v1/plugins`), with a matching type (`bool`, `int`,
+    /// `string` or a list of strings).
     pub plugin_params: BTreeMap<String, BTreeMap<String, Value>>,
     /// Data handed to plugins before analysis starts.
     pub initial_data: InitialData,
@@ -228,20 +229,20 @@ impl SubmissionParams {
         }
 
         for (plugin, values) in &self.plugin_params {
-            let parameters = match (routing.analyzer(plugin), routing.participant(plugin)) {
-                (Some(spec), _) => &spec.parameters,
-                (None, Some(participant)) => &participant.parameters,
-                (None, None) => {
-                    errors.push((
-                        format!("params.plugin_params.{plugin}"),
-                        "unknown plugin".to_string(),
-                    ));
-                    continue;
-                }
+            let Some(parameters) = routing.plugin_parameters(plugin) else {
+                errors.push((
+                    format!("params.plugin_params.{plugin}"),
+                    "unknown plugin".to_string(),
+                ));
+                continue;
             };
             for (key, value) in values {
                 let field = format!("params.plugin_params.{plugin}.{key}");
-                match parameters.get(key) {
+                // Admin parameters are indistinguishable from undeclared ones.
+                match parameters
+                    .get(key)
+                    .filter(|p| p.scope == ParameterScope::Task)
+                {
                     None => errors.push((field, "unknown parameter".to_string())),
                     Some(p) if !value_matches(p.kind, value) => {
                         errors.push((field, format!("expected {}", kind_name(p.kind))));
@@ -456,26 +457,37 @@ pub(crate) fn pick_matches(set: &GlobSet, path: &str) -> bool {
             .is_some_and(|b| set.is_match(b))
 }
 
-/// Declared defaults of plugin `name` overlaid with the submission's values
-/// for it.
+/// Every parameter plugin `name` declares: the submission's value for a
+/// task parameter of the declared type, else the effective default. Stored
+/// values the current declarations no longer accept (removed, retyped or
+/// now admin-only) are ignored.
 pub(crate) fn resolve_params(
     name: &str,
-    parameters: &BTreeMap<String, ParameterConfig>,
+    parameters: &Declarations,
     params: &SubmissionParams,
 ) -> Map<String, Value> {
-    let mut out: Map<String, Value> = parameters
+    let submitted = params.plugin_params.get(name);
+    parameters
         .iter()
         .map(|(k, p)| {
-            let v = serde_json::to_value(&p.default).unwrap_or(Value::Null);
+            let v = submitted
+                .and_then(|values| values.get(k))
+                .filter(|v| {
+                    let accepted = p.scope == ParameterScope::Task && value_matches(p.kind, v);
+                    if !accepted {
+                        debug!(
+                            plugin = name,
+                            parameter = %k,
+                            "stored value no longer accepted; using the default"
+                        );
+                    }
+                    accepted
+                })
+                .cloned()
+                .unwrap_or_else(|| serde_json::to_value(&p.default).unwrap_or(Value::Null));
             (k.clone(), v)
         })
-        .collect();
-    if let Some(overrides) = params.plugin_params.get(name) {
-        for (k, v) in overrides {
-            out.insert(k.clone(), v.clone());
-        }
-    }
-    out
+        .collect()
 }
 
 /// Manifest defaults overlaid with the submission's values for `spec`.
@@ -500,6 +512,7 @@ mod tests {
                 kind: ParameterKind::List,
                 default: toml::Value::Array(vec![]),
                 description: None,
+                scope: ParameterScope::Task,
             },
         );
         RoutingTable::new(
@@ -519,7 +532,7 @@ mod tests {
                 parameters,
                 connector: None,
             }],
-            BTreeSet::new(),
+            BTreeMap::new(),
             vec![DetonationProfile {
                 name: "win".into(),
                 accepts: anchored(".*").unwrap(),
@@ -701,6 +714,7 @@ mod tests {
                         kind: ParameterKind::Int,
                         default: toml::Value::Integer(3),
                         description: None,
+                        scope: ParameterScope::Task,
                     },
                 )]),
                 BTreeSet::new(),
@@ -753,6 +767,151 @@ mod tests {
                 "params.detonation.plugins".to_string(),
                 "unknown plugin 'nope'".to_string()
             )]
+        );
+    }
+
+    fn decl(kind: ParameterKind, default: toml::Value) -> ParameterConfig {
+        ParameterConfig {
+            kind,
+            default,
+            description: None,
+            scope: ParameterScope::Task,
+        }
+    }
+
+    fn admin(kind: ParameterKind, default: toml::Value) -> ParameterConfig {
+        ParameterConfig {
+            scope: ParameterScope::Admin,
+            ..decl(kind, default)
+        }
+    }
+
+    /// Host analyzer `zip` (with an operator-set admin `tool`), fetch
+    /// connector `fetcher`, and guests `alpha` and `beta` declaring `enabled`
+    /// with opposite defaults.
+    fn mixed_routing() -> RoutingTable {
+        let zip = routing().analyzer("zip").unwrap().clone();
+        let mut zip_parameters = zip.parameters.clone();
+        zip_parameters.insert("deep".into(), decl(ParameterKind::Bool, false.into()));
+        zip_parameters.insert(
+            "tool".into(),
+            admin(ParameterKind::String, "/opt/7z".into()),
+        );
+        let fetcher = AnalyzerSpec {
+            name: "fetcher".into(),
+            parameters: BTreeMap::from([("k".into(), decl(ParameterKind::Int, 1.into()))]),
+            connector: Some(malbox_plugin_core::manifest::ConnectorConfig::Fetch { priority: 0 }),
+            ..zip.clone()
+        };
+        let alpha = BTreeMap::from([
+            ("enabled".into(), decl(ParameterKind::Bool, true.into())),
+            ("limit".into(), decl(ParameterKind::Int, 10.into())),
+            ("label".into(), decl(ParameterKind::String, "x".into())),
+            (
+                "items".into(),
+                decl(ParameterKind::List, toml::Value::from(vec!["a", "b"])),
+            ),
+            ("secret".into(), admin(ParameterKind::String, "op".into())),
+        ]);
+        let beta = BTreeMap::from([("enabled".into(), decl(ParameterKind::Bool, false.into()))]);
+        RoutingTable::new(
+            vec![
+                AnalyzerSpec {
+                    parameters: zip_parameters,
+                    ..zip
+                },
+                fetcher,
+            ],
+            BTreeMap::from([("alpha".into(), alpha), ("beta".into(), beta)]),
+            Vec::new(),
+        )
+    }
+
+    fn submission(v: &Value) -> SubmissionParams {
+        serde_json::from_value(serde_json::json!({ "plugin_params": v })).unwrap()
+    }
+
+    fn resolved(table: &RoutingTable, name: &str, p: &SubmissionParams) -> Value {
+        Value::Object(resolve_params(
+            name,
+            table.plugin_parameters(name).expect("declarations"),
+            p,
+        ))
+    }
+
+    #[test]
+    fn mixed_submission_resolves_per_recipient() {
+        let table = mixed_routing();
+        let p = submission(&serde_json::json!({
+            "alpha": {"enabled": false, "limit": -7, "label": "true", "items": []},
+            "zip": {"deep": true},
+        }));
+        p.validate(&OrchestrationConfig::default(), &table)
+            .expect("declared task parameters");
+        assert_eq!(
+            resolved(&table, "alpha", &p),
+            serde_json::json!({
+                "enabled": false, "items": [], "label": "true", "limit": -7, "secret": "op"
+            })
+        );
+        assert_eq!(
+            resolved(&table, "beta", &p),
+            serde_json::json!({"enabled": false})
+        );
+        assert_eq!(
+            resolved(&table, "zip", &p),
+            serde_json::json!({"deep": true, "passwords": [], "tool": "/opt/7z"})
+        );
+        let fresh = SubmissionParams::default();
+        assert_eq!(
+            resolved(&table, "alpha", &fresh),
+            serde_json::json!({
+                "enabled": true, "items": ["a", "b"], "label": "x", "limit": 10, "secret": "op"
+            })
+        );
+        assert_eq!(table.plugin_parameters("fetcher"), None);
+    }
+
+    #[test]
+    fn hidden_unknown_and_mistyped_plugin_params_are_all_reported() {
+        let table = mixed_routing();
+        let p = submission(&serde_json::json!({
+            "alpha": {"enabled": "false", "bogus": 1, "secret": "mine"},
+            "zip": {"tool": "/bin/sh", "deep": 1},
+            "fetcher": {"k": 2},
+            "nope": {},
+        }));
+        let errors = p
+            .validate(&OrchestrationConfig::default(), &table)
+            .unwrap_err();
+        let expected: Vec<(String, String)> = [
+            ("alpha.bogus", "unknown parameter"),
+            ("alpha.enabled", "expected bool"),
+            ("alpha.secret", "unknown parameter"),
+            ("fetcher", "unknown plugin"),
+            ("nope", "unknown plugin"),
+            ("zip.deep", "expected bool"),
+            ("zip.tool", "unknown parameter"),
+        ]
+        .iter()
+        .map(|(f, m)| (format!("params.plugin_params.{f}"), (*m).to_string()))
+        .collect();
+        assert_eq!(errors, expected);
+    }
+
+    #[test]
+    fn stale_stored_values_cannot_override_current_declarations() {
+        let table = mixed_routing();
+        // Stored before `secret` became admin-only, `limit` became an int
+        // and `gone` was removed.
+        let p = submission(&serde_json::json!({
+            "alpha": {"secret": "mine", "limit": "9", "gone": true, "label": "kept"},
+        }));
+        assert_eq!(
+            resolved(&table, "alpha", &p),
+            serde_json::json!({
+                "enabled": true, "items": ["a", "b"], "label": "kept", "limit": 10, "secret": "op"
+            })
         );
     }
 

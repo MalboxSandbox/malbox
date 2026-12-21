@@ -40,16 +40,16 @@ use uuid::Uuid;
 
 use crate::live::ProgressReporter;
 use crate::package::{self, LaunchPlan};
-use crate::params::resolve_params;
+use crate::params::{SubmissionParams, resolve_params};
 use crate::plan::DetonationRequest;
-use crate::routing::{AnalyzerSpec, ParticipantSpec, RoutingTable};
+use crate::routing::{AnalyzerSpec, Declarations, ParticipantSpec, RoutingTable};
 use crate::session::host::{Handler, Participant};
 use crate::session::io::{
     FileMode, GrpcChannel, GuestAgent, GuestChannel, NativeChannel, PushError,
 };
 use crate::session::{
     self, EventSender, GuestControl, GuestStarter, Inbox, Incoming, RunningGuest, SampleProcess,
-    SessionInputs, detonator,
+    SessionInputs, SessionResult, detonator,
 };
 use crate::submission::task_params;
 use malbox_guest::profile::{DetonationNames, ProfileInstance};
@@ -228,6 +228,90 @@ pub trait DetonationRunner: Send + Sync {
     ) -> Result<Vec<PluginOutputs>, JobRunError>;
 }
 
+/// `base` with [`job_config::PARAMS`] set to plugin `name`'s resolved
+/// parameters.
+fn plugin_config(
+    base: &HashMap<String, String>,
+    name: &str,
+    declarations: &Declarations,
+    params: &SubmissionParams,
+) -> HashMap<String, String> {
+    let mut config = base.clone();
+    config.insert(
+        job_config::PARAMS.into(),
+        serde_json::Value::Object(resolve_params(name, declarations, params)).to_string(),
+    );
+    config
+}
+
+/// Job config of guest plugin `name` for boot `boot` of a detonation.
+fn guest_config(
+    base: &HashMap<String, String>,
+    name: &str,
+    declarations: &Declarations,
+    params: &SubmissionParams,
+    boot: u32,
+    analysis_secs: u64,
+) -> HashMap<String, String> {
+    let mut config = plugin_config(base, name, declarations, params);
+    config.insert(job_config::LAUNCH_OWNER.into(), "daemon".into());
+    config.insert(
+        job_config::ANALYSIS_TIMEOUT.into(),
+        analysis_secs.to_string(),
+    );
+    config.insert(job_config::BOOT.into(), boot.to_string());
+    config
+}
+
+/// Fails unless plugin `name`'s acquired instance declares the parameters
+/// (with the effective operator defaults) the task was routed and resolved
+/// with; a reload in between could otherwise deliver other values.
+fn check_declarations(
+    name: &str,
+    routed: Option<&Declarations>,
+    registered: &Declarations,
+) -> Result<(), JobRunError> {
+    if routed == Some(registered) {
+        Ok(())
+    } else {
+        Err(JobRunError::Nonrecoverable(format!(
+            "plugin '{name}' parameters changed; resubmit the task"
+        )))
+    }
+}
+
+/// `handle` when `check` passed; otherwise `release`s it and fails with
+/// `check`'s error.
+async fn release_unless<H, F: Future<Output = ()>>(
+    handle: H,
+    check: Result<(), JobRunError>,
+    release: impl FnOnce(H) -> F,
+) -> Result<H, JobRunError> {
+    match check {
+        Ok(()) => Ok(handle),
+        Err(e) => {
+            release(handle).await;
+            Err(e)
+        }
+    }
+}
+
+/// `handles` when each passes `check`; otherwise `release`s all of them and
+/// fails with the first error.
+async fn release_all_unless<H, F: Future<Output = ()>>(
+    handles: Vec<H>,
+    check: impl Fn(&H) -> Result<(), JobRunError>,
+    release: impl Fn(H) -> F,
+) -> Result<Vec<H>, JobRunError> {
+    let Some(e) = handles.iter().find_map(|h| check(h).err()) else {
+        return Ok(handles);
+    };
+    for handle in handles {
+        release(handle).await;
+    }
+    Err(e)
+}
+
 /// Runs host jobs on plugins owned by the [`PluginManager`].
 pub(crate) struct PluginManagerHostRunner {
     pub(crate) manager: Arc<PluginManager>,
@@ -342,6 +426,12 @@ impl HostJobRunner for PluginManagerHostRunner {
             &cancel,
         )
         .await?;
+        let check = check_declarations(
+            &req.spec.name,
+            Some(&req.spec.parameters),
+            &handle.entry().manifest.parameters,
+        );
+        let handle = release_unless(handle, check, PluginHandle::release).await?;
         let sample_path = req.sample_path.to_string_lossy().into_owned();
         let observers = TaskObservers {
             progress: Some(req.progress.sink(&req.spec.name)),
@@ -372,6 +462,12 @@ impl HostJobRunner for PluginManagerHostRunner {
         // A fetch belongs to no task yet and has no sample.
         let cancel = CancellationToken::new();
         let handle = acquire_plugin(&self.manager, &PluginId::new(&spec.name), 0, &cancel).await?;
+        let check = check_declarations(
+            &spec.name,
+            Some(&spec.parameters),
+            &handle.entry().manifest.parameters,
+        );
+        let handle = release_unless(handle, check, PluginHandle::release).await?;
         let outputs = execute_plugin(
             &self.manager,
             handle,
@@ -749,6 +845,7 @@ struct GuestTasks<'a> {
     plugins: &'a [(String, u16)],
     guest: &'a GuestHost,
     req: &'a DetonationJobRequest,
+    params: &'a SubmissionParams,
     target: &'a str,
     cancel: &'a CancellationToken,
 }
@@ -766,6 +863,18 @@ impl GuestStarter for GuestTasks<'_> {
             .runner
             .register_guests(self.plugins, self.guest)
             .await?;
+        let handles = release_all_unless(
+            handles,
+            |(name, handle)| {
+                check_declarations(
+                    name,
+                    self.req.routing.plugin_parameters(name),
+                    &handle.entry().manifest.parameters,
+                )
+            },
+            |(_, handle)| handle.release(),
+        )
+        .await?;
         // The guest's own timer is a backstop; the session's stop request
         // ends the observation.
         let analysis_secs = window.as_secs().saturating_add(GUEST_BACKSTOP_SECS);
@@ -774,15 +883,16 @@ impl GuestStarter for GuestTasks<'_> {
             .into_iter()
             .map(|(name, handle)| {
                 let wrap = handle.entry().manifest.detonation.wrap.clone();
+                let config = guest_config(
+                    &self.req.base_config,
+                    &name,
+                    &handle.entry().manifest.parameters,
+                    self.params,
+                    boot,
+                    analysis_secs,
+                );
                 let handle = Arc::new(handle);
                 let (ready_tx, ready) = oneshot::channel();
-                let mut config = self.req.base_config.clone();
-                config.insert(job_config::LAUNCH_OWNER.into(), "daemon".into());
-                config.insert(
-                    job_config::ANALYSIS_TIMEOUT.into(),
-                    analysis_secs.to_string(),
-                );
-                config.insert(job_config::BOOT.into(), boot.to_string());
                 let observers = TaskObservers {
                     ready: Some(ready_tx),
                     progress: Some(self.req.progress.sink(&name)),
@@ -862,7 +972,18 @@ impl MachineDetonationRunner {
                 continue;
             };
             let id = PluginId::new(name);
-            match acquire_plugin(&self.manager, &id, req.task.id, cancel).await {
+            let acquired = match acquire_plugin(&self.manager, &id, req.task.id, cancel).await {
+                Ok(handle) => {
+                    let check = check_declarations(
+                        name,
+                        Some(&spec.parameters),
+                        &handle.entry().manifest.parameters,
+                    );
+                    release_unless(handle, check, PluginHandle::release).await
+                }
+                Err(e) => Err(e),
+            };
+            match acquired {
                 Ok(handle) => seats.push(HostSeat {
                     participant: Participant {
                         name: name.clone(),
@@ -889,6 +1010,7 @@ impl MachineDetonationRunner {
     fn start_participants(
         &self,
         req: &DetonationJobRequest,
+        params: &SubmissionParams,
         seats: Vec<HostSeat>,
         plan: Option<&LaunchPlan>,
         inbox: &Inbox,
@@ -900,7 +1022,6 @@ impl MachineDetonationRunner {
         let participants: Vec<Participant> = seats.iter().map(|s| s.participant.clone()).collect();
         let handler: Arc<dyn SessionHandler> =
             Arc::new(Handler::new(inbox.tx.clone(), &participants));
-        let params = task_params(&req.task);
         let timeout = Duration::from_secs(
             req.request
                 .timeout_secs
@@ -915,7 +1036,8 @@ impl MachineDetonationRunner {
             .enumerate()
             .map(|(index, seat)| {
                 let name = seat.participant.name;
-                let mut config = req.base_config.clone();
+                let mut config =
+                    plugin_config(&req.base_config, &name, &seat.spec.parameters, params);
                 let jobs: Vec<&str> = [
                     (seat.participant.runs_detonation, PluginJob::RunDetonation),
                     (seat.participant.creates_process, PluginJob::CreateProcess),
@@ -924,15 +1046,6 @@ impl MachineDetonationRunner {
                 .filter_map(|(granted, job)| granted.then_some(job.as_str()))
                 .collect();
                 config.insert(job_config::DETONATION_JOBS.into(), jobs.join(","));
-                config.insert(
-                    job_config::PARAMS.into(),
-                    serde_json::Value::Object(resolve_params(
-                        &name,
-                        &seat.spec.parameters,
-                        &params,
-                    ))
-                    .to_string(),
-                );
                 let observers = TaskObservers {
                     progress: Some(req.progress.sink(&name)),
                     session: Some(Arc::clone(&handler)),
@@ -1290,11 +1403,13 @@ impl DetonationRunner for MachineDetonationRunner {
                 request: &req.request,
             },
         );
+        let params = task_params(&req.task);
         let guests = GuestTasks {
             runner: self,
             plugins: &plugins,
             guest: &guest,
             req: &req,
+            params: &params,
             target: &target,
             cancel: &cancel,
         };
@@ -1310,7 +1425,8 @@ impl DetonationRunner for MachineDetonationRunner {
         let inbox = session::Inbox::new();
         // Fires with the job's cancel, and for host plugins that overstay.
         let dismiss = cancel.child_token();
-        let host_tasks = self.start_participants(&req, seats, plan.as_ref().ok(), &inbox, &dismiss);
+        let host_tasks =
+            self.start_participants(&req, &params, seats, plan.as_ref().ok(), &inbox, &dismiss);
 
         let result = session::run(SessionInputs {
             task_id: req.task.id,
@@ -1337,39 +1453,50 @@ impl DetonationRunner for MachineDetonationRunner {
         // The session gave the host plugins their time to return.
         dismiss.cancel();
         let host_results = join_participants(host_tasks, &cancel).await;
-        if let Some(fatal) = result.fatal {
-            return Err(fatal);
-        }
-
-        let mut out: Vec<PluginOutputs> = result
-            .guests
-            .into_iter()
-            .map(|(plugin, result)| PluginOutputs { plugin, result })
-            .collect();
-        out.extend(host_results);
-        out.push(PluginOutputs {
-            plugin: DETONATION_REPORT_PLUGIN.to_string(),
-            result: Ok(vec![PluginOutput {
-                result_name: REPORT_RESULT_NAME.to_string(),
-                data: result.timeline.report(&result.summary),
-                format: OutputFormat::Json,
-                artifact: None,
-            }]),
-        });
-        if let Some(e) = result.launch_error {
-            out.push(PluginOutputs {
-                plugin: DETONATION_REPORT_PLUGIN.to_string(),
-                result: Err(JobRunError::Nonrecoverable(e)),
-            });
-        }
+        let out = detonation_outputs(result, host_results)?;
         drop(guard);
         Ok(out)
     }
 }
 
+/// The guests' and host plugins' outputs of a finished session, then its
+/// lifecycle report and launch error; the fatal error instead, if any.
+fn detonation_outputs(
+    result: SessionResult,
+    host_results: Vec<PluginOutputs>,
+) -> Result<Vec<PluginOutputs>, JobRunError> {
+    if let Some(fatal) = result.fatal {
+        return Err(fatal);
+    }
+    let mut out: Vec<PluginOutputs> = result
+        .guests
+        .into_iter()
+        .map(|(plugin, result)| PluginOutputs { plugin, result })
+        .collect();
+    out.extend(host_results);
+    out.push(PluginOutputs {
+        plugin: DETONATION_REPORT_PLUGIN.to_string(),
+        result: Ok(vec![PluginOutput {
+            result_name: REPORT_RESULT_NAME.to_string(),
+            data: result.timeline.report(&result.summary),
+            format: OutputFormat::Json,
+            artifact: None,
+        }]),
+    });
+    if let Some(e) = result.launch_error {
+        out.push(PluginOutputs {
+            plugin: DETONATION_REPORT_PLUGIN.to_string(),
+            result: Err(JobRunError::Nonrecoverable(e)),
+        });
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use malbox_plugin_core::manifest::{ParameterConfig, ParameterKind, ParameterScope};
+    use std::collections::BTreeMap;
 
     fn id() -> PluginId {
         PluginId::new("p")
@@ -1404,6 +1531,172 @@ mod tests {
                 JobRunError::Nonrecoverable(_)
             ));
         }
+    }
+
+    fn decl(kind: ParameterKind, default: toml::Value, scope: ParameterScope) -> ParameterConfig {
+        ParameterConfig {
+            kind,
+            default,
+            description: None,
+            scope,
+        }
+    }
+
+    /// Declarations of guests `alpha` and `beta`, which declare `enabled`
+    /// with opposite defaults; `alpha` also has every other kind and an
+    /// operator-set admin value.
+    fn guests() -> BTreeMap<&'static str, Declarations> {
+        let task = ParameterScope::Task;
+        BTreeMap::from([
+            (
+                "alpha",
+                BTreeMap::from([
+                    (
+                        "enabled".into(),
+                        decl(ParameterKind::Bool, true.into(), task),
+                    ),
+                    ("limit".into(), decl(ParameterKind::Int, 10.into(), task)),
+                    (
+                        "label".into(),
+                        decl(ParameterKind::String, "x".into(), task),
+                    ),
+                    (
+                        "items".into(),
+                        decl(ParameterKind::List, vec!["a"].into(), task),
+                    ),
+                    (
+                        "target".into(),
+                        decl(
+                            ParameterKind::String,
+                            "op@host".into(),
+                            ParameterScope::Admin,
+                        ),
+                    ),
+                ]),
+            ),
+            (
+                "beta",
+                BTreeMap::from([(
+                    "enabled".into(),
+                    decl(ParameterKind::Bool, false.into(), task),
+                )]),
+            ),
+        ])
+    }
+
+    fn base() -> HashMap<String, String> {
+        HashMap::from([
+            (job_config::JOB_ID.to_string(), "9".to_string()),
+            (job_config::PARAMS.to_string(), "{\"stale\":1}".to_string()),
+        ])
+    }
+
+    fn params_of(config: &HashMap<String, String>) -> serde_json::Value {
+        serde_json::from_str(&config[job_config::PARAMS]).expect("params JSON")
+    }
+
+    #[test]
+    fn guest_config_delivers_each_guest_its_own_params_on_every_boot() {
+        let guests = guests();
+        let params: SubmissionParams = serde_json::from_value(serde_json::json!({
+            "plugin_params": {
+                "alpha": {"enabled": false, "limit": -7, "label": "true", "items": []},
+                "host": {"clicks": 5},
+            }
+        }))
+        .unwrap();
+        let base = base();
+        for boot in [1, 2] {
+            let alpha = guest_config(&base, "alpha", &guests["alpha"], &params, boot, 360);
+            assert_eq!(
+                params_of(&alpha),
+                serde_json::json!({
+                    "enabled": false, "items": [], "label": "true", "limit": -7, "target": "op@host"
+                })
+            );
+            let beta = guest_config(&base, "beta", &guests["beta"], &params, boot, 360);
+            assert_eq!(params_of(&beta), serde_json::json!({"enabled": false}));
+            for config in [&alpha, &beta] {
+                assert_eq!(config[job_config::BOOT], boot.to_string());
+                assert_eq!(config[job_config::ANALYSIS_TIMEOUT], "360");
+                assert_eq!(config[job_config::LAUNCH_OWNER], "daemon");
+                assert_eq!(config[job_config::JOB_ID], "9");
+            }
+        }
+        let fresh = guest_config(
+            &base,
+            "alpha",
+            &guests["alpha"],
+            &SubmissionParams::default(),
+            1,
+            360,
+        );
+        assert_eq!(
+            params_of(&fresh),
+            serde_json::json!({
+                "enabled": true, "items": ["a"], "label": "x", "limit": 10, "target": "op@host"
+            })
+        );
+        assert_eq!(base, self::base(), "the shared config is untouched");
+    }
+
+    #[test]
+    fn host_plugin_config_replaces_only_the_params() {
+        let host = BTreeMap::from([(
+            "clicks".to_string(),
+            decl(ParameterKind::Int, 3.into(), ParameterScope::Task),
+        )]);
+        let params: SubmissionParams = serde_json::from_value(serde_json::json!({
+            "plugin_params": {"host": {"clicks": 5}, "alpha": {"enabled": false}}
+        }))
+        .unwrap();
+        let config = plugin_config(&base(), "host", &host, &params);
+        assert_eq!(params_of(&config), serde_json::json!({"clicks": 5}));
+        assert_eq!(config.len(), base().len());
+        assert_eq!(config[job_config::JOB_ID], "9");
+    }
+
+    #[test]
+    fn changed_declarations_fail_before_dispatch() {
+        let guests = guests();
+        let alpha = &guests["alpha"];
+        assert!(check_declarations("alpha", Some(alpha), alpha).is_ok());
+        let mut reconfigured = alpha.clone();
+        reconfigured.get_mut("target").unwrap().default = "other@host".into();
+        for routed in [Some(&reconfigured), Some(&guests["beta"]), None] {
+            match check_declarations("alpha", routed, alpha) {
+                Err(JobRunError::Nonrecoverable(m)) => {
+                    assert_eq!(m, "plugin 'alpha' parameters changed; resubmit the task");
+                }
+                other => panic!("expected Nonrecoverable, got {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn changed_declarations_release_every_acquired_handle() {
+        let released = std::sync::Mutex::new(Vec::new());
+        let release = |handle: u32| {
+            released.lock().expect("lock").push(handle);
+            std::future::ready(())
+        };
+        let changed = |handle: &u32| {
+            if *handle == 2 {
+                Err(JobRunError::Nonrecoverable("changed".into()))
+            } else {
+                Ok(())
+            }
+        };
+
+        let kept = release_all_unless(vec![1, 3], changed, release).await;
+        assert_eq!(kept.expect("unchanged"), [1, 3]);
+        assert_eq!(release_unless(7, Ok(()), release).await.expect("ok"), 7);
+        assert!(released.lock().expect("lock").is_empty());
+
+        let all = release_all_unless(vec![1, 2, 3], changed, release).await;
+        assert!(matches!(all, Err(JobRunError::Nonrecoverable(m)) if m == "changed"));
+        assert!(release_unless(8, changed(&2), release).await.is_err());
+        assert_eq!(*released.lock().expect("lock"), [1, 2, 3, 8]);
     }
 
     #[test]

@@ -441,7 +441,11 @@ fn profile(name: &str, accepts: &str) -> DetonationProfile {
 }
 
 fn routing(analyzers: Vec<AnalyzerSpec>, profiles: Vec<DetonationProfile>) -> RoutingTable {
-    RoutingTable::new(analyzers, BTreeSet::from(["mon".to_string()]), profiles)
+    RoutingTable::new(
+        analyzers,
+        BTreeMap::from([("mon".to_string(), BTreeMap::new())]),
+        profiles,
+    )
 }
 
 fn mon(outputs: Vec<PluginOutput>) -> Vec<PluginOutputs> {

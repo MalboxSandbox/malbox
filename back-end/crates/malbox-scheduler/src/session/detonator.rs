@@ -276,6 +276,36 @@ mod registry_tests {
     }
 
     #[test]
+    fn task_parameters_belong_to_task_capable_plugins() {
+        let dir = Path::new("/plugins");
+        let enabled = "[parameters.enabled]\ntype = \"bool\"\ndefault = true\n";
+        let snapshot = PluginSnapshot::from_entries(vec![
+            entry(dir, "tracer", "guest", &[], enabled),
+            entry(dir, "plain", "guest", &[], ""),
+            entry(
+                dir,
+                "injector",
+                "guest",
+                &[PluginJob::CreateProcess],
+                &format!("{enabled}[detonation]\nhelper = {{ linux-x64 = \"bin/h\" }}\n"),
+            ),
+            entry(dir, "clicker", "host", &[PluginJob::RunDetonation], enabled),
+        ]);
+        let routing = RoutingTable::from_registry(&snapshot, &[]).expect("routing table");
+        let declared = |name: &str| {
+            routing
+                .plugin_parameters(name)
+                .map(|p| p.keys().cloned().collect::<Vec<_>>())
+        };
+        assert_eq!(declared("tracer"), Some(vec!["enabled".to_string()]));
+        assert_eq!(declared("plain"), Some(Vec::new()));
+        assert_eq!(declared("clicker"), Some(vec!["enabled".to_string()]));
+        assert_eq!(declared("injector"), None, "launch helpers get no task");
+        assert!(routing.is_guest_plugin("injector"));
+        assert_eq!(declared("nope"), None);
+    }
+
+    #[test]
     fn host_plugins_analyse_only_with_the_analyze_job() {
         let dir = Path::new("/plugins");
         let snapshot = PluginSnapshot::from_entries(vec![

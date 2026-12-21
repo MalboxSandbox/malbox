@@ -292,7 +292,11 @@ mod tests {
     }
 
     fn table(analyzers: Vec<AnalyzerSpec>, profiles: Vec<DetonationProfile>) -> RoutingTable {
-        RoutingTable::new(analyzers, ["mon".to_string()].into(), profiles)
+        RoutingTable::new(
+            analyzers,
+            BTreeMap::from([("mon".to_string(), BTreeMap::new())]),
+            profiles,
+        )
     }
 
     struct Fixture {
@@ -363,6 +367,37 @@ mod tests {
             ],
             vec![],
         ))
+    }
+
+    #[test]
+    fn plugin_params_select_no_plugin() {
+        let mut f = Fixture::new(RoutingTable::new(
+            vec![
+                analyzer("pe", Stage::Static, "executable/.*"),
+                analyzer("zip", Stage::Extract, "archive/zip"),
+            ],
+            BTreeMap::from([
+                ("mon".to_string(), BTreeMap::new()),
+                ("other".to_string(), BTreeMap::new()),
+            ]),
+            vec![profile("win", "executable/.*")],
+        ));
+        let baseline = f.plan("executable/pe", true, None);
+        for plugin in ["zip", "other"] {
+            f.params
+                .plugin_params
+                .entry(plugin.into())
+                .or_default()
+                .insert("x".into(), serde_json::Value::from(true));
+        }
+        assert_eq!(f.plan("executable/pe", true, None), baseline);
+        let guests: Vec<Vec<String>> = baseline
+            .iter()
+            .filter_map(|j| j.detonation.as_ref())
+            .map(|d| d.guest_plugins.clone())
+            .collect();
+        assert_eq!(guests, [vec!["mon".to_string()]]);
+        assert!(!baseline.iter().any(|j| j.analyzer == "zip"));
     }
 
     #[test]
