@@ -6,7 +6,7 @@ authors = ["Malbox Team"]
 type = "host"
 binary = "main.py"
 # Needs TaskInfo.max_file_size and [runtime.python] (plugin API 1.1).
-api = "3.0"
+api = "3.2"
 
 [runtime]
 state = "persistent"
@@ -31,15 +31,18 @@ description = "Extra passwords to try"
 
 [parameters.default_passwords]
 type = "list"
+scope = "admin"
 default = ["password", "infected", "VelvetSweatshop", "/01Hannes Ruescher/01", "123", "1234", "12345", "123456", "4321", "DeskSoftBindData"]
 description = "Passwords always tried (AssemblyLine's default list)"
 
 [parameters.pyinstxtractor_path]
 type = "string"
+scope = "admin"
 default = ""
 description = "Path to pyinstxtractor-ng; empty searches PATH"
 
 [parameters.innoextract_path]
 type = "string"
+scope = "admin"
 default = ""
 description = "Path to innoextract; empty searches PATH"

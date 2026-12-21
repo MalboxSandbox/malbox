@@ -56,7 +56,7 @@ impl SshConfig {
         let config: Self = serde_json::from_value(serde_json::Value::Object(params))?;
         if config.ssh_target.is_empty() {
             return Err(plugin_error(
-                "ssh_target is not set: pass params.plugin_params.host-ssh-process-creator.ssh_target",
+                "ssh_target is not set: configure plugins.overrides.host-ssh-process-creator.parameters.ssh_target in malbox.toml",
             ));
         }
         Ok(config)

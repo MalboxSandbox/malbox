@@ -16,6 +16,7 @@ description = "Longest the sample is watched before evidence is collected (cappe
 
 [parameters.extra_env]
 type = "list"
+scope = "admin"
 default = []
 description = "KEY=VALUE variables added to the package's environment; when set, the package's prepare steps are skipped"
 

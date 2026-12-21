@@ -10,7 +10,7 @@ version = "0.1.0"
 description = "Posts finished tasks with a suspicious or malicious verdict to Slack"
 authors = ["Malbox Team"]
 type = "host"
-api = "3.0"
+api = "3.2"
 component = "wasm_slack_notify.wasm"
 
 [runtime]
@@ -26,11 +26,13 @@ trigger = "task"
 
 [parameters.min_verdict]
 type = "string"
+scope = "admin"
 default = "suspicious"
 description = "Least severe verdict that is posted: clean, unknown, suspicious or malicious"
 
 [parameters.ui_url]
 type = "string"
+scope = "admin"
 default = ""
 description = "Base URL of the Malbox web UI, to link the task; empty for no link"
 

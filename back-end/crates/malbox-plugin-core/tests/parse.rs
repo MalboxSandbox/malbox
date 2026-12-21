@@ -2,8 +2,9 @@
 
 use malbox_plugin_core::manifest::{
     AutoCollectConfig, ConnectorConfig, DetonationConfig, DetonatorCapability, ManifestError,
-    ParameterKind, PluginManifest, PluginStateConfig, PluginTypeConfig, ResolvedRuntimeConfig,
-    RoutingConfig, RuntimeConfig, Stage, StashConfig, parse_manifest, validate_manifest,
+    ParameterKind, ParameterScope, PluginManifest, PluginStateConfig, PluginTypeConfig,
+    ResolvedRuntimeConfig, RoutingConfig, RuntimeConfig, Stage, StashConfig, parse_manifest,
+    validate_manifest,
 };
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -418,6 +419,80 @@ fn rejects_parameter_type_mismatch() {
         ),
         "parameter n: default does not match type",
     );
+}
+
+const SCOPED_PARAMETERS: &str = r#"
+[parameters.implicit]
+type = "bool"
+default = true
+
+[parameters.task]
+type = "int"
+default = -1
+scope = "task"
+
+[parameters.admin]
+type = "list"
+default = ["a"]
+scope = "admin"
+"#;
+
+#[test]
+fn parameter_scope_defaults_to_task_for_hosts_and_guests() {
+    let guest = HOST_HEAD.replace("type = \"host\"", "type = \"guest\"");
+    for head in [HOST_HEAD, guest.as_str()] {
+        let m = parse_str(SCOPED_PARAMETERS, head).unwrap();
+        assert_eq!(m.parameters["implicit"].scope, ParameterScope::Task);
+        assert_eq!(m.parameters["task"].scope, ParameterScope::Task);
+        assert_eq!(m.parameters["admin"].scope, ParameterScope::Admin);
+    }
+}
+
+#[test]
+fn parameter_scope_rejects_unknown_values_and_wrong_admin_defaults() {
+    let err = parse_str(
+        "[parameters.n]\ntype = \"int\"\ndefault = 1\nscope = \"operator\"\n",
+        HOST_HEAD,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, ManifestError::Parse(e) if e.to_string().contains("unknown variant")),
+        "got {err:?}"
+    );
+    assert_invalid(
+        parse_str(
+            "[parameters.n]\ntype = \"int\"\ndefault = \"x\"\nscope = \"admin\"\n",
+            HOST_HEAD,
+        ),
+        "parameter n: default does not match type",
+    );
+}
+
+#[test]
+fn shipped_policy_parameters_are_admin_only() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+    for (plugin, editable) in [
+        (
+            "host-archive-extractor",
+            &["continue_after_extract", "passwords"][..],
+        ),
+        ("host-python-unpacker", &["passwords"][..]),
+        (
+            "host-detonation-runner",
+            &["evidence", "max_runtime_secs"][..],
+        ),
+        ("host-ssh-process-creator", &[][..]),
+        ("wasm-slack-notify", &[][..]),
+    ] {
+        let m = parse_manifest(&root.join(plugin).join("plugin.toml")).unwrap();
+        let task: Vec<&str> = m
+            .parameters
+            .iter()
+            .filter(|(_, p)| p.scope == ParameterScope::Task)
+            .map(|(k, _)| k.as_str())
+            .collect();
+        assert_eq!(task, editable, "{plugin}");
+    }
 }
 
 #[test]

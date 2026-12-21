@@ -11,16 +11,19 @@ execution = "parallel"
 
 [parameters.ssh_target]
 type = "string"
+scope = "admin"
 default = ""
 description = "[user@]host of the Linux guest; required"
 
 [parameters.ssh_identity]
 type = "string"
+scope = "admin"
 default = ""
 description = "Private key file for the guest; empty uses the SSH client's defaults"
 
 [parameters.ssh_options]
 type = "list"
+scope = "admin"
 default = ["StrictHostKeyChecking=accept-new"]
 description = "Extra ssh -o options, e.g. Port=2222"
 

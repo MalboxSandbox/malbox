@@ -22,6 +22,7 @@ description = "Extra passwords to try"
 
 [parameters.default_passwords]
 type = "list"
+scope = "admin"
 default = ["password", "infected", "VelvetSweatshop", "/01Hannes Ruescher/01", "123", "1234", "12345", "123456", "4321", "DeskSoftBindData"]
 description = "Passwords always tried (AssemblyLine's default list)"
 
@@ -32,5 +33,6 @@ description = "Keep analysing an archive after its contents were extracted"
 
 [parameters.sevenzip_path]
 type = "string"
+scope = "admin"
 default = ""
 description = "Path to 7zz/7z; empty searches PATH for 7zz, then 7z"
