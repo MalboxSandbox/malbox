@@ -134,7 +134,8 @@ struct SubmitArgs {
     /// Keep analysing archives after extraction
     #[arg(long)]
     continue_after_extract: bool,
-    /// Plugin parameter as plugin.key=value; value is JSON or a plain string (repeatable)
+    /// Plugin parameter as plugin.key=value; value is JSON or a plain string
+    /// (repeatable). `malbox plugin info <plugin>` lists a plugin's parameters
     #[arg(long = "param")]
     params: Vec<String>,
 }
@@ -610,6 +611,36 @@ mod tests {
             build_params(&args).unwrap(),
             Some(serde_json::json!({
                 "plugin_params": {"host-archive-extractor": {"continue_after_extract": false}},
+            }))
+        );
+    }
+
+    #[test]
+    fn host_and_guest_params_keep_their_types() {
+        let args = SubmitArgs::try_parse_from([
+            "submit",
+            "sample.elf",
+            "--param",
+            "guest-exec-checker.include_process_listing=false",
+            "--param",
+            "host-archive-extractor.passwords=[\"x\"]",
+            "--param",
+            "guest-exec-checker.limit=-7",
+            "--param",
+            "guest-exec-checker.label=\"true\"",
+        ])
+        .unwrap();
+        assert_eq!(
+            build_params(&args).unwrap(),
+            Some(serde_json::json!({
+                "plugin_params": {
+                    "guest-exec-checker": {
+                        "include_process_listing": false,
+                        "label": "true",
+                        "limit": -7,
+                    },
+                    "host-archive-extractor": {"passwords": ["x"]},
+                },
             }))
         );
     }
