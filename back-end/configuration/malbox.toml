@@ -235,6 +235,26 @@ uri = "qemu:///system"
 # guest_plugins = []                   # empty = every guest plugin in the snapshot
 # timeout_secs = 300
 # plugins = []   # host plugins taking part; helper plugins or malbox.agent/malbox.exec to choose who creates the process
+#
+# Dynamic-analysis profiles (research/dynamic-analysis-options.md). Both keep
+# the default process creator (malbox.agent, suspended creation), which the
+# attach-mode collectors need; do not set plugins = ["malbox.exec"].
+#
+# [[orchestration.detonation_profiles]]
+# name = "win10-light"            # ETW + payload dumps, no hooks
+# accepts = "executable/windows/.*|installer/windows/msi|document/office/.*|document/pdf|code/(javascript|vbs|powershell|batch|hta)|shortcut/windows"
+# platform = "windows"
+# snapshot = "light"
+# guest_plugins = ["guest-rustinel", "guest-hollows-hunter"]
+# timeout_secs = 300
+#
+# [[orchestration.detonation_profiles]]
+# name = "win10-cape"             # capemon API monitoring + ETW
+# accepts = "executable/windows/.*"
+# platform = "windows"
+# snapshot = "cape"
+# guest_plugins = ["guest-cape-monitor", "guest-rustinel"]
+# timeout_secs = 300
 
 # -----------------------------------------------------------------------------
 # Guest profiles and build presets
