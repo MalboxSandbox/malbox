@@ -1,0 +1,53 @@
+---
+# Prerequisites of the guest-rustinel plugin (Rustinel ETW capture).
+#
+# Rustinel's Windows release is built with MSVC and needs the Visual C++
+# runtime. PowerShell script-block and module logging make the
+# Microsoft-Windows-PowerShell ETW provider emit the script and module events
+# Rustinel records (ps_script / ps_module Sigma log sources).
+#
+# Run as its own `malbox machine provision` step and snapshot the result
+# before deploying guest plugins with deploy-guest-plugin.yml (--revert-to).
+
+- name: Prepare the guest for Rustinel
+  hosts: all
+  gather_facts: no
+
+  vars:
+    vc_redist_url: https://aka.ms/vs/17/release/vc_redist.x64.exe
+    vc_redist_path: C:\Windows\Temp\vc_redist.x64.exe
+    powershell_policy_key: HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell
+
+  tasks:
+    - name: Download the Visual C++ x64 runtime
+      win_get_url:
+        url: "{{ vc_redist_url }}"
+        dest: "{{ vc_redist_path }}"
+
+    - name: Install the Visual C++ x64 runtime
+      win_package:
+        path: "{{ vc_redist_path }}"
+        arguments: /install /quiet /norestart
+        # 1638: a newer version is already installed; 3010: reboot required.
+        expected_return_code: [0, 1638, 3010]
+
+    - name: Enable PowerShell script block logging
+      win_regedit:
+        path: "{{ powershell_policy_key }}\\ScriptBlockLogging"
+        name: EnableScriptBlockLogging
+        data: 1
+        type: dword
+
+    - name: Enable PowerShell module logging
+      win_regedit:
+        path: "{{ powershell_policy_key }}\\ModuleLogging"
+        name: EnableModuleLogging
+        data: 1
+        type: dword
+
+    - name: Log every PowerShell module
+      win_regedit:
+        path: "{{ powershell_policy_key }}\\ModuleLogging\\ModuleNames"
+        name: "*"
+        data: "*"
+        type: string
