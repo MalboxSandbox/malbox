@@ -44,7 +44,6 @@ async fn set_executable(path: &Path) -> std::result::Result<(), String> {
 #[cfg(not(unix))]
 #[expect(
     clippy::unused_async,
-    clippy::unnecessary_wraps,
     reason = "mirrors the Unix version; Windows has no execute bit"
 )]
 async fn set_executable(_path: &Path) -> std::result::Result<(), String> {
