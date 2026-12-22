@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "bin/*",
     "crates/*",
+    "examples/plugins/collector-support",
 ]
 exclude = [
     "examples/plugins/host-file-info",
