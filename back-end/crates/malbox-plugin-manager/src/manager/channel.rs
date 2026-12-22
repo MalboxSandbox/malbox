@@ -83,10 +83,16 @@ impl Channel {
                         })?;
                     let (mut outputs, pending_refs) =
                         collect_stream(plugin_id, &mut stream, observers, &mut budget).await?;
-                    for ref_msg in pending_refs {
-                        outputs.push(
-                            pull_result_chunks(client, plugin_id, &ref_msg, &mut budget).await?,
-                        );
+                    for pull in pending_refs {
+                        let output = &mut outputs[pull.index];
+                        output.data = pull_result_chunks(
+                            client,
+                            plugin_id,
+                            pull,
+                            &output.result_name,
+                            &mut budget,
+                        )
+                        .await?;
                     }
                     Ok(outputs)
                 })
@@ -190,14 +196,22 @@ fn forward_session_event(
     }
 }
 
-/// Consume an rpc task stream until the final marker, collecting inline
-/// outputs and the result refs to pull afterwards.
+/// Reserve the original stream position: per-job artifact limits are applied
+/// in emission order, even when a stashed bundle precedes an inline result.
+#[derive(Debug)]
+struct PendingPull {
+    index: usize,
+    handle: String,
+    size_bytes: u64,
+}
+
+/// Consume an rpc task stream until the final marker, then pull files by index.
 async fn collect_stream<S>(
     plugin_id: &PluginId,
     stream: &mut S,
     observers: TaskObservers,
     budget: &mut OutputBudget<'_>,
-) -> Result<(Vec<PluginOutput>, Vec<proto::ResultRef>)>
+) -> Result<(Vec<PluginOutput>, Vec<PendingPull>)>
 where
     S: Stream<Item = std::result::Result<proto::TaskResult, Status>> + Unpin,
 {
@@ -207,8 +221,8 @@ where
         events,
         session: _,
     } = observers;
-    let mut inline_outputs: Vec<PluginOutput> = Vec::new();
-    let mut pending_refs: Vec<proto::ResultRef> = Vec::new();
+    let mut outputs = Vec::new();
+    let mut pending_refs = Vec::new();
 
     loop {
         let result = match stream.next().await {
@@ -257,7 +271,7 @@ where
                     let name = sanitize_name(&result.result_name);
                     budget.count_output()?;
                     budget.charge(&name, 0, result.data.len())?;
-                    inline_outputs.push(PluginOutput {
+                    outputs.push(PluginOutput {
                         format: output_format(result.format),
                         artifact: result.artifact.as_ref().and_then(artifact_meta_from_proto),
                         result_name: name,
@@ -266,25 +280,9 @@ where
                 }
             }
             ResultKind::ResultRef => {
-                let mut ref_msg =
-                    proto::ResultRef::decode(result.data.as_slice()).map_err(|e| {
-                        ManagerError::ExecutionFailed(
-                            plugin_id.clone(),
-                            format!("failed to decode ResultRef: {e}"),
-                        )
-                    })?;
-                ref_msg.result_name = sanitize_name(&ref_msg.result_name);
-                budget.count_output()?;
-                budget.check_announced(&ref_msg.result_name, ref_msg.size_bytes)?;
-                info!(
-                    plugin = %plugin_id,
-                    task_id = result.task_id,
-                    handle = %ref_msg.handle,
-                    result_name = %ref_msg.result_name,
-                    size_bytes = ref_msg.size_bytes,
-                    "received result ref (will pull after stream completes)"
-                );
-                pending_refs.push(ref_msg);
+                let (output, pull) = pending_result(plugin_id, &result, outputs.len(), budget)?;
+                pending_refs.push(pull);
+                outputs.push(output);
             }
             ResultKind::Error => {
                 return Err(ManagerError::Reported(
@@ -295,7 +293,7 @@ where
         }
 
         if is_final {
-            return Ok((inline_outputs, pending_refs));
+            return Ok((outputs, pending_refs));
         }
     }
 }
@@ -312,34 +310,68 @@ fn ready_jobs(plugin_id: &PluginId, data: &[u8]) -> PluginJobs {
     })
 }
 
-/// Pull one stashed result announced by a [`proto::ResultRef`], charging
-/// every chunk to `budget`. The ref's name is already sanitised.
+fn pending_result(
+    plugin_id: &PluginId,
+    result: &proto::TaskResult,
+    index: usize,
+    budget: &mut OutputBudget<'_>,
+) -> Result<(PluginOutput, PendingPull)> {
+    let reference = proto::ResultRef::decode(result.data.as_slice()).map_err(|e| {
+        ManagerError::ExecutionFailed(
+            plugin_id.clone(),
+            format!("failed to decode ResultRef: {e}"),
+        )
+    })?;
+    let result_name = sanitize_name(&reference.result_name);
+    budget.count_output()?;
+    budget.check_announced(&result_name, reference.size_bytes)?;
+    info!(
+        plugin = %plugin_id,
+        task_id = result.task_id,
+        handle = %reference.handle,
+        result_name = %result_name,
+        size_bytes = reference.size_bytes,
+        "received result ref (will pull after stream completes)"
+    );
+    let output = PluginOutput {
+        result_name,
+        data: Vec::new(),
+        format: output_format(reference.format),
+        artifact: reference
+            .artifact
+            .as_ref()
+            .and_then(artifact_meta_from_proto),
+    };
+    let pull = PendingPull {
+        index,
+        handle: reference.handle,
+        size_bytes: reference.size_bytes,
+    };
+    Ok((output, pull))
+}
+
+/// Pull one stashed result, charging every chunk to `budget`.
 async fn pull_result_chunks(
     client: &mut GrpcClient,
     plugin_id: &PluginId,
-    ref_msg: &proto::ResultRef,
+    pull: PendingPull,
+    name: &str,
     budget: &mut OutputBudget<'_>,
-) -> Result<PluginOutput> {
-    let mut stream = client
-        .pull_result(ref_msg.handle.clone())
-        .await
-        .map_err(|e| {
-            ManagerError::ExecutionFailed(
-                plugin_id.clone(),
-                format!(
-                    "pull_result RPC for '{}' (handle {}) failed: {}",
-                    ref_msg.result_name, ref_msg.handle, e
-                ),
-            )
-        })?;
+) -> Result<Vec<u8>> {
+    let mut stream = client.pull_result(pull.handle).await.map_err(|e| {
+        ManagerError::ExecutionFailed(
+            plugin_id.clone(),
+            format!("pull_result RPC for '{name}' failed: {e}"),
+        )
+    })?;
 
     // The announced size is a peer-chosen hint: never preallocate past the cap.
-    let capacity = ref_msg.size_bytes.min(budget.max_output_bytes());
+    let capacity = pull.size_bytes.min(budget.max_output_bytes());
     let mut buf: Vec<u8> = Vec::with_capacity(usize::try_from(capacity).unwrap_or(0));
     loop {
         match stream.message().await {
             Ok(Some(chunk)) => {
-                budget.charge(&ref_msg.result_name, buf.len(), chunk.data.len())?;
+                budget.charge(name, buf.len(), chunk.data.len())?;
                 buf.extend_from_slice(&chunk.data);
                 if chunk.is_last {
                     break;
@@ -349,10 +381,7 @@ async fn pull_result_chunks(
             Err(status) => {
                 return Err(ManagerError::ExecutionFailed(
                     plugin_id.clone(),
-                    format!(
-                        "pull_result stream error for '{}' (handle {}): {}",
-                        ref_msg.result_name, ref_msg.handle, status
-                    ),
+                    format!("pull_result stream error for '{name}': {status}"),
                 ));
             }
         }
@@ -360,17 +389,12 @@ async fn pull_result_chunks(
 
     info!(
         plugin = %plugin_id,
-        result_name = %ref_msg.result_name,
+        result_name = %name,
         bytes = buf.len(),
         "pulled stashed result"
     );
 
-    Ok(PluginOutput {
-        result_name: ref_msg.result_name.clone(),
-        data: buf,
-        format: output_format(ref_msg.format),
-        artifact: ref_msg.artifact.as_ref().and_then(artifact_meta_from_proto),
-    })
+    Ok(buf)
 }
 
 #[cfg(test)]
@@ -417,7 +441,7 @@ mod tests {
 
     async fn collect(
         messages: Vec<proto::TaskResult>,
-    ) -> Result<(Vec<PluginOutput>, Vec<proto::ResultRef>)> {
+    ) -> Result<(Vec<PluginOutput>, Vec<PendingPull>)> {
         let id = PluginId::new("p");
         let mut budget = OutputBudget::new(&id, &LIMITS);
         let mut stream = tokio_stream::iter(messages.into_iter().map(Ok));
@@ -521,10 +545,36 @@ mod tests {
             ..result("../x\n", b"ok")
         };
         let (outputs, refs) = collect(vec![last]).await.unwrap();
-        assert_eq!(refs, Vec::<proto::ResultRef>::new());
+        assert!(refs.is_empty());
         assert_eq!(outputs.len(), 1);
         assert_eq!(outputs[0].result_name, "..x");
         assert_eq!(outputs[0].data, b"ok");
+    }
+
+    #[tokio::test]
+    async fn stashed_bundle_keeps_priority_over_later_inline_results() {
+        let bundle = proto::ResultRef {
+            handle: "bundle".into(),
+            result_name: "logs.mbxcape".into(),
+            size_bytes: 5,
+            ..Default::default()
+        };
+        let (outputs, pulls) = collect(vec![
+            proto::TaskResult {
+                kind: ResultKind::ResultRef.into(),
+                data: bundle.encode_to_vec(),
+                ..Default::default()
+            },
+            proto::TaskResult {
+                is_final: true,
+                ..result("status", b"ok")
+            },
+        ])
+        .await
+        .unwrap();
+        assert_eq!(outputs[0].result_name, "logs.mbxcape");
+        assert_eq!(pulls[0].index, 0);
+        assert_eq!(outputs[1].data, b"ok");
     }
 
     /// Announces one stashed result, then never sends a chunk of it.
