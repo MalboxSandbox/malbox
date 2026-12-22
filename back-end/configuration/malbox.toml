@@ -65,6 +65,11 @@ enabled = ["libvirt"]
 uri = "qemu:///system"
 # storage_pool = "default"
 
+# [providers.libvirt.capture]
+# enabled = true            # per-detonation pcap of the VM's tap device (local libvirt only)
+# tcpdump = "/usr/bin/tcpdump"  # needs: sudo setcap cap_net_raw,cap_net_admin=eip /usr/bin/tcpdump
+# max_bytes = 67108864      # 64 MiB; keep below orchestration.max_file_size for analysis
+
 # Container provider (Docker/Podman, rootful). Linux machines only.
 # Requires `provider-container` compiled in; images are `docker save` archives.
 # [providers.container]

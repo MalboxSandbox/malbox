@@ -15,6 +15,10 @@ virt = "0.4.3"
 uuid = { version = "1.11", features = ["v4"] }
 quick-xml = { version = "0.41", features = ["serialize"] }
 chrono = "0.4"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

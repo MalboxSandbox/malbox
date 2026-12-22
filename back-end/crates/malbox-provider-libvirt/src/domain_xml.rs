@@ -145,7 +145,16 @@ pub(crate) struct Interface {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mac: Option<MacAddress>,
     pub source: InterfaceSource,
+    /// Host tap device of a running domain; libvirt assigns it at start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<InterfaceTarget>,
     pub model: InterfaceModel,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct InterfaceTarget {
+    #[serde(rename = "@dev")]
+    pub dev: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -372,6 +381,7 @@ impl Devices {
                     network: Some("default".to_string()),
                     bridge: None,
                 },
+                target: None,
                 model: InterfaceModel {
                     model_type: "e1000".to_string(),
                 },
@@ -410,5 +420,40 @@ impl Devices {
                 },
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use malbox_machinery::machine::Platform;
+
+    #[test]
+    fn live_interface_exposes_its_tap_device() {
+        let xml = "<interface type='network'><source network='default'/>\
+                   <target dev='vnet7'/><model type='e1000'/></interface>";
+        let iface: Interface = quick_xml::de::from_str(xml).expect("parse interface");
+        assert_eq!(iface.target.expect("target").dev, "vnet7");
+    }
+
+    #[test]
+    fn defined_domains_carry_no_interface_target() {
+        let params = CreateMachineParams {
+            name: "vm".to_string(),
+            platform: Platform::Windows,
+            arch: Arch::X64,
+            cpus: 2,
+            memory_mb: 2048,
+            disk_size_mb: 1024,
+            base_image: None,
+            provider_config: None,
+        };
+        let domain = Domain::from_params("malbox-vm".to_string(), &params, "/d.qcow2".to_string());
+        let xml = domain.to_xml().expect("serialise domain");
+        let start = xml.find("<interface").expect("interface element");
+        let end = xml.find("</interface>").expect("interface end");
+        assert!(!xml[start..end].contains("<target"), "{xml}");
+        let parsed = Domain::from_xml(&xml).expect("round trip");
+        assert!(parsed.devices.interface.target.is_none());
     }
 }

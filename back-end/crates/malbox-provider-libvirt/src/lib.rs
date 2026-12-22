@@ -21,6 +21,7 @@ use malbox_machinery::{CreateMachineParams, MachineId};
 /// - Machine allocation and deallocation (via `Allocate` capability)
 /// - VM snapshots (via Snapshot capability)
 /// - VM cloning (via Clone capability)
+/// - Per-detonation packet capture (via `PacketCapture` capability)
 pub struct LibvirtProvider {
     conn: Arc<Connect>,
     config: LibvirtConfig,
@@ -31,7 +32,7 @@ pub struct LibvirtProvider {
 malbox_machinery::register_provider!(
     LibvirtProvider,
     name = "libvirt",
-    capabilities = [Snapshot, Clone]
+    capabilities = [Snapshot, Clone, PacketCapture]
 );
 
 impl std::fmt::Debug for LibvirtProvider {
@@ -50,10 +51,36 @@ pub struct LibvirtConfig {
     /// Storage pool holding machine disks (defaults to `default`).
     #[serde(default = "default_storage_pool")]
     pub storage_pool: String,
+    /// Per-detonation packet capture (`[providers.libvirt.capture]`).
+    #[serde(default)]
+    pub capture: CaptureConfig,
 }
 
 fn default_storage_pool() -> String {
     "default".to_string()
+}
+
+/// Packet capture of a running domain's tap device with `tcpdump`.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CaptureConfig {
+    /// Capture each detonation's traffic. Off by default.
+    pub enabled: bool,
+    /// The `tcpdump` binary; it needs `cap_net_raw,cap_net_admin`.
+    pub tcpdump: std::path::PathBuf,
+    /// Maximum pcap size in bytes, including headers. Keep below
+    /// `orchestration.max_file_size` so truncated captures can be analysed.
+    pub max_bytes: u64,
+}
+
+impl Default for CaptureConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            tcpdump: "tcpdump".into(),
+            max_bytes: 64 * 1024 * 1024,
+        }
+    }
 }
 
 /// Optional provider-specific overrides from machine config.
