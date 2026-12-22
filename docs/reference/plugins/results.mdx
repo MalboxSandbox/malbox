@@ -338,7 +338,7 @@ The Tree block's optional `style` field selects how nodes are drawn.
 
 | Style | Description |
 |-------|-------------|
-| `process` (default) | Process tree: `(PID n)` and `[tag]` in labels are parsed, and leaf children are shown as activity chips of their parent |
+| `process` (default) | Process tree: shown in the web UI as an interactive process graph (see [Process trees](#process-trees)) |
 | `plain` | Generic hierarchy: every node is a row that expands when it has children, and labels are shown as given. `meta` opens in the inspector, and `meta.technique` is still rendered as an ATT&CK link |
 
 <Tabs>
@@ -358,6 +358,43 @@ The Tree block's optional `style` field selects how nodes are drawn.
     ```
   </Tab>
 </Tabs>
+
+### Process trees
+
+The web UI shows a `process` tree in its section with a **Graph**, **Tree** and **List** switch, opening on **Graph**, and the section header counts the processes. The Overview tab previews the first process tree as **Processes**, and clicking a process there opens it selected in its section.
+
+The UI reads each node's label and `meta` as follows:
+
+- A node is a process when its label contains `(PID n)`, looks like a file name such as `cmd.exe`, or has children. A label containing `->` is never a process.
+- Any other leaf is something its parent did, such as `credential dump -> lsass.exe (PID 680)`. The text before `->` names the action. A target with `(PID n)` links to that process, and a target that is a `host:port`, URL, domain or address becomes a network destination node.
+- `[tag]` in a label is a finding of that process. `[injected]` on a child process draws the parent's injection into it instead of a start.
+- Times in `meta` place processes and actions in the replay. They accept `+2.9s`, `T+8.4s`, `1m 5s`, a number of seconds or an ISO 8601 date.
+
+| `meta` key | Used for |
+|------------|----------|
+| `timestamp`, `started`, `start`, `first_seen`, `time` | When the process or action was first seen |
+| `ended`, `exited`, `end` | When the process ended, or `running` |
+| `severity` | `malicious`, `critical` or `high` mark it malicious; `suspicious` or `medium` mark it suspicious |
+| `technique` | ATT&CK technique ID of the finding |
+| `commandline`, `command_line`, `cmdline`, `command` | Command line |
+| `path`, `image_path` | Executable path |
+| `parent` | Parent process when it is not in the tree, as `name (PID n)` |
+| `files`, `output` | Result names of files it wrote |
+| `sha256`, `user`, `integrity` | Shown in the process details |
+| `protocol` | Protocol of a network destination |
+
+Other `meta` keys are listed as facts in the process details, and an object value is shown as a group of facts.
+
+```json
+{
+  "label": "invoice.exe (PID 4120)",
+  "meta": { "start": "+0.4s", "commandline": "C:\\Users\\user\\invoice.exe" },
+  "children": [
+    { "label": "powershell.exe (PID 4388)", "meta": { "start": "+2.9s", "severity": "suspicious" } },
+    { "label": "beacon -> evil.example:443", "meta": { "time": "+5.1s", "technique": "T1071" } }
+  ]
+}
+```
 
 ## Block helper types
 
