@@ -147,9 +147,9 @@ impl OutputLimits {
     /// The daemon's limits for every plugin: 256 MiB per output, 1 GiB per
     /// job, 4096 outputs.
     pub const DAEMON: Self = Self {
-        max_output_bytes: 256 << 20,
-        max_task_bytes: 1 << 30,
-        max_outputs: 4096,
+        max_output_bytes: malbox_plugin_core::output_limits::MAX_OUTPUT_BYTES,
+        max_task_bytes: malbox_plugin_core::output_limits::MAX_TASK_BYTES,
+        max_outputs: malbox_plugin_core::output_limits::MAX_OUTPUTS,
     };
 }
 

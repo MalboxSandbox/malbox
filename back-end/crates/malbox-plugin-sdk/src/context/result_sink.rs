@@ -21,7 +21,8 @@ use super::{ContextInner, ResultSender, lock_or_err};
 use crate::stash::StashFormat;
 
 /// Largest file result sent inline when no stash is available.
-pub(crate) const HOST_FILE_RESULT_MAX_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const HOST_FILE_RESULT_MAX_BYTES: u64 =
+    malbox_plugin_core::output_limits::MAX_OUTPUT_BYTES;
 
 /// Handle for pushing results back to the daemon during task execution.
 ///
