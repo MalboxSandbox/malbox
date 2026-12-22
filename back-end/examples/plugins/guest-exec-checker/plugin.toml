@@ -5,7 +5,7 @@ description = "Verifies that the submitted sample is executing on the guest OS"
 authors = ["Malbox Team"]
 type = "guest"
 # Quiet build preset builds carry no info record; the API comes from here.
-api = "3.2"
+api = "3.3"
 
 [runtime]
 state = "ephemeral"

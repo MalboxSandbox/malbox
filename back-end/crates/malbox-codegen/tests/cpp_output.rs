@@ -177,7 +177,7 @@ fn generate_guest(api_line: &str) -> (tempfile::TempDir, std::process::Output) {
 
 #[test]
 fn accepts_absent_or_current_declared_api() {
-    for api_line in ["", r#"api = "3.2""#] {
+    for api_line in ["", r#"api = "3.3""#] {
         let (tmp, out) = generate_guest(api_line);
         assert!(
             out.status.success(),

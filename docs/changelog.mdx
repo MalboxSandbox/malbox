@@ -68,6 +68,7 @@ keywords: ["changelog", "releases", "authentication", "RBAC"]
 - **Plugin API in settings.** Plugin settings in the web UI show each plugin's plugin API version.
 - **Any subset of compiled providers.** The daemon starts when `[providers] enabled` lists only some of the providers it was built with. `malbox daemon provider list` shows the enabled providers and the default, and on a bare-metal install flags enabled providers the binary was not built with. See [`provider list`](/reference/cli/malbox-daemon#provider-list).
 - **Plugin API 3.1.** Malbox now implements plugin API 3.1 and still runs plugins built for 3.0.
+- **Plugin API is now 3.3.** It adds `[build] assets` and `[detonation] attach`. Plugins built for 3.0 to 3.2 keep working.
 
 ## Bug fixes
 
