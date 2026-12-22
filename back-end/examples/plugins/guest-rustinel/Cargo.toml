@@ -1,0 +1,33 @@
+[package]
+name = "guest-rustinel"
+version = "0.1.0"
+edition = "2024"
+description = "Guest plugin that records ETW telemetry of a detonation with Rustinel's capture mode"
+publish = false
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+map_err_ignore = "warn"
+
+[dependencies]
+malbox-plugin-sdk = { path = "../../../crates/malbox-plugin-sdk", features = ["guest"] }
+collector-support = { path = "../collector-support" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+flate2 = "1"
+tar = "0.4"
+rand = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+malbox-plugin-sdk = { path = "../../../crates/malbox-plugin-sdk", features = ["guest", "testkit"] }
+tempfile = "3"

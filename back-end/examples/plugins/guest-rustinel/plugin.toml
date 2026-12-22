@@ -1,0 +1,62 @@
+[plugin]
+name = "guest-rustinel"
+version = "0.1.0"
+description = "Records the detonation's ETW telemetry with Rustinel's capture mode and pushes it as a bundle for host-behaviour"
+authors = ["Malbox Team"]
+type = "guest"
+# Quiet build preset builds carry no info record; the API comes from here.
+api = "3.3"
+
+[build]
+platforms = ["windows-x64"]
+# Filled by back-end/scripts/fetch-plugin-assets.sh from assets.lock.
+assets = "assets"
+
+[runtime]
+state = "ephemeral"
+execution = "parallel"
+log_filter = "info"
+analysis_timeout = 300
+
+[runtime.stash]
+threshold_bytes = 1048576
+ttl_secs = 120
+
+[runtime.auto_collect.artifacts]
+enabled = false
+
+[parameters.ready_timeout_secs]
+type = "int"
+default = 30
+scope = "admin"
+description = "Seconds to wait for Rustinel's capture to start (maximum 45)"
+
+[parameters.stop_grace_secs]
+type = "int"
+default = 20
+scope = "admin"
+description = "Seconds Rustinel gets to finish the recording after Ctrl+Break before it is killed (maximum 60)"
+
+[parameters.process_access]
+type = "bool"
+default = true
+scope = "admin"
+description = "Record process-access (handle open) events"
+
+[parameters.max_bundle_mb]
+type = "int"
+default = 240
+scope = "admin"
+description = "Largest recording bundle to push in MiB (also capped at 256 MiB and the remaining task budget)"
+
+[results.report]
+description = "Capture status of the Rustinel recording"
+user_visible = true
+display_name = "Rustinel Capture"
+render = "report"
+
+[results.capture_status]
+description = "Recording counters, stop outcome and bundle size"
+user_visible = true
+display_name = "Capture Status"
+render = "json"

@@ -18,6 +18,7 @@ exclude = [
     "examples/plugins/host-archive-extractor",
     "examples/plugins/host-document-extractor",
     "examples/plugins/malbox-container-tools",
+    "examples/plugins/guest-rustinel",
     "examples/plugins/wasm-entropy",
     "examples/plugins/wasm-malwarebazaar",
     "examples/plugins/wasm-malwarebazaar-fetch",

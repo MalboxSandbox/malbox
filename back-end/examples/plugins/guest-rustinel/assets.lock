@@ -1,0 +1,4 @@
+# kind	url	sha256	member	dest
+# Rustinel v1.13.0 (2026-12-20). sha256 from rustinel-1.13.0-checksums-sha256.txt,
+# verified with minisign against release-minisign.pub (key FE38F46D5C6486E0) at v1.13.0.
+zip	https://github.com/Karib0u/rustinel/releases/download/v1.13.0/rustinel-1.13.0-x86_64-pc-windows-msvc.zip	cbcf9ca08ffb977175e9508a91c72635f6d016ba8b3f04c9d89303beaeb7c4af	rustinel-1.13.0-x86_64-pc-windows-msvc/rustinel.exe	rustinel.exe
