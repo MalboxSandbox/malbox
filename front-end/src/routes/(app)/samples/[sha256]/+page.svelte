@@ -49,6 +49,7 @@
 		aiSummary,
 		findBlock,
 		findImages,
+		isProcessTree,
 		findingSources,
 		flattenSections,
 		networkHosts,
@@ -62,6 +63,7 @@
 		type ReportSectionView,
 		type TabContent
 	} from '#lib/report/model.ts';
+	import { setProcessContext } from '#lib/components/report/processes/context.ts';
 	import { SectionLoader } from '#lib/report/sectionLoader.svelte.ts';
 	import type { Classification, PluginType, TaskReport } from '#lib/api/types.ts';
 	import type { PageData } from './$types';
@@ -165,9 +167,11 @@
 		])
 	);
 	const processTree = $derived.by(() => {
-		// Only process trees: a `plain` tree is some other hierarchy.
-		const isProcess = (b: { style?: string }) => (b.style ?? 'process') === 'process';
-		const found = findBlock(overviewSections, 'tree', isProcess);
+		const found = findBlock(
+			overviewSections,
+			'tree',
+			(b) => isProcessTree(b) && b.nodes.length > 0
+		);
 		return found ? { nodes: found.block.nodes, section: found.section } : null;
 	});
 	const images = $derived(findImages(overviewSections));
@@ -198,6 +202,12 @@
 	);
 	const shortType = $derived(sample.file_type.split(',')[0]);
 	const tags = $derived(runTask?.tags ?? []);
+
+	setProcessContext(() => ({
+		sampleName: runTask?.target ? fileName(runTask.target) : null,
+		techniques: new Map(aggregate.ttps.map((t) => [t.id, t.name])),
+		requested: page.url.searchParams.get('process')
+	}));
 
 	// Where the sample was also found: the sample each of those runs analysed.
 	let parents = $state<{ taskId: number; name: string; href: string }[]>([]);
@@ -240,6 +250,7 @@
 		const params = new URLSearchParams(page.url.search);
 		params.delete('plugin');
 		params.delete('art');
+		params.delete('process');
 		if (id === 'overview') params.delete('tab');
 		else params.set('tab', id);
 		if (art !== null) params.set('art', String(art));
@@ -250,6 +261,12 @@
 	function sectionHref(anchor: string): string {
 		const at = sectionTabs.get(anchor);
 		return at ? `${tabHref(at)}#section-${anchor}` : tabHref('overview');
+	}
+	/** The same with a process of the section's tree selected. */
+	function processHref(anchor: string, process: string): string {
+		const at = sectionTabs.get(anchor);
+		if (!at) return tabHref('overview');
+		return `${tabHref(at)}&process=${encodeURIComponent(process)}#section-${anchor}`;
 	}
 	const artifactHref = (id: number) => tabHref('artifacts', id);
 
@@ -410,7 +427,7 @@
 		if (ai) subs.push({ id: 'ov-summary', label: 'Summary' });
 		if (allSignals.length)
 			subs.push({ id: 'signals', label: 'Signals', meta: String(allSignals.length) });
-		if (processTree) subs.push({ id: 'ov-tree', label: 'Process tree' });
+		if (processTree) subs.push({ id: 'ov-tree', label: 'Processes' });
 		if (images.length)
 			subs.push({ id: 'ov-shots', label: 'Screenshots', meta: String(images.length) });
 		if (ttps.length)
@@ -829,6 +846,7 @@
 			hostSources={sources.indicators}
 			{droppedFiles}
 			{sectionHref}
+			{processHref}
 			tabHref={(t) => tabHref(t)}
 			{artifactHref}
 		/>

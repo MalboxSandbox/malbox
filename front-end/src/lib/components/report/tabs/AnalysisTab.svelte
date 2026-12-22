@@ -1,8 +1,17 @@
 <script lang="ts">
-	import { sectionView, type ReportSectionView, type TabContent } from '#lib/report/model.ts';
+	import { SvelteMap } from 'svelte/reactivity';
+	import {
+		isProcessTree,
+		sectionView,
+		type ReportSectionView,
+		type TabContent
+	} from '#lib/report/model.ts';
+	import { buildProcessGraph, processCount } from '#lib/report/processes.ts';
+	import type { ProcessViewMode } from '#lib/report/processLayout.ts';
 	import type { SectionLoader } from '#lib/report/sectionLoader.svelte.ts';
 	import ReportSection from '../ReportSection.svelte';
 	import BlockRenderer from '../BlockRenderer.svelte';
+	import ViewSwitch from '../processes/ViewSwitch.svelte';
 
 	/**
 	 * A tab of plugin results (Static, Dynamic, or a view a plugin added) as
@@ -18,6 +27,9 @@
 		onOpenJobs: () => void;
 	}
 	let { content, loader, emptyText, onOpenJobs }: Props = $props();
+
+	/** How each section with a process tree shows it. */
+	const processViews = new SvelteMap<string, ProcessViewMode>();
 
 	/** Calls `onNear` once `node` comes within a screen of the scrolled area. */
 	function whenNear(node: HTMLElement, onNear: () => void) {
@@ -35,10 +47,19 @@
 
 <!-- `root` is the top-level section the full content loads with. -->
 {#snippet section(s: ReportSectionView, level: number, root: ReportSectionView)}
+	{@const tree = s.blocks.find(isProcessTree)}
+	{@const count = tree?.nodes.length ? processCount(buildProcessGraph(tree.nodes)) : null}
+	{#snippet viewSwitch()}
+		<ViewSwitch
+			value={processViews.get(s.anchor) ?? 'graph'}
+			onchange={(v) => processViews.set(s.anchor, v)}
+		/>
+	{/snippet}
 	<ReportSection
 		id={s.anchor}
 		title={s.title}
-		meta={level === 1 ? s.by : null}
+		meta={count ?? (level === 1 ? s.by : null)}
+		actions={count ? viewSwitch : undefined}
 		source={level === 1 ? s.source : null}
 		collapsible
 		collapsed={s.collapsed}
@@ -46,7 +67,7 @@
 	>
 		<div class="flex flex-col gap-4">
 			{#each s.blocks as block, i (i)}
-				<BlockRenderer {block} artifacts={s.artifacts} />
+				<BlockRenderer {block} artifacts={s.artifacts} processView={processViews.get(s.anchor)} />
 			{/each}
 			{#if s.omitted > 0}
 				{@const error = loader.get(root.pluginName, root.id)?.error}

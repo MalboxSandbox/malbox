@@ -14,15 +14,20 @@
 	import Download from './blocks/Download.svelte';
 	import Iocs from './blocks/Iocs.svelte';
 	import Ttps from './blocks/Ttps.svelte';
-	import Tree from './blocks/Tree.svelte';
+	import TreePlain from './blocks/TreePlain.svelte';
 	import Timeline from './blocks/Timeline.svelte';
 	import Graph from './blocks/Graph.svelte';
 	import Unknown from './blocks/Unknown.svelte';
+	import Processes from './processes/Processes.svelte';
+	import type { ProcessViewMode } from '#lib/report/processLayout.ts';
+
 	interface Props {
 		block: Block;
 		artifacts: ArtifactLink[];
+		/** How a process tree is shown. */
+		processView?: ProcessViewMode;
 	}
-	let { block, artifacts }: Props = $props();
+	let { block, artifacts, processView }: Props = $props();
 </script>
 
 {#if block.type === 'markdown'}
@@ -56,8 +61,10 @@
 	<Iocs items={block.items} />
 {:else if block.type === 'ttps'}
 	<Ttps items={block.items} />
+{:else if block.type === 'tree' && block.style === 'plain'}
+	<TreePlain nodes={block.nodes} />
 {:else if block.type === 'tree'}
-	<Tree nodes={block.nodes} style={block.style} />
+	<Processes nodes={block.nodes} {artifacts} mode={processView} />
 {:else if block.type === 'timeline'}
 	<Timeline events={block.events} />
 {:else if block.type === 'graph'}

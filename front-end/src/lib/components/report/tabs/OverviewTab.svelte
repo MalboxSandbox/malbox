@@ -9,7 +9,9 @@
 	import SourceChip from '../SourceChip.svelte';
 	import FileIcon from '../FileIcon.svelte';
 	import VerdictPill from '../VerdictPill.svelte';
-	import Tree from '../blocks/Tree.svelte';
+	import { goto } from '$app/navigation';
+	import { buildProcessGraph, processCount } from '#lib/report/processes.ts';
+	import Processes from '../processes/Processes.svelte';
 	import type { TreeNode } from '#lib/api/types.ts';
 
 	/**
@@ -30,6 +32,8 @@
 		droppedFiles: ArtifactView[];
 		/** Where a section of a results tab is, by its element id. */
 		sectionHref: (anchor: string) => string;
+		/** The same with a process of its tree selected. */
+		processHref: (anchor: string, process: string) => string;
 		tabHref: (tab: 'artifacts' | 'indicators' | 'dynamic') => string;
 		artifactHref: (id: number) => string;
 	}
@@ -44,6 +48,7 @@
 		hostSources,
 		droppedFiles,
 		sectionHref,
+		processHref,
 		tabHref,
 		artifactHref
 	}: Props = $props();
@@ -131,7 +136,12 @@
 	{/if}
 
 	{#if processTree}
-		<ReportSection id="ov-tree" title="Process tree" source={processTree.section.source}>
+		<ReportSection
+			id="ov-tree"
+			title="Processes"
+			meta={processCount(buildProcessGraph(processTree.nodes))}
+			source={processTree.section.source}
+		>
 			{#snippet actions()}
 				<a
 					href={sectionHref(processTree.section.anchor)}
@@ -139,7 +149,10 @@
 					>Open in dynamic analysis</a
 				>
 			{/snippet}
-			<Tree nodes={processTree.nodes} />
+			<Processes
+				nodes={processTree.nodes}
+				onopen={(id) => goto(processHref(processTree.section.anchor, id))}
+			/>
 		</ReportSection>
 	{/if}
 

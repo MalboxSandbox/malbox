@@ -431,6 +431,11 @@ export function findBlock<T extends Block['type']>(
 	return null;
 }
 
+/** Whether a block is a process tree, the default style: a `plain` tree is some other hierarchy. */
+export function isProcessTree(b: Block): b is Extract<Block, { type: 'tree' }> {
+	return b.type === 'tree' && (b.style ?? 'process') === 'process';
+}
+
 /** Every image a plugin attached, such as screenshots, with its section. */
 export function findImages(
 	sections: ReportSectionView[]
