@@ -16,8 +16,10 @@ pub use machine::{
     Platform,
 };
 pub use provider::capabilities::{
-    Allocate, Clone, ExecOptions, ExecResult, GuestAccess, GuestSession, GuestStatus, Migrate,
-    Snapshot, SnapshotId, SnapshotInfo, StopMode,
+    Allocate, CaptureError, CaptureSession, CaptureStats, Clone, ExecOptions, ExecResult,
+    GuestAccess, GuestSession, GuestStatus, Introspection, IntrospectionError,
+    IntrospectionSession, IntrospectionTarget, Migrate, PacketCapture, Snapshot, SnapshotId,
+    SnapshotInfo, StopMode, XenDomainId,
 };
 pub use provider::{
     ProviderHandle, ProviderMetadata, create_provider, get_provider_metadata, list_providers,

@@ -2,7 +2,9 @@
 //! The registry provides a way to look up providers by name and access their
 //! capabilities.
 
-use crate::provider::capabilities::{Allocate, Clone, GuestAccess, Migrate, Snapshot};
+use crate::provider::capabilities::{
+    Allocate, Clone, GuestAccess, Introspection, Migrate, PacketCapture, Snapshot,
+};
 use std::sync::Arc;
 
 pub mod capabilities;
@@ -11,29 +13,11 @@ pub mod config;
 // Re-export toml::Value so providers don't need to depend on toml directly
 pub use toml::Value as TomlValue;
 
-// TODO: Refactor `ProviderHandle`, the struct would eventually get huge with capability additions
-// and hard to maintain, for the time being, we keep this as functional. Should be
-// modified in the future.
-
-/// Handle to a provider with its capabilities.
-///
-/// This struct holds trait objects for each capability that a provider implements.
-/// The Allocate capability is mandatory, while others are optional.
-///
-/// This struct is created by [`crate::register_provider!`] and should not be constructed manually.
+/// A provider and the capabilities advertised by [`crate::register_provider!`].
 pub struct ProviderHandle {
-    /// Provider name (e.g., "libvirt", "vmware").
-    name: String,
-    /// Allocate capability (mandatory - all providers must implement this).
+    name: &'static str,
     allocate: Arc<dyn Allocate>,
-    /// Snapshot capability (optional).
-    snapshot: Option<Arc<dyn Snapshot>>,
-    /// Clone capability (optional).
-    clone: Option<Arc<dyn Clone>>,
-    /// Migrate capability (optional).
-    migrate: Option<Arc<dyn Migrate>>,
-    /// `GuestAccess` capability (optional).
-    guest_access: Option<Arc<dyn GuestAccess>>,
+    capabilities: ProviderCapabilities,
 }
 
 impl std::fmt::Debug for ProviderHandle {
@@ -46,31 +30,22 @@ impl std::fmt::Debug for ProviderHandle {
 }
 
 impl ProviderHandle {
-    /// Create a new provider handle with required Allocate capability.
-    ///
-    /// This is called by the macro-generated code. Provider authors should not
-    /// call this directly - use [`crate::register_provider!`] instead.
-    pub fn new(
-        name: String,
+    #[doc(hidden)]
+    pub fn __from_registration(
+        name: &'static str,
         allocate: Arc<dyn Allocate>,
-        snapshot: Option<Arc<dyn Snapshot>>,
-        clone: Option<Arc<dyn Clone>>,
-        migrate: Option<Arc<dyn Migrate>>,
-        guest_access: Option<Arc<dyn GuestAccess>>,
+        capabilities: ProviderCapabilities,
     ) -> Self {
         Self {
             name,
             allocate,
-            snapshot,
-            clone,
-            migrate,
-            guest_access,
+            capabilities,
         }
     }
 
     /// Get the provider name.
     pub fn name(&self) -> &str {
-        &self.name
+        self.name
     }
 
     /// Get the Allocate capability.
@@ -79,57 +54,88 @@ impl ProviderHandle {
     pub fn allocate(&self) -> Arc<dyn Allocate> {
         Arc::clone(&self.allocate)
     }
-
-    /// Get the Snapshot capability if available.
-    pub fn snapshot(&self) -> Option<Arc<dyn Snapshot>> {
-        self.snapshot.clone()
-    }
-
-    /// Get the Clone capability if available.
-    pub fn clone_capability(&self) -> Option<Arc<dyn Clone>> {
-        self.clone.clone()
-    }
-
-    /// Get the Migrate capability if available.
-    pub fn migrate(&self) -> Option<Arc<dyn Migrate>> {
-        self.migrate.clone()
-    }
-
-    /// Get the `GuestAccess` capability if available.
-    pub fn guest_access(&self) -> Option<Arc<dyn GuestAccess>> {
-        self.guest_access.clone()
-    }
-
-    /// Check if provider has a specific capability by name.
-    pub fn has_capability(&self, capability: &str) -> bool {
-        match capability {
-            "allocate" => true,
-            "snapshot" => self.snapshot.is_some(),
-            "clone" => self.clone.is_some(),
-            "migrate" => self.migrate.is_some(),
-            "guest_access" => self.guest_access.is_some(),
-            _ => false,
-        }
-    }
-
-    /// Get all capability names this provider supports.
-    pub fn list_capabilities(&self) -> Vec<&'static str> {
-        let mut caps = vec!["allocate"]; // Always present
-        if self.snapshot.is_some() {
-            caps.push("snapshot");
-        }
-        if self.clone.is_some() {
-            caps.push("clone");
-        }
-        if self.migrate.is_some() {
-            caps.push("migrate");
-        }
-        if self.guest_access.is_some() {
-            caps.push("guest_access");
-        }
-        caps
-    }
 }
+
+// Keep storage, discovery and the downstream registration rules in the same order.
+macro_rules! define_provider_capabilities {
+    ($(($trait:ident, $field:ident, $name:literal)),+ $(,)?) => {
+        #[doc(hidden)]
+        #[derive(Default)]
+        pub struct ProviderCapabilities {
+            $(pub $field: Option<Arc<dyn $trait>>),+
+        }
+
+        impl std::fmt::Debug for ProviderCapabilities {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct("ProviderCapabilities")
+                    $(.field($name, &self.$field.is_some()))+
+                    .finish()
+            }
+        }
+
+        impl ProviderHandle {
+            $(
+                #[doc = concat!("Get the [`", stringify!($trait), "`] capability if advertised.")]
+                pub fn $field(&self) -> Option<Arc<dyn $trait>> {
+                    self.capabilities.$field.clone()
+                }
+            )+
+
+            /// Check for an advertised capability by its exact name.
+            pub fn has_capability(&self, capability: &str) -> bool {
+                match capability {
+                    "allocate" => true,
+                    $($name => self.capabilities.$field.is_some(),)+
+                    _ => false,
+                }
+            }
+
+            /// List advertised capabilities in canonical order, starting with `allocate`.
+            pub fn list_capabilities(&self) -> Vec<&'static str> {
+                let mut caps = Vec::with_capacity(["allocate", $($name),+].len());
+                caps.push("allocate");
+                $(
+                    if self.capabilities.$field.is_some() {
+                        caps.push($name);
+                    }
+                )+
+                caps
+            }
+        }
+
+        #[doc(hidden)]
+        #[macro_export]
+        macro_rules! __provider_capability {
+            $(
+                (@distinct $trait $trait) => {
+                    $crate::register_provider!(@duplicate $trait);
+                };
+                (@add $trait, $caps:ident, $provider:ident) => {
+                    $crate::provider::ProviderCapabilities {
+                        $field: ::std::option::Option::Some(
+                            ::std::sync::Arc::clone(&$provider) as ::std::sync::Arc<dyn $crate::$trait>
+                        ),
+                        ..$caps
+                    }
+                };
+            )+
+            (@distinct $a:ident $b:ident) => {};
+            (@add $unknown:ident, $caps:ident, $provider:ident) => {{
+                $crate::register_provider!(@unsupported $unknown);
+                $caps
+            }};
+        }
+    };
+}
+
+define_provider_capabilities!(
+    (Snapshot, snapshot, "snapshot"),
+    (Clone, clone_capability, "clone"),
+    (Migrate, migrate, "migrate"),
+    (GuestAccess, guest_access, "guest_access"),
+    (Introspection, introspection, "introspection"),
+    (PacketCapture, packet_capture, "packet_capture"),
+);
 
 /// Metadata about a registered provider.
 ///
@@ -146,8 +152,8 @@ pub struct ProviderMetadata {
 
 /// Register a provider and its optional machinery capabilities at compile time.
 ///
-/// Every provider implements [`Allocate`]. Optional capabilities are `Snapshot`,
-/// `Clone`, `Migrate` and `GuestAccess`; the factory preserves constructor errors.
+/// Every provider implements [`Allocate`]. List optional traits from [`capabilities`]
+/// by name. The factory preserves constructor errors.
 /// The provider type needs `fn new(&TomlValue) -> Result<Self, E>` and must
 /// implement each listed capability trait.
 ///
@@ -165,57 +171,29 @@ pub struct ProviderMetadata {
 #[macro_export]
 macro_rules! register_provider {
     // Internal rules first, so `@...` input never reaches the `ty` matcher.
-    (@validate Snapshot) => {};
-    (@validate Clone) => {};
-    (@validate Migrate) => {};
-    (@validate GuestAccess) => {};
-    (@validate $cap:ident) => {
+    (@unsupported $cap:ident) => {
         compile_error!(concat!("unsupported provider capability: ", stringify!($cap)));
     };
     (@unique [$($seen:ident)*]) => {};
     (@unique [$($seen:ident)*] $cap:ident $($rest:ident)*) => {
-        $($crate::register_provider!(@distinct $seen $cap);)*
+        $($crate::__provider_capability!(@distinct $seen $cap);)*
         $crate::register_provider!(@unique [$($seen)* $cap] $($rest)*);
     };
-    (@distinct Snapshot Snapshot) => { $crate::register_provider!(@duplicate Snapshot); };
-    (@distinct Clone Clone) => { $crate::register_provider!(@duplicate Clone); };
-    (@distinct Migrate Migrate) => { $crate::register_provider!(@duplicate Migrate); };
-    (@distinct GuestAccess GuestAccess) => { $crate::register_provider!(@duplicate GuestAccess); };
-    (@distinct $a:ident $b:ident) => {};
     (@duplicate $cap:ident) => {
         compile_error!(concat!("duplicate provider capability: ", stringify!($cap)));
     };
     ($ty:ty, name = $name:literal, capabilities = [$($cap:ident),* $(,)?] $(,)?) => {
         const _: &str = $name;
-        $($crate::register_provider!(@validate $cap);)*
         $crate::register_provider!(@unique [] $($cap)*);
         $crate::__submit_provider! {
             $crate::ProviderMetadata {
                 name: $name,
                 create: |config| {
                     let provider = ::std::sync::Arc::new(<$ty>::new(config)?);
-                    macro_rules! capability {
-                        $(($cap) => {
-                            ::std::option::Option::Some(
-                                ::std::sync::Arc::clone(&provider) as ::std::sync::Arc<dyn $crate::$cap>
-                            )
-                        };)*
-                        (Snapshot) => { ::std::option::Option::None };
-                        (Clone) => { ::std::option::Option::None };
-                        (Migrate) => { ::std::option::Option::None };
-                        (GuestAccess) => { ::std::option::Option::None };
-                    }
-                    let snapshot = capability!(Snapshot);
-                    let clone = capability!(Clone);
-                    let migrate = capability!(Migrate);
-                    let guest_access = capability!(GuestAccess);
-                    ::std::result::Result::Ok($crate::ProviderHandle::new(
-                        $name.to_owned(),
-                        provider,
-                        snapshot,
-                        clone,
-                        migrate,
-                        guest_access,
+                    let caps = $crate::provider::ProviderCapabilities::default();
+                    $(let caps = $crate::__provider_capability!(@add $cap, caps, provider);)*
+                    ::std::result::Result::Ok($crate::ProviderHandle::__from_registration(
+                        $name, provider, caps,
                     ))
                 },
             }

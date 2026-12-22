@@ -1,0 +1,17 @@
+error[E0277]: the trait bound `provider::Provider: PacketCapture` is not satisfied
+ --> tests/ui/missing_packet_capture.rs:5:1
+  |
+5 | / malbox_machinery::register_provider!(
+6 | |     Provider,
+7 | |     name = "missing-packet-capture",
+8 | |     capabilities = [PacketCapture],
+9 | | );
+  | |_^ unsatisfied trait bound
+  |
+help: the trait `PacketCapture` is not implemented for `provider::Provider`
+ --> tests/ui/support/provider.rs
+  |
+  | pub(super) struct Provider;
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = note: required for the cast from `Arc<provider::Provider>` to `Arc<dyn PacketCapture>`
+  = note: this error originates in the macro `$crate::__provider_capability` which comes from the expansion of the macro `malbox_machinery::register_provider` (in Nightly builds, run with -Z macro-backtrace for more info)

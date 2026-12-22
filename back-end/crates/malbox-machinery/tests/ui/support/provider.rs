@@ -9,10 +9,14 @@ use std::error::Error;
 
 type Res<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
-pub struct Provider;
+pub(super) struct Provider;
 
 impl Provider {
-    pub fn new(_config: &TomlValue) -> Result<Self, std::io::Error> {
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "register_provider! requires a fallible constructor"
+    )]
+    pub(super) fn new(_config: &TomlValue) -> Result<Self, std::io::Error> {
         Ok(Self)
     }
 }

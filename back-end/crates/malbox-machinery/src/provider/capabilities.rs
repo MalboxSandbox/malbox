@@ -9,7 +9,9 @@
 pub mod allocate;
 pub mod clone;
 pub mod guest_access;
+pub mod introspection;
 pub mod migrate;
+pub mod packet_capture;
 pub mod snapshot;
 
 // Re-export all capability traits and types
@@ -18,5 +20,9 @@ pub use clone::Clone;
 pub use guest_access::{
     ExecOptions, ExecResult, GuestAccess, GuestSession, GuestStatus, TomlValue,
 };
+pub use introspection::{
+    Introspection, IntrospectionError, IntrospectionSession, IntrospectionTarget, XenDomainId,
+};
 pub use migrate::Migrate;
+pub use packet_capture::{CaptureError, CaptureSession, CaptureStats, PacketCapture};
 pub use snapshot::{Snapshot, SnapshotId, SnapshotInfo};
