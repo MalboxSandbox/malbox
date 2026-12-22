@@ -21,6 +21,7 @@ use malbox_guest::build::VariantStore;
 use malbox_guest::launch::{LaunchOutcome, LaunchSpec, WaitOutcome};
 use malbox_guest::profile::DetonationNames;
 use malbox_plugin_core::jobs::{PluginJob, PluginJobs};
+use malbox_plugin_core::manifest::DetonatorCapability;
 use malbox_plugin_manager::manager::handle::{EventSink, PluginEvent, PluginOutput};
 use malbox_plugin_transport::session::{SessionEvent, SessionRequest};
 use serde_json::json;
@@ -90,6 +91,9 @@ pub(crate) struct RunningGuest {
     pub(crate) name: String,
     /// Arguments the plugin's manifest puts in front of the sample's argv.
     pub(crate) wrap: Vec<String>,
+    /// `[detonation] attach = "required"`: a failed or late `SampleCreated`
+    /// answer fails the launch.
+    pub(crate) attach_required: bool,
     pub(crate) control: Box<dyn GuestControl>,
     /// Fires on the plugin's READY with the jobs it reports.
     pub(crate) ready: oneshot::Receiver<PluginJobs>,
@@ -700,10 +704,9 @@ impl Session<'_> {
         Ok(creator)
     }
 
-    /// Why process creator `name` cannot serve the plan's package, if it
-    /// lacks a capability the package needs when `controlled`.
+    /// Required observers need a PID even for a runner-supplied launch
+    /// without a package. Reject incompatible creators before they run.
     pub(super) fn unmet_need(&self, name: &str, controlled: Controlled) -> Option<String> {
-        let plan = self.plan.as_ref()?;
         let have = match capabilities::builtin(name) {
             Some((have, _)) => have,
             None => self
@@ -712,6 +715,15 @@ impl Session<'_> {
                 .map(|plugin| plugin.capabilities.clone())
                 .unwrap_or_default(),
         };
+        if !have.contains(&DetonatorCapability::Pid)
+            && let Some(guest) = self.guests.iter().find(|guest| guest.attach_required)
+        {
+            return Some(format!(
+                "process creator {name} does not guarantee a PID for required attach by {}",
+                guest.name
+            ));
+        }
+        let plan = self.plan.as_ref()?;
         capabilities::unmet(&plan.needs, &have, controlled)
             .map(|need| capabilities::refusal(name, &plan.package, need))
     }
@@ -784,7 +796,13 @@ impl Session<'_> {
             Detonator::Host(index) => self.host_launch(*index, &spec).await?,
         };
         let image = spec.argv.first().cloned().unwrap_or_default();
-        let Some(pid) = created.pid else {
+        let Some(pid) = created.pid.filter(|&pid| pid != 0) else {
+            if let Some(guest) = self.guests.iter().find(|guest| guest.attach_required) {
+                return Err(format!(
+                    "{} requires attach, but the process creator reported no PID",
+                    guest.name
+                ));
+            }
             self.launched = true;
             self.timeline
                 .push("launch", "started (the channel reports no PID)".to_string());
@@ -812,7 +830,16 @@ impl Session<'_> {
             bus::SAMPLE_CREATED,
             json!({"pid": pid, "image": sample.image, "suspended": sample.suspended}),
         );
-        self.announce(&sample, event.seq).await;
+        if let Err(e) = self.announce(&sample, event.seq).await {
+            let agent = Arc::clone(&self.agent);
+            if let Err(k) = self.agent_answer(agent.kill_process(pid)).await {
+                self.timeline.error("kill", format!("pid {pid}: {k}"));
+            } else {
+                self.timeline
+                    .push("kill", format!("pid {pid}: required attach failed"));
+            }
+            return Err(e);
+        }
         if sample.suspended {
             self.resume(&detonator, pid)
                 .await
@@ -944,34 +971,57 @@ impl Session<'_> {
     /// plugins by RPC, concurrently, and the host plugins through their
     /// event queues. A plugin that fails or does not answer within
     /// [`SAMPLE_CREATED_TIMEOUT`] is noted, not waited for.
-    async fn announce(&mut self, sample: &SampleProcess, seq: u64) {
+    ///
+    /// # Errors
+    ///
+    /// Every guest plugin with a required attach that failed or did not
+    /// answer in time, joined; the sample must then not run.
+    async fn announce(&mut self, sample: &SampleProcess, seq: u64) -> Result<(), String> {
         let deadline = Instant::now() + SAMPLE_CREATED_TIMEOUT;
         let answers = futures::future::join_all(self.guests.iter().map(|guest| async move {
             let answer =
                 tokio::time::timeout_at(deadline, guest.control.sample_created(sample)).await;
-            (guest.name.as_str(), answer)
+            (guest.name.as_str(), guest.attach_required, answer)
         }))
         .await;
         self.timeline.push(
             bus::SAMPLE_CREATED,
             format!("pid {} announced to {} plugins", sample.pid, answers.len()),
         );
-        for (name, answer) in answers {
+        let mut failures = Vec::new();
+        for (name, required, answer) in answers {
             match answer {
                 Ok(Ok(())) => {}
-                Ok(Err(e)) => self
-                    .timeline
-                    .error(bus::SAMPLE_CREATED, format!("{name}: {e}")),
-                Err(_) => self.timeline.error(
-                    bus::SAMPLE_CREATED,
-                    format!(
-                        "{name} did not answer within {} s",
-                        SAMPLE_CREATED_TIMEOUT.as_secs()
-                    ),
-                ),
+                Ok(Err(e)) => {
+                    if required {
+                        failures.push(format!("{name} did not attach: {e}"));
+                    }
+                    self.timeline
+                        .error(bus::SAMPLE_CREATED, format!("{name}: {e}"));
+                }
+                Err(_) => {
+                    if required {
+                        failures.push(format!(
+                            "{name} did not attach within {} s",
+                            SAMPLE_CREATED_TIMEOUT.as_secs()
+                        ));
+                    }
+                    self.timeline.error(
+                        bus::SAMPLE_CREATED,
+                        format!(
+                            "{name} did not answer within {} s",
+                            SAMPLE_CREATED_TIMEOUT.as_secs()
+                        ),
+                    );
+                }
             }
         }
         self.await_acks(seq, deadline).await;
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("; "))
+        }
     }
 
     async fn resume(&mut self, detonator: &Detonator, pid: u32) -> Result<(), String> {

@@ -883,6 +883,8 @@ impl GuestStarter for GuestTasks<'_> {
             .into_iter()
             .map(|(name, handle)| {
                 let wrap = handle.entry().manifest.detonation.wrap.clone();
+                let attach_required = handle.entry().manifest.detonation.attach
+                    == malbox_plugin_core::manifest::AttachPolicy::Required;
                 let config = guest_config(
                     &self.req.base_config,
                     &name,
@@ -913,6 +915,7 @@ impl GuestStarter for GuestTasks<'_> {
                 RunningGuest {
                     name,
                     wrap,
+                    attach_required,
                     control: Box::new(ManagedGuest { task_id, handle }),
                     ready,
                     task,

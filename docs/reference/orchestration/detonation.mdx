@@ -38,7 +38,9 @@ Before starting the sample, the daemon:
 
 Without a plugin that runs the detonation, the daemon runs the package's prepare steps and asks the process creator to create the process. A failed prepare step prevents launch.
 
-With the default process creator, `malbox.agent`, the process is created suspended. Every plugin receives a `SampleCreated` event with the process id, and the daemon waits for each to acknowledge it (by returning from its handler) before resuming the process. Each plugin has 10 seconds to respond; a missed response is recorded in the detonation lifecycle report rather than blocking launch indefinitely. Other process creators provide only their declared [capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities).
+With the default process creator, `malbox.agent`, the process is created suspended. Every plugin receives a `SampleCreated` event with the process id, and the daemon waits for each to acknowledge it (by returning from its handler) before resuming the process. Each plugin has 10 seconds to respond; a missed response is recorded in the detonation lifecycle report rather than blocking launch indefinitely. A guest plugin that declares [`attach = "required"`](/reference/plugins/manifest#required-attach) is the exception: if it fails or misses the deadline, the daemon kills the sample without resuming it and the launch fails. Other process creators provide only their declared [capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities).
+
+Required attach needs a process creator that guarantees a PID. Malbox rejects `malbox.exec` before launch when any guest plugin requires attach. Use `malbox.agent` for suspended creation.
 
 During observation, daemon and plugin events are available to package rules or to the plugin that runs the detonation. Root-process exit alone does not end a detonation. To stop on exit, use a package rule or a running plugin with a process creator that provides `exit`.
 

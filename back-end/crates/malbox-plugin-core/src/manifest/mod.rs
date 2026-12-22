@@ -490,6 +490,22 @@ pub struct DetonationConfig {
     /// exits and can kill; a guest plugin in the snapshot always reports the
     /// process id).
     pub capabilities: BTreeSet<DetonatorCapability>,
+    /// Guest plugins without a helper only: whether a failed or late
+    /// `SampleCreated` answer fails the launch (`required`) instead of being
+    /// logged (`optional`).
+    pub attach: AttachPolicy,
+}
+
+/// How a guest plugin's attach to the created sample affects the launch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum AttachPolicy {
+    /// An attach failure is recorded; the sample is resumed anyway.
+    #[default]
+    Optional,
+    /// An attach failure kills the sample and fails the launch.
+    Required,
 }
 
 /// Something a process creator guarantees besides creating the process.
@@ -672,6 +688,13 @@ fn validate_detonation(manifest: &PluginManifest) -> Result<(), ManifestError> {
     {
         return Err(invalid(
             "[detonation] helper and wrap are only valid for guest plugins",
+        ));
+    }
+    if detonation.attach == AttachPolicy::Required
+        && (manifest.plugin.plugin_type != PluginTypeConfig::Guest || !detonation.helper.is_empty())
+    {
+        return Err(invalid(
+            "[detonation] attach = \"required\" is only valid for guest plugins without a helper",
         ));
     }
     let helper_only = [DetonatorCapability::Exit, DetonatorCapability::Kill];

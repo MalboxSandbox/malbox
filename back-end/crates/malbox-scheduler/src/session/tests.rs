@@ -261,6 +261,8 @@ struct FakeStarter {
     hung_creators: Vec<&'static str>,
     /// Plugins whose READY reports the `create_process` job.
     creators: BTreeSet<String>,
+    /// Plugins declaring `[detonation] attach = "required"`.
+    attach_required: Vec<&'static str>,
 }
 
 /// A report with one section called `boot<n>`.
@@ -337,6 +339,7 @@ impl GuestStarter for FakeStarter {
                 RunningGuest {
                     name: (*name).to_string(),
                     wrap,
+                    attach_required: self.attach_required.contains(name),
                     control: Box::new(FakeGuest {
                         name,
                         log: Arc::clone(&self.log),
@@ -400,6 +403,8 @@ struct Scenario {
     reports: bool,
     /// Guest plugins that never answer `launch`.
     hung_creators: Vec<&'static str>,
+    /// Guest plugins declaring `[detonation] attach = "required"`.
+    attach_required: Vec<&'static str>,
     /// Variant store and build preset of the snapshot guest profile.
     variants: Option<(Arc<VariantStore>, String)>,
     timeout_secs: u64,
@@ -425,6 +430,7 @@ impl Scenario {
             reboot_secs: None,
             reports: false,
             hung_creators: Vec::new(),
+            attach_required: Vec::new(),
             variants: None,
             timeout_secs: 60,
             cancel: CancellationToken::new(),
@@ -477,6 +483,7 @@ impl Scenario {
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
+            attach_required: self.attach_required,
         };
         let clock = Instant::now();
         let result = run(SessionInputs {
@@ -593,6 +600,65 @@ async fn silent_guest_does_not_block_the_resume() {
         "{:?}",
         out.timeline()
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn required_attach_rejects_exec_before_it_can_start_the_sample() {
+    let mut scenario = Scenario::new(Ok(plan(&["s.bin"])));
+    scenario.default_creator = detonator::EXEC;
+    scenario.attach_required = vec!["mon"];
+    let out = scenario.run().await;
+    assert!(!out.logged("spawn"), "{:?}", out.log);
+    assert_eq!(
+        out.result.launch_error.as_deref(),
+        Some("process creator malbox.exec does not guarantee a PID for required attach by mon")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn required_attach_rejects_a_creator_returning_the_no_pid_sentinel() {
+    let mut scenario = Scenario::new(Ok(plan(&["s.bin"])));
+    scenario.attach_required = vec!["mon"];
+    scenario.script = |_| stdout(r#"{"pid":0,"suspended":true}"#);
+    let out = scenario.run().await;
+    assert_eq!(
+        out.result.launch_error.as_deref(),
+        Some("mon requires attach, but the process creator reported no PID")
+    );
+    assert!(!out.logged("created mon"), "{:?}", out.log);
+    assert!(!out.logged("resume 0"), "{:?}", out.log);
+}
+
+#[tokio::test(start_paused = true)]
+async fn required_attach_failure_kills_the_sample_and_fails_the_launch() {
+    let mut scenario = Scenario::new(Ok(plan(&["s.bin"])));
+    scenario.guests = vec![("mon", Created::Ok), ("cape", Created::Fail)];
+    scenario.attach_required = vec!["cape"];
+    let out = scenario.run().await;
+
+    assert!(out.logged("kill 42"), "{:?}", out.log);
+    assert!(!out.logged("resume 42"), "{:?}", out.log);
+    let error = out.result.launch_error.as_deref().unwrap_or_default();
+    assert!(error.contains("cape did not attach: boom"), "{error}");
+    assert!(
+        out.timeline()
+            .contains(&"kill: pid 42: required attach failed".to_string()),
+        "{:?}",
+        out.timeline()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn required_attach_timeout_fails_the_launch() {
+    let mut scenario = Scenario::new(Ok(plan(&["s.bin"])));
+    scenario.guests = vec![("mon", Created::Hang)];
+    scenario.attach_required = vec!["mon"];
+    let out = scenario.run().await;
+
+    assert!(out.logged("kill 42"), "{:?}", out.log);
+    assert!(!out.logged("resume 42"), "{:?}", out.log);
+    let error = out.result.launch_error.as_deref().unwrap_or_default();
+    assert!(error.contains("mon did not attach within 10 s"), "{error}");
 }
 
 #[tokio::test(start_paused = true)]

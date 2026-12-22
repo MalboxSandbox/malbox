@@ -1,10 +1,10 @@
 //! Tests for `plugin.toml` parsing, validation and runtime resolution.
 
 use malbox_plugin_core::manifest::{
-    AutoCollectConfig, ConnectorConfig, DetonationConfig, DetonatorCapability, ManifestError,
-    ParameterKind, ParameterScope, PluginManifest, PluginStateConfig, PluginTypeConfig,
-    ResolvedRuntimeConfig, RoutingConfig, RuntimeConfig, Stage, StashConfig, parse_manifest,
-    validate_manifest,
+    AttachPolicy, AutoCollectConfig, ConnectorConfig, DetonationConfig, DetonatorCapability,
+    ManifestError, ParameterKind, ParameterScope, PluginManifest, PluginStateConfig,
+    PluginTypeConfig, ResolvedRuntimeConfig, RoutingConfig, RuntimeConfig, Stage, StashConfig,
+    parse_manifest, validate_manifest,
 };
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -1025,6 +1025,28 @@ fn detonation_capabilities_are_limited_by_the_detonator_kind() {
     assert!(
         parse_str("\n[detonation]\ncapabilities = [\"teleport\"]\n", HOST_HEAD,).is_err(),
         "unknown capability"
+    );
+}
+
+#[test]
+fn required_attach_is_for_guest_plugins_without_a_helper() {
+    let m = parse_str("\n[detonation]\nattach = \"required\"\n", GUEST_HEAD).unwrap();
+    assert_eq!(m.detonation.attach, AttachPolicy::Required);
+    let m = parse_str("", GUEST_HEAD).unwrap();
+    assert_eq!(m.detonation.attach, AttachPolicy::Optional);
+
+    let rejected =
+        "[detonation] attach = \"required\" is only valid for guest plugins without a helper";
+    assert_invalid(
+        parse_str("\n[detonation]\nattach = \"required\"\n", HOST_HEAD),
+        rejected,
+    );
+    assert_invalid(
+        parse_str(
+            "\n[detonation]\nattach = \"required\"\nhelper = { linux-x64 = \"h\" }\n",
+            GUEST_HEAD,
+        ),
+        rejected,
     );
 }
 

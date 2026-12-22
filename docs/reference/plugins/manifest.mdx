@@ -261,12 +261,28 @@ capabilities = ["suspend"]
 | `helper` | table | No | Map each supported guest platform (`linux-x64`, `windows-x64`) to a helper executable within the plugin directory. Requires a guest plugin and `[plugin] api`. A plugin with a helper creates the process. |
 | `wrap` | `string[]` | No | Guest plugins only. Prepend these arguments to the launch command whenever the plugin participates, so the sample runs under the plugin's tool. |
 | `capabilities` | `string[]` | No | Additional [process creator capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities) the plugin guarantees when it creates the sample process. All may declare `suspend`; host plugins may also declare `pid`. Guest plugins already provide `pid`. Only plugins with a helper may list `exit` and `kill`, which they provide automatically. |
+| `attach` | `string` | No | Guest plugins without a helper only. `"optional"` (default) or `"required"`. With `"required"`, the launch fails if the plugin's `SampleCreated` handler returns an error or doesn't answer within 10 seconds. Added in plugin API 3.3. See [Required attach](#required-attach). |
 
 The `hooks` key from earlier releases has been removed; manifests that still contain it are rejected with ``unknown field `hooks` ``. WASM plugins cannot declare `[detonation]`.
 
 A guest plugin either creates the process through its `create_process` handler while running in the snapshot, or supplies a short-lived `helper` executable that the daemon stages in the guest. A plugin with a helper is installed on the host, not provisioned into the snapshot, and is chosen by listing it in a detonation's `plugins`.
 
 See [Detonation session API](/reference/orchestration/sessions) for host plugins in detonations and [Creating the sample process](/plugin-guides/creating-a-rust-plugin#creating-the-sample-process) for guest plugins.
+
+### Required attach
+
+A plugin that must be in place before the sample runs, such as a monitor that injects into the sample process, sets `attach = "required"`:
+
+```toml
+[detonation]
+attach = "required"
+```
+
+If its `SampleCreated` handler returns an error or misses the 10-second deadline, the daemon kills the suspended sample instead of resuming it, and records `kill: pid <pid>: required attach failed` in the detonation timeline. The detonation then stops as a launch failure (`launch failed:`), with the plugin's error, such as `<plugin> did not attach: <error>` or `<plugin> did not attach within 10 s`. With `"optional"`, a failed or late answer is only recorded in the timeline, and the sample resumes.
+
+Choose a process creator that reports a PID. Malbox rejects `malbox.exec` before launch when any guest plugin requires attach. Use `malbox.agent` to keep the sample suspended until the handlers finish. A creator that reports a PID but cannot suspend the process allows it to run before monitoring starts.
+
+A host plugin, or a guest plugin with a `helper`, that sets `attach = "required"` is rejected with `[detonation] attach = "required" is only valid for guest plugins without a helper`.
 
 ### Helper deployment
 
@@ -387,7 +403,7 @@ The daemon validates each plugin directory when scanning and registers only plug
 - a compiled binary has no embedded plugin API (not built with the malbox SDK, or built with the `quiet` feature) and no `api` is declared, its `api` differs from the binary's, or a Python or WASM plugin has no `api`;
 - its plugin API is one this Malbox does not support;
 - it is a native or Python host plugin and running it with `--describe` fails: it exits with an error, runs longer than 30 seconds, prints more than 64 KiB, or its last non-empty output line is not `{"jobs":[...]}`;
-- it has a `[detonation]` table that breaks a rule of that section, such as `hooks` (removed), `helper` or `wrap` on a host plugin, a helper path outside the plugin directory, `helper` without `[plugin] api`, or `exit` or `kill` in `capabilities` without `helper`;
+- it has a `[detonation]` table that breaks a rule of that section, such as `hooks` (removed), `helper` or `wrap` on a host plugin, a helper path outside the plugin directory, `helper` without `[plugin] api`, `exit` or `kill` in `capabilities` without `helper`, or `attach = "required"` on a host plugin or a plugin with `helper`;
 - it has a `[build]` table as a host plugin, or with a platform other than `windows-x64` and `linux-x64`.
 
 The daemon enforces the following constraints:
@@ -413,6 +429,7 @@ The daemon enforces the following constraints:
 | `capabilities.secrets` | Non-empty, `[A-Za-z0-9_]+`, unique. |
 | `capabilities.rate` | Each entry `N/unit` with `N` from 1 to 2147483647 and `unit` one of `s`, `min`, `h`, `day`, `week`; no two entries with the same unit. |
 | `capabilities.memory_mb` | Must be >= 16. |
+| `detonation.attach` | `"required"` only on guest plugins without `helper`. |
 
 <Note>
 Changing any runtime setting requires rebuilding the plugin (for guest plugins) or restarting the daemon (for host plugins).
