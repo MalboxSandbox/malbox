@@ -176,3 +176,9 @@ extension = ".xap"
 
 [types."text/windows/registry"]
 extension = ".reg"
+
+[types."metadata/sandbox/rustinel-recording"]
+extension = ".mbxrstl"
+
+[types."metadata/sandbox/cape-logs"]
+extension = ".mbxcape"

@@ -51,6 +51,31 @@ fn user_magic_decides_before_the_mapping_table() {
 }
 
 #[test]
+fn stock_magic_types_detonation_bundles() {
+    let (_tmp, id) = open();
+    let got = id.identify(
+        b"MBXRSTL\x01\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03payload",
+        None,
+    );
+    assert_eq!(
+        got.artifact_type, "metadata/sandbox/rustinel-recording",
+        "{:#?}",
+        got.trace
+    );
+    assert_eq!(got.trace.decided_by, Stage::CustomMagic);
+    let got = id.identify(
+        b"MBXCAPE\x01\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03payload",
+        None,
+    );
+    assert_eq!(
+        got.artifact_type, "metadata/sandbox/cape-logs",
+        "{:#?}",
+        got.trace
+    );
+    assert_eq!(got.trace.decided_by, Stage::CustomMagic);
+}
+
+#[test]
 fn applies_to_rules_refine_pe_files() {
     let (_tmp, id) = open();
     // A minimal PE32 GUI header (libmagic: "PE32 executable (GUI) ...").

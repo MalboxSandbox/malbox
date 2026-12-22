@@ -38,6 +38,13 @@ The stock mapping table assigns these common types. The first matching row wins.
 
 The stock content also covers AssemblyLine's trusted MIME types and magic patterns.
 
+Stock magic rules also identify the bundles that detonation collector plugins return. A magic match decides the type before the mapping table, so these files are never treated as archives.
+
+| Artifact type | Extension | Detected from |
+|---------------|-----------|---------------|
+| `metadata/sandbox/rustinel-recording` | `.mbxrstl` | Starts with `MBXRSTL\x01`. A Rustinel ETW recording from `guest-rustinel`. |
+| `metadata/sandbox/cape-logs` | `.mbxcape` | Starts with `MBXCAPE\x01`. CAPE monitor logs from `guest-cape-monitor`. |
+
 The type is stamped when the artifact is stored, so rule changes affect new artifacts only. Each artifact records which stage of identification decided its type, as `identification` in `GET /v1/tasks/{id}/tree`.
 
 For the commands used to run these types, see the [stock detonation packages](/reference/orchestration/detonation-packages#stock-packages).
