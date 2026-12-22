@@ -650,6 +650,7 @@ mod tests {
             name: name.into(),
             binary: format!("/tmp/configured/{name}.exe").into(),
             dest: format!("C:\\apps\\{name}.exe"),
+            assets: (name == "zeta").then(|| format!("/plugins/{name}/assets").into()),
             port,
             task_name: Some(format!("t-{name}")),
             task_folder: Some("\\".into()),
@@ -668,6 +669,8 @@ mod tests {
         assert_eq!(vars["guest_plugins"][1]["port"], 20001);
         assert_eq!(vars["guest_plugins"][0]["dest"], "C:\\apps\\zeta.exe");
         assert_eq!(vars["guest_plugins"][0]["task_name"], "t-zeta");
+        assert_eq!(vars["guest_plugins"][0]["assets"], "/plugins/zeta/assets");
+        assert_eq!(vars["guest_plugins"][1]["assets"], serde_json::Value::Null);
         assert_eq!(vars["guest_profile"]["user"]["name"], "ann");
     }
 }

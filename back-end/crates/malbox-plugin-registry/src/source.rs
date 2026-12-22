@@ -359,7 +359,7 @@ pub(crate) fn set_executable(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Directories of a source tree that never belong to an installed plugin.
+/// Directories to omit when installing a script plugin's source tree.
 const SKIPPED_DIRS: [&str; 9] = [
     ".git",
     "__pycache__",
@@ -372,31 +372,72 @@ const SKIPPED_DIRS: [&str; 9] = [
     ".pytest_cache",
 ];
 
-/// Copy the contents of `src` into `dst`, leaving out [`SKIPPED_DIRS`].
-/// Symlinks are refused: followed, they would copy files from outside the
-/// plugin into it.
+/// Copy a script plugin's sources, leaving out [`SKIPPED_DIRS`].
 pub(crate) fn copy_dir_contents(src: &Path, dst: &Path) -> Result<()> {
-    for entry in std::fs::read_dir(src)? {
-        let entry = entry?;
-        let target = dst.join(entry.file_name());
-        let file_type = entry.file_type()?;
-        if file_type.is_symlink() {
+    walk_tree(src, Some(dst), &SKIPPED_DIRS)
+}
+
+/// Check every component before `read_dir` can follow a directory symlink.
+/// Walking components also removes trailing separators that would make
+/// `symlink_metadata` follow a link at the root of the asset tree.
+pub(crate) fn check_assets_root(dir: &Path) -> Result<()> {
+    let mut path = PathBuf::new();
+    for component in dir.components() {
+        path.push(component);
+        let meta = std::fs::symlink_metadata(&path)?;
+        if !meta.is_dir() {
             return Err(RegistryError::InvalidPlugin {
-                path: entry.path(),
-                reason: "symlinks are not supported in plugin directories".into(),
+                path,
+                reason: if meta.is_symlink() {
+                    "assets directory path contains a symlink".into()
+                } else {
+                    "expected an assets directory, not a file".into()
+                },
             });
         }
+    }
+    Ok(())
+}
+
+/// Check a declared guest asset directory before provisioning.
+///
+/// # Errors
+///
+/// Returns [`RegistryError::InvalidPlugin`] for a symlink anywhere in the
+/// path or tree, a non-directory root or a special file, and
+/// [`RegistryError::Io`] if the directory is missing or cannot be read.
+pub fn validate_assets(dir: &Path) -> Result<()> {
+    check_assets_root(dir)?;
+    walk_tree(dir, None, &[])
+}
+
+/// Check all entries and optionally copy them. Assets are deployed verbatim,
+/// including directories named `dist`, `target`, etc.
+pub(crate) fn walk_tree(src: &Path, dst: Option<&Path>, skipped_dirs: &[&str]) -> Result<()> {
+    if let Some(dst) = dst {
+        std::fs::create_dir_all(dst)?;
+    }
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
         if file_type.is_dir() {
-            if SKIPPED_DIRS
-                .iter()
-                .any(|skipped| entry.file_name() == *skipped)
-            {
+            let name = entry.file_name();
+            if skipped_dirs.iter().any(|skipped| name == *skipped) {
                 continue;
             }
-            std::fs::create_dir_all(&target)?;
-            copy_dir_contents(&entry.path(), &target)?;
+            let target = dst.map(|dir| dir.join(name));
+            walk_tree(&entry.path(), target.as_deref(), skipped_dirs)?;
+        } else if file_type.is_file() {
+            if let Some(dst) = dst {
+                std::fs::copy(entry.path(), dst.join(entry.file_name()))?;
+            }
         } else {
-            std::fs::copy(entry.path(), &target)?;
+            return Err(RegistryError::InvalidPlugin {
+                path: entry.path(),
+                reason:
+                    "only regular files and directories are supported; no symlinks or special files"
+                        .into(),
+            });
         }
     }
     Ok(())

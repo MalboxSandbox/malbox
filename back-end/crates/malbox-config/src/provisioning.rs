@@ -36,6 +36,10 @@ pub struct ProvisionStep {
     /// snapshot before deployment.
     #[serde(default)]
     pub guest_binaries: BTreeMap<String, PathBuf>,
+
+    /// Host asset directory of each guest plugin that declares `[build] assets`.
+    #[serde(default)]
+    pub guest_assets: BTreeMap<String, PathBuf>,
 }
 
 fn default_step_config() -> toml::Value {

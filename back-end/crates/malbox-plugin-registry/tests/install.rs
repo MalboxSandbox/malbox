@@ -119,6 +119,108 @@ async fn prebuilt_guest_directory_may_hold_one_platform() {
 }
 
 #[tokio::test]
+async fn guest_assets_are_installed_next_to_the_binary() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("agent");
+    write_guest_plugin(&source, "\n[build]\nassets = \"assets\"\n", &["agent.exe"]);
+    let err = install_guest(&tmp, &source).await.unwrap_err();
+    assert!(
+        err.to_string().contains(
+            "assets directory assets not found; run back-end/scripts/fetch-plugin-assets.sh"
+        ),
+        "{err}"
+    );
+
+    std::fs::create_dir_all(source.join("assets/sub")).unwrap();
+    std::fs::write(source.join("assets/x.txt"), "x").unwrap();
+    std::fs::write(source.join("assets/sub/y.txt"), "y").unwrap();
+    let files = install_guest(&tmp, &source).await.unwrap();
+    assert_eq!(files, ["agent.exe", "assets", "plugin.toml"]);
+    let installed = tmp.path().join("plugins/agent/assets");
+    assert_eq!(
+        std::fs::read_to_string(installed.join("x.txt")).unwrap(),
+        "x"
+    );
+    assert_eq!(
+        std::fs::read_to_string(installed.join("sub/y.txt")).unwrap(),
+        "y"
+    );
+}
+
+#[tokio::test]
+async fn guest_assets_keep_directories_normally_skipped_in_sources() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("agent");
+    write_guest_plugin(
+        &source,
+        "\n[build]\nassets = \"dist/data\"\n",
+        &["agent.exe"],
+    );
+    let file = "dist/data/target/dist/tool.txt";
+    std::fs::create_dir_all(source.join("dist/data/target/dist")).unwrap();
+    std::fs::write(source.join(file), "tool").unwrap();
+    std::fs::write(source.join("dist/unrelated"), "not an asset").unwrap();
+
+    install_guest(&tmp, &source).await.unwrap();
+    let installed = tmp.path().join("plugins/agent");
+    assert_eq!(std::fs::read(installed.join(file)).unwrap(), b"tool");
+    assert!(!installed.join("dist/unrelated").exists());
+}
+
+#[tokio::test]
+async fn guest_install_refuses_links_in_and_on_the_way_to_assets() {
+    for link in ["data", "data/files", "data/files/dist/nested"] {
+        let tmp = TempDir::new().unwrap();
+        let source = tmp.path().join("agent");
+        write_guest_plugin(
+            &source,
+            "\n[build]\nassets = \"data/files/\"\n",
+            &["agent.exe"],
+        );
+        let external = tmp.path().join("external");
+        std::fs::create_dir_all(external.join("files")).unwrap();
+        let path = source.join(link);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&external, &path).unwrap();
+
+        let err = install_guest(&tmp, &source).await.unwrap_err();
+        assert!(err.to_string().contains("symlink"), "{link}: {err}");
+        assert!(!tmp.path().join("plugins/agent").exists());
+    }
+}
+
+#[tokio::test]
+async fn packaging_a_prebuilt_guest_refuses_a_symlinked_asset_root() {
+    use malbox_plugin_registry::package::{PackageOptions, package_plugin};
+
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("agent");
+    write_guest_plugin(&source, "\n[build]\nassets = \"assets\"\n", &["agent.exe"]);
+    let external = tmp.path().join("external");
+    std::fs::create_dir(&external).unwrap();
+    std::fs::write(external.join("private"), "not an asset").unwrap();
+    std::os::unix::fs::symlink(&external, source.join("assets")).unwrap();
+    let options = PackageOptions {
+        out_dir: tmp.path().join("packages"),
+        commit: Some("a".repeat(40)),
+        targets: vec![Target::WindowsX64],
+        artifacts: [(Target::WindowsX64, source.join("agent.exe"))].into(),
+        ..PackageOptions::default()
+    };
+
+    let err = package_plugin(&source, &options, &NullObserver)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("symlink"), "{err}");
+    assert!(
+        !options
+            .out_dir
+            .join("agent-0.1.0-windows-x64.tar.gz")
+            .exists()
+    );
+}
+
+#[tokio::test]
 async fn build_artifact_name_does_not_rename_the_entry_point() {
     let tmp = TempDir::new().unwrap();
     let source = tmp.path().join("agent");

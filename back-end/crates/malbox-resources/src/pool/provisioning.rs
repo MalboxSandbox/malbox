@@ -759,6 +759,31 @@ impl MachinePool {
         Ok(profile)
     }
 
+    /// Post-configure hooks of the guest profile's build preset, with the
+    /// guest profile file they get as `{profile}` (written to `out_dir`);
+    /// `None` without a build preset.
+    async fn post_configure_hooks(
+        &self,
+        profile: &ProfileInstance,
+        out_dir: &std::path::Path,
+    ) -> Result<Option<(malbox_guest::build::Preset, std::path::PathBuf)>> {
+        let Some(name) = &profile.build_preset else {
+            return Ok(None);
+        };
+        let preset = self
+            .guest
+            .build_presets
+            .load(name)
+            .map_err(|e| ResourceError::GuestProfile(e.to_string()))?;
+        let json = out_dir.join("profile.json");
+        let bytes = serde_json::to_vec(profile)
+            .map_err(|e| ResourceError::Internal(format!("cannot encode guest profile: {e}")))?;
+        tokio::fs::write(&json, bytes).await.map_err(|e| {
+            ResourceError::Internal(format!("cannot write {}: {e}", json.display()))
+        })?;
+        Ok(Some((preset, json)))
+    }
+
     /// Embed `profile` into every guest plugin `step` deploys, in `out_dir`.
     async fn embed_guest_plugins(
         &self,
@@ -789,26 +814,7 @@ impl MachinePool {
             cert: &cert.cert_pem,
             key: &cert.key_pem,
         };
-        // Post-configure hooks of the guest profile's build preset, with the
-        // guest profile file they get as `{profile}`.
-        let hooks = match &profile.build_preset {
-            Some(name) => {
-                let preset = self
-                    .guest
-                    .build_presets
-                    .load(name)
-                    .map_err(|e| ResourceError::GuestProfile(e.to_string()))?;
-                let json = out_dir.join("profile.json");
-                let bytes = serde_json::to_vec(profile).map_err(|e| {
-                    ResourceError::Internal(format!("cannot encode guest profile: {e}"))
-                })?;
-                tokio::fs::write(&json, bytes).await.map_err(|e| {
-                    ResourceError::Internal(format!("cannot write {}: {e}", json.display()))
-                })?;
-                Some((preset, json))
-            }
-            None => None,
-        };
+        let hooks = self.post_configure_hooks(profile, out_dir).await?;
         let mut slots = Vec::with_capacity(step.guest_plugins.len());
         let mut wanted: Vec<(String, std::path::PathBuf)> =
             Vec::with_capacity(step.guest_plugins.len());
@@ -842,9 +848,16 @@ impl MachinePool {
         };
         let mut deployed = Vec::with_capacity(sources.len());
         for ((name, slots), source) in step.guest_plugins.iter().zip(slots).zip(sources) {
-            let mut plugin =
-                guest_embed::embed_plugin(profile, slots, &source, target.ip, &tls, out_dir)
-                    .await?;
+            let mut plugin = guest_embed::embed_plugin(
+                profile,
+                slots,
+                &source,
+                target.ip,
+                &tls,
+                out_dir,
+                step.guest_assets.get(name).map(std::path::PathBuf::as_path),
+            )
+            .await?;
             if let Some((preset, json)) = &hooks {
                 plugin = guest_embed::post_configure(
                     preset,

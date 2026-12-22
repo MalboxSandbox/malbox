@@ -8,10 +8,11 @@
     #   guest_profile: {template, user: {name, password}, dirs: {sample, artifact,
     #            stash, log, external_log}}: the snapshot guest profile's account and
     #            directories (Windows paths).
-    #   guest_plugins: [{name, binary, dest, port, task_name, task_folder,
-    #            task_description, firewall_rule}], in deployment order. Each
-    #            binary is already configured with its port, directories and TLS
-    #            credentials; nothing else is installed next to it.
+    #   guest_plugins: [{name, binary, dest, assets, port, task_name,
+    #            task_folder, task_description, firewall_rule}], in deployment
+    #            order. Each binary is already configured with its port,
+    #            directories and TLS credentials. `assets` is the host directory
+    #            copied to `assets\` next to the binary, or null.
     guest_plugins: []
 
   tasks:
@@ -45,6 +46,13 @@
         src: "{{ item.binary }}"
         dest: "{{ item.dest }}"
       loop: "{{ guest_plugins }}"
+
+    - name: Copy guest plugin assets
+      win_copy:
+        src: "{{ item.assets }}/"
+        dest: "{{ item.dest | win_dirname }}\\assets\\"
+      loop: "{{ guest_plugins }}"
+      when: item.assets is not none
 
     - name: Register guest plugin as scheduled task (interactive session)
       win_scheduled_task:

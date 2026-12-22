@@ -14,6 +14,7 @@ use malbox_database::repositories::snapshots::{self, MachineSnapshot, SnapshotWi
 use malbox_resources::error::ResourceError;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use tracing::info;
 
 /// OpenAPI operations of this module.
@@ -234,7 +235,7 @@ struct ProvisionMachineRequest {
     request_body = ProvisionMachineRequest,
     responses(
         (status = 200, description = "The step ran; `status` tells whether it succeeded.", body = ProvisionRun),
-        (status = 400, description = "A name in `plugins` is not a registered guest plugin, or is a launch-helper plugin; `id` is not an integer; or the body is not valid JSON.", body = crate::http::openapi::ErrorBody),
+        (status = 400, description = "A requested guest plugin is unregistered, is a launch helper, or has missing or unsafe assets; `id` is not an integer; or the body is not valid JSON.", body = crate::http::openapi::ErrorBody),
         (status = 404, description = "No machine has this ID.", body = crate::http::openapi::ErrorBody),
         (status = 409, description = "The machine is not `ready` (for example while another step runs), has no provider ID or IP address yet, or already has a snapshot named `snapshot`.", body = crate::http::openapi::ErrorBody),
         (status = 415, description = "The request lacks `Content-Type: application/json`.", body = crate::http::openapi::ErrorBody),
@@ -256,6 +257,7 @@ async fn provision_machine(
     // Resolve guest plugin binaries from the registry.
     let plugin_names = req.plugins.unwrap_or_default();
     let mut guest_binaries = BTreeMap::new();
+    let mut guest_assets = BTreeMap::new();
     if !plugin_names.is_empty() {
         let registry_snapshot = state.plugin_registry.snapshot();
         let guest_plugins =
@@ -275,6 +277,9 @@ async fn provision_machine(
                         "Resolved guest plugin for provisioning"
                     );
                     guest_binaries.insert(name.clone(), entry.binary_path.clone());
+                    if let Some(dir) = entry.manifest.assets_dir(&entry.plugin_dir) {
+                        guest_assets.insert(name.clone(), provision_assets(name, dir).await?);
+                    }
                     continue;
                 }
                 None => format!("Guest plugin '{name}' not found in registry"),
@@ -290,6 +295,7 @@ async fn provision_machine(
         guest_plugins: plugin_names,
         guest_profile: req.guest_profile,
         guest_binaries,
+        guest_assets,
     };
 
     let run = state
@@ -298,6 +304,26 @@ async fn provision_machine(
         .await
         .map_err(|e| resource_error(&e))?;
     Ok(Json(run))
+}
+
+/// Recheck the installed tree before starting a run: it may have changed
+/// since installation. Keep the recursive filesystem walk off the executor.
+async fn provision_assets(name: &str, dir: PathBuf) -> Result<PathBuf> {
+    tokio::task::spawn_blocking(move || {
+        malbox_plugin_registry::source::validate_assets(&dir)?;
+        Ok::<_, malbox_plugin_registry::RegistryError>(dir)
+    })
+    .await
+    .map_err(|e| Error::Internal(format!("Failed to check plugin assets: {e}")))?
+    .map_err(|e| {
+        let reason = match e {
+            malbox_plugin_registry::RegistryError::InvalidPlugin { reason, .. } => reason,
+            other => other.to_string(),
+        };
+        Error::BadRequest(format!(
+            "Guest plugin '{name}' has invalid [build] assets: {reason}; reinstall the plugin with its assets before provisioning"
+        ))
+    })
 }
 
 /// List a machine's provisioning runs
@@ -413,6 +439,25 @@ mod tests {
 
     fn status(err: &ResourceError) -> StatusCode {
         resource_error(err).into_response().status()
+    }
+
+    #[tokio::test]
+    async fn provisioning_rejects_missing_or_unsafe_assets() {
+        let plugin = tempfile::tempdir().unwrap();
+        let assets = plugin.path().join("tools");
+        let err = provision_assets("agent", assets.clone()).await.unwrap_err();
+        let message = err.to_string();
+        assert!(
+            message.contains("agent") && message.contains("reinstall"),
+            "{message}"
+        );
+        assert_eq!(err.into_response().status(), StatusCode::BAD_REQUEST);
+
+        std::fs::create_dir_all(assets.join("dist")).unwrap();
+        std::os::unix::fs::symlink(plugin.path(), assets.join("dist/link")).unwrap();
+        let err = provision_assets("agent", assets).await.unwrap_err();
+        assert!(err.to_string().contains("symlink"), "{err}");
+        assert_eq!(err.into_response().status(), StatusCode::BAD_REQUEST);
     }
 
     #[test]

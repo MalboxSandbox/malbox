@@ -16,9 +16,10 @@
     # Injected by the ansible provisioner as extra vars:
     #   guest_profile: {template, user: {name}, dirs: {sample, artifact, stash, log,
     #            external_log}}: the snapshot guest profile's account and directories.
-    #   guest_plugins: [{name, binary, dest, port, autostart}], in deployment
-    #            order. Each binary is already configured with its port, directories
-    #            and TLS credentials; nothing else is installed next to it.
+    #   guest_plugins: [{name, binary, dest, assets, port, autostart}], in
+    #            deployment order. Each binary is already configured with its port,
+    #            directories and TLS credentials. `assets` is the host directory
+    #            copied to `assets/` next to the binary, or null.
     guest_plugins: []
 
   tasks:
@@ -58,6 +59,14 @@
         dest: "{{ item.dest }}"
         mode: "0755"
       loop: "{{ guest_plugins }}"
+
+    - name: Copy guest plugin assets
+      ansible.builtin.copy:
+        src: "{{ item.assets }}/"
+        dest: "{{ item.dest | dirname }}/assets/"
+        mode: preserve
+      loop: "{{ guest_plugins }}"
+      when: item.assets is not none
 
     # cd before su: su without a login flag keeps the working directory, so
     # the plugin and the sample it launches start in the sample directory.

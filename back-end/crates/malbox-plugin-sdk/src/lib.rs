@@ -110,7 +110,7 @@ pub use event::{CustomEvent, DetonationStop, Event, ProcessExit, RebootPhase, Sa
 pub use health::HealthStatus;
 pub use malbox_plugin_core::jobs::PluginJob;
 pub use meta::{ExecutionContext, PluginMeta, PluginState};
-pub use paths::{data_dir, plugin_dir};
+pub use paths::{data_dir, guest_assets_dir, plugin_dir};
 pub use plugin::{
     AnalyzeArtifact, GuestJobs, GuestPlugin, HostJobs, HostPlugin, LaunchOutcome, LaunchSpec,
     PreparedLaunch, RunDetonation,

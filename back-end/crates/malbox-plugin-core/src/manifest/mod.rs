@@ -163,6 +163,17 @@ impl PluginManifest {
         entry_point_in(plugin_dir, self.plugin.binary.as_deref(), &self.plugin.name)
     }
 
+    /// Host directory of the guest asset tree declared by `[build] assets`,
+    /// inside `plugin_dir`; `None` when the plugin declares none.
+    #[must_use]
+    pub fn assets_dir(&self, plugin_dir: &Path) -> Option<PathBuf> {
+        self.build
+            .as_ref()?
+            .assets
+            .as_ref()
+            .map(|assets| plugin_dir.join(assets))
+    }
+
     /// Interpreter of the virtual environment malbox provisions for this
     /// plugin (`[runtime.python]`), inside `plugin_dir`; `None` when the entry
     /// point runs directly.
@@ -563,6 +574,10 @@ pub struct BuildConfig {
     /// `linux-x64`); both when unset.
     #[serde(default)]
     pub platforms: Option<Vec<String>>,
+    /// Guest plugins without a helper only: directory, relative to the plugin
+    /// directory, copied next to the guest executable as `assets/` at deployment.
+    #[serde(default)]
+    pub assets: Option<String>,
 }
 
 impl BuildConfig {
@@ -733,6 +748,21 @@ fn validate_build(manifest: &PluginManifest) -> Result<(), ManifestError> {
     let Some(build) = &manifest.build else {
         return Ok(());
     };
+    if let Some(assets) = &build.assets {
+        if manifest.plugin.plugin_type != PluginTypeConfig::Guest {
+            return Err(invalid("[build] assets is only valid for guest plugins"));
+        }
+        if !manifest.detonation.helper.is_empty() {
+            return Err(invalid(
+                "[build] assets is not valid for guest plugins with a helper",
+            ));
+        }
+        if !runtime::is_relative_inside(Path::new(assets)) {
+            return Err(invalid(
+                "[build] assets must be a relative path inside the plugin directory",
+            ));
+        }
+    }
     let Some(platforms) = build.platforms.as_deref() else {
         return Ok(());
     };

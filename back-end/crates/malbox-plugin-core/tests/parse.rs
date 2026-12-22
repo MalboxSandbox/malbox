@@ -1128,3 +1128,35 @@ fn build_platforms_must_be_non_empty_and_distinct() {
         "[build] platforms lists 'linux-x64' twice",
     );
 }
+
+#[test]
+fn build_assets_are_a_guest_directory_inside_the_plugin() {
+    let m = parse_str("\n[build]\nassets = \"assets\"\n", GUEST_HEAD).unwrap();
+    assert_eq!(
+        m.assets_dir(Path::new("/plugins/g")),
+        Some(PathBuf::from("/plugins/g/assets"))
+    );
+    assert_eq!(
+        parse_str("", GUEST_HEAD)
+            .unwrap()
+            .assets_dir(Path::new("/plugins/g")),
+        None
+    );
+    assert_invalid(
+        parse_str("\n[build]\nassets = \"assets\"\n", HOST_HEAD),
+        "[build] assets is only valid for guest plugins",
+    );
+    assert_invalid(
+        parse_str(
+            "\n[detonation]\nhelper = { linux-x64 = \"h\" }\n[build]\nassets = \"assets\"\n",
+            GUEST_HEAD,
+        ),
+        "[build] assets is not valid for guest plugins with a helper",
+    );
+    for path in ["", ".", "../x", "/abs", "dir/../x"] {
+        assert_invalid(
+            parse_str(&format!("\n[build]\nassets = \"{path}\"\n"), GUEST_HEAD),
+            "[build] assets must be a relative path inside the plugin directory",
+        );
+    }
+}

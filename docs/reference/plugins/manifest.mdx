@@ -299,6 +299,7 @@ Optional. Tells [`malbox daemon plugin package`](/reference/cli/malbox-daemon#pl
 package = "my-agent"                   # cargo -p
 artifact = "my-agent"                  # built binary name, without .exe
 platforms = ["windows-x64"]
+assets = "assets"                      # guest plugins: extra files for the guest
 ```
 
 | Field | Type | Default | Description |
@@ -306,8 +307,40 @@ platforms = ["windows-x64"]
 | `package` | `string` | none | Cargo package to build (`cargo build -p`). Without it, no `-p` is passed. |
 | `artifact` | `string` | `[plugin] binary`, else the plugin name | Name of the built binary, without `.exe`. For a WASM plugin, the built `.wasm` file's stem. |
 | `platforms` | `string[]` | `["windows-x64", "linux-x64"]` | Guest plugins only. Guest platforms to build and package. Each must be `windows-x64` or `linux-x64`. |
+| `assets` | `string` | none | Guest plugins without a launch helper only. Directory of extra files, relative to the plugin directory, that is deployed into the guest with the plugin. Added in plugin API 3.3. See [Guest plugin assets](#guest-plugin-assets). |
 
 A non-guest plugin that sets `platforms` is rejected with `[build] platforms is only valid for guest plugins`.
+
+### Guest plugin assets
+
+A guest plugin that needs more than its executable, such as a tool it runs or a configuration file, declares a directory with `[build] assets`. The directory must exist and contain only regular files and directories. Neither the path to the directory nor anything inside it may be a symbolic link.
+
+- `malbox daemon plugin package` and source installs preserve the declared relative path and all its contents, including subdirectories named `dist` or `target`. For `assets = "tools/data"`, the installed path is `<plugins.directory>/<name>/tools/data/`. If the directory is missing, the build fails with `assets directory <assets> not found; run back-end/scripts/fetch-plugin-assets.sh <plugin dir>`.
+- Provisioning checks the installed assets before starting the run. If they are missing or unsafe, the request returns `400 Bad Request`. Reinstall the plugin with its complete asset directory before retrying.
+- Provisioning copies it into the guest as `assets\` (Windows) or `assets/` (Linux) next to the plugin executable. This also applies when a [build preset](/reference/guest-plugins/build-presets) deploys a variant of the executable.
+- At runtime, the Rust SDK's `malbox::guest_assets_dir()` returns that directory, or `None` when it is absent.
+
+The daemon rejects an `assets` value with these errors:
+
+- set by a host plugin: `[build] assets is only valid for guest plugins`;
+- set by a guest plugin with a launch helper: `[build] assets is not valid for guest plugins with a helper`;
+- not a relative path inside the plugin directory: `[build] assets must be a relative path inside the plugin directory`.
+
+To keep third-party binaries out of your repository, list them in an `assets.lock` file in the plugin directory and add `/assets/` to `.gitignore`. Then run `back-end/scripts/fetch-plugin-assets.sh <plugin dir>` before you package or install the plugin. The script deletes `assets/` and recreates it from the lock file. Each line has five tab-separated fields, `kind url sha256 member dest`, and lines starting with `#` are comments:
+
+| `kind` | Action |
+|--------|--------|
+| `file` | Download `url` to `assets/<dest>`. |
+| `zip` | Download, then extract the single file `member` to `assets/<dest>`. |
+| `targz` | Download, then extract the directory `member` recursively to `assets/<dest>/`. |
+| `local` | Copy `<plugin dir>/<member>` to `assets/<dest>`. `url` and `sha256` are `-`. |
+
+Every download is checked against its `sha256`, and a mismatch stops the script with `checksum mismatch for <url>`.
+
+```text
+zip	https://example.org/tool-1.0.zip	<sha256>	tool-1.0/tool.exe	tool.exe
+local	-	-	config/tool.toml	tool.toml
+```
 
 ## `[scope]`
 
@@ -404,7 +437,7 @@ The daemon validates each plugin directory when scanning and registers only plug
 - its plugin API is one this Malbox does not support;
 - it is a native or Python host plugin and running it with `--describe` fails: it exits with an error, runs longer than 30 seconds, prints more than 64 KiB, or its last non-empty output line is not `{"jobs":[...]}`;
 - it has a `[detonation]` table that breaks a rule of that section, such as `hooks` (removed), `helper` or `wrap` on a host plugin, a helper path outside the plugin directory, `helper` without `[plugin] api`, `exit` or `kill` in `capabilities` without `helper`, or `attach = "required"` on a host plugin or a plugin with `helper`;
-- it has a `[build]` table as a host plugin, or with a platform other than `windows-x64` and `linux-x64`.
+- it has a `[build]` table as a host plugin, with a platform other than `windows-x64` and `linux-x64`, or with an `assets` path outside the plugin directory.
 
 The daemon enforces the following constraints:
 
@@ -430,6 +463,7 @@ The daemon enforces the following constraints:
 | `capabilities.rate` | Each entry `N/unit` with `N` from 1 to 2147483647 and `unit` one of `s`, `min`, `h`, `day`, `week`; no two entries with the same unit. |
 | `capabilities.memory_mb` | Must be >= 16. |
 | `detonation.attach` | `"required"` only on guest plugins without `helper`. |
+| `build.assets` | Guest plugins only; relative path inside the plugin directory. |
 
 <Note>
 Changing any runtime setting requires rebuilding the plugin (for guest plugins) or restarting the daemon (for host plugins).

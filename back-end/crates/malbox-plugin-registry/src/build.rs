@@ -6,8 +6,8 @@
 
 use crate::error::{RegistryError, Result};
 use crate::source::{
-    BuildSystem, check_tool, copy_dir_contents, detect_build_system, parse_cargo_artifact,
-    parse_cmake_progress, run_streaming, set_executable,
+    BuildSystem, check_assets_root, check_tool, copy_dir_contents, detect_build_system,
+    parse_cargo_artifact, parse_cmake_progress, run_streaming, set_executable, walk_tree,
 };
 use crate::target::Target;
 use crate::variants::executable;
@@ -202,6 +202,32 @@ pub(crate) fn stage_file(file: &Path, staged: &Path, relative: &Path) -> Result<
     Ok(())
 }
 
+/// Copy a guest plugin's `[build] assets` directory from `source_dir` into
+/// `staged`; nothing for plugins without one.
+pub(crate) fn stage_assets(
+    source_dir: &Path,
+    manifest: &PluginManifest,
+    staged: &Path,
+) -> Result<()> {
+    let Some(assets) = manifest.build.as_ref().and_then(|b| b.assets.as_deref()) else {
+        return Ok(());
+    };
+    let src = source_dir.join(assets);
+    match check_assets_root(&src) {
+        Err(RegistryError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(failed(
+                manifest,
+                format!(
+                    "assets directory {assets} not found; run back-end/scripts/fetch-plugin-assets.sh {}",
+                    source_dir.display()
+                ),
+            ));
+        }
+        result => result?,
+    }
+    walk_tree(&src, Some(&staged.join(assets)), &[])
+}
+
 /// Build `target` of the plugin in `source_dir` and put the result into
 /// `staged`: `plugin.toml` plus the built executable, the component, or the
 /// source files of a script plugin. Several targets may share one `staged`.
@@ -319,6 +345,9 @@ impl Job<'_> {
         stage_file(&built, staged, &relative)?;
         if self.kind != PackageKind::Wasm {
             set_executable(&staged.join(&relative))?;
+        }
+        if self.kind == PackageKind::GuestAgent {
+            stage_assets(self.source_dir, self.manifest, staged)?;
         }
         Ok(detail)
     }

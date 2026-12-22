@@ -1027,6 +1027,17 @@ pub(crate) fn verify_staged_plugin(dir: &Path, checks: &StageChecks) -> Result<V
         });
     }
 
+    // Copying and archive extraction already check all nested entries. Also
+    // reject releases that omit the declared directory or supply a file.
+    if let Some(assets) = manifest.assets_dir(dir) {
+        source::check_assets_root(&assets).map_err(|e| {
+            invalid(format!(
+                "invalid assets directory {}: {e}",
+                assets.display()
+            ))
+        })?;
+    }
+
     let resolved = staged_api(&manifest, dir)?;
     let api = match (checks.api_check, resolved) {
         (ApiCheck::Enforce, Err(source)) => {

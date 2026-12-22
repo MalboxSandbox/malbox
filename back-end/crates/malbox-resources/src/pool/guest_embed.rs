@@ -148,7 +148,7 @@ pub(crate) fn random_bytes<const N: usize>() -> Result<[u8; N]> {
 
 /// Embed `profile`'s configuration for the plugin with `slots` into
 /// `source`, write it to `out_dir` under its guest file name and describe the
-/// deployment.
+/// deployment; `assets` is the plugin's host asset directory, if any.
 pub(crate) async fn embed_plugin(
     profile: &ProfileInstance,
     slots: &PluginSlots,
@@ -156,6 +156,7 @@ pub(crate) async fn embed_plugin(
     machine_ip: IpAddr,
     tls: &GuestTls<'_>,
     out_dir: &Path,
+    assets: Option<&Path>,
 ) -> Result<DeployedGuestPlugin> {
     let name = &slots.name;
     let mut binary = tokio::fs::read(&source.path).await.map_err(|e| {
@@ -205,6 +206,7 @@ pub(crate) async fn embed_plugin(
         name: name.clone(),
         binary: configured,
         dest: slots.file.clone(),
+        assets: assets.map(Path::to_path_buf),
         port: slots.port,
         task_name: slots.task_name.clone(),
         task_folder: slots.task_folder.clone(),

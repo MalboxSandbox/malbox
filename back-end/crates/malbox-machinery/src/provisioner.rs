@@ -64,6 +64,8 @@ pub struct DeployedGuestPlugin {
     pub binary: std::path::PathBuf,
     /// Guest path the binary is installed at.
     pub dest: String,
+    /// Host directory copied to `assets/` next to the binary.
+    pub assets: Option<std::path::PathBuf>,
     /// Port the plugin listens on.
     pub port: u16,
     /// Scheduled task name (Windows).

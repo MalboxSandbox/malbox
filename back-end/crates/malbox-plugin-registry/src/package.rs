@@ -1,6 +1,6 @@
 use crate::build::{
     BuildOptions, PackageKind, artifact_name, build_target, package_kind, package_targets,
-    stage_file, stage_manifest, staged_artifact,
+    stage_assets, stage_file, stage_manifest, staged_artifact,
 };
 use crate::catalog::{ReleaseCapabilities, Runtime, is_lower_hex};
 use crate::error::{RegistryError, Result};
@@ -326,6 +326,9 @@ fn stage_prebuilt(
     stage_file(artifact, staged, &relative)?;
     if kind != PackageKind::Wasm {
         set_executable(&staged.join(&relative))?;
+    }
+    if kind == PackageKind::GuestAgent {
+        stage_assets(source_dir, manifest, staged)?;
     }
     Ok(())
 }

@@ -104,6 +104,14 @@ fn read_manifest(dir: &Path, report: &mut VerifyReport) -> Option<PluginManifest
             report.name = Some(manifest.plugin.name.clone());
             report.version = Some(manifest.plugin.version.clone());
             report.plugin_type = Some(format!("{:?}", manifest.plugin.plugin_type).to_lowercase());
+            if let Some(assets) = manifest.assets_dir(dir)
+                && let Err(err) = crate::source::validate_assets(&assets)
+            {
+                report.problems.push(format!(
+                    "invalid assets directory {}: {err}",
+                    assets.display()
+                ));
+            }
             Some(manifest)
         }
         Err(e) => {
