@@ -277,7 +277,7 @@ impl ResultSink<'_> {
                 self.claim(&path);
                 let stash_format = result_format_to_stash(format);
                 let handle =
-                    stash.insert_file(self.inner.task_id, name.clone(), stash_format, path)?;
+                    stash.insert_file(self.inner.task_id, name.clone(), stash_format, &path)?;
                 let size_bytes = stash.peek_size(&handle).unwrap_or(0);
                 Ok(build_ref_message(
                     self.inner.task_id,

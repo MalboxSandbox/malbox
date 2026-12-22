@@ -440,13 +440,19 @@ impl<D: TaskDriver> PluginService for PluginServiceImpl<D> {
             .stash
             .take(&req.handle)
             .ok_or_else(|| Status::not_found(format!("stash handle not found: {}", req.handle)))?;
-        let file = tokio::fs::File::open(&entry.path)
-            .await
-            .map_err(|e| Status::internal(format!("failed to open stashed result: {e}")))?;
         let s = async_stream::stream! {
             use tokio::io::AsyncReadExt;
-            let mut file = file;
             const READ_BUF_SIZE: usize = 64 * 1024;
+            let handle = match entry.file.try_clone() {
+                Ok(handle) => handle,
+                Err(e) => {
+                    yield Err(tonic::Status::internal(format!("failed to open stashed result: {e}")));
+                    entry.discard();
+                    return;
+                }
+            };
+            // Never past the size announced when the result was stashed.
+            let mut file = tokio::fs::File::from_std(handle).take(entry.size_bytes);
             let mut buf = vec![0u8; READ_BUF_SIZE];
             let mut index: u32 = 0;
             loop {
@@ -454,7 +460,8 @@ impl<D: TaskDriver> PluginService for PluginServiceImpl<D> {
                     Ok(n) => n,
                     Err(e) => {
                         yield Err(tonic::Status::internal(format!("read error: {e}")));
-                        ResultStash::cleanup_after_pull(&entry);
+                        drop(file);
+                        entry.discard();
                         return;
                     }
                 };
@@ -465,7 +472,8 @@ impl<D: TaskDriver> PluginService for PluginServiceImpl<D> {
                 yield Ok(proto::ResultChunk { data: buf[..n].to_vec(), index, is_last: false });
                 index += 1;
             }
-            ResultStash::cleanup_after_pull(&entry);
+            drop(file);
+            entry.discard();
         };
         Ok(Response::new(Box::pin(s)))
     }

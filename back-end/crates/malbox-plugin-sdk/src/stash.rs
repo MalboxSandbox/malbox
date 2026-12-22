@@ -4,10 +4,19 @@
 //! file under `<work_dir>/_stash/`, keyed by an opaque handle. The daemon
 //! pulls them via the `PullResult` gRPC RPC. SDK-written temp files are
 //! deleted after a successful pull. File results (`PluginResult::File`) are
-//! referenced by path and left alone.
+//! left in place.
+//!
+//! Every entry holds the file open from the moment it is stashed, and the
+//! pull reads that handle, never the path: replacing or renaming the path
+//! afterwards does not change what the daemon receives. On Windows the
+//! handle also denies write and delete sharing, so the content cannot change
+//! until the pull ends; on Unix a writer holding the file can still modify it
+//! in place, and the pull never reads past the size recorded at stash time.
 
 use crate::error::{Result, SdkError};
 use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -22,10 +31,14 @@ pub(crate) enum StashFormat {
     Bytes,
 }
 
-/// Metadata for a single stashed result (path on disk, ownership, size).
-#[derive(Debug, Clone)]
+/// A single stashed result: its open file, ownership and size.
+#[derive(Debug)]
 pub(crate) struct StashEntry {
-    pub path: PathBuf,
+    /// Opened when the result was stashed; the pull reads this handle.
+    pub file: File,
+    /// The SDK-written temp file to delete once the entry is done; `None`
+    /// for `PluginResult::File` results, which the plugin owns.
+    pub owned_path: Option<PathBuf>,
     #[expect(
         dead_code,
         reason = "recorded for Debug output when inspecting stash entries"
@@ -37,11 +50,37 @@ pub(crate) struct StashEntry {
     )]
     pub format: StashFormat,
     pub size_bytes: u64,
-    /// True for files in the stash directory (deleted after pull). False for
-    /// `PluginResult::File` references (left alone).
-    pub sdk_owned: bool,
     pub task_id: i32,
     pub created_at: Instant,
+}
+
+impl StashEntry {
+    /// Close the file, then delete it if the SDK wrote it.
+    pub(crate) fn discard(self) {
+        let Self {
+            file, owned_path, ..
+        } = self;
+        // Windows refuses to delete a file while this handle denies delete sharing.
+        drop(file);
+        if let Some(path) = owned_path {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Open options that keep a stashed file stable while it is held: on
+/// Windows, other handles may read it but not write, rename or delete it.
+fn pinning_options() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        /// `FILE_SHARE_READ` from the Win32 API.
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+        options.share_mode(FILE_SHARE_READ);
+    }
+    options
 }
 
 /// Controls when results are stashed to disk and how long they live.
@@ -97,15 +136,25 @@ impl ResultStash {
     ) -> Result<Handle> {
         let handle = uuid::Uuid::new_v4().to_string();
         let path = self.stash_dir.join(format!("{handle}.bin"));
-        std::fs::write(&path, data).map_err(SdkError::Io)?;
+        let mut file = pinning_options()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(SdkError::Io)?;
+        let written = file.write_all(data).and_then(|()| file.rewind());
+        if let Err(e) = written {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            return Err(SdkError::Io(e));
+        }
         let size_bytes = u64::try_from(data.len()).unwrap_or(u64::MAX);
 
         let entry = StashEntry {
-            path,
+            file,
+            owned_path: Some(path),
             result_name,
             format,
             size_bytes,
-            sdk_owned: true,
             task_id,
             created_at: Instant::now(),
         };
@@ -116,23 +165,34 @@ impl ResultStash {
         Ok(handle)
     }
 
-    /// Insert a file result. The file is referenced by path, never copied or
-    /// deleted.
+    /// Insert a file result. The file is opened now and held until the pull;
+    /// it is never copied or deleted.
+    ///
+    /// # Errors
+    ///
+    /// [`SdkError::Io`] when the file cannot be opened or is not a regular file.
     pub(crate) fn insert_file(
         &self,
         task_id: i32,
         result_name: String,
         format: StashFormat,
-        path: PathBuf,
+        path: &Path,
     ) -> Result<Handle> {
-        let size_bytes = std::fs::metadata(&path).map_err(SdkError::Io)?.len();
+        let file = pinning_options().open(path).map_err(SdkError::Io)?;
+        let metadata = file.metadata().map_err(SdkError::Io)?;
+        if !metadata.is_file() {
+            return Err(SdkError::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a regular file", path.display()),
+            )));
+        }
         let handle = uuid::Uuid::new_v4().to_string();
         let entry = StashEntry {
-            path,
+            file,
+            owned_path: None,
             result_name,
             format,
-            size_bytes,
-            sdk_owned: false,
+            size_bytes: metadata.len(),
             task_id,
             created_at: Instant::now(),
         };
@@ -143,11 +203,8 @@ impl ResultStash {
         Ok(handle)
     }
 
-    /// Take the entry for `handle`, removing it from the map.
-    ///
-    /// The returned entry's file has **not** been deleted - the caller
-    /// (typically `on_pull_result`) reads it, then calls
-    /// [`Self::cleanup_after_pull`] to delete SDK-owned files.
+    /// Take the entry for `handle`, removing it from the map. The caller
+    /// reads its file, then calls [`StashEntry::discard`].
     pub(crate) fn take(&self, handle: &str) -> Option<StashEntry> {
         self.entries
             .lock()
@@ -162,14 +219,6 @@ impl ResultStash {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(handle)
             .map(|e| e.size_bytes)
-    }
-
-    /// Delete the SDK-written temp file for a pulled entry. No-op for
-    /// plugin-owned files.
-    pub(crate) fn cleanup_after_pull(entry: &StashEntry) {
-        if entry.sdk_owned {
-            let _ = std::fs::remove_file(&entry.path);
-        }
     }
 
     /// Remove all entries for a finished task. SDK-owned files are deleted;
@@ -203,10 +252,8 @@ impl ResultStash {
             .collect();
         let n = handles.len();
         for h in handles {
-            if let Some(entry) = entries.remove(&h)
-                && entry.sdk_owned
-            {
-                let _ = std::fs::remove_file(&entry.path);
+            if let Some(entry) = entries.remove(&h) {
+                entry.discard();
             }
         }
         n
@@ -251,54 +298,68 @@ mod tests {
             .insert_bytes(1, "r".into(), StashFormat::Bytes, &[1, 2, 3])
             .unwrap();
         assert_ne!(handle, "");
-        let entry = stash.take(&handle).expect("entry should exist");
+        let mut entry = stash.take(&handle).expect("entry should exist");
         assert_eq!(entry.size_bytes, 3);
-        assert!(entry.sdk_owned);
-        let contents = std::fs::read(&entry.path).unwrap();
+        let mut contents = Vec::new();
+        std::io::Read::read_to_end(&mut entry.file, &mut contents).unwrap();
         assert_eq!(contents, vec![1, 2, 3]);
     }
 
     #[test]
-    fn insert_file_records_path_without_copy() {
+    fn file_result_is_read_from_the_handle_taken_when_stashed() {
         let dir = tempfile::tempdir().unwrap();
         let plugin_file = dir.path().join("artifact.bin");
         std::fs::write(&plugin_file, b"hello world").unwrap();
 
-        let stash_dir = dir.path().join("_stash");
-        let stash = ResultStash::new(stash_dir, StashConfig::default()).unwrap();
+        let stash = ResultStash::new(dir.path().join("_stash"), StashConfig::default()).unwrap();
         let handle = stash
-            .insert_file(7, "cap".into(), StashFormat::Bytes, plugin_file.clone())
+            .insert_file(7, "cap".into(), StashFormat::Bytes, &plugin_file)
             .unwrap();
+        // Replace the path after the push. Windows refuses the rename while
+        // the stash holds the file; elsewhere the handle still reads the
+        // original content.
+        let decoy = dir.path().join("decoy.bin");
+        std::fs::write(&decoy, b"swapped").unwrap();
+        let replaced = std::fs::rename(&decoy, &plugin_file);
+        assert_eq!(replaced.is_err(), cfg!(windows));
 
-        let entry = stash.take(&handle).unwrap();
-        assert_eq!(entry.path, plugin_file);
-        assert_eq!(
-            entry.size_bytes,
-            u64::try_from(b"hello world".len()).unwrap()
-        );
-        assert!(!entry.sdk_owned);
+        let mut entry = stash.take(&handle).unwrap();
+        assert_eq!(entry.owned_path, None);
+        assert_eq!(entry.size_bytes, 11);
+        let mut contents = Vec::new();
+        std::io::Read::read_to_end(&mut entry.file, &mut contents).unwrap();
+        assert_eq!(contents, b"hello world");
     }
 
     #[test]
-    fn cleanup_after_pull_deletes_only_sdk_owned_files() {
+    fn directories_are_not_stashed() {
+        let (dir, stash) = temp_stash();
+        let err = stash
+            .insert_file(1, "d".into(), StashFormat::Bytes, dir.path())
+            .unwrap_err();
+        assert!(matches!(err, SdkError::Io(_)), "{err}");
+    }
+
+    #[test]
+    fn discard_deletes_only_sdk_owned_files() {
         let (_dir, stash) = temp_stash();
         let h1 = stash
             .insert_bytes(1, "r1".into(), StashFormat::Json, &[9])
             .unwrap();
         let e1 = stash.take(&h1).unwrap();
-        assert!(e1.path.exists());
-        ResultStash::cleanup_after_pull(&e1);
-        assert!(!e1.path.exists());
+        let owned = e1.owned_path.clone().expect("SDK-written file");
+        assert!(owned.exists());
+        e1.discard();
+        assert!(!owned.exists());
 
         // Plugin-owned file: untouched.
         let outer = tempfile::tempdir().unwrap();
         let plugin_file = outer.path().join("keep.bin");
         std::fs::write(&plugin_file, b"x").unwrap();
         let h2 = stash
-            .insert_file(2, "r2".into(), StashFormat::Bytes, plugin_file.clone())
+            .insert_file(2, "r2".into(), StashFormat::Bytes, &plugin_file)
             .unwrap();
-        let e2 = stash.take(&h2).unwrap();
-        ResultStash::cleanup_after_pull(&e2);
+        stash.take(&h2).unwrap().discard();
         assert!(
             plugin_file.exists(),
             "plugin-owned file must not be deleted"
