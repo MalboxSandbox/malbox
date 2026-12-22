@@ -1,0 +1,17 @@
+id: mbx-seq-0003
+title: Dropped file executed
+description: >-
+  The sample's process set writes an executable or script file and then starts
+  a process from that same path.
+level: medium
+tags: [attack.execution, attack.t1204, attack.command-and-control, attack.t1105]
+scope: tree
+within_secs: 600
+steps:
+  - kind: file_event
+    match:
+      TargetFilename|endswith: [.exe, .dll, .scr, .com, .bat, .ps1, .vbs, .js]
+    bind: { p: TargetFilename }
+  - kind: process_creation
+    match:
+      Image: $p

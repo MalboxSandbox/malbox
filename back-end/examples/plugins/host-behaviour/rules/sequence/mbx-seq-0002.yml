@@ -1,0 +1,34 @@
+id: mbx-seq-0002
+title: Process hollowing
+description: >-
+  A process creates a suspended process, unmaps its image, writes new code
+  into it, redirects its main thread and resumes it. Needs capemon API calls;
+  the handles returned by CreateProcessInternalW tie the steps together.
+level: critical
+tags: [attack.defense-evasion, attack.privilege-escalation, attack.t1055.012]
+scope: process
+within_secs: 60
+steps:
+  - kind: api_call
+    match:
+      Api: CreateProcessInternalW
+      Status: true
+      Arguments.CreationFlags|flags_any: [0x4]   # CREATE_SUSPENDED
+    bind: { process: Arguments.ProcessHandle, thread: Arguments.ThreadHandle }
+  - kind: api_call
+    match:
+      Api: NtUnmapViewOfSection
+      Arguments.ProcessHandle: $process
+  - kind: api_call
+    match:
+      Api: [NtWriteVirtualMemory, WriteProcessMemory]
+      Status: true
+      Arguments.ProcessHandle: $process
+  - kind: api_call
+    match:
+      Api: [NtSetContextThread, SetThreadContext]
+      Arguments.ThreadHandle: $thread
+  - kind: api_call
+    match:
+      Api: [NtResumeThread, ResumeThread]
+      Arguments.ThreadHandle: $thread

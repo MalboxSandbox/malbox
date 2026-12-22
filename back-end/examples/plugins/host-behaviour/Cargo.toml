@@ -1,0 +1,31 @@
+[package]
+name = "host-behaviour"
+version = "0.1.0"
+edition = "2024"
+description = "Normalises detonation collector output and evaluates Sigma and sequence rules"
+authors = ["Malbox Team"]
+publish = false
+
+[dependencies]
+malbox-plugin-sdk = { path = "../../../crates/malbox-plugin-sdk", features = ["host"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+flate2 = "1.1"
+tar = "0.4.46"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+rsigma-parser = "0.31"
+rsigma-eval = "0.31"
+bson = "3"
+yaml_serde = "0.10"
+regex = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+map_err_ignore = "warn"

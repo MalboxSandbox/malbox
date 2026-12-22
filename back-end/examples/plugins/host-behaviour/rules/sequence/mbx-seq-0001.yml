@@ -1,0 +1,28 @@
+id: mbx-seq-0001
+title: Remote memory allocation, write and thread
+description: >-
+  A process allocates memory in another process, writes into it and starts a
+  thread there through the same process handle: classic remote code injection.
+  Needs capemon API calls. NtQueueApcThread is not a step because capemon logs
+  it without the target ProcessHandle.
+level: high
+tags: [attack.defense-evasion, attack.privilege-escalation, attack.t1055.002]
+scope: process
+within_secs: 60
+steps:
+  - kind: api_call
+    match:
+      Api: [NtAllocateVirtualMemory, VirtualAllocEx]
+      Status: true
+      Arguments.ProcessHandle|not: ["0xffffffffffffffff", "0xffffffff"]
+    bind: { h: Arguments.ProcessHandle }
+  - kind: api_call
+    match:
+      Api: [NtWriteVirtualMemory, WriteProcessMemory]
+      Status: true
+      Arguments.ProcessHandle: $h
+  - kind: api_call
+    match:
+      Api: [NtCreateThreadEx, CreateRemoteThread, CreateRemoteThreadEx, RtlCreateUserThread]
+      Status: true
+      Arguments.ProcessHandle: $h

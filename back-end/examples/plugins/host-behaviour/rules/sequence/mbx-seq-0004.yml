@@ -1,0 +1,18 @@
+id: mbx-seq-0004
+title: Dropped file set to autostart
+description: >-
+  The sample's process set writes an executable or script file and then points
+  a Run, RunOnce or Winlogon autostart value at it.
+level: high
+tags: [attack.persistence, attack.t1547.001]
+scope: tree
+within_secs: 600
+steps:
+  - kind: file_event
+    match:
+      TargetFilename|endswith: [.exe, .dll, .scr, .bat, .ps1, .vbs, .js]
+    bind: { p: TargetFilename }
+  - kind: registry_event
+    match:
+      TargetObject|contains: ['\CurrentVersion\Run', '\CurrentVersion\RunOnce', '\Winlogon\Shell', '\Winlogon\Userinit']
+      Details|contains: $p
