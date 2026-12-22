@@ -245,7 +245,7 @@ uri = "qemu:///system"
 # accepts = "executable/windows/.*|installer/windows/msi|document/office/.*|document/pdf|code/(javascript|vbs|powershell|batch|hta)|shortcut/windows"
 # platform = "windows"
 # snapshot = "light"
-# guest_plugins = ["guest-rustinel", "guest-hollows-hunter"]
+# guest_plugins = ["rustinel", "hollows-hunter"]
 # timeout_secs = 300
 #
 # [[orchestration.detonation_profiles]]
@@ -253,7 +253,7 @@ uri = "qemu:///system"
 # accepts = "executable/windows/.*"
 # platform = "windows"
 # snapshot = "cape"
-# guest_plugins = ["guest-cape-monitor", "guest-rustinel"]
+# guest_plugins = ["cape-monitor", "rustinel"]
 # timeout_secs = 300
 
 # -----------------------------------------------------------------------------

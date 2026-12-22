@@ -1,9 +1,9 @@
 ---
-# Prerequisites of the guest-cape-monitor plugin (CAPEv2 analyzer + capemon).
+# Prerequisites of the cape-monitor plugin (CAPEv2 analyzer + capemon).
 #
 # CAPE's Windows analyzer is a Python program: it needs a 64-bit CPython plus
 # Pillow (screenshots) and pywintrace (the ETW auxiliary modules). Python is
-# installed for all users into python_dir, outside PATH; guest-cape-monitor's
+# installed for all users into python_dir, outside PATH; cape-monitor's
 # `python_path` parameter defaults to C:\Python314\python.exe.
 #
 # Run as its own `malbox machine provision` step and snapshot the result

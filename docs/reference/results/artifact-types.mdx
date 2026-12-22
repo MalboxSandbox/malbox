@@ -42,8 +42,8 @@ Stock magic rules also identify the bundles that detonation collector plugins re
 
 | Artifact type | Extension | Detected from |
 |---------------|-----------|---------------|
-| `metadata/sandbox/rustinel-recording` | `.mbxrstl` | Starts with `MBXRSTL\x01`. A Rustinel ETW recording from `guest-rustinel`. |
-| `metadata/sandbox/cape-logs` | `.mbxcape` | Starts with `MBXCAPE\x01`. CAPE monitor logs from `guest-cape-monitor`. |
+| `metadata/sandbox/rustinel-recording` | `.mbxrstl` | Starts with `MBXRSTL\x01`. A Rustinel ETW recording from the `rustinel` plugin. |
+| `metadata/sandbox/cape-logs` | `.mbxcape` | Starts with `MBXCAPE\x01`. CAPE monitor logs from the `cape-monitor` plugin. |
 
 The type is stamped when the artifact is stored, so rule changes affect new artifacts only. Each artifact records which stage of identification decided its type, as `identification` in `GET /v1/tasks/{id}/tree`.
 

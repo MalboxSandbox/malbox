@@ -1,5 +1,5 @@
 ---
-# Prerequisites of the guest-rustinel plugin (Rustinel ETW capture).
+# Prerequisites of the rustinel plugin (Rustinel ETW capture).
 #
 # Rustinel's Windows release is built with MSVC and needs the Visual C++
 # runtime. PowerShell script-block and module logging make the

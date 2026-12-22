@@ -3,7 +3,6 @@ resolver = "3"
 members = [
     "bin/*",
     "crates/*",
-    "examples/plugins/collector-support",
 ]
 exclude = [
     "examples/plugins/host-file-info",
@@ -18,10 +17,6 @@ exclude = [
     "examples/plugins/host-archive-extractor",
     "examples/plugins/host-document-extractor",
     "examples/plugins/malbox-container-tools",
-    "examples/plugins/guest-rustinel",
-    "examples/plugins/guest-hollows-hunter",
-    "examples/plugins/guest-cape-monitor",
-    "examples/plugins/host-behaviour",
     "examples/plugins/wasm-entropy",
     "examples/plugins/wasm-malwarebazaar",
     "examples/plugins/wasm-malwarebazaar-fetch",

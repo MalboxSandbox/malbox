@@ -178,6 +178,6 @@
 0 string \x80\x05\x95
 >-1 byte 0x2e custom: resource/pickle/v5
 
-# Malbox detonation bundles (guest-rustinel, guest-cape-monitor)
+# Malbox detonation bundles (rustinel, cape-monitor plugins)
 0	string	MBXRSTL\001	custom: metadata/sandbox/rustinel-recording
 0	string	MBXCAPE\001	custom: metadata/sandbox/cape-logs
