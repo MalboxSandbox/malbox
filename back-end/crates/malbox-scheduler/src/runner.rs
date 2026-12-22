@@ -18,8 +18,10 @@ use malbox_file_identification::Identify;
 use malbox_guest::build::VariantStore;
 use malbox_guest::launch::{LaunchOutcome, LaunchSpec};
 use malbox_machinery::{
-    Machine as RuntimeMachine, MachineEndpoint, MachineId, MachineState, Platform,
+    CaptureError, CaptureSession, CaptureStats, Machine as RuntimeMachine, MachineEndpoint,
+    MachineId, MachineState, Platform,
 };
+use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
 use malbox_plugin_core::jobs::PluginJob;
 use malbox_plugin_core::{REPORT_RESULT_NAME, SAMPLE_RESULT_NAME, job_config};
 use malbox_plugin_manager::discovery::types::PluginId;
@@ -35,7 +37,7 @@ use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::live::ProgressReporter;
@@ -500,16 +502,19 @@ pub(crate) struct MachineDetonationRunner {
     /// Built guest variants; helper plugins of guest profiles with a build preset
     /// are staged from here.
     pub(crate) variants: Arc<VariantStore>,
+    /// Where running packet captures are written: `<data_dir>/captures`.
+    pub(crate) captures_dir: PathBuf,
 }
 
 impl MachineDetonationRunner {
     /// Runner over `pool`, with the database, identifier, settings and
-    /// variant store of `core`.
+    /// variant store of `core`; captures go to `captures_dir`.
     pub(crate) fn new(
         core: &crate::OrchestratorCore,
         pool: Arc<MachinePool>,
         manager: Arc<PluginManager>,
         transport: Option<Arc<ResolvedTransport>>,
+        captures_dir: PathBuf,
     ) -> Self {
         Self {
             db: core.db.clone(),
@@ -522,6 +527,7 @@ impl MachineDetonationRunner {
             identifier: Arc::clone(&core.identifier),
             default_creator: core.settings.create_process.clone(),
             variants: Arc::new(VariantStore::new(&core.guest.variants_dir)),
+            captures_dir,
         }
     }
 }
@@ -1431,6 +1437,7 @@ impl DetonationRunner for MachineDetonationRunner {
         let host_tasks =
             self.start_participants(&req, &params, seats, plan.as_ref().ok(), &inbox, &dismiss);
 
+        let (capture, capture_note) = self.start_capture(&machine).await;
         let result = session::run(SessionInputs {
             task_id: req.task.id,
             channel: staged.channel(),
@@ -1452,24 +1459,224 @@ impl DetonationRunner for MachineDetonationRunner {
             cancel: &cancel,
         })
         .await;
+        let (pcap, capture_note) = match capture {
+            Some(capture) => capture.finish().await,
+            None => (None, capture_note),
+        };
         staged.close().await;
         // The session gave the host plugins their time to return.
         dismiss.cancel();
         let host_results = join_participants(host_tasks, &cancel).await;
-        let out = detonation_outputs(result, host_results)?;
+        let out = detonation_outputs(result, host_results, pcap, capture_note)?;
         drop(guard);
         Ok(out)
     }
 }
 
+impl MachineDetonationRunner {
+    /// Start capturing the machine's traffic if the provider can; otherwise
+    /// why not, when that is worth a timeline note.
+    async fn start_capture(&self, machine: &DbMachine) -> (Option<RunningCapture>, Option<String>) {
+        let Some(cap) = self.pool.packet_capture() else {
+            return (None, None);
+        };
+        let file = match CaptureFile::new(self.captures_dir.clone()).await {
+            Ok(file) => file,
+            Err(e) => return (None, Some(format!("failed: {e}"))),
+        };
+        match cap
+            .start_capture(&runtime_machine(machine), &file.path)
+            .await
+        {
+            Ok(session) => (Some(RunningCapture { file, session }), None),
+            Err(CaptureError::Disabled) => {
+                debug!(machine_id = machine.id, "packet capture is disabled");
+                (None, None)
+            }
+            Err(e) => (None, Some(capture_failure(&e))),
+        }
+    }
+}
+
+/// The timeline already labels this entry `capture`. Show the provider's
+/// actual cause, including underlying OS errors, rather than a second prefix.
+fn capture_failure(error: &CaptureError) -> String {
+    use std::fmt::Write;
+
+    let CaptureError::Provider(cause) = error else {
+        return format!("failed: {error}");
+    };
+    let mut note = format!("failed: {cause}");
+    let mut next = cause.source();
+    while let Some(source) = next {
+        write!(note, ": {source}").expect("writing to a String");
+        next = source.source();
+    }
+    note
+}
+
+/// A packet capture running alongside a detonation session.
+struct RunningCapture {
+    file: CaptureFile,
+    session: Box<dyn CaptureSession>,
+}
+
+impl RunningCapture {
+    async fn finish(self) -> (Option<PluginOutput>, Option<String>) {
+        match self.session.stop().await {
+            Ok(stats) => self.file.finish(stats).await,
+            Err(e) => (None, Some(capture_failure(&e))),
+        }
+    }
+}
+
+/// Keep the private directory alive through the read. Even on cancellation,
+/// removing a large capture must not tie up an async worker.
+struct CaptureFile {
+    dir: Option<tempfile::TempDir>,
+    path: PathBuf,
+}
+
+impl Drop for CaptureFile {
+    fn drop(&mut self) {
+        if let Some(dir) = self.dir.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn_blocking(move || drop(dir));
+        }
+    }
+}
+
+/// A pcap file header without packets.
+const PCAP_HEADER_BYTES: u64 = 24;
+
+/// Name prefix of each capture's private directory under the captures dir.
+const CAPTURE_DIR_PREFIX: &str = "malbox-capture-";
+
+/// Delete capture directories a previous daemon run left behind in `dir`
+/// (it stopped before cleaning up). Best effort: failures are logged.
+pub(crate) async fn sweep_stale_captures(dir: PathBuf) {
+    let swept = tokio::task::spawn_blocking(move || -> std::io::Result<usize> {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e),
+        };
+        let mut removed = 0;
+        for entry in entries {
+            let entry = entry?;
+            let stale = entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(CAPTURE_DIR_PREFIX)
+                && entry.file_type()?.is_dir();
+            if stale {
+                std::fs::remove_dir_all(entry.path())?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    })
+    .await;
+    match swept {
+        Ok(Ok(0)) => {}
+        Ok(Ok(n)) => info!(
+            removed = n,
+            "removed packet captures left by a previous run"
+        ),
+        Ok(Err(e)) => warn!(error = %e, "cannot remove leftover packet captures"),
+        Err(e) => warn!(error = %e, "leftover capture cleanup task failed"),
+    }
+}
+
+impl CaptureFile {
+    async fn new(captures_dir: PathBuf) -> std::io::Result<Self> {
+        let dir = tokio::task::spawn_blocking(move || {
+            std::fs::create_dir_all(&captures_dir)?;
+            tempfile::Builder::new()
+                .prefix(CAPTURE_DIR_PREFIX)
+                .tempdir_in(&captures_dir)
+        })
+        .await??;
+        Ok(Self {
+            path: dir.path().join("capture.pcap"),
+            dir: Some(dir),
+        })
+    }
+
+    async fn read(mut self, bytes: u64) -> std::io::Result<Vec<u8>> {
+        use std::io::{Error, ErrorKind, Read};
+
+        tokio::task::spawn_blocking(move || {
+            let _dir = self.dir.take();
+            let file = std::fs::File::open(&self.path)?;
+            if file.metadata()?.len() != bytes {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "pcap size does not match capture statistics",
+                ));
+            }
+            // Never ingest more than the provider committed, even if the
+            // file grows between the metadata check and the read.
+            let len = usize::try_from(bytes).map_err(Error::other)?;
+            let mut data = Vec::new();
+            data.try_reserve_exact(len).map_err(Error::other)?;
+            file.take(bytes).read_to_end(&mut data)?;
+            if data.len() != len {
+                return Err(Error::new(ErrorKind::UnexpectedEof, "short pcap file"));
+            }
+            Ok(data)
+        })
+        .await?
+    }
+
+    async fn finish(self, stats: CaptureStats) -> (Option<PluginOutput>, Option<String>) {
+        let suffix = if stats.truncated {
+            " (truncated at the size limit)"
+        } else {
+            ""
+        };
+        if stats.bytes <= PCAP_HEADER_BYTES {
+            return (None, Some(format!("no packets{suffix}")));
+        }
+        match self.read(stats.bytes).await {
+            Ok(data) => {
+                let note = format!("{} bytes from {}{suffix}", stats.bytes, stats.interface);
+                (Some(pcap_output(data)), Some(note))
+            }
+            Err(e) => (None, Some(format!("failed: {e}"))),
+        }
+    }
+}
+
+/// The detonation's captured traffic, ingested as a `pcap` child artifact.
+fn pcap_output(data: Vec<u8>) -> PluginOutput {
+    PluginOutput {
+        result_name: "network.pcap".into(),
+        data,
+        format: OutputFormat::Bytes,
+        artifact: Some(ArtifactMeta {
+            relation: ArtifactRelation::Pcap,
+            analyze: true,
+            allow_dynamic_recursion: false,
+        }),
+    }
+}
+
 /// The guests' and host plugins' outputs of a finished session, then its
-/// lifecycle report and launch error; the fatal error instead, if any.
+/// lifecycle report (with the capture note), the captured traffic and the
+/// launch error; the fatal error instead, if any.
 fn detonation_outputs(
-    result: SessionResult,
+    mut result: SessionResult,
     host_results: Vec<PluginOutputs>,
+    capture: Option<PluginOutput>,
+    capture_note: Option<String>,
 ) -> Result<Vec<PluginOutputs>, JobRunError> {
     if let Some(fatal) = result.fatal {
         return Err(fatal);
+    }
+    if let Some(note) = capture_note {
+        result.timeline.push("capture", note);
     }
     let mut out: Vec<PluginOutputs> = result
         .guests
@@ -1477,14 +1684,16 @@ fn detonation_outputs(
         .map(|(plugin, result)| PluginOutputs { plugin, result })
         .collect();
     out.extend(host_results);
+    let mut report = vec![PluginOutput {
+        result_name: REPORT_RESULT_NAME.to_string(),
+        data: result.timeline.report(&result.summary),
+        format: OutputFormat::Json,
+        artifact: None,
+    }];
+    report.extend(capture);
     out.push(PluginOutputs {
         plugin: DETONATION_REPORT_PLUGIN.to_string(),
-        result: Ok(vec![PluginOutput {
-            result_name: REPORT_RESULT_NAME.to_string(),
-            data: result.timeline.report(&result.summary),
-            format: OutputFormat::Json,
-            artifact: None,
-        }]),
+        result: Ok(report),
     });
     if let Some(e) = result.launch_error {
         out.push(PluginOutputs {
@@ -1709,5 +1918,135 @@ mod tests {
             register_guest_error("p", e),
             JobRunError::MachineLost(_)
         ));
+    }
+
+    fn session_result(launch_error: Option<&str>) -> SessionResult {
+        SessionResult {
+            timeline: crate::session::timeline::Timeline::default(),
+            summary: crate::session::timeline::LifecycleSummary::default(),
+            launch_error: launch_error.map(str::to_string),
+            guests: Vec::new(),
+            fatal: None,
+        }
+    }
+
+    fn report_labels(output: &PluginOutput) -> String {
+        String::from_utf8(output.data.clone()).expect("utf-8 report")
+    }
+
+    #[test]
+    fn captured_traffic_follows_the_report_as_a_pcap_artifact() {
+        let out = detonation_outputs(
+            session_result(Some("boom")),
+            Vec::new(),
+            Some(pcap_output(vec![0; 100])),
+            Some("100 bytes from vnet7".to_string()),
+        )
+        .expect("outputs");
+        let [report, launch] = out.as_slice() else {
+            panic!("report and launch error expected");
+        };
+        assert_eq!(report.plugin, DETONATION_REPORT_PLUGIN);
+        let outputs = report.result.as_ref().expect("report outputs");
+        let [lifecycle, pcap] = outputs.as_slice() else {
+            panic!("report then pcap expected");
+        };
+        assert_eq!(lifecycle.result_name, REPORT_RESULT_NAME);
+        assert!(report_labels(lifecycle).contains("capture: 100 bytes from vnet7"));
+        assert_eq!(pcap.result_name, "network.pcap");
+        assert!(matches!(pcap.format, OutputFormat::Bytes));
+        assert_eq!(
+            pcap.artifact,
+            Some(ArtifactMeta {
+                relation: ArtifactRelation::Pcap,
+                analyze: true,
+                allow_dynamic_recursion: false,
+            })
+        );
+        assert!(matches!(&launch.result, Err(JobRunError::Nonrecoverable(e)) if e == "boom"));
+    }
+
+    #[tokio::test]
+    async fn capture_file_skips_header_only_and_marks_truncation() {
+        let captures = tempfile::tempdir().unwrap();
+        let mut stats = CaptureStats {
+            interface: "vnet7".into(),
+            bytes: 24,
+            truncated: false,
+        };
+        let file = CaptureFile::new(captures.path().into()).await.unwrap();
+        assert!(file.path.starts_with(captures.path()));
+        tokio::fs::write(&file.path, [0; 24]).await.unwrap();
+        let (output, note) = file.finish(stats.clone()).await;
+        assert!(output.is_none());
+        assert_eq!(note.as_deref(), Some("no packets"));
+
+        stats.bytes = 100;
+        stats.truncated = true;
+        let file = CaptureFile::new(captures.path().into()).await.unwrap();
+        tokio::fs::write(&file.path, [7; 100]).await.unwrap();
+        let (output, note) = file.finish(stats).await;
+        assert_eq!(output.unwrap().data, [7; 100]);
+        assert_eq!(
+            note.as_deref(),
+            Some("100 bytes from vnet7 (truncated at the size limit)")
+        );
+    }
+
+    #[tokio::test]
+    async fn capture_file_rejects_missing_or_oversized_output() {
+        let stats = CaptureStats {
+            interface: "vnet7".into(),
+            bytes: 100,
+            truncated: true,
+        };
+        let captures = tempfile::tempdir().unwrap();
+        for exists in [false, true] {
+            let file = CaptureFile::new(captures.path().into()).await.unwrap();
+            if exists {
+                tokio::fs::write(&file.path, [7; 101]).await.unwrap();
+            }
+            let (output, note) = file.finish(stats.clone()).await;
+            assert!(output.is_none());
+            assert!(note.unwrap().starts_with("failed: "));
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_captures_are_swept_but_other_entries_kept() {
+        let captures = tempfile::tempdir().unwrap();
+        let stale = captures.path().join(format!("{CAPTURE_DIR_PREFIX}old"));
+        std::fs::create_dir(&stale).unwrap();
+        std::fs::write(stale.join("capture.pcap"), [0; 24]).unwrap();
+        let unrelated = captures.path().join("operator-notes");
+        std::fs::create_dir(&unrelated).unwrap();
+
+        sweep_stale_captures(captures.path().into()).await;
+
+        assert!(!stale.exists());
+        assert!(unrelated.exists());
+        // A missing directory is not an error.
+        sweep_stale_captures(captures.path().join("absent")).await;
+    }
+
+    #[test]
+    fn capture_failure_is_only_a_timeline_note() {
+        let out = detonation_outputs(
+            session_result(None),
+            Vec::new(),
+            None,
+            Some(capture_failure(&CaptureError::Provider(Box::new(
+                std::io::Error::other("no tap"),
+            )))),
+        )
+        .expect("outputs");
+        let [report] = out.as_slice() else {
+            panic!("only the report expected");
+        };
+        let outputs = report.result.as_ref().expect("report outputs");
+        let [lifecycle] = outputs.as_slice() else {
+            panic!("no pcap expected");
+        };
+        assert!(report_labels(lifecycle).contains("capture: failed: no tap"));
     }
 }

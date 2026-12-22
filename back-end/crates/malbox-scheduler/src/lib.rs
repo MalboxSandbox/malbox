@@ -379,6 +379,7 @@ pub async fn start(
     plugin_manager: Arc<PluginManager>,
     machine_pool: Arc<MachinePool>,
     transport: Option<Arc<ResolvedTransport>>,
+    captures_dir: std::path::PathBuf,
     token: CancellationToken,
 ) -> Result<(OrchestratorHandle, JoinHandle<()>)> {
     let routing = Arc::new(build_routing(
@@ -388,11 +389,13 @@ pub async fn start(
     let host = Arc::new(PluginManagerHostRunner {
         manager: Arc::clone(&plugin_manager),
     });
+    runner::sweep_stale_captures(captures_dir.clone()).await;
     let detonation = Arc::new(MachineDetonationRunner::new(
         &core,
         Arc::clone(&machine_pool),
         plugin_manager,
         transport,
+        captures_dir,
     ));
     coordinator::launch(
         core,

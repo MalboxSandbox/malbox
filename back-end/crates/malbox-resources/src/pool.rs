@@ -84,6 +84,12 @@ impl MachinePool {
         }
     }
 
+    /// The provider's packet capture, if it advertises one.
+    #[must_use]
+    pub fn packet_capture(&self) -> Option<Arc<dyn malbox_machinery::PacketCapture>> {
+        self.provider.packet_capture()
+    }
+
     /// Release a machine after task completion.
     ///
     /// Marks the machine as `reverting` and spawns an async revert.

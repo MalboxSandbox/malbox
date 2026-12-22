@@ -102,6 +102,7 @@ impl Identify for FakeIdentify {
             Some("zip") => ("archive/zip", "application/zip"),
             Some("exe") => ("executable/windows/pe32", "application/x-dosexec"),
             Some("sh") => ("code/shell", "text/x-shellscript"),
+            Some("pcap") => ("network/pcap", "application/vnd.tcpdump.pcap"),
             _ => ("text/plain", "text/plain"),
         };
         Identification {
@@ -814,6 +815,57 @@ async fn self_extraction_breaks_loop() {
     assert_eq!(edges[0].parent_artifact_id, all[0].id);
     assert_eq!(edges[0].child_artifact_id, all[0].id);
     assert_eq!(host.calls("extractor", "a.zip"), 1);
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn retried_detonation_admits_only_the_successful_capture() {
+    let Some(env) = Env::new(|c| c.max_attempts = 2).await else {
+        return;
+    };
+    let lease = env.seed_machine().await;
+    let host = FakeHostRunner::new(|_, _, _| Reply::Outputs(vec![]));
+    let first = std::sync::atomic::AtomicBool::new(true);
+    let runner = FakeDetonationRunner::slots(lease, 1, move |_| {
+        let retry = first.swap(false, std::sync::atomic::Ordering::Relaxed);
+        let payload = if retry { b"first" } else { b"final" };
+        vec![
+            PluginOutputs {
+                plugin: "malbox.detonation".into(),
+                result: Ok(vec![
+                    report("malbox.detonation", &[]),
+                    artifact("network.pcap", payload, ArtifactRelation::Pcap),
+                ]),
+            },
+            PluginOutputs {
+                plugin: "mon".into(),
+                result: if retry {
+                    Err(JobRunError::Timeout("collector timeout".into()))
+                } else {
+                    Ok(vec![])
+                },
+            },
+        ]
+    });
+    let routing = routing(
+        vec![spec("network", Stage::Post, "network/pcap")],
+        vec![profile("dyn", "executable/.*")],
+    );
+    let run = env.start(routing, Arc::clone(&host), runner).await;
+    let id = env
+        .submit(&run, b"MZ retries", "r.exe", SubmissionParams::default())
+        .await;
+
+    assert_eq!(env.wait_terminal(id).await.status, TaskState::Completed);
+    let edges = artifacts::fetch_task_edges(env.pool(), id).await.unwrap();
+    assert_eq!(
+        edges.len(),
+        1,
+        "failed attempts must not leave capture edges"
+    );
+    let arts = env.artifacts(id).await;
+    assert_eq!(arts["network.pcap"].sha256, hashing::get_sha256(b"final"));
+    assert_eq!(host.calls("network", "network.pcap"), 1);
     env.finish(run).await;
 }
 

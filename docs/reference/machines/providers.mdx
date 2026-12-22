@@ -13,7 +13,7 @@ The `[providers]` section names enabled providers in `enabled` and can select a 
 
 ## libvirt
 
-The libvirt provider manages VMs through the libvirt API. It requires the daemon's `provider-libvirt` feature and supports **Allocate**, **Snapshot** and **Clone**.
+The libvirt provider manages VMs through the libvirt API. It requires the daemon's `provider-libvirt` feature and supports **Allocate**, **Snapshot**, **Clone** and **PacketCapture**.
 
 ```toml
 [providers.libvirt]
@@ -24,6 +24,44 @@ uri = "qemu:///system"
 | --- | --- | --- | --- |
 | `uri` | Yes | None | Libvirt connection URI. |
 | `storage_pool` | No | `"default"` | Storage pool holding machine disks. |
+| `capture` | No | disabled | Optional table for [packet capture](#packet-capture). |
+
+### Packet capture
+
+With capture enabled, the provider records each detonation's network traffic with tcpdump on the VM's tap device: the `<target dev>` of the running domain `malbox-<machine id>`, such as `vnet7`. The daemon must run on the libvirt host so tcpdump can access that device. Capture starts before the sample is launched and stops when observation ends or the size limit is reached.
+
+```toml
+[providers.libvirt.capture]
+enabled = true
+tcpdump = "/usr/bin/tcpdump"
+max_bytes = 67108864
+```
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `enabled` | `false` | Capture each detonation's traffic. |
+| `tcpdump` | `"tcpdump"` | tcpdump executable, a path or a name searched on `PATH`. |
+| `max_bytes` | `67108864` (64 MiB) | Hard limit including the 24-byte pcap header. Only complete packets that fit are saved. |
+
+Keep `max_bytes` below `[orchestration] max_file_size` (100 MiB by default) so even a truncated capture qualifies for analysis.
+
+The daemon runs without capabilities, so give them to tcpdump instead:
+
+```bash
+sudo setcap cap_net_raw,cap_net_admin=eip /usr/bin/tcpdump
+```
+
+The capture is stored as `network.pcap`, a child artifact of the detonated sample with relation `pcap` and type `network/pcap`, and is analysed like other artifacts. The `Detonation lifecycle` report's timeline gets a `capture` entry:
+
+| Entry | Meaning |
+| --- | --- |
+| `capture: <N> bytes from <interface>` | The capture was stored. ` (truncated at the size limit)` is appended when `max_bytes` stopped it. |
+| `capture: no packets` | No packet was captured; nothing is stored. The truncation note is appended if no packet fit. |
+| `capture: failed: <error>` | The capture didn't start or stop cleanly, for example because tcpdump lacks permission or exited early. No partial capture is stored. |
+
+A failed capture never stops the detonation.
+
+While a capture runs, the daemon writes it to `<data_dir>/captures/` ([storage paths](/reference/configuration/storage)) and deletes it once it has been stored or discarded. On start, the daemon removes captures left there by a previous run.
 
 ## container
 
@@ -116,6 +154,7 @@ Providers implement capability traits. **Allocate** is mandatory; the other capa
 | `Clone` | No | Clone an existing machine into a new instance. | Yes | No |
 | `Migrate` | No | Move machines between hosts. | No | No |
 | `GuestAccess` | No | Transfer files and execute commands inside a guest. | No | Yes |
+| `PacketCapture` | No | Capture a machine's network traffic into a pcap file for one detonation. | Yes | No |
 
 `ProviderHandle` wraps the trait objects for a provider's supported capabilities. The `malbox_machinery::register_provider!` macro creates the handle and registers `ProviderMetadata` through the `inventory` crate at compile time. Metadata contains the provider name and a factory that creates a handle from provider-specific TOML configuration. Provider implementations can live in their own crates, but must be compiled into the daemon to be available.
 

@@ -19,7 +19,7 @@ use crate::cache::{host_job_key, is_cacheable};
 use crate::config::{secs_from_now, to_i64};
 use crate::coordinator::Command;
 use crate::error::{Result, SchedulerError};
-use crate::ingest::{IngestContext, IngestSummary, ingest_outputs};
+use crate::ingest::{IngestContext, IngestSummary, ingest_outputs, is_report};
 use crate::live::LiveEvent;
 use crate::plan::JobKindPlan;
 use crate::routing::AnalyzerSpec;
@@ -193,21 +193,19 @@ async fn finish_inner(
     let (launch_entries, per_plugin): (Vec<_>, Vec<_>) = per_plugin
         .into_iter()
         .partition(|p| p.plugin == DETONATION_REPORT_PLUGIN);
-    // The session's own report is kept whatever the plugins ended with.
-    let mut summary = IngestSummary::default();
-    let mut launch_error = None;
-    for entry in launch_entries {
-        match entry.result {
-            Ok(outputs) => {
-                summary.merge(ingest_outputs(core, ctx, DETONATION_REPORT_PLUGIN, outputs).await?);
-            }
-            Err(e) => {
-                launch_error.get_or_insert_with(|| e.to_string());
-            }
-        }
-    }
-
     let any_ok = per_plugin.is_empty() || per_plugin.iter().any(|p| p.result.is_ok());
+    let launch_error = launch_entries
+        .iter()
+        .find_map(|p| p.result.as_ref().err().map(ToString::to_string));
+    let mut summary = IngestSummary::default();
+    for mut outputs in launch_entries.into_iter().filter_map(|p| p.result.ok()) {
+        // Keep the lifecycle report even on failure. A retry reuses this job ID
+        // but drops the admission summary, so it must not inherit capture edges.
+        if !any_ok || launch_error.is_some() {
+            outputs.retain(is_report);
+        }
+        summary.merge(ingest_outputs(core, ctx, DETONATION_REPORT_PLUGIN, outputs).await?);
+    }
     if !any_ok {
         if per_plugin
             .iter()

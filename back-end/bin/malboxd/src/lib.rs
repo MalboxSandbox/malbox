@@ -138,6 +138,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
             Arc::clone(&plugin_manager),
             Arc::clone(&machine_pool),
             transport,
+            config.paths.data_dir.join("captures"),
             shutdown_token.child_token(),
         )
         .await

@@ -106,7 +106,7 @@ fn is_control(o: &PluginOutput, name: &str) -> bool {
     o.artifact.is_none() && o.format == OutputFormat::Json && o.result_name == name
 }
 
-fn is_report(o: &PluginOutput) -> bool {
+pub(crate) fn is_report(o: &PluginOutput) -> bool {
     is_control(o, REPORT_RESULT_NAME)
 }
 
