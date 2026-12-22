@@ -261,7 +261,7 @@ capabilities = ["suspend"]
 | `helper` | table | No | Map each supported guest platform (`linux-x64`, `windows-x64`) to a helper executable within the plugin directory. Requires a guest plugin and `[plugin] api`. A plugin with a helper creates the process. |
 | `wrap` | `string[]` | No | Guest plugins only. Prepend these arguments to the launch command whenever the plugin participates, so the sample runs under the plugin's tool. |
 | `capabilities` | `string[]` | No | Additional [process creator capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities) the plugin guarantees when it creates the sample process. All may declare `suspend`; host plugins may also declare `pid`. Guest plugins already provide `pid`. Only plugins with a helper may list `exit` and `kill`, which they provide automatically. |
-| `attach` | `string` | No | Guest plugins without a helper only. `"optional"` (default) or `"required"`. With `"required"`, the launch fails if the plugin's `SampleCreated` handler returns an error or doesn't answer within 10 seconds. Added in plugin API 3.3. See [Required attach](#required-attach). |
+| `attach` | `string` | No | Guest plugins without a helper only. `"optional"` (default) or `"required"`. With `"required"`, the launch fails if the plugin's `SampleCreated` handler returns an error or does not answer within 10 seconds. Added in plugin API 3.3. See [Required attach](#required-attach). |
 
 The `hooks` key from earlier releases has been removed; manifests that still contain it are rejected with ``unknown field `hooks` ``. WASM plugins cannot declare `[detonation]`.
 
@@ -317,7 +317,7 @@ A guest plugin that needs more than its executable, such as a tool it runs or a 
 
 - `malbox daemon plugin package` and source installs preserve the declared relative path and all its contents, including subdirectories named `dist` or `target`. For `assets = "tools/data"`, the installed path is `<plugins.directory>/<name>/tools/data/`. With an [`assets.lock`](#pinned-asset-downloads), the directory is downloaded instead. Without either, the build fails with `assets directory <assets> not found and no assets.lock to fetch it from`.
 - Provisioning checks the installed assets before starting the run. If they are missing or unsafe, the request returns `400 Bad Request`. Reinstall the plugin with its complete asset directory before retrying.
-- Provisioning copies it into the guest as `assets\` (Windows) or `assets/` (Linux) next to the plugin executable. This also applies when a [build preset](/reference/guest-plugins/build-presets) deploys a variant of the executable.
+- Provisioning copies the directory into the guest as `assets\` (Windows) or `assets/` (Linux) next to the plugin executable. This also applies when a [build preset](/reference/guest-plugins/build-presets) deploys a variant of the executable.
 - At runtime, the Rust SDK's `malbox::guest_assets_dir()` returns that directory, or `None` when it is absent.
 
 The daemon rejects an `assets` value with these errors:

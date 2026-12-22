@@ -57,7 +57,7 @@ The capture is stored as `network.pcap`, a child artifact of the detonated sampl
 | --- | --- |
 | `capture: <N> bytes from <interface>` | The capture was stored. ` (truncated at the size limit)` is appended when `max_bytes` stopped it. |
 | `capture: no packets` | No packet was captured; nothing is stored. The truncation note is appended if no packet fit. |
-| `capture: failed: <error>` | The capture didn't start or stop cleanly, for example because tcpdump lacks permission or exited early. No partial capture is stored. |
+| `capture: failed: <error>` | The capture did not start or stop cleanly, for example because tcpdump lacks permission or exited early. No partial capture is stored. |
 
 A failed capture never stops the detonation.
 
