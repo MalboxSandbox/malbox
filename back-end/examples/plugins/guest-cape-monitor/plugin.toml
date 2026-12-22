@@ -1,0 +1,158 @@
+[plugin]
+name = "guest-cape-monitor"
+version = "0.1.0"
+description = "CAPEv2 analyzer and capemon attached to the sample: API calls, unpacked payloads, dropped files"
+authors = ["Malbox Team"]
+type = "guest"
+# Quiet build preset builds carry no info record; the API comes from here.
+api = "3.3"
+
+[build]
+platforms = ["windows-x64"]
+# Filled by back-end/scripts/fetch-plugin-assets.sh from assets.lock: CAPE's
+# analyzer/windows tree at the pinned commit plus the malbox_attach package.
+assets = "assets"
+
+[runtime]
+state = "ephemeral"
+execution = "exclusive"
+log_filter = "info"
+analysis_timeout = 300
+
+[runtime.stash]
+threshold_bytes = 1048576
+ttl_secs = 120
+
+[runtime.auto_collect.artifacts]
+enabled = false
+
+# capemon must be in the sample before it runs: a failed or late attach kills
+# the suspended sample and fails the launch.
+[detonation]
+attach = "required"
+
+[parameters.cape_options]
+type = "list"
+default = []
+description = "Extra CAPE analysis options, key=value (free, manual and package are refused)"
+
+[parameters.aux_screenshots]
+type = "bool"
+default = true
+description = "CAPE auxiliary module: screenshots"
+
+[parameters.aux_human]
+type = "bool"
+default = true
+description = "CAPE auxiliary module: simulated user interaction"
+
+[parameters.aux_amsi_etw]
+type = "bool"
+default = false
+description = "CAPE auxiliary module: AMSI ETW (needs pywintrace)"
+
+[parameters.aux_dns_etw]
+type = "bool"
+default = false
+description = "CAPE auxiliary module: DNS ETW (needs pywintrace)"
+
+[parameters.aux_wmi_etw]
+type = "bool"
+default = false
+description = "CAPE auxiliary module: WMI ETW (needs pywintrace)"
+
+[parameters.aux_tlsdump]
+type = "bool"
+default = true
+description = "CAPE auxiliary module: TLS master secrets from lsass"
+
+[parameters.aux_sslkeylogfile]
+type = "bool"
+default = false
+description = "CAPE auxiliary module: SSLKEYLOGFILE collection"
+
+[parameters.aux_js_console]
+type = "bool"
+default = false
+description = "CAPE auxiliary module: Node.js, Bun and Deno script logging"
+
+[parameters.aux_disguise]
+type = "bool"
+default = true
+description = "CAPE auxiliary module: hide analysis artefacts in the guest"
+
+[parameters.terminate_processes]
+type = "bool"
+default = false
+description = "CAPE terminate_processes flag"
+
+[parameters.analyze_procdumps]
+type = "bool"
+default = true
+description = "Analyse procdump/ process dumps as unpacked artifacts"
+
+[parameters.attach_deadline_ms]
+type = "int"
+default = 8000
+scope = "admin"
+description = "How long SampleCreated waits for capemon to report from the sample (below the daemon's 10 s)"
+
+[parameters.python_path]
+type = "string"
+default = "C:\\Python314\\python.exe"
+scope = "admin"
+description = "Python interpreter for the analyzer"
+
+[parameters.analyzer_root]
+type = "string"
+default = "C:\\"
+scope = "admin"
+description = "Parent directory of the randomly named analyzer copy"
+
+[parameters.upload_max_mb]
+type = "int"
+default = 100
+scope = "admin"
+description = "Largest single upload kept, MiB; larger uploads are truncated"
+
+[parameters.total_max_mb]
+type = "int"
+default = 1024
+scope = "admin"
+description = "Most bytes stored from the analyzer per detonation, MiB (also bounded by the task's storage budget)"
+
+[parameters.max_connections]
+type = "int"
+default = 64
+scope = "admin"
+description = "Concurrent resultserver connections"
+
+[parameters.arm_timeout_secs]
+type = "int"
+default = 30
+scope = "admin"
+description = "How long DetonationStarted waits for the analyzer to arm"
+
+[parameters.finish_grace_secs]
+type = "int"
+default = 60
+scope = "admin"
+description = "Seconds to allow the analyzer to finish uploads and exit after DetonationStopped"
+
+[parameters.max_bundle_mb]
+type = "int"
+default = 240
+scope = "admin"
+description = "Largest cape/logs bundle to push in MiB (also capped at 256 MiB and the remaining task budget)"
+
+[results.report]
+description = "Analyzer status, monitored processes and upload counters"
+user_visible = true
+display_name = "CAPE Monitor"
+render = "report"
+
+[results.cape_status]
+description = "Analyzer status, monitored pids, upload counters and pushed artifacts"
+user_visible = true
+display_name = "CAPE Status"
+render = "json"

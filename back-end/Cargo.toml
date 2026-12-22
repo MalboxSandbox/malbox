@@ -20,6 +20,7 @@ exclude = [
     "examples/plugins/malbox-container-tools",
     "examples/plugins/guest-rustinel",
     "examples/plugins/guest-hollows-hunter",
+    "examples/plugins/guest-cape-monitor",
     "examples/plugins/wasm-entropy",
     "examples/plugins/wasm-malwarebazaar",
     "examples/plugins/wasm-malwarebazaar-fetch",

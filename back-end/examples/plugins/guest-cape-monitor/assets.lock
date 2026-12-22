@@ -1,0 +1,2 @@
+targz	https://github.com/kevoreilly/CAPEv2/archive/358794afa1c664152fb6ad56650b364f584d3134.tar.gz	6d1f51efa96249209b30561a6ab4bbe0252f2e1df5b31136974249c72d5a277b	CAPEv2-358794afa1c664152fb6ad56650b364f584d3134/analyzer/windows	analyzer
+local	-	-	cape/malbox_attach.py	analyzer/modules/packages/malbox_attach.py
