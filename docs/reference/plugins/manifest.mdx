@@ -313,9 +313,9 @@ A non-guest plugin that sets `platforms` is rejected with `[build] platforms is 
 
 ### Guest plugin assets
 
-A guest plugin that needs more than its executable, such as a tool it runs or a configuration file, declares a directory with `[build] assets`. The directory must exist and contain only regular files and directories. Neither the path to the directory nor anything inside it may be a symbolic link.
+A guest plugin that needs more than its executable, such as a tool it runs or a configuration file, declares a directory with `[build] assets`. Unless the plugin has an [`assets.lock`](#pinned-asset-downloads), the directory must exist. It may contain only regular files and directories. Neither the path to the directory nor anything inside it may be a symbolic link.
 
-- `malbox daemon plugin package` and source installs preserve the declared relative path and all its contents, including subdirectories named `dist` or `target`. For `assets = "tools/data"`, the installed path is `<plugins.directory>/<name>/tools/data/`. If the directory is missing, the build fails with `assets directory <assets> not found; run back-end/scripts/fetch-plugin-assets.sh <plugin dir>`.
+- `malbox daemon plugin package` and source installs preserve the declared relative path and all its contents, including subdirectories named `dist` or `target`. For `assets = "tools/data"`, the installed path is `<plugins.directory>/<name>/tools/data/`. With an [`assets.lock`](#pinned-asset-downloads), the directory is downloaded instead. Without either, the build fails with `assets directory <assets> not found and no assets.lock to fetch it from`.
 - Provisioning checks the installed assets before starting the run. If they are missing or unsafe, the request returns `400 Bad Request`. Reinstall the plugin with its complete asset directory before retrying.
 - Provisioning copies it into the guest as `assets\` (Windows) or `assets/` (Linux) next to the plugin executable. This also applies when a [build preset](/reference/guest-plugins/build-presets) deploys a variant of the executable.
 - At runtime, the Rust SDK's `malbox::guest_assets_dir()` returns that directory, or `None` when it is absent.
@@ -326,16 +326,18 @@ The daemon rejects an `assets` value with these errors:
 - set by a guest plugin with a launch helper: `[build] assets is not valid for guest plugins with a helper`;
 - not a relative path inside the plugin directory: `[build] assets must be a relative path inside the plugin directory`.
 
-To keep third-party binaries out of your repository, list them in an `assets.lock` file in the plugin directory and add `/assets/` to `.gitignore`. Then run `back-end/scripts/fetch-plugin-assets.sh <plugin dir>` before you package or install the plugin. The script deletes `assets/` and recreates it from the lock file. Each line has five tab-separated fields, `kind url sha256 member dest`, and lines starting with `#` are comments:
+#### Pinned asset downloads
+
+To keep third-party binaries out of your repository, list them in an `assets.lock` file next to `plugin.toml`. `malbox daemon plugin package`, local installs and installs from source then build the assets directory from the lock file, ignoring any copy in the plugin directory. Each line has five tab-separated fields, `kind url sha256 member dest`, and lines starting with `#` are comments:
 
 | `kind` | Action |
 |--------|--------|
-| `file` | Download `url` to `assets/<dest>`. |
-| `zip` | Download, then extract the single file `member` to `assets/<dest>`. |
-| `targz` | Download, then extract the directory `member` recursively to `assets/<dest>/`. |
-| `local` | Copy `<plugin dir>/<member>` to `assets/<dest>`. `url` and `sha256` are `-`. |
+| `file` | Download `url` to `<assets>/<dest>`. `member` is `-`. |
+| `zip` | Download, then extract the single file `member` to `<assets>/<dest>`. |
+| `targz` | Download, then extract the directory `member` recursively to `<assets>/<dest>/`. |
+| `local` | Copy `<plugin dir>/<member>` to `<assets>/<dest>`. `url` and `sha256` are `-`. |
 
-Every download is checked against its `sha256`, and a mismatch stops the script with `checksum mismatch for <url>`.
+URLs must be `https://` (or `file://`). Every download is checked against its `sha256`; a mismatch fails the build with `<url>: expected sha256 <sha256>, got <actual>`. `dest` and `member` must be relative paths without `..`, archives may only contain regular files and directories, and each download or extracted member is limited to 1 GiB.
 
 ```text
 zip	https://example.org/tool-1.0.zip	<sha256>	tool-1.0/tool.exe	tool.exe

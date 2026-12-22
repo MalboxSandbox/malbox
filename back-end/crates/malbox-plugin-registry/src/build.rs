@@ -4,6 +4,7 @@
 //! and local installs: [`build_target`] stages what one [`Target`] of the
 //! plugin consists of.
 
+use crate::assets_lock;
 use crate::error::{RegistryError, Result};
 use crate::source::{
     BuildSystem, check_assets_root, check_tool, copy_dir_contents, detect_build_system,
@@ -202,24 +203,29 @@ pub(crate) fn stage_file(file: &Path, staged: &Path, relative: &Path) -> Result<
     Ok(())
 }
 
-/// Copy a guest plugin's `[build] assets` directory from `source_dir` into
-/// `staged`; nothing for plugins without one.
-pub(crate) fn stage_assets(
+/// Stage a guest plugin's `[build] assets` directory into `staged`: fetched
+/// from `assets.lock` when the plugin has one, else copied from `source_dir`.
+/// Nothing for plugins without assets.
+pub(crate) async fn stage_assets(
     source_dir: &Path,
     manifest: &PluginManifest,
     staged: &Path,
+    observer: &dyn ProgressObserver,
 ) -> Result<()> {
     let Some(assets) = manifest.build.as_ref().and_then(|b| b.assets.as_deref()) else {
         return Ok(());
     };
+    if source_dir.join(assets_lock::LOCK_FILE).is_file() {
+        return assets_lock::fill(source_dir, &staged.join(assets), observer).await;
+    }
     let src = source_dir.join(assets);
     match check_assets_root(&src) {
         Err(RegistryError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
             return Err(failed(
                 manifest,
                 format!(
-                    "assets directory {assets} not found; run back-end/scripts/fetch-plugin-assets.sh {}",
-                    source_dir.display()
+                    "assets directory {assets} not found and no {} to fetch it from",
+                    assets_lock::LOCK_FILE
                 ),
             ));
         }
@@ -347,7 +353,7 @@ impl Job<'_> {
             set_executable(&staged.join(&relative))?;
         }
         if self.kind == PackageKind::GuestAgent {
-            stage_assets(self.source_dir, self.manifest, staged)?;
+            stage_assets(self.source_dir, self.manifest, staged, self.observer).await?;
         }
         Ok(detail)
     }

@@ -22,6 +22,7 @@ tempfile = { workspace = true }
 chrono = { workspace = true }
 flate2 = "1"
 tar = "0.4"
+zip = { version = "9.9", default-features = false, features = ["deflate"] }
 which = "8"
 directories = "6.0.0"
 

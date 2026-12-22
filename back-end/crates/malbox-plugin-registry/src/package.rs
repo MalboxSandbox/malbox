@@ -251,7 +251,10 @@ async fn package_target(
     let tmp = tempfile::tempdir()?;
     let staged = tmp.path().join(name);
     if let Some(artifact) = opts.artifacts.get(&target) {
-        stage_prebuilt(source_dir, manifest, kind, target, artifact, &staged)?;
+        stage_prebuilt(
+            source_dir, manifest, kind, target, artifact, &staged, observer,
+        )
+        .await?;
     } else {
         let build_opts = BuildOptions {
             cpp_sdk: &opts.cpp_sdk,
@@ -296,13 +299,14 @@ async fn package_target(
 }
 
 /// Stage `plugin.toml` and the already-built `artifact` of `target`.
-fn stage_prebuilt(
+async fn stage_prebuilt(
     source_dir: &Path,
     manifest: &PluginManifest,
     kind: PackageKind,
     target: Target,
     artifact: &Path,
     staged: &Path,
+    observer: &dyn ProgressObserver,
 ) -> Result<()> {
     let relative = match kind {
         PackageKind::Wasm | PackageKind::HostNative | PackageKind::GuestAgent => {
@@ -328,7 +332,7 @@ fn stage_prebuilt(
         set_executable(&staged.join(&relative))?;
     }
     if kind == PackageKind::GuestAgent {
-        stage_assets(source_dir, manifest, staged)?;
+        stage_assets(source_dir, manifest, staged, observer).await?;
     }
     Ok(())
 }

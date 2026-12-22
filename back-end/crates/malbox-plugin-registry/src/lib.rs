@@ -1,6 +1,7 @@
 //! Discovery, packaging, installation, update and removal of malbox plugins
 //! from plugin registries, GitHub releases, or local directories.
 
+mod assets_lock;
 pub mod build;
 pub mod catalog;
 /// Datasets of host plugins, downloaded and pinned at install time.

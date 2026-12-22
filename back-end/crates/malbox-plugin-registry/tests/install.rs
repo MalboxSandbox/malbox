@@ -125,9 +125,8 @@ async fn guest_assets_are_installed_next_to_the_binary() {
     write_guest_plugin(&source, "\n[build]\nassets = \"assets\"\n", &["agent.exe"]);
     let err = install_guest(&tmp, &source).await.unwrap_err();
     assert!(
-        err.to_string().contains(
-            "assets directory assets not found; run back-end/scripts/fetch-plugin-assets.sh"
-        ),
+        err.to_string()
+            .contains("assets directory assets not found and no assets.lock to fetch it from"),
         "{err}"
     );
 

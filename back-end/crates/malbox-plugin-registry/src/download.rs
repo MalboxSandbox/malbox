@@ -63,12 +63,15 @@ fn oversized(asset: &PinnedAsset, source: &str) -> RegistryError {
     ))
 }
 
-/// GET `url`, refusing more than `asset.size` bytes; `None` on 404.
+/// GET `url`, refusing more than `limit` bytes with `too_large`; `None` on
+/// 404. Progress is reported under `label`.
 async fn http_get(
     client: &reqwest::Client,
     url: &str,
-    asset: &PinnedAsset,
+    limit: u64,
+    label: &str,
     observer: &dyn ProgressObserver,
+    too_large: impl Fn() -> RegistryError,
 ) -> Result<Option<Vec<u8>>> {
     let response = client.get(url).send().await?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
@@ -76,20 +79,75 @@ async fn http_get(
     }
     let mut response = response.error_for_status()?;
     let total = response.content_length();
-    if total.is_some_and(|total| total > asset.size) {
-        return Err(oversized(asset, url));
+    if total.is_some_and(|total| total > limit) {
+        return Err(too_large());
     }
-    let mut bytes = Vec::with_capacity(usize::try_from(asset.size).unwrap_or(0));
+    // The announced length is the server's claim: never preallocate past it or the limit.
+    let capacity = total.unwrap_or(0).min(limit);
+    let mut bytes = Vec::with_capacity(usize::try_from(capacity).unwrap_or(0));
     let mut done = 0u64;
     while let Some(chunk) = response.chunk().await? {
-        done += u64::try_from(chunk.len()).unwrap_or(u64::MAX);
-        if done > asset.size {
-            return Err(oversized(asset, url));
+        done = done.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+        if done > limit {
+            return Err(too_large());
         }
         bytes.extend_from_slice(&chunk);
-        observer.download_progress(done, total, LABEL);
+        observer.download_progress(done, total, label);
     }
     Ok(Some(bytes))
+}
+
+/// Download `url` (`https://`, or `file://` for local builds), refusing more
+/// than `limit` bytes, and check it against `sha256`. Progress is reported
+/// under `label`.
+///
+/// # Errors
+///
+/// [`RegistryError::ChecksumMismatch`] when the content is larger than
+/// `limit` or its hash differs, [`RegistryError::AssetNotFound`] on 404,
+/// [`RegistryError::InvalidMetadata`] for another URL scheme, and network or
+/// I/O errors.
+pub(crate) async fn fetch_hashed(
+    url: &str,
+    sha256: &str,
+    limit: u64,
+    label: &str,
+    observer: &dyn ProgressObserver,
+) -> Result<Vec<u8>> {
+    let too_large = || RegistryError::ChecksumMismatch(format!("{url}: larger than {limit} bytes"));
+    let bytes = if url.starts_with("https://") {
+        http_get(&http_client()?, url, limit, label, observer, too_large)
+            .await?
+            .ok_or_else(|| RegistryError::AssetNotFound(url.to_string()))?
+    } else if url.starts_with("file://") {
+        let path = reqwest::Url::parse(url)
+            .ok()
+            .and_then(|parsed| parsed.to_file_path().ok())
+            .ok_or_else(|| RegistryError::InvalidMetadata {
+                what: format!("URL {url}"),
+                reason: "not a valid file:// URL".to_string(),
+            })?;
+        let mut bytes = Vec::new();
+        std::fs::File::open(&path)
+            .and_then(|file| file.take(limit.saturating_add(1)).read_to_end(&mut bytes))
+            .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
+            return Err(too_large());
+        }
+        bytes
+    } else {
+        return Err(RegistryError::InvalidMetadata {
+            what: format!("URL {url}"),
+            reason: "only https:// and file:// URLs are accepted".to_string(),
+        });
+    };
+    let actual = sha256_hex(&bytes);
+    if actual != sha256 {
+        return Err(RegistryError::ChecksumMismatch(format!(
+            "{url}: expected sha256 {sha256}, got {actual}"
+        )));
+    }
+    Ok(bytes)
 }
 
 /// Read `path`, refusing more than `asset.size` bytes; `None` when it does
@@ -145,7 +203,10 @@ pub(crate) async fn fetch_pinned(
     let mirrored = match mirror {
         Some(mirror) if mirror.starts_with("http") => {
             let url = format!("{}/{}", mirror.trim_end_matches('/'), asset.sha256);
-            http_get(&http_client()?, &url, asset, observer).await?
+            http_get(&http_client()?, &url, asset.size, LABEL, observer, || {
+                oversized(asset, &url)
+            })
+            .await?
         }
         Some(mirror) => read_bounded(&Path::new(mirror).join(&asset.sha256), asset)?,
         None => None,
@@ -153,9 +214,16 @@ pub(crate) async fn fetch_pinned(
     let bytes = if let Some(bytes) = mirrored {
         bytes
     } else if asset.url.starts_with("https://") {
-        http_get(&http_client()?, &asset.url, asset, observer)
-            .await?
-            .ok_or_else(|| RegistryError::AssetNotFound(asset.url.clone()))?
+        http_get(
+            &http_client()?,
+            &asset.url,
+            asset.size,
+            LABEL,
+            observer,
+            || oversized(asset, &asset.url),
+        )
+        .await?
+        .ok_or_else(|| RegistryError::AssetNotFound(asset.url.clone()))?
     } else if asset.url.starts_with("file://") {
         if file_urls == FileUrls::Refuse {
             return Err(invalid(
