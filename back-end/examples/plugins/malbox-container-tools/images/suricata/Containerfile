@@ -1,0 +1,20 @@
+# Suricata (OISF stable PPA) with ET Open baked in, for malbox-container-tools.
+# Build with ./build-image.sh. The rule set is the one suricata-update fetched
+# at build time (date in /opt/malbox-rules-date); refreshing it means
+# rebuilding the image, since ET Open URLs are not versioned.
+FROM docker.io/library/ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends software-properties-common gpg-agent python3 ca-certificates \
+ && add-apt-repository -y ppa:oisf/suricata-stable \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends suricata \
+ && suricata-update --no-test --no-reload \
+ && date -u +%F > /opt/malbox-rules-date \
+ && chmod -R a+rX /var/lib/suricata /etc/suricata \
+ && apt-get purge -y --auto-remove software-properties-common gpg-agent \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --chmod=0755 suricata-report.py /usr/local/bin/suricata-report.py

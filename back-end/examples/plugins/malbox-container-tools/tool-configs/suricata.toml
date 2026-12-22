@@ -1,0 +1,11 @@
+image = "localhost/malbox-tool-suricata:8.0"
+accepts = "network/pcap(ng)?"
+# suricata-report runs `suricata -r` (single runmode, no checksum validation)
+# with the ET Open rules baked into the image and summarises eve.json: alerts
+# (first 500 by time), DNS, HTTP and TLS. A failing Suricata run is listed in
+# the report's errors; see images/suricata/suricata-report.py.
+command = ["python3", "/usr/local/bin/suricata-report.py", "{sample}", "{out}"]
+output = { from = "stdout", format = "json", filter = "suricata.jq" }
+# Loading ET Open (~60k rules) dominates: ~30-60 s and ~1 GiB before the first packet.
+timeout_secs = 600
+memory_mb = 2048

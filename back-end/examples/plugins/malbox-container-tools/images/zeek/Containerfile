@@ -1,0 +1,11 @@
+# Zeek for malbox-container-tools. Build with ./build-image.sh.
+ARG ZEEK_VERSION=9.0.2
+FROM docker.io/zeek/zeek:${ZEEK_VERSION}
+
+ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --chmod=0755 zeek-report.py /usr/local/bin/zeek-report.py

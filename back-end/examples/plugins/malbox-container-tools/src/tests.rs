@@ -212,8 +212,8 @@ fn shipped_tool_files_are_valid() {
     assert_eq!(
         names,
         [
-            "capa", "die", "elf", "email", "exiftool", "floss", "oletools", "pdf", "pe", "upx",
-            "yara"
+            "capa", "die", "elf", "email", "exiftool", "floss", "oletools", "pdf", "pe",
+            "suricata", "upx", "yara", "zeek"
         ]
     );
     assert!(
@@ -247,6 +247,14 @@ fn shipped_tool_files_are_valid() {
     assert_eq!(routed("document/pdf"), ["exiftool", "pdf", "yara"]);
     assert_eq!(routed("document/email"), ["email", "exiftool", "yara"]);
     assert_eq!(routed("archive/zip"), ["die", "exiftool", "yara"]);
+    assert_eq!(
+        routed("network/pcap"),
+        ["exiftool", "suricata", "yara", "zeek"]
+    );
+    assert_eq!(
+        routed("network/pcapng"),
+        ["exiftool", "suricata", "yara", "zeek"]
+    );
     for name in ["capa", "yara"] {
         let tool = tools.iter().find(|t| t.name == name).unwrap();
         assert_eq!(tool.file.data["rules"].archive, DatasetArchive::TarGz);

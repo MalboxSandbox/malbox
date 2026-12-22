@@ -70,9 +70,11 @@ fn every_filter_section_has_a_well_known_topic() {
     yara_filter_produces_a_report();
     pe_filter_produces_a_report();
     floss_filter_produces_a_report();
+    suricata_filter_produces_a_report();
+    zeek_filter_produces_a_report();
     let seen = SECTION_TOPICS.with_borrow_mut(std::mem::take);
     let tools: std::collections::HashSet<_> = seen.iter().map(|(t, ..)| t.as_str()).collect();
-    assert_eq!(tools.len(), 11, "every filter ran: {tools:?}");
+    assert_eq!(tools.len(), 13, "every filter ran: {tools:?}");
     for (tool, id, topic) in &seen {
         assert!(
             topic.as_deref().is_some_and(|t| TOPICS.contains(&t)),
@@ -1408,6 +1410,198 @@ fn pdf_filter_produces_a_report() {
             .iter()
             .any(|p| p.key == "Empty user password" && p.value == "no")
     );
+}
+
+/// `(kind, value)` of every indicator of `report`.
+fn indicator_pairs(report: &malbox::Report) -> Vec<(String, &str)> {
+    report
+        .indicators
+        .iter()
+        .map(|i| (i.kind.to_string(), i.value.as_str()))
+        .collect()
+}
+
+/// Output shaped like `suricata-report.py` on a pcap with `alerts`.
+fn suricata_doc(alerts: serde_json::Value, errors: serde_json::Value) -> serde_json::Value {
+    let count = alerts.as_array().map_or(0, Vec::len);
+    json!({
+        "suricata_version": "8.0.9", "rules_date": "2026-12-21", "alert_count": count,
+        "alerts": alerts,
+        "dns": [{"rrname": "evil.example.com", "rrtype": "A", "answers": ["203.0.113.7"]}],
+        "http": [
+            {"hostname": "evil.example.com", "url": "/cmd", "http_method": "GET", "status": 200,
+             "http_user_agent": "test"},
+            {"hostname": null, "url": "/bare", "http_method": "GET", "status": null, "http_user_agent": null}
+        ],
+        "tls": [{"sni": "c2.example.net", "version": "TLS 1.2", "ja3": null}],
+        "errors": errors
+    })
+}
+
+fn suricata_alert(severity: u8, sid: u64, src: &str, dest: &str) -> serde_json::Value {
+    json!({
+        "ts": "2026-12-21T06:53:20.007000+0000", "signature": format!("ET TEST {sid}"),
+        "signature_id": sid, "category": "Potentially Bad Traffic", "severity": severity,
+        "src_ip": src, "src_port": 80, "dest_ip": dest, "dest_port": 40000,
+        "proto": "TCP", "app_proto": "http"
+    })
+}
+
+#[test]
+fn suricata_filter_produces_a_report() {
+    use malbox::report::Classification;
+
+    // A severity-1 alert is malicious; the response-direction alert's remote
+    // source address is an indicator, the sandbox's own address is not.
+    let report = filtered(
+        "suricata",
+        suricata_doc(
+            json!([
+                suricata_alert(2, 2_100_498, "203.0.113.7", "192.168.122.50"),
+                suricata_alert(1, 2_000_001, "192.168.122.50", "198.51.100.9"),
+                suricata_alert(3, 2_000_002, "10.0.0.1", "10.0.0.2")
+            ]),
+            json!([]),
+        ),
+    );
+    assert_eq!(
+        report.summary.as_deref(),
+        Some(
+            "3 Suricata alerts (highest severity 1), 1 DNS names, 2 HTTP requests, 1 TLS sessions"
+        )
+    );
+    let verdict = report.verdict.as_ref().expect("verdict");
+    assert_eq!(verdict.classification, Classification::Malicious);
+    assert_eq!(verdict.score, Some(80));
+    let indicators = indicator_pairs(&report);
+    for expected in [
+        ("network.ipv4", "203.0.113.7"),
+        ("network.ipv4", "198.51.100.9"),
+        ("network.domain", "evil.example.com"),
+        ("network.url", "http://evil.example.com/cmd"),
+    ] {
+        assert!(
+            indicators.contains(&(expected.0.into(), expected.1)),
+            "missing {expected:?} in {indicators:?}"
+        );
+    }
+    assert_eq!(indicators.len(), 4, "{indicators:?}");
+    let callouts: Vec<_> = section(&report, "suricata-overview")
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Callout { level, text } => Some((*level, text.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        callouts,
+        [
+            (
+                CalloutLevel::Error,
+                "Suricata alert 2000001: ET TEST 2000001"
+            ),
+            (
+                CalloutLevel::Warn,
+                "Suricata alert 2100498: ET TEST 2100498"
+            )
+        ]
+    );
+    assert_eq!(rows(&report, "suricata-alerts").len(), 3);
+    assert_eq!(
+        rows(&report, "suricata-alerts")[0]["dest"],
+        "192.168.122.50:40000"
+    );
+    let http = rows(&report, "suricata-http");
+    assert_eq!(http[0]["url"], "http://evil.example.com/cmd");
+    assert_eq!(http[1]["url"], "/bare");
+    assert_eq!(rows(&report, "suricata-tls")[0]["sni"], "c2.example.net");
+
+    // Severity 2 at most: suspicious.
+    let report = filtered(
+        "suricata",
+        suricata_doc(
+            json!([suricata_alert(
+                2,
+                2_100_498,
+                "203.0.113.7",
+                "192.168.122.50"
+            )]),
+            json!([]),
+        ),
+    );
+    let verdict = report.verdict.as_ref().expect("verdict");
+    assert_eq!(verdict.classification, Classification::Suspicious);
+    assert_eq!(verdict.score, Some(50));
+
+    // No alerts: no verdict, no alerts section; a failed run is a diagnostic.
+    let report = filtered(
+        "suricata",
+        suricata_doc(json!([]), json!(["suricata exited with 1: bad pcap"])),
+    );
+    assert!(report.verdict.is_none());
+    assert!(
+        report
+            .summary
+            .as_deref()
+            .unwrap()
+            .starts_with("No Suricata alerts")
+    );
+    assert!(report.sections.iter().all(|s| s.id != "suricata-alerts"));
+    assert!(has_note(
+        section(&report, "suricata-errors"),
+        "did not finish"
+    ));
+}
+
+#[test]
+fn zeek_filter_produces_a_report() {
+    let doc = json!({
+        "zeek_version": "9.0.2",
+        "conn": [{"id.orig_h": "192.168.122.50", "id.resp_h": "203.0.113.7", "id.resp_p": 80,
+                  "proto": "tcp", "service": "http", "duration": 0.007, "orig_bytes": 63, "resp_bytes": 104},
+                 {"id.orig_h": "192.168.122.50", "id.resp_h": "203.0.113.8", "id.resp_p": 4444,
+                  "proto": "tcp", "service": null, "duration": null, "orig_bytes": null, "resp_bytes": null}],
+        "conn_total": 7,
+        "dns": [{"query": "evil.example.com", "qtype_name": "A", "rcode_name": "NOERROR",
+                 "answers": ["203.0.113.7"]}],
+        "http": [{"host": "evil.example.com", "uri": "/cmd", "method": "GET", "status_code": 200,
+                  "user_agent": "test"}],
+        "ssl": [{"server_name": "c2.example.net", "version": "TLSv12", "validation_status": "ok"}],
+        "files": [{"mime_type": "text/plain", "sha256": "5e".repeat(32), "filename": null, "total_bytes": 39}],
+        "errors": []
+    });
+    let report = filtered("zeek", doc);
+    assert_eq!(
+        report.summary.as_deref(),
+        Some("7 connections, 1 DNS names, 1 HTTP requests, 1 TLS sessions, 1 files")
+    );
+    assert!(report.verdict.is_none(), "zeek never judges");
+    let indicators = indicator_pairs(&report);
+    assert_eq!(
+        indicators,
+        [
+            ("network.domain".into(), "c2.example.net"),
+            ("network.domain".into(), "evil.example.com"),
+            ("network.url".into(), "http://evil.example.com/cmd")
+        ]
+    );
+    assert!(has_note(
+        section(&report, "zeek-overview"),
+        "only the 2 largest"
+    ));
+    let conn = rows(&report, "zeek-conn");
+    assert_eq!(conn[0]["resp"], "203.0.113.7");
+    assert_eq!(conn[0]["port"], 80);
+    assert_eq!(conn[1]["service"], "");
+    assert_eq!(rows(&report, "zeek-dns")[0]["answers"], "203.0.113.7");
+    assert_eq!(
+        rows(&report, "zeek-http")[0]["url"],
+        "http://evil.example.com/cmd"
+    );
+    assert_eq!(rows(&report, "zeek-ssl")[0]["validation_status"], "ok");
+    assert_eq!(rows(&report, "zeek-files")[0]["total_bytes"], 39);
+    assert!(report.sections.iter().all(|s| s.id != "zeek-errors"));
 }
 
 #[test]

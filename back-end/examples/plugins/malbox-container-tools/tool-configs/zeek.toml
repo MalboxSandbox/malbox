@@ -1,0 +1,8 @@
+image = "localhost/malbox-tool-zeek:9.0.2"
+accepts = "network/pcap(ng)?"
+# zeek-report runs `zeek -C -r` with JSON logs and file hashing in {out} and
+# summarises conn (top 500 by bytes), dns, http, ssl and files logs; see
+# images/zeek/zeek-report.py.
+command = ["python3", "/usr/local/bin/zeek-report.py", "{sample}", "{out}"]
+output = { from = "stdout", format = "json", filter = "zeek.jq" }
+timeout_secs = 600
