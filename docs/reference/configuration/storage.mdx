@@ -9,7 +9,7 @@ This page documents the `[storage]` section of `malbox.toml`. It decides where M
 
 The whole section is optional. Without it, blobs are stored on local disk under the data directory (`[paths] data_dir`, by default `~/.local/share/malbox`).
 
-VM images and plugin logs always stay on local disk.
+[Job logs](/reference/plugins/results#job-logs) are stored as blobs too. VM images always stay on local disk.
 
 ## `[storage]`
 
@@ -28,6 +28,7 @@ Both backends use the same object keys:
 |------|-----|
 | Samples and artifacts | `samples/{sha256[0..2]}/{sha256[2..4]}/{sha256}` |
 | Full plugin reports | `results/{task_id}/{artifact_id}/{plugin_name}/report.json` |
+| Job logs | `job-logs/{task_id}/{job_id}/{sha256}` |
 
 With `local`, the keys are paths relative to the data directory, which is the layout earlier releases used. Existing data needs no migration.
 
@@ -70,8 +71,8 @@ The credentials need these actions:
 | Action | Resource | Used for |
 |--------|----------|----------|
 | `s3:ListBucket` | The bucket (`arn:aws:s3:::malbox`) | Existence checks. Without it, AWS answers `403` instead of `404` for a missing key, so the startup reachability check and sample uploads fail. |
-| `s3:GetObject` | Objects in the bucket (`arn:aws:s3:::malbox/*`) | Reading samples, artifacts, and reports. |
-| `s3:PutObject` | Objects in the bucket (`arn:aws:s3:::malbox/*`) | Storing samples, artifacts, and reports. |
+| `s3:GetObject` | Objects in the bucket (`arn:aws:s3:::malbox/*`) | Reading samples, artifacts, reports, and job logs. |
+| `s3:PutObject` | Objects in the bucket (`arn:aws:s3:::malbox/*`) | Storing samples, artifacts, reports, and job logs. |
 
 Malbox never deletes objects from the bucket, so `s3:DeleteObject` is not needed.
 
