@@ -36,7 +36,7 @@ libc = { version = "0.2", optional = true }
 nix = { version = "0.31", default-features = false, features = ["signal"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", optional = true, features = [
+windows-sys = { version = "0.101", optional = true, features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
