@@ -863,9 +863,15 @@ fn format_megabytes(len: usize) -> String {
 }
 
 /// Unpack a gzip-compressed tarball into `dest`.
+///
+/// Files get the extraction time, not the archive's: release archives store
+/// mtime 0 for reproducibility, and 1970 timestamps break tools that zip the
+/// installed files, such as Ansible's `win_copy` deploying guest plugin assets
+/// (ZIP cannot represent dates before 1980).
 pub(crate) fn extract_tarball(bytes: &[u8], dest: &Path) -> Result<()> {
     let decoder = flate2::read::GzDecoder::new(bytes);
     let mut archive = tar::Archive::new(decoder);
+    archive.set_preserve_mtime(false);
     archive
         .unpack(dest)
         .map_err(|e| RegistryError::InvalidPlugin {
@@ -1173,7 +1179,28 @@ fn hidden_backup_path(dest: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::hidden_backup_path;
+    use super::{extract_tarball, hidden_backup_path};
+    use crate::package::pack_dir;
+
+    #[test]
+    fn extracted_release_files_are_not_dated_before_1980() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let staged = tmp.path().join("staged");
+        std::fs::create_dir_all(staged.join("assets")).expect("mkdir");
+        std::fs::write(staged.join("assets/a.txt"), b"a").expect("write");
+        let archive = tmp.path().join("p.tar.gz");
+        pack_dir(&staged, "p", &archive).expect("pack");
+
+        let out = tmp.path().join("out");
+        extract_tarball(&std::fs::read(&archive).expect("read"), &out).expect("extract");
+
+        let modified = std::fs::metadata(out.join("p/assets/a.txt"))
+            .and_then(|m| m.modified())
+            .expect("mtime");
+        // 1980-01-01T00:00:00Z, the earliest ZIP timestamp.
+        let zip_epoch = std::time::UNIX_EPOCH + std::time::Duration::from_hours(87_648);
+        assert!(modified >= zip_epoch, "{modified:?}");
+    }
 
     #[test]
     fn backup_path_is_hidden_and_skips_taken_names() {
