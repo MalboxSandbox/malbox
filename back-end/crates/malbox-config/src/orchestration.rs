@@ -29,6 +29,10 @@ pub struct OrchestrationConfig {
     pub max_detonations: u32,
     /// Total bytes of artifacts stored per task.
     pub max_total_bytes: u64,
+    /// Bytes of logs stored per job run, plugin-pushed logs and guest log
+    /// streams together. A log that does not fit is truncated, later ones
+    /// are dropped.
+    pub max_job_log_bytes: u64,
     /// Larger artifacts are kept but not analysed.
     pub max_file_size: u64,
     /// Archive siblings staged next to a detonated member, at most.
@@ -76,6 +80,7 @@ impl Default for OrchestrationConfig {
             max_artifacts_per_job: 1000,
             max_detonations: 3,
             max_total_bytes: 2_147_483_648,
+            max_job_log_bytes: 64 << 20,
             max_file_size: 104_857_600,
             detonation_companion_max_files: 64,
             detonation_companion_max_bytes: 268_435_456,

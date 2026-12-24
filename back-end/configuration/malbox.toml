@@ -208,6 +208,7 @@ uri = "qemu:///system"
 # max_artifacts_per_job = 1000         # artifacts (any kind) one job may emit
 # max_detonations = 3
 # max_total_bytes = 2147483648
+# max_job_log_bytes = 67108864         # logs stored per job run
 # max_file_size = 104857600            # larger artifacts are kept but not analysed
 # detonation_companion_max_files = 64      # archive siblings staged next to a detonated member
 # detonation_companion_max_bytes = 268435456

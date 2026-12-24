@@ -10,6 +10,8 @@ pub mod audit;
 pub mod custom_transforms;
 /// Base VM images that machines and snapshots are built from.
 pub mod images;
+/// Diagnostic logs plugins and guests produced per job.
+pub mod job_logs;
 /// Analysis jobs that group a sample's tasks.
 pub mod jobs;
 /// Analysis machines and their lifecycle state.

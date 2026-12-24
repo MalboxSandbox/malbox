@@ -38,6 +38,10 @@ const SAMPLES_DIR: &str = "samples";
 /// Top-level key prefix of plugin reports.
 const RESULTS_DIR: &str = "results";
 
+/// Top-level key prefix of job logs. Not `logs`: `data_dir/logs` held the
+/// old per-plugin guest log files.
+const JOB_LOGS_DIR: &str = "job-logs";
+
 /// Key probed at startup to check the backend is reachable.
 const PROBE_KEY: &str = "malbox-probe";
 
@@ -79,7 +83,7 @@ impl BlobStore {
     /// Fails when `data_dir` or its blob directories cannot be created,
     /// restricted to the owner, or opened.
     pub fn local(data_dir: &Path) -> Result<Self> {
-        for dir in [SAMPLES_DIR, RESULTS_DIR] {
+        for dir in [SAMPLES_DIR, RESULTS_DIR, JOB_LOGS_DIR] {
             create_private_dir(&data_dir.join(dir))?;
         }
         let store = LocalFileSystem::new_with_prefix(data_dir)?;
@@ -162,14 +166,23 @@ impl BlobStore {
     ///
     /// Returns [`StorageError::InvalidHash`] unless `sha256` is 64 hex characters.
     pub fn sample_key(sha256: &str) -> Result<String> {
-        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(StorageError::InvalidHash(sha256.to_owned()));
-        }
+        check_sha256(sha256)?;
         Ok(format!(
             "{SAMPLES_DIR}/{}/{}/{sha256}",
             &sha256[0..2],
             &sha256[2..4]
         ))
+    }
+
+    /// Key of a job log: content-addressed under its job, so re-ingesting
+    /// identical bytes reuses the blob.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::InvalidHash`] unless `sha256` is 64 hex characters.
+    pub fn job_log_key(task_id: i32, job_id: i64, sha256: &str) -> Result<String> {
+        check_sha256(sha256)?;
+        Ok(format!("{JOB_LOGS_DIR}/{task_id}/{job_id}/{sha256}"))
     }
 
     /// Key of a plugin report, the value kept in `plugin_reports.report_path`.
@@ -185,18 +198,58 @@ impl BlobStore {
     /// Fails on an invalid hash or a backend error.
     pub async fn put_sample(&self, sha256: &str, data: Bytes) -> Result<String> {
         let key = Self::sample_key(sha256)?;
-        let location = ObjectPath::from(key.as_str());
+        if self.put_if_absent(&key, data).await? {
+            info!(sha256, key, "sample stored");
+        } else {
+            debug!(sha256, "sample already stored, skipping write");
+        }
+        Ok(key)
+    }
+
+    /// Store a job log's bytes and return the key. Idempotent: an existing
+    /// blob is left untouched.
+    ///
+    /// # Errors
+    ///
+    /// Fails on an invalid hash or a backend error.
+    pub async fn put_job_log(
+        &self,
+        task_id: i32,
+        job_id: i64,
+        sha256: &str,
+        data: Bytes,
+    ) -> Result<String> {
+        let key = Self::job_log_key(task_id, job_id, sha256)?;
+        if self.put_if_absent(&key, data).await? {
+            debug!(task_id, job_id, key, "job log stored");
+        }
+        Ok(key)
+    }
+
+    /// The job log stored under `key` as a stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::NotFound`] when it is not stored, or a backend error.
+    pub async fn job_log_stream(&self, key: &str) -> Result<BoxStream<'static, Result<Bytes>>> {
+        let result = self
+            .store
+            .get(&ObjectPath::from(key))
+            .await
+            .map_err(|e| map_not_found(e, key))?;
+        Ok(result.into_stream().map_err(StorageError::from).boxed())
+    }
+
+    /// Write `data` under `key` unless a blob is already there; whether it wrote.
+    async fn put_if_absent(&self, key: &str, data: Bytes) -> Result<bool> {
+        let location = ObjectPath::from(key);
         match self.store.head(&location).await {
-            Ok(_) => {
-                debug!(sha256, "sample already stored, skipping write");
-                return Ok(key);
-            }
+            Ok(_) => return Ok(false),
             Err(object_store::Error::NotFound { .. }) => {}
             Err(e) => return Err(e.into()),
         }
         self.store.put(&location, PutPayload::from(data)).await?;
-        info!(sha256, key, "sample stored");
-        Ok(key)
+        Ok(true)
     }
 
     /// Whether the sample is stored.
@@ -330,6 +383,14 @@ impl BlobStore {
     }
 }
 
+/// Reject anything but 64 hex characters, so a hash is safe in a key.
+fn check_sha256(sha256: &str) -> Result<()> {
+    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(StorageError::InvalidHash(sha256.to_owned()));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,6 +440,40 @@ mod tests {
         let path = store.local_sample_path(SHA).await.unwrap();
         assert_eq!(path, dir.path().join("samples/ab/cd").join(SHA));
         assert_eq!(std::fs::read(path).unwrap(), b"bytes");
+    }
+
+    #[tokio::test]
+    async fn job_log_round_trip_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = BlobStore::local(dir.path()).unwrap();
+        let key = store
+            .put_job_log(1, 7, SHA, Bytes::from_static(b"first"))
+            .await
+            .unwrap();
+        assert_eq!(key, format!("job-logs/1/7/{SHA}"));
+        let again = store
+            .put_job_log(1, 7, SHA, Bytes::from_static(b"second"))
+            .await
+            .unwrap();
+        assert_eq!(again, key);
+        let chunks: Vec<Bytes> = store
+            .job_log_stream(&key)
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(chunks.concat(), b"first");
+        assert!(matches!(
+            store
+                .put_job_log(1, 7, "../x", Bytes::from_static(b"x"))
+                .await,
+            Err(StorageError::InvalidHash(_))
+        ));
+        assert!(matches!(
+            store.job_log_stream("job-logs/1/7/missing").await,
+            Err(StorageError::NotFound(_))
+        ));
     }
 
     #[tokio::test]

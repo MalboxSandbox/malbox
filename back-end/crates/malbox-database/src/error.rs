@@ -36,6 +36,9 @@ pub enum DatabaseError {
     /// A result cache repository operation failed.
     #[error("{0}")]
     ResultCache(#[from] ResultCacheError),
+    /// A job log repository operation failed.
+    #[error("{0}")]
+    JobLog(#[from] JobLogError),
     /// A WASM plugin store operation failed.
     #[error("{0}")]
     PluginStore(#[from] PluginStoreError),
@@ -377,6 +380,10 @@ crud_error!(
     "Failures of operations on the `artifacts` table."
 );
 crud_error!(JobError, "Failures of operations on the `jobs` table.");
+crud_error!(
+    JobLogError,
+    "Failures of operations on the `job_logs` table."
+);
 crud_error!(
     ResultCacheError,
     "Failures of operations on the `result_cache` table."
