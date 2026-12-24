@@ -239,12 +239,14 @@ pub(crate) struct Video {
 pub(crate) struct VideoModel {
     #[serde(rename = "@type")]
     pub model_type: String,
-    #[serde(rename = "@ram")]
-    pub ram: String,
+    /// QXL only.
+    #[serde(rename = "@ram", skip_serializing_if = "Option::is_none")]
+    pub ram: Option<String>,
     #[serde(rename = "@vram")]
     pub vram: String,
-    #[serde(rename = "@vgamem")]
-    pub vgamem: String,
+    /// QXL only.
+    #[serde(rename = "@vgamem", skip_serializing_if = "Option::is_none")]
+    pub vgamem: Option<String>,
     #[serde(rename = "@heads")]
     pub heads: String,
 }
@@ -356,7 +358,8 @@ impl Clock {
 
 impl Devices {
     /// Default device set: virtio qcow2 disk, NAT e1000 NIC, serial console,
-    /// guest-agent channel, localhost VNC and QXL video.
+    /// guest-agent channel, localhost VNC and standard VGA video. QXL is not
+    /// used: distribution QEMU builds (RHEL 9, Fedora) no longer include it.
     fn defaults(emulator: String, disk_path: String) -> Self {
         Devices {
             emulator,
@@ -412,10 +415,10 @@ impl Devices {
             },
             video: Video {
                 model: VideoModel {
-                    model_type: "qxl".to_string(),
-                    ram: "65536".to_string(),
-                    vram: "65536".to_string(),
-                    vgamem: "16384".to_string(),
+                    model_type: "vga".to_string(),
+                    ram: None,
+                    vram: "16384".to_string(),
+                    vgamem: None,
                     heads: "1".to_string(),
                 },
             },
@@ -434,6 +437,14 @@ mod tests {
                    <target dev='vnet7'/><model type='e1000'/></interface>";
         let iface: Interface = quick_xml::de::from_str(xml).expect("parse interface");
         assert_eq!(iface.target.expect("target").dev, "vnet7");
+    }
+
+    #[test]
+    fn live_vga_video_parses_without_qxl_attributes() {
+        let xml = "<video><model type='vga' vram='16384' heads='1' primary='yes'/></video>";
+        let video: Video = quick_xml::de::from_str(xml).expect("parse video");
+        assert_eq!(video.model.model_type, "vga");
+        assert!(video.model.ram.is_none() && video.model.vgamem.is_none());
     }
 
     #[test]
