@@ -1,5 +1,5 @@
 // The path of a task, drawn by hand so every line meets its box: submission,
-// type identification, the analyse decision, the stages, reports, task connectors.
+// type identification, the analyse decision, the stages, reports, the final stage.
 // Coordinates are in a 600 x 524 box; the spine runs down x = 300.
 // Styles live under `.tf-` in /custom.css. The arrow marker id is fixed, so use
 // the diagram once per page.
@@ -34,7 +34,7 @@ export const TaskFlow = () => {
       <svg
         viewBox="0 0 600 524"
         role="img"
-        aria-label="A submission becomes the root artifact. Each artifact has its type identified and is then either stored or dropped, or analysed in the stages filter, extract, static, dynamic, post and review. Child artifacts from the stages go back to type identification. The stages produce reports; when no job is left, task connectors run and the task completes."
+        aria-label="A submission becomes the root artifact. Each artifact has its type identified and is then either stored or dropped, or analysed in the stages filter, extract, static, dynamic, post and review. Child artifacts from the stages go back to type identification. The stages produce reports; when no job is left, the final stage runs final-stage host plugins and task connectors, and the task completes."
       >
         <defs>
           <marker id="tf-arrow" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="7" markerHeight="7" orient="auto">
@@ -79,7 +79,7 @@ export const TaskFlow = () => {
           {box(252, 356, 96, "Reports")}
           {arrow("M300,386V429")}
           {label(300, 408, "no job left")}
-          {box(230, 430, 140, "Task connectors", "tf-plugin")}
+          {box(230, 430, 140, "Final stage", "tf-plugin")}
           {arrow("M300,460V487")}
           {box(234, 488, 132, "Task completed", "tf-task")}
         </g>
