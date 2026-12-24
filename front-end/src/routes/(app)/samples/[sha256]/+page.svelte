@@ -32,10 +32,9 @@
 		type SubmissionConfig
 	} from '#lib/submission/config.ts';
 	import { submissionError } from '#lib/submission/errors.ts';
-	import RunTabStrip from '#lib/components/report/RunTabStrip.svelte';
+	import RunMenu, { type RunMenuView } from '#lib/components/report/RunMenu.svelte';
 	import ScoreCircle from '#lib/components/report/ScoreCircle.svelte';
 	import CopyButton from '#lib/components/ui/CopyButton.svelte';
-	import JobsChip from '#lib/components/report/JobsChip.svelte';
 	import OverviewTab from '#lib/components/report/tabs/OverviewTab.svelte';
 	import AnalysisTab from '#lib/components/report/tabs/AnalysisTab.svelte';
 	import ArtifactsTab from '#lib/components/report/tabs/ArtifactsTab.svelte';
@@ -44,6 +43,7 @@
 	import { TaskTreeFeed } from '#lib/artifacts/feed.svelte.ts';
 	import { fileName, taskArtifactViews, type ArtifactView } from '#lib/artifacts/view.ts';
 	import { fileIcon, fileTint } from '#lib/report/fileIcons.ts';
+	import { newestFirst } from '#lib/report/runs.ts';
 	import { REPORT_TABS, TAB_ICONS, isSectionTab, parseTab, viewIcon } from '#lib/report/tabs.ts';
 	import { verdictState, verdictStateLabel, type VerdictState } from '#lib/report/verdict.ts';
 	import {
@@ -66,7 +66,7 @@
 	} from '#lib/report/model.ts';
 	import { setProcessContext } from '#lib/components/report/processes/context.ts';
 	import { SectionLoader } from '#lib/report/sectionLoader.svelte.ts';
-	import type { Classification, PluginType, TaskReport } from '#lib/api/types.ts';
+	import type { Classification, PluginType, TaskReport, TaskVisibility } from '#lib/api/types.ts';
 	import type { PageData } from './$types';
 
 	interface Props {
@@ -77,38 +77,24 @@
 	const sample = $derived(data.sample);
 	const tasks = $derived(data.tasks);
 
-	const sortedTasks = $derived(
-		[...tasks].sort((a, b) => new Date(b.created_on).getTime() - new Date(a.created_on).getTime())
-	);
-	const latestTaskId = $derived.by(() => {
-		const completed = sortedTasks.filter((t) => t.status === 'completed');
-		return completed.length > 0 ? String(completed[0].id) : null;
-	});
+	const runs = $derived(newestFirst(tasks));
 	const activeRun = $derived<TaskReport | null>(data.activeRun);
 	const aggregate = $derived(data.report.aggregate);
 
-	/** Shows run `id` (`null`: the default run); its report loads on navigation. */
-	function selectRun(id: string | null) {
+	/** Shows run `id`, or `combined`; its report loads on navigation. */
+	function selectRun(id: string) {
 		const url = new URL(page.url.href);
-		if (id === null) url.searchParams.delete('run');
-		else url.searchParams.set('run', id);
+		url.searchParams.set('run', id);
 		url.searchParams.delete('art');
 		return goto(url, { replace: true, reset: false });
 	}
-
-	const isOlderRun = $derived(
-		activeRun !== null &&
-			latestTaskId !== null &&
-			data.activeRunId !== latestTaskId &&
-			activeRun.task.status !== 'running'
-	);
 
 	// ---- the run and its tree ----
 	const runTask = $derived(activeRun?.task ?? null);
 	const runOpen = $derived(runTask !== null && !isTerminalStatus(runTask.status));
 
 	// One feed for the run's tree: its files fill the Artifacts tab, its jobs
-	// sort plugins into Static and Dynamic and fill the jobs chip.
+	// sort plugins into Static and Dynamic and fill the run menu.
 	const runFeed = new TaskTreeFeed();
 	// Primitives, so reloads that keep them unchanged do not refetch.
 	const runTaskId = $derived(runTask?.id ?? null);
@@ -308,7 +294,7 @@
 	});
 
 	// ---- actions ----
-	let jobsOpen = $state(false);
+	let runMenu = $state<RunMenuView | null>(null);
 
 	// Only the owner (or a holder of `task:all`) may change who sees a run.
 	const canSetVisibility = $derived(
@@ -317,9 +303,8 @@
 			(runTask.owner_id === auth.user?.id || auth.can('task:all'))
 	);
 	let settingVisibility = $state(false);
-	async function toggleVisibility() {
+	async function setVisibility(next: TaskVisibility) {
 		if (!runTask || settingVisibility) return;
-		const next = runTask.visibility === 'private' ? 'instance' : 'private';
 		settingVisibility = true;
 		try {
 			await setTaskVisibility(fetch, runTask.id, next);
@@ -582,11 +567,19 @@
 				filter: isJobFinished
 			})
 		);
+		// The runs' own status, which the run menu lists, is loaded with the sample.
+		stops.push(
+			...ids.map((taskId) =>
+				refreshOnEvents({ taskId }, () => invalidate('malbox:sample'), {
+					filter: (e) => e.kind === 'task'
+				})
+			)
+		);
 		return () => stops.forEach((stop) => stop());
 	});
 
 	const BUTTON =
-		'inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[13px] font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)] disabled:cursor-not-allowed disabled:opacity-50';
+		'inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[13px] font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-tertiary)] disabled:cursor-not-allowed disabled:opacity-50';
 	const VERDICT_TONE: Record<Classification, string> = {
 		malicious: 'text-red-400',
 		suspicious: 'text-amber-400',
@@ -692,48 +685,20 @@
 			{/if}
 		</div>
 		<div class="flex flex-wrap items-center gap-2">
-			{#if isOlderRun}
-				<button
-					type="button"
-					class="mr-1 text-[13px] font-medium text-[var(--color-accent-hover)]"
-					onclick={() => selectRun(null)}>View latest</button
-				>
-			{/if}
-			<!-- A failed, running or canceled run shows as an icon in the run picker. -->
-			<RunTabStrip
-				tasks={sortedTasks}
-				activeRunId={data.activeRunId}
-				{latestTaskId}
-				onselect={(id) => selectRun(id)}
+			<RunMenu
+				{runs}
+				activeId={data.activeRunId}
+				run={runTask}
+				tree={runFeed.tree}
+				pluginName={(name) => labels.get(name) ?? name}
+				{canSetVisibility}
+				busy={settingVisibility}
+				{canceling}
+				bind:view={runMenu}
+				onselect={selectRun}
+				onvisibility={setVisibility}
+				oncancel={handleCancel}
 			/>
-			<JobsChip feed={runFeed} bind:open={jobsOpen} />
-			{#if runTask}
-				<span
-					class="rounded px-2 py-0.5 text-xs font-medium {runTask.visibility === 'private'
-						? 'bg-amber-400/10 text-amber-400'
-						: 'bg-emerald-400/10 text-emerald-400'}"
-					title={runTask.visibility === 'private'
-						? 'Visible to its owner only'
-						: 'Visible to every user of this instance'}
-				>
-					{runTask.visibility === 'private' ? 'Private' : 'Instance'}
-				</span>
-				{#if canSetVisibility}
-					<button
-						type="button"
-						disabled={settingVisibility}
-						onclick={toggleVisibility}
-						class={BUTTON}
-					>
-						{runTask.visibility === 'private' ? 'Share with instance' : 'Make private'}
-					</button>
-				{/if}
-			{/if}
-			{#if runOpen}
-				<button type="button" disabled={canceling} onclick={handleCancel} class={BUTTON}>
-					{canceling ? 'Canceling…' : 'Cancel run'}
-				</button>
-			{/if}
 			<button
 				type="button"
 				disabled={rescanning}
@@ -852,7 +817,7 @@
 					: tab === 'dynamic'
 						? 'This run has no dynamic analysis results. The sample may not have been detonated.'
 						: 'No results in this view.'}
-			onOpenJobs={() => (jobsOpen = true)}
+			onOpenJobs={() => (runMenu = 'jobs')}
 		/>
 	{:else if tab === 'artifacts'}
 		<ArtifactsTab

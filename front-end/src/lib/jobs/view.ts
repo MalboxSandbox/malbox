@@ -119,3 +119,23 @@ export function jobSummary(jobs: Pick<JobView, 'state'>[]): JobSummary {
 	}
 	return s;
 }
+
+/**
+ * What a job worked on, for a list of the run's jobs: the plugin whose
+ * recording it read, or the file it analysed. Null for the sample itself,
+ * which goes without saying.
+ */
+export function jobSubject(
+	job: Pick<JobView, 'target' | 'targetId'>,
+	tree: TaskTree,
+	pluginName: (name: string) => string
+): string | null {
+	if (job.targetId === tree.root_artifact_id) return null;
+	const recording = tree.edges.find(
+		(e) =>
+			e.child_artifact_id === job.targetId &&
+			(e.relation === 'output' || e.relation === 'pcap') &&
+			e.source_plugin
+	);
+	return recording?.source_plugin ? pluginName(recording.source_plugin) : job.target;
+}

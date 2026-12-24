@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { jobSummary, taskJobViews } from './view';
+import { jobSubject, jobSummary, taskJobViews } from './view';
 import type { AnalysisStage, JobState, TaskArtifact, TaskJob, TaskTree } from '#lib/api/types.ts';
 
 function artifact(id: number, name: string): TaskArtifact {
@@ -153,5 +153,31 @@ describe('jobSummary', () => {
 			waiting: 2,
 			finished: 4
 		});
+	});
+});
+
+describe('jobSubject', () => {
+	const name = (n: string) => (n === 'cape-monitor' ? 'CAPE Monitor' : n);
+	const run: TaskTree = {
+		...tree([]),
+		edges: [
+			{
+				parent_artifact_id: 1,
+				child_artifact_id: 3,
+				relation: 'output',
+				name: 'capelogs',
+				source_job_id: 1,
+				source_plugin: 'cape-monitor'
+			}
+		]
+	};
+
+	it('leaves out the sample itself', () => {
+		expect(jobSubject({ target: 'sample.exe', targetId: 1 }, run, name)).toBeNull();
+	});
+
+	it('names the plugin that made a recording, and any other file by its name', () => {
+		expect(jobSubject({ target: 'capelogs', targetId: 3 }, run, name)).toBe('CAPE Monitor');
+		expect(jobSubject({ target: 'payload.dll', targetId: 2 }, run, name)).toBe('payload.dll');
 	});
 });

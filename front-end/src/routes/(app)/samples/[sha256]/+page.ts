@@ -2,22 +2,8 @@ import { error } from '@sveltejs/kit';
 import { getSampleReport } from '#lib/api/samples.ts';
 import { getTaskReport } from '#lib/api/tasks.ts';
 import { isApiError } from '#lib/api/errors.ts';
-import type { TaskSummary } from '#lib/api/types.ts';
+import { resolveRunId } from '#lib/report/runs.ts';
 import type { PageLoad } from './$types';
-
-/**
- * The run shown on the page: `?run=` when it names one of the sample's tasks
- * (or `combined`), else the latest completed task, else the latest task.
- */
-function resolveRunId(tasks: TaskSummary[], requested: string | null): string {
-	if (requested === 'combined') return requested;
-	if (requested && tasks.some((t) => String(t.id) === requested)) return requested;
-	const sorted = [...tasks].sort(
-		(a, b) => new Date(b.created_on).getTime() - new Date(a.created_on).getTime()
-	);
-	const latest = sorted.find((t) => t.status === 'completed') ?? sorted[0];
-	return latest ? String(latest.id) : 'combined';
-}
 
 // Only the shown report is loaded, with every plugin's report outline (its
 // sections with the blocks the Overview reads): one request besides the

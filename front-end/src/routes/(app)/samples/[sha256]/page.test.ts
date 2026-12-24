@@ -69,14 +69,14 @@ async function runLoad(search: string, route: Route) {
 	return { data: data as Exclude<typeof data, void>, calls };
 }
 
-const taskReport = { task: { id: 7 }, aggregate, plugins: [fullPlugin] };
+const taskReport = { task: { id: 8 }, aggregate, plugins: [fullPlugin] };
 const sampleReport = { sample: { sha256 }, aggregate, plugins: [fullPlugin] };
 
 describe('sample page load', () => {
-	it('loads the latest completed run with report outlines in one request', async () => {
+	it('loads the newest run with report outlines in one request', async () => {
 		const { data, calls } = await runLoad('', () => ({ status: 200, body: taskReport }));
-		expect(calls).toEqual(['/v1/tasks/7/report?include=outline']);
-		expect(data.activeRunId).toBe('7');
+		expect(calls).toEqual(['/v1/tasks/8/report?include=outline']);
+		expect(data.activeRunId).toBe('8');
 		expect(data.activeRun).toEqual(taskReport);
 		expect(data.report).toEqual(taskReport);
 		expect(data.plugins).toEqual([fullPlugin]);
