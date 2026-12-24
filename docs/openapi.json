@@ -4962,7 +4962,7 @@
             }
           },
           "400": {
-            "description": "A name in `plugins` is not a registered guest plugin, or is a launch-helper plugin; `id` is not an integer; or the body is not valid JSON.",
+            "description": "A requested guest plugin is unregistered, is a launch helper, or has missing or unsafe assets; `id` is not an integer; or the body is not valid JSON.",
             "content": {
               "application/json": {
                 "schema": {
