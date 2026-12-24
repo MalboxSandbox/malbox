@@ -42,7 +42,7 @@ A job log is a diagnostic output of a job, such as a status JSON or a tool's log
 - A log that cannot be stored is skipped with a warning in the daemon log; it never fails the job.
 - A job whose result came from the result cache has no logs.
 
-Reading logs requires the `log:read` permission. List them with `GET /v1/tasks/{id}/jobs/{job_id}/logs` and download one with `GET /v1/tasks/{id}/jobs/{job_id}/logs/{log_id}/content`, use [`malbox task logs`](/reference/cli/malbox#task-logs), or open **Logs** next to a job in the report's run menu (**Jobs**).
+Reading logs requires the `log:read` permission. List a job's logs with `GET /v1/tasks/{id}/jobs/{job_id}/logs` and download one with `GET /v1/tasks/{id}/jobs/{job_id}/logs/{log_id}/content`. You can also read them with [`malbox task logs`](/reference/cli/malbox#task-logs), or open **Logs** next to a job in the report's run menu (**Jobs**).
 
 ## Reports
 

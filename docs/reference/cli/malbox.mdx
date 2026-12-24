@@ -170,7 +170,7 @@ malbox task logs <id> <job> [--log <log-id>]
 |-----------------|------|----------|---------|-------------|
 | `id` | `integer` | Yes | - | Task ID. |
 | `job` | `integer` | Yes | - | Job ID, as shown by `malbox task tree`. |
-| `--log` | `integer` | No | - | Print the content of this log. JSON logs are pretty-printed to a terminal; text logs and piped output are written raw; binary logs are refused on a terminal. |
+| `--log` | `integer` | No | - | Print the content of this log. JSON logs are pretty-printed to a terminal. Text logs and piped output are written raw. Binary logs are refused on a terminal. |
 
 Without `--log`, each log is listed as `id plugin name format size`, marked `(truncated)` when it was cut.
 
