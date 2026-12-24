@@ -151,6 +151,10 @@ build {
     playbook_file = "../../../ansible/playbooks/windows/windows.yml"
     use_proxy     = false
     user          = var.winrm_username
+    # The plugin's default WinRM inventory sets ansible_shell_type=powershell,
+    # which ansible-core 2.21's winrm connection rejects; leave the shell type
+    # to the connection plugin.
+    inventory_file_template = "{{ .HostAlias }} ansible_host={{ .Host }} ansible_user={{ .User }} ansible_port={{ .Port }} ansible_connection=winrm ansible_winrm_transport=basic\n"
     extra_arguments = [
       "-e", "ansible_winrm_server_cert_validation=ignore",
       "-e", "ansible_password=${var.winrm_password}",

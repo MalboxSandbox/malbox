@@ -57,7 +57,7 @@ Packer sets `boot_wait` to `6m` before attempting WinRM communication. The WinRM
 
 The PowerShell provisioner runs `scripts/disable-updates.ps1`, disabling Windows Update and attempting to disable the update orchestrator and medic services. The `disable-defender.ps1` and `install-tools.ps1` entries in that provisioner are commented out; this does not mean the answer file leaves Defender settings unchanged.
 
-The Ansible provisioner runs `back-end/configuration/infrastructure/ansible/playbooks/windows/windows.yml`. It uses WinRM without the Ansible proxy, passes the configured password and tools path, and ignores server certificate validation. The current playbook only ensures that `C:\Tools` exists; it does not install guest plugins or populate that directory with tools.
+The Ansible provisioner runs `back-end/configuration/infrastructure/ansible/playbooks/windows/windows.yml`. It uses WinRM without the Ansible proxy, passes the configured password and tools path, and ignores server certificate validation. Its inventory leaves the shell type to the winrm connection plugin, so ansible-core 2.21 and later accept it. The current playbook only ensures that `C:\Tools` exists; it does not install guest plugins or populate that directory with tools.
 
 The shutdown command requests a forced Windows shutdown after 10 seconds, with a `15m` shutdown timeout.
 
