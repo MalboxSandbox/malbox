@@ -23,7 +23,7 @@ A stored artifact can be analysed later through a [rescan or promotion](#per-art
 
 Each parent-child link records how the child was produced. A file can be `extracted` from an archive, `dropped` by a running sample, or recovered as an `unpacked` payload. Plugins specify this relation when they [push an artifact](/reference/plugins/sdk).
 
-The relation determines whether the child is analysed by default. Extracted, dropped, unpacked, and downloaded files, as well as network captures, are selected for analysis. Memory dumps and general plugin outputs are stored without analysis. Outputs that are not [reports](/reference/plugins/results#reports) or [reserved control messages](/reference/plugins/results#how-the-daemon-stores-results), and are not explicitly pushed as artifacts, become `output` artifacts.
+The relation determines whether the child is analysed by default. Extracted, dropped, unpacked, and downloaded files, as well as network captures and behaviour `telemetry` bundles, are selected for analysis. Memory dumps and general plugin outputs are stored without analysis. Outputs that are not [reports](/reference/plugins/results#reports) or [reserved control messages](/reference/plugins/results#how-the-daemon-stores-results), are not [job logs](/reference/plugins/results#job-logs), and are not explicitly pushed as artifacts, become `output` artifacts.
 
 See the [relations reference](/reference/results/artifacts#relations) for the full list and defaults.
 

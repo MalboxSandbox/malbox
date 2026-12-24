@@ -20,9 +20,10 @@ Each edge from a parent artifact to a child has a relation. A plugin chooses the
 | `memdump` | A memory dump. | No |
 | `downloaded` | Downloaded by the sample. | Yes |
 | `pcap` | A network capture. | Yes |
-| `output` | Any other plugin output, such as a log. | No |
+| `output` | Any other plugin output, such as a screenshot or decoded data. | No |
+| `telemetry` | Raw behaviour telemetry recorded during a detonation, such as ETW recordings, API-call logs, or normalised events. Analysed by downstream plugins. | Yes |
 
-Plugin outputs that are not reports and not pushed as artifacts are stored as `output` artifacts.
+Plugin outputs that are not reports, not [job logs](/reference/plugins/results#job-logs), and not pushed as artifacts are stored as `output` artifacts.
 
 ## Artifact states
 

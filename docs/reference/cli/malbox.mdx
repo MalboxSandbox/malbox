@@ -149,13 +149,34 @@ Show a task's artifact tree with the jobs of each artifact.
 malbox task tree <id>
 ```
 
-Each artifact is printed once, under the parent that produced it first, as `relation name [type] state`, followed by its verdict and drop reason when present. Its jobs are listed below it as `- analyzer state`, with the error message when there is one.
+Each artifact is printed once, under the parent that produced it first, as `relation name [type] state`, followed by its verdict and drop reason when present. Its jobs are listed below it as `- #id analyzer state`, followed by `(N logs)` when the job has logs and the error message when there is one. Pass the job ID to [`task logs`](#task-logs).
 
 ```text
 root sample.zip [archive/zip] done
-  - host-archive-extractor completed
+  - #10 host-archive-extractor completed
   extracted test-sample.sh [code/shell] done
-    - linux-dev completed
+    - #11 linux-dev completed (3 logs)
+```
+
+### task logs
+
+List a job's [logs](/reference/plugins/results#job-logs) or print one. Requires `log:read`.
+
+```bash
+malbox task logs <id> <job> [--log <log-id>]
+```
+
+| Argument / Flag | Type | Required | Default | Description |
+|-----------------|------|----------|---------|-------------|
+| `id` | `integer` | Yes | - | Task ID. |
+| `job` | `integer` | Yes | - | Job ID, as shown by `malbox task tree`. |
+| `--log` | `integer` | No | - | Print the content of this log. JSON logs are pretty-printed to a terminal; text logs and piped output are written raw; binary logs are refused on a terminal. |
+
+Without `--log`, each log is listed as `id plugin name format size`, marked `(truncated)` when it was cut.
+
+```bash
+malbox task logs 7 42
+malbox task logs 7 42 --log 3
 ```
 
 ### task cancel

@@ -174,7 +174,7 @@ Rules push matching collected files as artifacts with a relation, so they can be
 |-------|------|----------|---------|-------------|
 | `include` | `string[]` | Yes | - | Glob patterns, relative to `artifact_dir`. |
 | `exclude` | `string[]` | No | `[]` | Glob patterns to skip. |
-| `relation` | `string` | Yes | - | One of `extracted`, `dropped`, `unpacked`, `memdump`, `downloaded`, `pcap`, `output`. See [Relations](/reference/results/artifacts#relations). |
+| `relation` | `string` | Yes | - | One of `extracted`, `dropped`, `unpacked`, `memdump`, `downloaded`, `pcap`, `output`, `telemetry`. See [Relations](/reference/results/artifacts#relations). |
 | `analyze` | `bool` | No | relation default | Request analysis of the file. Defaults to `true` for every relation except `memdump` and `output`. |
 
 Rules are only supported for `artifacts`, not `external_logs`.

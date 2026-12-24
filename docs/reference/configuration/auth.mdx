@@ -37,7 +37,7 @@ A route's permission and the resource's ownership checks both apply. For example
 |------|-------------|
 | `viewer` | `task:read` |
 | `submitter` | `viewer` + `task:create` |
-| `analyst` | `submitter` + `task:control`, `artifact:download`, `recipe:write` |
+| `analyst` | `submitter` + `task:control`, `artifact:download`, `recipe:write`, `log:read` |
 | `operator` | `analyst` + `recipe:manage`, `transform:manage`, `identify:manage`, `machine:manage`, `search:admin` |
 | `admin` | Every permission, including `task:all`, `user:manage`, `audit:read` and `plugin:manage` |
 
@@ -56,6 +56,7 @@ A route's permission and the resource's ownership checks both apply. For example
 | `machine:manage` | Register and delete images, provision machines, and delete snapshots |
 | `user:manage` | Create and change users, reset passwords, and revoke their sessions and API keys |
 | `audit:read` | Read the audit log |
+| `log:read` | Read the logs of a task's jobs |
 | `plugin:manage` | Install, update and remove plugins and refresh registries. Installs can build and run code on the daemon host, so only `admin` has it. |
 
 Reading machines, images, snapshots, plugins, identification sources and transforms needs any authenticated user. Recipe reads also follow [recipe ownership](#recipe-ownership).

@@ -67,7 +67,9 @@ ArtifactOpts::new(ArtifactRelation::Extracted)  // analyze: relation default
     .allow_dynamic_recursion(true)              // allow detonation despite recursion prevention
 ```
 
-`ArtifactRelation` has the variants `Extracted`, `Dropped`, `Unpacked`, `Memdump`, `Downloaded`, `Pcap`, and `Output` (`Root` is reserved and rejected). Pushes that request analysis count against the job's artifact budget; once it is spent, `push_artifact` returns `SdkError::ArtifactLimit { limit }` and sends nothing.
+Push a diagnostic log of the job, such as a status JSON or a tool's log file, with `ResultSink::push_log(result: PluginResult) -> Result<()>`. Logs are stored with the job and are never artifacts. See [Job logs](/reference/plugins/results#job-logs).
+
+`ArtifactRelation` has the variants `Extracted`, `Dropped`, `Unpacked`, `Memdump`, `Downloaded`, `Pcap`, `Output`, and `Telemetry` (wire value 8, analysed by default; `Root` is reserved and rejected). WASM plugins cannot emit `telemetry`. Pushes that request analysis count against the job's artifact budget; once it is spent, `push_artifact` returns `SdkError::ArtifactLimit { limit }` and sends nothing.
 
 | `Context` method | Description |
 |------------------|-------------|
@@ -399,11 +401,12 @@ Non-owning handle for pushing results via the `Context`. Obtained via `ctx.resul
 | `push_bytes(name, span)` | Push a raw-bytes result |
 | `push_file(name, path)` | Push a file-reference result |
 | `flush(span<PluginResult>)` | Push a batch of results |
+| `push_log(const PluginResult&)` | Push a [job log](/reference/plugins/results#job-logs) |
 | `push_artifact(name, span, ArtifactOpts = {})` | Push a child artifact from bytes |
 | `push_artifact_file(name, path, ArtifactOpts = {})` | Push a child artifact from a file |
 
 ```cpp
-enum class ArtifactRelation : int32_t { Extracted = 1, Dropped, Unpacked, Memdump, Downloaded, Pcap, Output };
+enum class ArtifactRelation : int32_t { Extracted = 1, Dropped, Unpacked, Memdump, Downloaded, Pcap, Output, Telemetry };
 
 struct ArtifactOpts {
     ArtifactRelation relation = ArtifactRelation::Extracted;
@@ -982,6 +985,7 @@ Obtained via `ctx.results()`.
 | `push_bytes(name, data: bytes)` | Push raw bytes |
 | `push_file(name, path)` | Push a file reference |
 | `push_all(results: list)` | Push a batch of results |
+| `push_log(result: PluginResult)` | Push a [job log](/reference/plugins/results#job-logs) |
 | `push_artifact(name, data=None, path=None, relation="extracted", analyze=None, allow_dynamic_recursion=False)` | Push a child artifact. Pass exactly one of `data` or `path`, or `ValueError` is raised. Raises `ArtifactLimitError` (a `RuntimeError`) once the job's artifact budget is spent. |
 
 ## PluginResult

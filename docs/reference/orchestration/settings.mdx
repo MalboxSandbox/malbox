@@ -22,6 +22,7 @@ max_artifacts = 500
 max_artifacts_per_job = 1000
 max_detonations = 3
 max_total_bytes = 2147483648
+max_job_log_bytes = 67108864
 max_file_size = 104857600
 detonation_companion_max_files = 64
 detonation_companion_max_bytes = 268435456
@@ -52,6 +53,7 @@ These are the defaults for every task. A submission can lower them through its [
 | `max_artifacts_per_job` | `integer` | `1000` | Maximum number of artifacts of any kind that one job may emit. Extra outputs are discarded and recorded in the job's error message. |
 | `max_detonations` | `integer` | `3` | Maximum number of detonation jobs per task. |
 | `max_total_bytes` | `integer` | `2147483648` (2 GiB) | Maximum total size of stored artifacts per task. An artifact that would exceed it is recorded without content (`max_total_bytes`). |
+| `max_job_log_bytes` | `integer` | `67108864` (64 MiB) | Bytes of [job logs](/reference/plugins/results#job-logs) stored per job run, plugin-pushed logs and guest log streams together. A log that does not fit is truncated, and later logs are dropped; the job's error message then reports how many. Logs do not count toward `max_total_bytes`. |
 | `max_file_size` | `integer` | `104857600` (100 MiB) | Artifacts larger than this are kept but not analysed (`too_large`). |
 | `task_deadline_secs` | `integer` | `7200` | Wall-clock limit for a task. When it passes, every unfinished job is canceled and the task completes as partial. |
 | `max_artifact_time_secs` | `integer` | `1800` | Time limit for one artifact's jobs, counted from when its jobs are planned. When it passes, the artifact is canceled; its children continue. |

@@ -26,9 +26,23 @@ The result `name` must match a key declared in `[results.<name>]` in your `plugi
 | Name `malbox.shared` (JSON object) | Merged into the task's shared data. Sent by `shared_put`. |
 | Name `malbox.drop` | Skips the artifact's remaining stages. Sent by `drop_artifact`. |
 | Pushed with `push_artifact` | A child artifact with the relation you chose. See [Artifact relations](/results/artifacts#relations). |
+| Pushed with `push_log` | A [job log](#job-logs), stored with the job. Never an artifact. |
 | Anything else | A stored `output` child artifact, downloadable from the task's artifact tree. |
 
 The names `malbox.shared` and `malbox.drop` are reserved for these purposes.
+
+### Job logs
+
+A job log is a diagnostic output of a job, such as a status JSON or a tool's log file. Push one with `ResultSink::push_log` in Rust and C++, or `ctx.results().push_log(result)` in Python. WASM plugins cannot push logs.
+
+- The result's name is the log's name and must not be empty. A JSON result that parses keeps the `json` format; other results are stored as `text` when they are valid UTF-8, and `bytes` otherwise.
+- Logs are not deduplicated, identified, analysed or linked from reports, and do not count toward `max_total_bytes` or the job's artifact budget.
+- What each guest plugin logs during a detonation is stored as a log of the detonation job, named `guest-boot<n>.log` for boot `n`, also when the job fails. A guest plugin's log is capped at 8 MiB per boot.
+- All logs of a job run share [`max_job_log_bytes`](/reference/orchestration/settings#per-task-limits). A log that does not fit is truncated (a truncated JSON log becomes `text`), and later logs are dropped. When a job succeeds, the plugins' logs are stored before the guest logs.
+- A log that cannot be stored is skipped with a warning in the daemon log; it never fails the job.
+- A job whose result came from the result cache has no logs.
+
+Reading logs requires the `log:read` permission. List them with `GET /v1/tasks/{id}/jobs/{job_id}/logs` and download one with `GET /v1/tasks/{id}/jobs/{job_id}/logs/{log_id}/content`, use [`malbox task logs`](/reference/cli/malbox#task-logs), or open **Logs** next to a job in the report's run menu (**Jobs**).
 
 ## Reports
 
