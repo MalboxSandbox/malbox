@@ -101,6 +101,8 @@ pub(crate) struct EdgeInfo {
 /// One analyzer job run against an artifact.
 #[derive(Deserialize, Debug, Clone)]
 pub(crate) struct JobInfo {
+    /// Job ID.
+    pub id: i64,
     /// Artifact the job analyzes.
     pub artifact_id: i64,
     /// Analyzer plugin that runs the job.
@@ -109,6 +111,27 @@ pub(crate) struct JobInfo {
     pub state: String,
     /// Failure message, if failed.
     pub error_message: Option<String>,
+    /// Number of stored logs of the job.
+    pub log_count: i64,
+}
+
+/// A diagnostic log stored for a job.
+#[derive(Deserialize, Debug, Clone)]
+pub(crate) struct JobLogInfo {
+    /// Log ID.
+    pub id: i64,
+    /// Plugin that produced the log.
+    pub plugin: String,
+    /// Log name.
+    pub name: String,
+    /// `json`, `text` or `bytes`.
+    pub format: String,
+    /// Stored size in bytes.
+    pub size_bytes: i64,
+    /// Whether the log was cut to fit the job's log budget.
+    pub truncated: bool,
+    /// The job's attempt that produced the log.
+    pub attempt: i16,
 }
 
 /// Full artifact tree of a task with its edges and jobs.
@@ -230,6 +253,45 @@ impl ApiClient {
             .client()?
             .get(self.url(&format!(
                 "/v1/tasks/{task_id}/artifacts/{artifact_id}/content"
+            )))
+            .send()
+            .await?;
+        let response = self.check_response(response).await?;
+        Ok(response.bytes().await?.to_vec())
+    }
+
+    /// Lists the logs of a job of a task.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CliError::Http`] if the request fails or the response cannot be
+    /// decoded, and [`CliError::Api`] if the daemon answers with an error status.
+    pub(crate) async fn list_job_logs(&self, task_id: i32, job_id: i64) -> Result<Vec<JobLogInfo>> {
+        let response = self
+            .client()?
+            .get(self.url(&format!("/v1/tasks/{task_id}/jobs/{job_id}/logs")))
+            .send()
+            .await?;
+        let response = self.check_response(response).await?;
+        Ok(response.json().await?)
+    }
+
+    /// Downloads the raw content of a job log.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CliError::Http`] if the request fails or the response cannot be
+    /// decoded, and [`CliError::Api`] if the daemon answers with an error status.
+    pub(crate) async fn get_job_log_content(
+        &self,
+        task_id: i32,
+        job_id: i64,
+        log_id: i64,
+    ) -> Result<Vec<u8>> {
+        let response = self
+            .client()?
+            .get(self.url(&format!(
+                "/v1/tasks/{task_id}/jobs/{job_id}/logs/{log_id}/content"
             )))
             .send()
             .await?;

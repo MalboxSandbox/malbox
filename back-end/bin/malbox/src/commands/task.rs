@@ -56,6 +56,22 @@ enum TaskCommands {
         /// Task ID
         id: i32,
     },
+    /// List a job's logs or print one
+    #[command(after_help = "Examples:\n  \
+                            malbox task logs 7 42\n  \
+                            malbox task logs 7 42 --log 3")]
+    Logs(LogsArgs),
+}
+
+#[derive(Parser)]
+struct LogsArgs {
+    /// Task ID
+    id: i32,
+    /// Job ID (shown by `malbox task tree`)
+    job: i64,
+    /// Print the content of this log
+    #[arg(long)]
+    log: Option<i64>,
 }
 
 #[derive(Parser)]
@@ -148,6 +164,7 @@ impl Command for TaskCommand {
             TaskCommands::Submit(args) => submit(&ctx.api, *args).await,
             TaskCommands::Cancel { id } => cancel(&ctx.api, id).await,
             TaskCommands::Tree { id } => tree(&ctx.api, id).await,
+            TaskCommands::Logs(args) => logs(&ctx.api, args).await,
         }
     }
 }
@@ -326,6 +343,58 @@ async fn print_artifact_content(api: &ApiClient, task_id: i32, artifact_id: i64)
     Ok(())
 }
 
+async fn logs(api: &ApiClient, args: LogsArgs) -> Result<()> {
+    let LogsArgs { id, job, log } = args;
+    let logs = api.list_job_logs(id, job).await?;
+    let Some(log_id) = log else {
+        if logs.is_empty() {
+            println!("No logs.");
+        }
+        for l in &logs {
+            println!(
+                "{}  {}  {}  {}  {}{}",
+                l.id,
+                l.plugin,
+                sanitize_name(&l.name),
+                l.format,
+                format::bytes(l.size_bytes),
+                if l.truncated { " (truncated)" } else { "" },
+            );
+        }
+        return Ok(());
+    };
+    let entry = logs.iter().find(|l| l.id == log_id).ok_or_else(|| {
+        CliError::InvalidArgument(format!("log {log_id} not found for job {job}"))
+    })?;
+
+    let content = api.get_job_log_content(id, job, log_id).await?;
+    let stdout = std::io::stdout();
+    let is_tty = stdout.is_terminal();
+    match entry.format.as_str() {
+        "json" if is_tty => match serde_json::from_slice::<serde_json::Value>(&content) {
+            Ok(v) => println!("{}", serde_json::to_string_pretty(&v)?),
+            Err(e) => {
+                eprintln!("warning: log labeled json but failed to parse ({e}); writing raw");
+                stdout.lock().write_all(&content)?;
+            }
+        },
+        "bytes" if is_tty => {
+            let name = sanitize_name(&entry.name);
+            eprintln!(
+                "Log {} ({}, attempt {}): {} of binary data.",
+                entry.id,
+                name,
+                entry.attempt,
+                format::bytes(entry.size_bytes),
+            );
+            eprintln!("Redirect to a file to save it, e.g.:");
+            eprintln!("  malbox task logs {id} {job} --log {log_id} > {name}");
+        }
+        _ => stdout.lock().write_all(&content)?,
+    }
+    Ok(())
+}
+
 /// Artifact names come from archive entries; control characters are replaced
 /// so they cannot drive the terminal.
 fn sanitize_name(name: &str) -> String {
@@ -399,7 +468,10 @@ fn render_tree(tree: &TaskTree) -> Vec<String> {
         }
         lines.push(line);
         for j in tree.jobs.iter().filter(|j| j.artifact_id == id) {
-            let mut job_line = format!("{indent}  - {} {}", j.analyzer, j.state);
+            let mut job_line = format!("{indent}  - #{} {} {}", j.id, j.analyzer, j.state);
+            if j.log_count > 0 {
+                let _ = write!(job_line, " ({} logs)", j.log_count);
+            }
             if let Some(m) = &j.error_message {
                 job_line.push(' ');
                 job_line.push_str(m);
@@ -526,8 +598,10 @@ mod tests {
         }
     }
 
-    fn job(artifact_id: i64, analyzer: &str, state: &str) -> JobInfo {
+    fn job(id: i64, artifact_id: i64, analyzer: &str, state: &str, log_count: i64) -> JobInfo {
         JobInfo {
+            id,
+            log_count,
             artifact_id,
             analyzer: analyzer.into(),
             state: state.into(),
@@ -547,15 +621,18 @@ mod tests {
                 parent_artifact_id: 1,
                 child_artifact_id: 2,
             }],
-            jobs: vec![job(1, "x", "completed"), job(2, "linux-dev", "completed")],
+            jobs: vec![
+                job(10, 1, "x", "completed", 0),
+                job(11, 2, "linux-dev", "completed", 3),
+            ],
         };
         assert_eq!(
             render_tree(&tree),
             vec![
                 "root sample.zip [text/plain] done",
-                "  - x completed",
+                "  - #10 x completed",
                 "  extracted test-sample.sh [text/plain] done",
-                "    - linux-dev completed",
+                "    - #11 linux-dev completed (3 logs)",
             ]
         );
     }
