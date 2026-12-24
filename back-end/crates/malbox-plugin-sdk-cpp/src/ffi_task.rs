@@ -329,6 +329,75 @@ pub unsafe extern "C" fn malbox_task_get_params_json(ctx: *const MalboxContext) 
     }
 }
 
+/// Return the task's reports from the stages before `final` as a JSON array
+/// of report entries; final-stage plugins only.
+///
+/// The pointer is valid until `clear_temp_storage` is called. Returns null
+/// and sets the last error if `ctx` is null, the job is not a final-stage
+/// job, or the daemon refuses the request.
+///
+/// # Safety
+///
+/// `ctx` must be a valid `*const Context` cast to `*const MalboxContext`, or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn malbox_task_get_report_index_json(
+    ctx: *const MalboxContext,
+) -> *const c_char {
+    // SAFETY: forwarded from this function's caller contract on `ctx`.
+    let Some(c) = (unsafe { ctx_from_ptr(ctx) }) else {
+        return std::ptr::null();
+    };
+    json_or_error(
+        c.task()
+            .report_index()
+            .and_then(|entries| Ok(serde_json::to_string(&entries)?)),
+    )
+}
+
+/// Return the full report `id` (an id from
+/// [`malbox_task_get_report_index_json`]) as a JSON object; final-stage
+/// plugins only.
+///
+/// The pointer is valid until `clear_temp_storage` is called. Returns null
+/// and sets the last error if `ctx` is null, the job is not a final-stage
+/// job, or `id` is not in the index.
+///
+/// # Safety
+///
+/// `ctx` must be a valid `*const Context` cast to `*const MalboxContext`, or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn malbox_task_get_report_json(
+    ctx: *const MalboxContext,
+    id: i32,
+) -> *const c_char {
+    // SAFETY: forwarded from this function's caller contract on `ctx`.
+    let Some(c) = (unsafe { ctx_from_ptr(ctx) }) else {
+        return std::ptr::null();
+    };
+    json_or_error(c.task().report_json(id))
+}
+
+/// `json` as a C string in temp storage, or null with the last error set.
+fn json_or_error(json: malbox_plugin_sdk::Result<String>) -> *const c_char {
+    let json = match json {
+        Ok(json) => json,
+        Err(e) => {
+            set_last_error(&e.to_string());
+            return std::ptr::null();
+        }
+    };
+    match CString::new(json) {
+        Ok(cs) => {
+            clear_last_error();
+            store_string(cs)
+        }
+        Err(e) => {
+            set_last_error(&format!("report contains null byte: {e}"));
+            std::ptr::null()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,6 +620,20 @@ mod tests {
     fn task_params_json_null_ctx_sets_the_last_error() {
         assert_eq!(params_json(std::ptr::null()), None);
         assert_eq!(last_error_string().as_deref(), Some("null context pointer"));
+    }
+
+    #[test]
+    fn report_index_outside_a_final_stage_job_sets_the_last_error() {
+        let ctx = make_ctx(1, HashMap::new(), "/tmp/s.bin");
+        // SAFETY: `ctx` is a live context.
+        let ptr = unsafe { malbox_task_get_report_index_json(ctx_ptr(&ctx)) };
+        assert!(ptr.is_null());
+        let error = last_error_string().unwrap();
+        assert!(error.contains("final-stage"), "{error}");
+        // SAFETY: `ctx` is a live context.
+        let ptr = unsafe { malbox_task_get_report_json(ctx_ptr(&ctx), 1) };
+        assert!(ptr.is_null());
+        assert!(last_error_string().unwrap().contains("final-stage"));
     }
 
     #[test]

@@ -3769,6 +3769,7 @@ dependencies = [
 name = "malbox-plugin-core"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "globset",
  "object 0.37.3",
  "regex",

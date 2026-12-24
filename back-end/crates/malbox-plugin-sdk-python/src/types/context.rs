@@ -171,6 +171,28 @@ impl PyTaskInfo {
             .remaining_bytes())
     }
 
+    /// Every report of this task from the stages before `final`;
+    /// final-stage plugins only.
+    fn report_index(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let ctx = ctx_from_ptr(self.ptr, &self.valid)?.clone();
+        let entries = py
+            .detach(move || ctx.task().report_index())
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+        to_py(py, &entries)
+    }
+
+    /// The full report `report_id` from `report_index()`.
+    fn report(&self, py: Python<'_>, report_id: i32) -> PyResult<Py<PyAny>> {
+        let ctx = ctx_from_ptr(self.ptr, &self.valid)?.clone();
+        let report = py
+            .detach(move || {
+                let json = ctx.task().report_json(report_id)?;
+                Ok::<serde_json::Value, SdkError>(serde_json::from_str(&json)?)
+            })
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+        to_py(py, &report)
+    }
+
     #[getter]
     fn ancestry(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let ancestry = ctx_from_ptr(self.ptr, &self.valid)?.task().ancestry();

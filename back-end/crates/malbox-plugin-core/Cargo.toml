@@ -8,12 +8,15 @@ description = "Contracts shared by malbox, its plugin SDKs and plugin tooling"
 default = []
 # The report envelope plugins produce.
 report = ["dep:serde_json", "dep:tracing"]
+# `ReportReader`: the daemon's read access to a task's reports.
+report-reader = ["report", "dep:async-trait"]
 # The `plugin.toml` parser; validates indicator kinds against the report.
 manifest = ["report", "dep:semver", "dep:toml", "dep:regex", "dep:globset", "dep:tracing-subscriber"]
 # Read the plugin info record from compiled plugin binaries.
 binary = ["manifest", "dep:object"]
 
 [dependencies]
+async-trait = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true, optional = true }
 thiserror = { workspace = true }

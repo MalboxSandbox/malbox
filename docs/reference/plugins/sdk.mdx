@@ -86,8 +86,11 @@ ArtifactOpts::new(ArtifactRelation::Extracted)  // analyze: relation default
 | `indicators()` | `Vec<Indicator>` | Indicators from earlier reports on this artifact and its ancestors. Only sent to plugins with `uses_indicators = true`. |
 | `params()` | `serde_json::Map<String, Value>` | Resolved `[parameters]`: manifest defaults overlaid with submission overrides. |
 | `parse_params::<T>()` | `Result<T>` | The resolved `[parameters]` decoded into `T`; `{}` when the daemon sent none. Fails on invalid JSON or a value that does not fit `T`. |
+| `report_index()` | `Result<Vec<ReportEntry>>` | Final-stage plugins only: every report of the task except those of other final-stage jobs, ordered by artifact then plugin. Each entry has the report's `id`, `plugin`, `display_name`, `version`, `artifact` (`sha256`, `kind`, `name`, `depth`), `stage`, `classification`, `score`, `labels` and `summary`. |
+| `report(id)` | `Result<Report>` | Final-stage plugins only: the full report `id` from `report_index()`. |
+| `report_json(id)` | `Result<String>` | As `report(id)`, but the stored JSON text, keeping fields this SDK does not know. |
 
-Each accessor except `parse_params` returns its default (`None`, `false`, or empty) when the daemon did not send the value.
+Each accessor except `parse_params`, `report_index` and `report` returns its default (`None`, `false`, or empty) when the daemon did not send the value. `report_index` and `report` fail with `SdkError::InvalidContext` outside a [final-stage](/reference/orchestration/jobs#stages) job.
 
 ## Detonation events and jobs
 
@@ -371,6 +374,19 @@ nlohmann::json params() const;
 ```
 
 The plugin's resolved `[parameters]` as a JSON object, `{}` when the daemon sent none. With `MALBOX_HAS_NLOHMANN_JSON` defined and `nlohmann/json.hpp` on the include path, `params()` returns them parsed.
+
+### `report_index_json()` and `report_json()`
+
+```cpp
+std::string report_index_json() const;
+std::string report_json(int32_t id) const;
+#ifdef MALBOX_HAS_NLOHMANN_JSON
+nlohmann::json report_index() const;
+nlohmann::json report(int32_t id) const;
+#endif
+```
+
+Final-stage plugins only. `report_index_json()` returns a JSON array with one entry per report of the task, except those of other final-stage jobs; `report_json(id)` returns the full report with that entry's `id`. Both throw `malbox::Error` outside a [final-stage](/reference/orchestration/jobs#stages) job.
 
 ## ResultSink
 
@@ -952,6 +968,8 @@ Obtained via `ctx.task()`. Only valid during the handler scope.
 |--------|-------------|-------------|
 | `sample_bytes()` | `bytes` | Read the entire sample into memory |
 | `config_value(key)` | `str \| None` | Look up a single config value |
+| `report_index()` | `list[dict]` | Final-stage plugins only: every report of the task except those of other final-stage jobs |
+| `report(report_id)` | `dict` | Final-stage plugins only: the full report with that index entry's `id` |
 
 ## ResultSink
 

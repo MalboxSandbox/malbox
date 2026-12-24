@@ -4,6 +4,10 @@
 //! over the reverse IPC channel
 //! (`malbox/plugin/{key}/session`) and gets one [`SessionResponse`] per
 //! request. Both are JSON-encoded.
+//!
+//! A final-stage job uses the same channel, outside any detonation, to read
+//! the task's reports ([`SessionRequest::ReportIndex`],
+//! [`SessionRequest::Report`]).
 
 use malbox_guest::launch::LaunchSpec;
 use serde::{Deserialize, Serialize};
@@ -98,6 +102,15 @@ pub enum SessionRequest {
         /// Input action.
         action: serde_json::Value,
     },
+    /// List the task's visible reports, without content; final-stage jobs
+    /// only. Answered with [`SessionResponse::ReportIndex`].
+    ReportIndex,
+    /// Fetch one full report by its index id; final-stage jobs only.
+    /// Answered with [`SessionResponse::Report`].
+    Report {
+        /// Id from a [`malbox_plugin_core::report::ReportEntry`].
+        id: i32,
+    },
 }
 
 /// The detonation session's answer to one [`SessionRequest`].
@@ -143,6 +156,16 @@ pub enum SessionResponse {
     Remaining {
         /// Milliseconds left in the observation window.
         millis: u64,
+    },
+    /// Answer to [`SessionRequest::ReportIndex`]; final-stage jobs only.
+    ReportIndex {
+        /// Every visible report of the task, ordered by artifact then plugin.
+        entries: Vec<malbox_plugin_core::report::ReportEntry>,
+    },
+    /// Answer to [`SessionRequest::Report`]; final-stage jobs only.
+    Report {
+        /// The stored report, as JSON text, passed through undecoded.
+        report: String,
     },
     /// The request was refused or failed.
     Err {

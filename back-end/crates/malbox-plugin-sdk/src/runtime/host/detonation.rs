@@ -2,9 +2,9 @@
 //!
 //! Three threads share the work:
 //!
-//! - the **pump** (the runtime thread) owns the session client, whose
-//!   iceoryx2 ports are not thread-safe: it sends every queued request and
-//!   hands each response back to its caller;
+//! - the **pump** (the runtime thread, [`super::link`]) owns the session
+//!   client, whose iceoryx2 ports are not thread-safe: it sends every queued
+//!   request and hands each response back to its caller;
 //! - the **dispatcher** turns session events into `on_event` calls, sends
 //!   READY and acknowledgements, and serves launch and resume requests when
 //!   the plugin creates the sample process;
@@ -12,90 +12,27 @@
 //!   [`RunDetonation::run_detonation`](crate::plugin::host::RunDetonation::run_detonation)
 //!   and stops the detonation when it returns.
 
-use std::collections::VecDeque;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Mutex;
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver};
 use std::thread::{Scope, ScopedJoinHandle};
 use std::time::Duration;
 
-use malbox_plugin_transport::ipc::{PendingSessionCall, SessionClient};
+use malbox_plugin_transport::ipc::SessionClient;
 use malbox_plugin_transport::session::{SessionRequest, SessionResponse};
 use tracing::warn;
 
+use super::link::{self, SessionLink, Until, pump};
 use crate::context::Context;
-use crate::detonation::{CALL_SLACK, Detonation, decode_response, unexpected};
+use crate::detonation::{CALL_SLACK, Detonation, unexpected};
 use crate::error::{Result, SdkError, SessionErrorCode};
 use crate::event::{DetonationStop, Event, SessionMapped, from_session};
 use crate::plugin::host::{HostJobs, HostPlugin, LaunchOutcome, LaunchSpec};
 
 /// How long the dispatcher's parked wait lasts on the daemon side.
 const WAIT_MILLIS: u64 = 500;
-/// Requests in flight at once; the session service admits four per client.
-const MAX_IN_FLIGHT: usize = 3;
-/// Pump loops without progress before it polls less often.
-const FAST_LOOPS: u32 = 50;
-const FAST_POLL: Duration = Duration::from_millis(2);
-const SLOW_POLL: Duration = Duration::from_millis(20);
-
-/// One request for the pump to send.
-struct Call {
-    request: Vec<u8>,
-    timeout: Duration,
-    reply: SyncSender<Result<Vec<u8>>>,
-}
-
-/// A handle that sends session requests through the pump; usable from any
-/// thread while the detonation runs.
-#[derive(Debug, Clone)]
-pub(crate) struct SessionLink {
-    tx: Sender<Call>,
-}
-
-impl std::fmt::Debug for Call {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Call")
-            .field("timeout", &self.timeout)
-            .finish_non_exhaustive()
-    }
-}
-
-fn ended() -> SdkError {
-    SdkError::Channel("the detonation has ended".into())
-}
 
 impl SessionLink {
-    /// Send an encoded request and block for the encoded response.
-    fn raw(&self, request: Vec<u8>, timeout: Duration) -> Result<Vec<u8>> {
-        let (reply, answer) = mpsc::sync_channel(1);
-        self.tx
-            .send(Call {
-                request,
-                timeout,
-                reply,
-            })
-            .map_err(|_| ended())?;
-        answer.recv().map_err(|_| ended())?
-    }
-
-    /// Send `request` and decode the answer, turning an error response
-    /// into [`SdkError::Session`].
-    pub(crate) fn call(
-        &self,
-        request: &SessionRequest,
-        timeout: Duration,
-    ) -> Result<SessionResponse> {
-        decode_response(&self.raw(serde_json::to_vec(request)?, timeout)?)
-    }
-
-    /// Send a quick request whose only successful answer is `Ok`.
-    pub(crate) fn command(&self, request: &SessionRequest) -> Result<()> {
-        match self.call(request, CALL_SLACK)? {
-            SessionResponse::Ok => Ok(()),
-            _ => Err(unexpected()),
-        }
-    }
-
     /// End the detonation; one that has ended already is fine, any other
     /// failure is only logged.
     fn stop(&self) {
@@ -143,77 +80,23 @@ pub(crate) fn run<P: HostPlugin>(
     client: &SessionClient,
     notify: &dyn Fn(),
 ) -> Result<()> {
-    let (tx, rx) = mpsc::channel();
-    let link = SessionLink { tx };
+    let (link, rx) = link::channel();
     ctx.set_link(link.clone());
     let result = std::thread::scope(|scope| {
         let link = &link;
         let dispatcher = scope.spawn(move || dispatch(scope, plugin, jobs, ctx, granted, link));
-        pump(&rx, client, notify, || dispatcher.is_finished());
+        pump(
+            &rx,
+            client,
+            notify,
+            Until::Finished(&|| dispatcher.is_finished()),
+        );
         dispatcher
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     });
     ctx.clear_link();
     result
-}
-
-/// Send the requests arriving on `rx` and answer them, until `finished`
-/// holds and nothing is left in flight.
-fn pump(
-    rx: &Receiver<Call>,
-    client: &SessionClient,
-    notify: &dyn Fn(),
-    finished: impl Fn() -> bool,
-) {
-    let mut queued: VecDeque<Call> = VecDeque::new();
-    let mut in_flight: Vec<(PendingSessionCall, SyncSender<Result<Vec<u8>>>)> = Vec::new();
-    let mut idle = 0_u32;
-    loop {
-        // Read before draining: a dispatcher that finished has no call
-        // outstanding, so what is drained after this is all there is.
-        let done = finished();
-        let mut progressed = false;
-        queued.extend(rx.try_iter());
-        while in_flight.len() < MAX_IN_FLIGHT
-            && let Some(call) = queued.pop_front()
-        {
-            progressed = true;
-            match client.send(&call.request, call.timeout) {
-                Ok(pending) => {
-                    notify();
-                    in_flight.push((pending, call.reply));
-                }
-                Err(e) => {
-                    let _ = call.reply.send(Err(e.into()));
-                }
-            }
-        }
-        in_flight.retain(|(pending, reply)| {
-            let answer = match pending.try_receive() {
-                Ok(None) => return true,
-                Ok(Some(response)) => Ok(response),
-                Err(e) => Err(e.into()),
-            };
-            progressed = true;
-            // The caller may have given up; nobody to tell then.
-            let _ = reply.send(answer);
-            false
-        });
-        if done && queued.is_empty() && in_flight.is_empty() {
-            return;
-        }
-        idle = if progressed {
-            0
-        } else {
-            idle.saturating_add(1)
-        };
-        std::thread::sleep(if idle < FAST_LOOPS {
-            FAST_POLL
-        } else {
-            SLOW_POLL
-        });
-    }
 }
 
 /// Deliver detonation events to the plugin until the detonation stops.
@@ -414,7 +297,9 @@ mod tests {
     use crate::plugin::host::{CreateProcess, HostJobs, LaunchOutcome, LaunchSpec, RunDetonation};
     use malbox_plugin_transport::session::SessionEvent;
     use serde_json::json;
+    use std::collections::VecDeque;
     use std::sync::Arc;
+    use std::sync::mpsc::SyncSender;
 
     type Reply = SyncSender<Result<Vec<u8>>>;
 
@@ -608,7 +493,7 @@ mod tests {
     ) -> Outcome {
         let (done_tx, done_rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let (tx, rx) = mpsc::channel::<Call>();
+            let (link, rx) = link::channel();
             let daemon = std::thread::spawn(move || {
                 let mut daemon = Daemon::default();
                 for call in rx {
@@ -623,7 +508,6 @@ mod tests {
             };
             let jobs = plugin.jobs();
             let ctx = Context::test_new(Arc::new(()));
-            let link = SessionLink { tx };
             let dispatched = panic::catch_unwind(AssertUnwindSafe(|| {
                 std::thread::scope(|scope| dispatch(scope, &plugin, &jobs, &ctx, granted, &link))
             }));

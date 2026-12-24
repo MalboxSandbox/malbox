@@ -9,6 +9,7 @@
 //! Gated behind the `host` feature flag.
 
 pub(crate) mod detonation;
+pub(crate) mod link;
 
 use crate::context::Context;
 use crate::error::{Result, SdkError};
@@ -239,8 +240,21 @@ impl<P: HostPlugin> HostRuntime<P> {
     /// a detonation.
     fn run_job(&self, detonation_jobs: Option<&str>, task_ctx: &Context) -> Result<()> {
         let jobs = self.plugin.jobs();
+        let notify = || {
+            self.task_server
+                .notify_daemon(DaemonNotifyKind::SessionRequest);
+        };
         match detonation_jobs {
             None => match jobs.analyzer() {
+                // A final-stage job reads the task's reports over the session
+                // link while it analyzes; the link needs this thread's pump.
+                Some(analyze) if task_ctx.task().reads_reports() => {
+                    let plugin = &self.plugin;
+                    link::serve(&self.session_client, &notify, |link| {
+                        let _lent = task_ctx.lend_reports_link(link);
+                        analyze(plugin, task_ctx)
+                    })
+                }
                 Some(analyze) => analyze(&self.plugin, task_ctx),
                 None => Err(SdkError::InvalidContext(
                     "this plugin does not analyze artifacts",
@@ -261,10 +275,6 @@ impl<P: HostPlugin> HostRuntime<P> {
                         "this plugin does not create processes",
                     ));
                 }
-                let notify = || {
-                    self.task_server
-                        .notify_daemon(DaemonNotifyKind::SessionRequest);
-                };
                 detonation::run(
                     &self.plugin,
                     &jobs,

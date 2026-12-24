@@ -1066,6 +1066,35 @@ const char *malbox_task_get_config_value(const struct MalboxContext *ctx, const 
 const char *malbox_task_get_params_json(const struct MalboxContext *ctx);
 
 /**
+ * Return the task's reports from the stages before `final` as a JSON array
+ * of report entries; final-stage plugins only.
+ *
+ * The pointer is valid until `clear_temp_storage` is called. Returns null
+ * and sets the last error if `ctx` is null, the job is not a final-stage
+ * job, or the daemon refuses the request.
+ *
+ * # Safety
+ *
+ * `ctx` must be a valid `*const Context` cast to `*const MalboxContext`, or null.
+ */
+const char *malbox_task_get_report_index_json(const struct MalboxContext *ctx);
+
+/**
+ * Return the full report `id` (an id from
+ * [`malbox_task_get_report_index_json`]) as a JSON object; final-stage
+ * plugins only.
+ *
+ * The pointer is valid until `clear_temp_storage` is called. Returns null
+ * and sets the last error if `ctx` is null, the job is not a final-stage
+ * job, or `id` is not in the index.
+ *
+ * # Safety
+ *
+ * `ctx` must be a valid `*const Context` cast to `*const MalboxContext`, or null.
+ */
+const char *malbox_task_get_report_json(const struct MalboxContext *ctx, int32_t id);
+
+/**
  * Run a plugin through a synthetic lifecycle without starting any transport.
  *
  * Intended for unit-testing C++ plugin code.  The call sequence is:

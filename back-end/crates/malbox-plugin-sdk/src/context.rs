@@ -62,7 +62,11 @@ pub(super) struct ContextInner {
     pub emit_route: EmitRoute,
     /// The detonation session of a host detonation task, while it runs.
     #[cfg(feature = "host")]
-    pub link: Mutex<Option<crate::runtime::host::detonation::SessionLink>>,
+    pub link: Mutex<Option<crate::runtime::host::link::SessionLink>>,
+    /// The session link of a final-stage job, while it analyzes; serves
+    /// report requests only, so `emit` and `note` stay refused.
+    #[cfg(feature = "host")]
+    pub reports_link: Mutex<Option<crate::runtime::host::link::SessionLink>>,
 }
 
 /// Where [`Context::emit`] sends custom events when no host detonation
@@ -179,6 +183,8 @@ impl Context {
                 emit_route,
                 #[cfg(feature = "host")]
                 link: Mutex::new(None),
+                #[cfg(feature = "host")]
+                reports_link: Mutex::new(None),
             }),
         }
     }
@@ -202,7 +208,7 @@ impl Context {
     /// Route [`emit`](Self::emit) and [`note`](Self::note) through the
     /// detonation session `link`.
     #[cfg(feature = "host")]
-    pub(crate) fn set_link(&self, link: crate::runtime::host::detonation::SessionLink) {
+    pub(crate) fn set_link(&self, link: crate::runtime::host::link::SessionLink) {
         if let Ok(mut guard) = self.inner.link.lock() {
             *guard = Some(link);
         }
@@ -218,8 +224,25 @@ impl Context {
 
     /// The detonation session link, when this is a running host detonation.
     #[cfg(feature = "host")]
-    fn link(&self) -> Result<Option<crate::runtime::host::detonation::SessionLink>> {
+    fn link(&self) -> Result<Option<crate::runtime::host::link::SessionLink>> {
         Ok(lock_or_err(&self.inner.link)?.clone())
+    }
+
+    /// Serve [`TaskInfo::report_index`] and [`TaskInfo::report`] through the
+    /// session `link` of a final-stage job until the returned guard drops.
+    /// Dropping it drops the context's clone of `link`, even on unwind, so
+    /// the pump serving it sees every link gone.
+    #[cfg(feature = "host")]
+    pub(crate) fn lend_reports_link(
+        &self,
+        link: crate::runtime::host::link::SessionLink,
+    ) -> ReportsLinkGuard<'_> {
+        *self
+            .inner
+            .reports_link
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(link);
+        ReportsLinkGuard(&self.inner)
     }
 
     /// Get a read-only view of the current task's metadata.
@@ -585,6 +608,84 @@ impl TaskInfo<'_> {
         Ok(serde_json::from_str(raw)?)
     }
 
+    /// Whether the daemon lets this job read the task's reports: a
+    /// final-stage job.
+    #[cfg(feature = "host")]
+    pub(crate) fn reads_reports(&self) -> bool {
+        self.job_value(job_key!(job_config::REPORTS)) == Some("true")
+    }
+
+    /// Every report of this task from the stages before `final`, ordered by
+    /// artifact then plugin; final-stage plugins only. Fetch a report's
+    /// content with [`report`](Self::report).
+    ///
+    /// # Errors
+    ///
+    /// [`SdkError::InvalidContext`] outside a final-stage job;
+    /// [`SdkError::Session`] when the daemon refuses or fails the request.
+    pub fn report_index(&self) -> Result<Vec<crate::report::ReportEntry>> {
+        #[cfg(feature = "host")]
+        {
+            use malbox_plugin_transport::session::{SessionRequest, SessionResponse};
+            match self
+                .reports_link()?
+                .call(&SessionRequest::ReportIndex, crate::detonation::CALL_SLACK)?
+            {
+                SessionResponse::ReportIndex { entries } => Ok(entries),
+                _ => Err(crate::detonation::unexpected()),
+            }
+        }
+        #[cfg(not(feature = "host"))]
+        Err(no_reports())
+    }
+
+    /// The full report `id` from [`report_index`](Self::report_index).
+    ///
+    /// # Errors
+    ///
+    /// As [`report_json`](Self::report_json); [`SdkError::Serialization`]
+    /// when the stored report does not decode as this SDK's
+    /// [`Report`](crate::report::Report).
+    pub fn report(&self, id: i32) -> Result<crate::report::Report> {
+        Ok(serde_json::from_str(&self.report_json(id)?)?)
+    }
+
+    /// The full report `id` from [`report_index`](Self::report_index), as
+    /// the stored JSON text. Unlike [`report`](Self::report) it keeps fields
+    /// this SDK does not know.
+    ///
+    /// # Errors
+    ///
+    /// [`SdkError::InvalidContext`] outside a final-stage job;
+    /// [`SdkError::Session`] when `id` is not in the index or the daemon
+    /// fails the request.
+    pub fn report_json(&self, id: i32) -> Result<String> {
+        #[cfg(feature = "host")]
+        {
+            use malbox_plugin_transport::session::{SessionRequest, SessionResponse};
+            match self.reports_link()?.call(
+                &SessionRequest::Report { id },
+                crate::detonation::CALL_SLACK,
+            )? {
+                SessionResponse::Report { report } => Ok(report),
+                _ => Err(crate::detonation::unexpected()),
+            }
+        }
+        #[cfg(not(feature = "host"))]
+        {
+            let _ = id;
+            Err(no_reports())
+        }
+    }
+
+    /// The report link of a running final-stage job.
+    #[cfg(feature = "host")]
+    fn reports_link(&self) -> Result<crate::runtime::host::link::SessionLink> {
+        lock_or_err(&self.inner.reports_link)?
+            .clone()
+            .ok_or_else(no_reports)
+    }
+
     /// The value of a daemon-owned key.
     fn job_value(&self, key: JobKey) -> Option<&str> {
         key.get(&self.inner.config)
@@ -599,6 +700,27 @@ impl TaskInfo<'_> {
             T::default()
         })
     }
+}
+
+/// Clears a context's report link on drop; see [`Context::lend_reports_link`].
+#[cfg(feature = "host")]
+pub(crate) struct ReportsLinkGuard<'a>(&'a ContextInner);
+
+#[cfg(feature = "host")]
+impl Drop for ReportsLinkGuard<'_> {
+    fn drop(&mut self) {
+        // Assigning `None` leaves the slot consistent whatever a panicking
+        // holder did, so a poisoned lock is safe to reuse.
+        *self
+            .0
+            .reports_link
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+fn no_reports() -> SdkError {
+    SdkError::InvalidContext("reports are only available to final-stage plugins")
 }
 
 /// The artifact a job analyses.

@@ -39,9 +39,13 @@ macro_rules! enum_with_all {
 
 pub mod builder;
 mod indicator_kind;
+#[cfg(feature = "report-reader")]
+mod reader;
 
 pub use builder::{ReportBuilder, SectionBuilder};
 pub use indicator_kind::{CustomKind, IndicatorKind, IndicatorKindError};
+#[cfg(feature = "report-reader")]
+pub use reader::{ReportError, ReportReader};
 
 /// Current schema version of the report envelope.
 ///
@@ -585,6 +589,55 @@ pub struct TaskSummary {
     pub indicators: Vec<Indicator>,
     /// Techniques of every report, deduplicated by id.
     pub ttps: Vec<Ttp>,
+}
+
+/// One stored report of the current task, as a final-stage plugin sees it in
+/// the report index; fetch its content by `id`.
+///
+/// Missing fields deserialize to their defaults, so a plugin built against a
+/// newer SDK still reads the index of an older host. Build one from
+/// [`ReportEntry::default`] and set its fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[non_exhaustive]
+pub struct ReportEntry {
+    /// Id of the stored report.
+    pub id: i32,
+    /// Name of the plugin that wrote it.
+    pub plugin: String,
+    /// Human-readable plugin name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// Version of the plugin that wrote it.
+    pub version: String,
+    /// The artifact the report describes.
+    pub artifact: ReportArtifact,
+    /// Stage of the job that wrote it (`"static"`, ...); `None` when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    /// Classification the report gave.
+    pub classification: Option<Classification>,
+    /// Score the report gave.
+    pub score: Option<u8>,
+    /// Labels of the report.
+    pub labels: Vec<String>,
+    /// One-line summary of the report.
+    pub summary: Option<String>,
+}
+
+/// The artifact a [`ReportEntry`] describes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[non_exhaustive]
+pub struct ReportArtifact {
+    /// SHA-256 of the artifact.
+    pub sha256: String,
+    /// File-type taxonomy string.
+    pub kind: String,
+    /// Display name of the artifact.
+    pub name: String,
+    /// Depth in the task tree; 0 for the submitted sample.
+    pub depth: u32,
 }
 
 #[cfg(test)]

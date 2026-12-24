@@ -39,6 +39,8 @@ pub const PARAMS: &str = "malbox.params";
 pub const CONTINUATION: &str = "malbox.continuation";
 /// JSON task summary (`malbox_plugin_core::report::TaskSummary`); task connectors only.
 pub const TASK_SUMMARY: &str = "malbox.task_summary";
+/// `true` on final-stage jobs, which may read the task's reports.
+pub const REPORTS: &str = "malbox.reports";
 /// Lowercase hex MD5, SHA-1 or SHA-256 to fetch; fetch connectors only.
 pub const FETCH_HASH: &str = "malbox.fetch_hash";
 /// Boot number of the guest within this detonation (decimal, 1 on first boot).

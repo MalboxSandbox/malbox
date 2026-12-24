@@ -210,10 +210,44 @@ public:
         return std::string{p};
     }
 
+    /// Return the task's reports from the stages before `final` as a JSON
+    /// array of report entries; final-stage plugins only.
+    [[nodiscard]] std::string report_index_json() const {
+        const char* p = malbox_task_get_report_index_json(ptr_);
+        if (!p) {
+            const char* msg = nullptr;
+            malbox_last_error(&msg);
+            throw malbox::Error{ErrorKind::Unknown, msg ? msg : "malbox_task_get_report_index_json failed"};
+        }
+        return std::string{p};
+    }
+
+    /// Return the full report `id` from report_index_json() as a JSON
+    /// object string; final-stage plugins only.
+    [[nodiscard]] std::string report_json(int32_t id) const {
+        const char* p = malbox_task_get_report_json(ptr_, id);
+        if (!p) {
+            const char* msg = nullptr;
+            malbox_last_error(&msg);
+            throw malbox::Error{ErrorKind::Unknown, msg ? msg : "malbox_task_get_report_json failed"};
+        }
+        return std::string{p};
+    }
+
 #ifdef MALBOX_HAS_NLOHMANN_JSON
     /// Return the resolved plugin parameters as a JSON object.
     [[nodiscard]] nlohmann::json params() const {
         return nlohmann::json::parse(params_json());
+    }
+
+    /// Return the task's reports from the stages before `final`.
+    [[nodiscard]] nlohmann::json report_index() const {
+        return nlohmann::json::parse(report_index_json());
+    }
+
+    /// Return the full report `id` from report_index().
+    [[nodiscard]] nlohmann::json report(int32_t id) const {
+        return nlohmann::json::parse(report_json(id));
     }
 #endif
 
