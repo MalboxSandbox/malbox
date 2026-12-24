@@ -326,6 +326,7 @@ async fn run_once(
             config,
             timeout,
             progress: None,
+            reports: None,
             limits: OutputLimits::default(),
         })
         .await

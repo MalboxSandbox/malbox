@@ -19,12 +19,14 @@ use malbox_database::connect_and_migrate;
 use malbox_database::repositories::artifacts::{self, TaskArtifact};
 use malbox_database::repositories::jobs::{self, Job, NewJob};
 use malbox_database::repositories::machinery::MachinePlatform;
+use malbox_database::repositories::plugin_reports::{self, DbClassification};
 use malbox_database::repositories::samples::{self, Sample};
 use malbox_database::repositories::tasks::{self, Task, TaskState, TaskVisibility};
 use malbox_file_identification::{Identification, Identify, IdentifyTrace};
 use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
 use malbox_plugin_core::job_config;
 use malbox_plugin_core::manifest::{ConnectorConfig, Stage};
+use malbox_plugin_core::report::{Classification, ReportBuilder, ReportEntry};
 use malbox_plugin_manager::manager::handle::{OutputFormat, PluginOutput, TaskProgress};
 use malbox_scheduler::fetch::FetchError;
 use malbox_scheduler::routing::anchored;
@@ -128,6 +130,9 @@ enum Reply {
 }
 
 type HostScript = dyn Fn(&str, &str, u32) -> Reply + Send + Sync;
+/// What one run read through its report reader: the index and every report
+/// in it, or `None` when it had no reader.
+type ReportReads = Option<(Vec<ReportEntry>, Vec<serde_json::Value>)>;
 type FetchScript = dyn Fn(&str, &str) -> Result<Option<Vec<u8>>, JobRunError> + Send + Sync;
 
 /// Scripted host runner: `script(analyzer, artifact name, call index)`,
@@ -140,6 +145,8 @@ struct FakeHostRunner {
     configs: Mutex<Vec<HashMap<String, String>>>,
     /// Fetch connectors asked, in call order.
     fetches: Mutex<Vec<String>>,
+    /// What every run read through its report reader, in call order.
+    reads: Mutex<Vec<(String, ReportReads)>>,
 }
 
 impl FakeHostRunner {
@@ -150,6 +157,7 @@ impl FakeHostRunner {
             calls: Mutex::default(),
             configs: Mutex::default(),
             fetches: Mutex::default(),
+            reads: Mutex::default(),
         })
     }
 
@@ -163,6 +171,7 @@ impl FakeHostRunner {
             calls: Mutex::default(),
             configs: Mutex::default(),
             fetches: Mutex::default(),
+            reads: Mutex::default(),
         })
     }
 
@@ -185,6 +194,22 @@ impl HostJobRunner for FakeHostRunner {
     ) -> Result<Vec<PluginOutput>, JobRunError> {
         let name = req.config[job_config::ARTIFACT_NAME].clone();
         self.configs.lock().unwrap().push(req.config.clone());
+        let reads = match &req.reports {
+            Some(reader) => {
+                let index = reader.index().await.unwrap();
+                let mut reports = Vec::new();
+                for entry in &index {
+                    let json = reader.report(entry.id).await.unwrap();
+                    reports.push(serde_json::from_str(&json).unwrap());
+                }
+                Some((index, reports))
+            }
+            None => None,
+        };
+        self.reads
+            .lock()
+            .unwrap()
+            .push((req.spec.name.clone(), reads));
         let n = {
             let mut calls = self.calls.lock().unwrap();
             let c = calls
@@ -1828,6 +1853,88 @@ async fn task_connector_runs_after_everything_else() {
             .count(),
         1,
         "only push gets the summary"
+    );
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn final_plugin_reads_earlier_reports() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let routing = routing(
+        vec![
+            spec("extractor", Stage::Extract, "archive/zip"),
+            spec("pe", Stage::Static, "executable/.*"),
+            spec("summarize", Stage::Final, ".*"),
+        ],
+        vec![],
+    );
+    let host = FakeHostRunner::new(|analyzer, name, n| match analyzer {
+        "pe" => Reply::Outputs(vec![ioc_report(
+            "pe",
+            &[("network.domain", "evil.example")],
+        )]),
+        "summarize" => {
+            let report = ReportBuilder::new("summarize", "1.0.0")
+                .verdict(Classification::Malicious, Some(100), None)
+                .build();
+            Reply::Outputs(vec![PluginOutput {
+                result_name: "report".into(),
+                data: serde_json::to_vec(&report).unwrap(),
+                format: OutputFormat::Json,
+                artifact: None,
+            }])
+        }
+        _ => extract_two(analyzer, name, n),
+    });
+    let run = env
+        .start(routing, Arc::clone(&host), FakeDetonationRunner::none())
+        .await;
+    let task_id = env
+        .submit(&run, ZIP, "a.zip", SubmissionParams::default())
+        .await;
+    let task = env.wait_terminal(task_id).await;
+    assert_eq!(task.status, TaskState::Completed);
+
+    let jobs = env.jobs(task_id).await;
+    let root = &env.artifacts(task_id).await["root"];
+    assert_eq!(jobs.iter().filter(|j| j.analyzer == "summarize").count(), 1);
+    let summarize = job(&jobs, root, "summarize");
+    assert_eq!(summarize.stage, "final");
+    assert_eq!(summarize.state, "completed");
+
+    let reads = host.reads.lock().unwrap().clone();
+    let with_reader: Vec<_> = reads.iter().filter(|(_, r)| r.is_some()).collect();
+    assert_eq!(
+        with_reader.len(),
+        1,
+        "only summarize gets a reader: {reads:?}"
+    );
+    let (analyzer, Some((index, reports))) = with_reader[0] else {
+        unreachable!()
+    };
+    assert_eq!(analyzer, "summarize");
+    assert!(index.iter().all(|e| e.plugin != "summarize"), "{index:?}");
+    let pe = index
+        .iter()
+        .position(|e| e.plugin == "pe")
+        .expect("pe report in the index");
+    assert_eq!(index[pe].artifact.name, "x.exe");
+    assert_eq!(index[pe].stage.as_deref(), Some("static"));
+    assert_eq!(reports[pe]["indicators"][0]["value"], "evil.example");
+
+    let stored = plugin_reports::fetch_plugin_reports_for_task(env.pool(), task_id)
+        .await
+        .unwrap();
+    let summary = stored
+        .iter()
+        .find(|r| r.plugin_name == "summarize")
+        .expect("summarize report stored");
+    assert_eq!(summary.classification, None);
+    assert_ne!(
+        task.verdict_classification,
+        Some(DbClassification::Malicious)
     );
     env.finish(run).await;
 }

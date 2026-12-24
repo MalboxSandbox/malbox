@@ -19,6 +19,7 @@ use crate::bindings::malbox::plugin::host::{
 use crate::http::{self, Secrets};
 use crate::runtime::{HTTP_TIMEOUT, Shared};
 use crate::{Grants, Output, OutputLimits};
+use malbox_plugin_core::report::ReportReader;
 
 /// Characters of one log line the host keeps.
 const MAX_LOG_CHARS: usize = 4096;
@@ -154,6 +155,8 @@ pub(crate) struct RunState {
     pub(crate) handle: tokio::runtime::Handle,
     pub(crate) deadline: Instant,
     pub(crate) progress: Option<Arc<dyn Fn(f64, String) + Send + Sync>>,
+    /// Reads the task's reports; `None` outside task connectors.
+    pub(crate) reports: Option<Arc<dyn ReportReader>>,
     pub(crate) limits: OutputLimits,
     /// Analysed artifacts the job may still emit.
     pub(crate) max_artifacts: usize,
@@ -216,6 +219,11 @@ fn truncate_bytes(mut text: String, max: usize) -> String {
         text.truncate(end);
     }
     text
+}
+
+/// Why a run without a report reader cannot read reports.
+fn no_reports() -> String {
+    "reports are only available to task connectors".to_owned()
 }
 
 fn relation(relation: Relation) -> ArtifactRelation {
@@ -395,6 +403,26 @@ impl host::Host for State {
             Some(Ok(true)) => Ok(()),
             Some(Ok(false)) => Err("key/value store full".to_owned()),
             Some(Err(e)) => Err(format!("key/value store: {e}")),
+            None => Err("job deadline reached".to_owned()),
+        }
+    }
+
+    fn report_index(&mut self) -> Result<String, String> {
+        let run = &self.run;
+        let reader = run.reports.as_ref().ok_or_else(no_reports)?;
+        match run.until_deadline(reader.index()) {
+            Some(Ok(entries)) => serde_json::to_string(&entries).map_err(|e| e.to_string()),
+            Some(Err(e)) => Err(e.to_string()),
+            None => Err("job deadline reached".to_owned()),
+        }
+    }
+
+    fn report_get(&mut self, id: i32) -> Result<String, String> {
+        let run = &self.run;
+        let reader = run.reports.as_ref().ok_or_else(no_reports)?;
+        match run.until_deadline(reader.report(id)) {
+            Some(Ok(report)) => Ok(report),
+            Some(Err(e)) => Err(e.to_string()),
             None => Err("job deadline reached".to_owned()),
         }
     }

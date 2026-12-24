@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use malbox_database::repositories::jobs::{self, Job};
-use malbox_plugin_core::manifest::ConnectorConfig;
+use malbox_plugin_core::manifest::{ConnectorConfig, Stage};
+use malbox_plugin_core::report::ReportReader;
 use malbox_plugin_core::{DEFER_RESULT_NAME, job_config};
 use malbox_plugin_manager::manager::handle::{OutputFormat, PluginOutput};
 use malbox_utils::blob::StorageError;
@@ -17,6 +18,7 @@ use super::{ErrorClass, defer, fail_job, finish_job, load_job_inputs, skip_job};
 use crate::Shared;
 use crate::jobctx::build_job_config;
 use crate::live::{LiveEvent, ProgressReporter};
+use crate::reports::TaskReports;
 use crate::runner::{HostJobRequest, HostJobRunner, JobRunError, PluginOutputs};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -157,6 +159,9 @@ async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
             sample_path,
             config,
             progress: ProgressReporter::new(Arc::clone(&shared.live), task.id, job.id),
+            reports: (spec.stage == Stage::Final).then(|| -> Arc<dyn ReportReader> {
+                Arc::new(TaskReports::new(Arc::clone(&shared.core), task.clone()))
+            }),
         };
         runner.run(req, token).await
     };

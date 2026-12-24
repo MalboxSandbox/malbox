@@ -66,13 +66,16 @@ impl AnalyzerSpec {
                 .is_some_and(|r| r.is_match(artifact_type))
     }
 
-    /// Whether jobs are planned per artifact: every plugin and the
+    /// Whether it runs once per task on the root artifact, after everything
+    /// else: final-stage plugins and task connectors.
+    pub fn once_per_task(&self) -> bool {
+        self.stage == Stage::Final || self.connector == Some(ConnectorConfig::Task {})
+    }
+
+    /// Whether jobs are planned per artifact: every non-final plugin and the
     /// artifact and indicator connectors.
     pub fn per_artifact(&self) -> bool {
-        !matches!(
-            self.connector,
-            Some(ConnectorConfig::Task {} | ConnectorConfig::Fetch { .. })
-        )
+        !self.once_per_task() && !matches!(self.connector, Some(ConnectorConfig::Fetch { .. }))
     }
 }
 
@@ -440,11 +443,9 @@ impl RoutingTable {
         self.analyzers.get(name)
     }
 
-    /// Task connectors, in name order.
-    pub fn task_connectors(&self) -> impl Iterator<Item = &AnalyzerSpec> {
-        self.analyzers
-            .values()
-            .filter(|a| a.connector == Some(ConnectorConfig::Task {}))
+    /// Final-stage plugins and task connectors, in name order.
+    pub fn final_analyzers(&self) -> impl Iterator<Item = &AnalyzerSpec> {
+        self.analyzers.values().filter(|a| a.once_per_task())
     }
 
     /// Fetch connectors, highest priority first, then by name.

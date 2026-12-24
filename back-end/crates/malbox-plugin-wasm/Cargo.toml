@@ -10,7 +10,7 @@ description = "Sandboxed WebAssembly component plugins for malbox, run by wasmti
 redirect = []
 
 [dependencies]
-malbox-plugin-core = { workspace = true, features = ["manifest"] }
+malbox-plugin-core = { workspace = true, features = ["manifest", "report-reader"] }
 
 wasmtime = { version = "51", default-features = false, features = ["component-model", "cranelift", "runtime", "cache", "parallel-compilation", "anyhow"] }
 wasmtime-wasi = "51"

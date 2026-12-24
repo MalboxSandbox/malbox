@@ -11,6 +11,7 @@ use malbox_database::repositories::plugin_reports::{
 };
 use malbox_database::repositories::tasks::Task;
 use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
+use malbox_plugin_core::manifest::Stage;
 use malbox_plugin_core::report::{
     Classification, Confidence, MIN_SUPPORTED_SCHEMA_VERSION, Report, SCHEMA_VERSION,
 };
@@ -226,7 +227,7 @@ async fn ingest_report(
         ));
         return Ok(());
     }
-    let report = match serde_json::from_slice::<Report>(data) {
+    let mut report = match serde_json::from_slice::<Report>(data) {
         Ok(r) => r,
         Err(e) => {
             warn!(task_id = ctx.task.id, plugin_name, error = %e, "invalid report");
@@ -234,14 +235,16 @@ async fn ingest_report(
             return Ok(());
         }
     };
+    // What a final-stage job reports never moves the task verdict.
+    let stored = if ctx.job.stage == Stage::Final.as_str() && report.verdict.is_some() {
+        report.verdict = None;
+        Bytes::from(without_verdict(data))
+    } else {
+        Bytes::copy_from_slice(data)
+    };
     let report_path = core
         .blobs
-        .put_report(
-            ctx.task.id,
-            ctx.artifact.id,
-            plugin_name,
-            Bytes::copy_from_slice(data),
-        )
+        .put_report(ctx.task.id, ctx.artifact.id, plugin_name, stored)
         .await?;
 
     let labels: Vec<String> = report
@@ -281,6 +284,15 @@ async fn ingest_report(
     .await?;
     summary.had_report = true;
     Ok(())
+}
+
+/// `data`, a report that decoded as [`Report`], without its top-level
+/// `verdict`. Edited as JSON, so fields this build does not know survive.
+fn without_verdict(data: &[u8]) -> Vec<u8> {
+    let mut fields: Map<String, Value> =
+        serde_json::from_slice(data).expect("a decoded report is a JSON object");
+    fields.remove("verdict");
+    serde_json::to_vec(&fields).expect("a JSON object serializes")
 }
 
 async fn ingest_shared(
@@ -413,6 +425,20 @@ mod tests {
 
     fn obj(v: &Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn without_verdict_keeps_unknown_fields() {
+        let data = json!({
+            "plugin": {"name": "p", "version": "1"},
+            "verdict": {"classification": "malicious"},
+            "future_field": [1]
+        });
+        let stripped = without_verdict(&serde_json::to_vec(&data).unwrap());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&stripped).unwrap(),
+            json!({"plugin": {"name": "p", "version": "1"}, "future_field": [1]})
+        );
     }
 
     #[test]

@@ -74,6 +74,12 @@ interface host {
   /// Store `value` under `key` for `ttl-secs` (forever when none). A plugin
   /// holds at most 10 000 keys; `err` when the store is full or unavailable.
   kv-put: func(key: string, value: list<u8>, ttl-secs: option<u32>) -> result<_, string>;
+
+  /// The current task's reports from the stages before final, without content: JSON array of
+  /// `malbox_plugin_core::report::ReportEntry`. Task connectors only.
+  report-index: func() -> result<string, string>;
+  /// Full report `id` (a report-entry id) as JSON `malbox_plugin_core::report::Report`.
+  report-get: func(id: s32) -> result<string, string>;
 }
 
 world plugin {

@@ -122,7 +122,7 @@ The SDK calls `indicator` once per indicator and merges the answers into one rep
 |--------|---------|
 | `artifact(ctx, artifact)` | `Outcome::Report(report)` (or `report.into()`), `Outcome::Nothing`, or `Outcome::later(&state, after_secs)?` |
 | `indicator(ctx, artifact, indicator)` | `Some(Enrichment)` when the service knows the indicator, else `None` |
-| `task(ctx, summary)` | As `artifact`. The report's verdict is dropped: a push never moves the task verdict. |
+| `task(ctx, summary)` | As `artifact`. The report's verdict is dropped: a final-stage job never moves the task verdict. |
 | `fetch(ctx, hash)` | `Some(bytes)` when the service has the sample, else `None`. `hash.kind` is `Md5`, `Sha1` or `Sha256`. |
 
 Every method may return `Err(Failure::retry(secs, reason))` to be retried later or `Err(Failure::Failed(message))` to fail. A method of another trigger fails with a message pointing at `[connector] trigger`.
@@ -133,7 +133,9 @@ Every method may return `Err(Failure::retry(secs, reason))` to be retried later 
 
 A task connector runs once all other jobs of a task are done, as a job in the `final` stage on the task's root artifact, and the task completes after it. It runs only for tasks that completed: not for failed or canceled tasks, nor after the task's deadline. Its failure leaves the task completed and does not count in the task's error count. A rescan that completes the task again runs it again. The task's plugin selection does not apply to task connectors; `excluded_plugins` does.
 
-The summary carries `task_id`, `target`, `sha256`, `tags`, the worst `verdict` and highest `score`, and the deduplicated `labels`, `indicators` and `ttps` of every report except those of task connectors.
+The summary carries `task_id`, `target`, `sha256`, `tags`, the worst `verdict` and highest `score`, and the deduplicated `labels`, `indicators` and `ttps` of every report except those of final-stage jobs.
+
+A task connector can also read the full reports: `malbox_wasm_sdk::reports::index()` lists every report of the task except those of final-stage jobs (`id`, `plugin`, `artifact`, `stage`, `classification`, `score`, `labels`, `summary`), and `malbox_wasm_sdk::reports::get(id)` returns one full report. Outside a task connector both fail.
 
 ### Fetch connectors
 

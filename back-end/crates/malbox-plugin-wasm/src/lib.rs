@@ -28,6 +28,7 @@ use malbox_plugin_core::data::parse_egress;
 use malbox_plugin_core::manifest::{
     ConnectorConfig, DEFAULT_WASM_MEMORY_MB, PluginManifest, RateLimit, parse_rate,
 };
+use malbox_plugin_core::report::ReportReader;
 pub use runtime::Runtime;
 pub use store::{HostStore, MemoryStore, StoreError};
 
@@ -117,6 +118,8 @@ pub struct RunRequest {
     pub timeout: Duration,
     /// Receives the plugin's progress reports.
     pub progress: Option<Arc<dyn Fn(f64, String) + Send + Sync>>,
+    /// Reads the task's reports; `None` outside final-stage jobs.
+    pub reports: Option<Arc<dyn ReportReader>>,
     /// Output limits.
     pub limits: OutputLimits,
 }
@@ -128,6 +131,7 @@ impl std::fmt::Debug for RunRequest {
             .field("sample_path", &self.sample_path)
             .field("timeout", &self.timeout)
             .field("limits", &self.limits)
+            .field("reports", &self.reports.is_some())
             .finish_non_exhaustive()
     }
 }

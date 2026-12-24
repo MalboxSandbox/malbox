@@ -23,6 +23,7 @@ use malbox_machinery::{
 };
 use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
 use malbox_plugin_core::jobs::PluginJob;
+use malbox_plugin_core::report::ReportReader;
 use malbox_plugin_core::{REPORT_RESULT_NAME, SAMPLE_RESULT_NAME, job_config};
 use malbox_plugin_manager::discovery::types::PluginId;
 use malbox_plugin_manager::manager::PluginManager;
@@ -92,6 +93,8 @@ pub struct HostJobRequest {
     pub config: HashMap<String, String>,
     /// Forwards the plugin's progress to live subscribers.
     pub progress: ProgressReporter,
+    /// Reads the task's reports; set for final-stage jobs only.
+    pub reports: Option<Arc<dyn ReportReader>>,
 }
 
 /// Why a job run failed; the variant decides retry behaviour.
@@ -437,6 +440,7 @@ impl HostJobRunner for PluginManagerHostRunner {
         let sample_path = req.sample_path.to_string_lossy().into_owned();
         let observers = TaskObservers {
             progress: Some(req.progress.sink(&req.spec.name)),
+            reports: req.reports,
             ..TaskObservers::default()
         };
         execute_plugin(

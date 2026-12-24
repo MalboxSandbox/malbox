@@ -255,6 +255,9 @@ pub(crate) async fn build_job_config_with(
         );
     }
 
+    if spec.is_some_and(|s| s.stage == Stage::Final) {
+        config.insert(job_config::REPORTS.to_string(), "true".to_owned());
+    }
     if spec.is_some_and(|s| s.connector == Some(ConnectorConfig::Task {})) {
         let summary = task_summary(core, task, artifact).await?;
         config.insert(
@@ -302,7 +305,7 @@ async fn task_summary(
     })
 }
 
-fn sdk_classification(c: DbClassification) -> Classification {
+pub(crate) fn sdk_classification(c: DbClassification) -> Classification {
     match c {
         DbClassification::Clean => Classification::Clean,
         DbClassification::Unknown => Classification::Unknown,
@@ -312,7 +315,10 @@ fn sdk_classification(c: DbClassification) -> Classification {
 }
 
 /// The stage of every job of task `task_id`, by job id.
-async fn job_stages(core: &OrchestratorCore, task_id: i32) -> Result<HashMap<i64, Stage>> {
+pub(crate) async fn job_stages(
+    core: &OrchestratorCore,
+    task_id: i32,
+) -> Result<HashMap<i64, Stage>> {
     Ok(jobs::fetch_task_jobs(&core.db, task_id)
         .await?
         .into_iter()
@@ -325,7 +331,7 @@ async fn job_stages(core: &OrchestratorCore, task_id: i32) -> Result<HashMap<i64
 
 /// The stage of the job that wrote `report`; `None` when it is not a job
 /// of this task.
-fn report_stage(report: &PluginReport, stages: &HashMap<i64, Stage>) -> Option<Stage> {
+pub(crate) fn report_stage(report: &PluginReport, stages: &HashMap<i64, Stage>) -> Option<Stage> {
     report.job_id.and_then(|id| stages.get(&id).copied())
 }
 

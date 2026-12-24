@@ -13846,7 +13846,7 @@
           },
           "stage": {
             "type": "string",
-            "description": "Analysis stage: `filter`, `extract`, `static`, `dynamic`, `post`,\n`review` or `final` (task connectors)."
+            "description": "Analysis stage: `filter`, `extract`, `static`, `dynamic`, `post`,\n`review` or `final` (final-stage plugins and task connectors)."
           },
           "state": {
             "type": "string",

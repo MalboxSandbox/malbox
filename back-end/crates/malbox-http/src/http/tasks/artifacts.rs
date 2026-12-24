@@ -185,7 +185,7 @@ struct JobDto {
     /// Plugin that runs the job.
     analyzer: String,
     /// Analysis stage: `filter`, `extract`, `static`, `dynamic`, `post`,
-    /// `review` or `final` (task connectors).
+    /// `review` or `final` (final-stage plugins and task connectors).
     stage: String,
     /// Job state: `blocked`, `ready`, `running`, `completed`, `failed`,
     /// `skipped`, `cached` or `canceled`.

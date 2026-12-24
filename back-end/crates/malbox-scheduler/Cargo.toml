@@ -13,7 +13,7 @@ malbox-resources = { workspace = true }
 malbox-guest = { workspace = true, features = ["profile", "build", "launch"] }
 getrandom = { workspace = true }
 malbox-plugin-manager = { workspace = true }
-malbox-plugin-core = { workspace = true, features = ["manifest"] }
+malbox-plugin-core = { workspace = true, features = ["manifest", "report-reader"] }
 malbox-plugin-transport = { workspace = true, features = ["grpc"] }
 malbox-utils = { workspace = true, features = ["blob", "hashing"] }
 malbox-file-identification = { workspace = true }

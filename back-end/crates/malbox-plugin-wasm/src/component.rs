@@ -159,6 +159,7 @@ impl Inner {
             handle,
             deadline,
             progress: req.progress,
+            reports: req.reports,
             limits: req.limits,
             max_artifacts,
             sample_path: req.sample_path,
@@ -290,19 +291,6 @@ fn connector_outcome(outcome: types::Outcome) -> Outcome {
     }
 }
 
-/// `report` without its top-level `verdict`: what a task connector reports
-/// never moves the task verdict. Anything but a JSON object is returned
-/// as is, for ingest to reject.
-fn without_verdict(report: String) -> String {
-    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(&report) else {
-        return report;
-    };
-    if fields.remove("verdict").is_none() {
-        return report;
-    }
-    serde_json::Value::Object(fields).to_string()
-}
-
 /// The run's outputs for a successful `outcome` of a plugin (`connector`
 /// is `None`) or of a connector. The report counts against the same limits
 /// as the outputs emitted during the run; a deferral discards those (the
@@ -334,11 +322,6 @@ fn outputs(
             "a fetch connector returns a sample or nothing".to_owned(),
         )),
         Outcome::Report(report) => {
-            let report = if matches!(connector, Some(ConnectorConfig::Task {})) {
-                without_verdict(report)
-            } else {
-                report
-            };
             let data = run.secrets.redact_bytes(report.into_bytes());
             run.admit(data.len())
                 .map_err(|reason| RunError::Violation(format!("report rejected: {reason}")))?;

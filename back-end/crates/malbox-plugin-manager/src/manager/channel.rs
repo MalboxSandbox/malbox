@@ -16,11 +16,13 @@ use tracing::{debug, info, warn};
 
 use crate::discovery::types::PluginId;
 use crate::manager::error::{ManagerError, Result};
+use crate::manager::handle::SessionHandler;
 use crate::manager::handle::{
     EventSink, OutputFormat, PluginEvent, PluginOutput, TaskObservers, TaskProgress,
     forward_progress,
 };
 use crate::manager::limits::{OutputBudget, RpcLimits, sanitize_name};
+use crate::manager::report_session::ReportSession;
 use crate::manager::workload::Channel;
 use malbox_plugin_transport::daemon::GrpcClient;
 use malbox_plugin_transport::grpc::conversions::artifact_meta_from_proto;
@@ -67,7 +69,11 @@ impl Channel {
                         config,
                         timeout,
                         observers.progress,
-                        observers.session,
+                        observers.session.or_else(|| {
+                            observers.reports.map(|reader| -> Arc<dyn SessionHandler> {
+                                Arc::new(ReportSession(reader))
+                            })
+                        }),
                     )
                     .await
             }
@@ -112,6 +118,7 @@ impl Channel {
                     config,
                     timeout,
                     progress,
+                    reports: observers.reports,
                     limits: OutputLimits {
                         max_output_bytes: limits.max_output_bytes,
                         max_task_bytes: limits.max_task_bytes,
@@ -220,6 +227,7 @@ where
         progress,
         events,
         session: _,
+        reports: _,
     } = observers;
     let mut outputs = Vec::new();
     let mut pending_refs = Vec::new();

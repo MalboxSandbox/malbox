@@ -1768,7 +1768,7 @@ impl TaskActor {
         }
     }
 
-    /// Start the task connectors of a task that completed on its own, or
+    /// Start the final-stage jobs of a task that completed on its own, or
     /// skip their blocked jobs when it did not.
     async fn release_final_jobs(&mut self, status: TaskState) -> Result<()> {
         let eligible = status == TaskState::Completed && !self.deadline_hit && !self.user_canceled;
@@ -1778,9 +1778,9 @@ impl TaskActor {
                 self.jobs_of(root.id).map(|j| j.analyzer.clone()).collect();
             let max_attempts =
                 i16::try_from(self.shared.core.settings.max_attempts).unwrap_or(i16::MAX);
-            // The task's plugin selection does not gate task connectors.
+            // The task's plugin selection does not gate final-stage jobs.
             let missing: Vec<String> = routing
-                .task_connectors()
+                .final_analyzers()
                 .filter(|c| !self.task.excluded_plugins.contains(&c.name))
                 .filter(|c| !existing.contains(&c.name))
                 .map(|c| c.name.clone())

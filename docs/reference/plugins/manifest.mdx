@@ -217,7 +217,7 @@ Host plugins only. Decides which artifacts the plugin runs on and in which stage
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `stage` | `string` | `"static"` | `"filter"`, `"extract"`, `"static"`, `"post"`, or `"review"`. `"dynamic"` is reserved for detonations and `"final"` for [task connectors](#connector). |
+| `stage` | `string` | `"static"` | `"filter"`, `"extract"`, `"static"`, `"post"`, `"review"`, or `"final"`. `"dynamic"` is reserved for detonations. A `"final"` plugin runs once per completed task, after every other job, and reads the task's reports; only native (Rust, Python, C++) host plugins may choose it, and their `[routing]` may set only `stage` and `timeout`. WASM plugins use a [task connector](#connector) instead. |
 | `category` | `string` | stage name | Category used by other plugins' `recursion_prevention`. |
 | `accepts` | `string` | `".*"` | Regular expression over the [artifact type](/reference/results/artifact-types). Anchored: it must match the whole type. |
 | `rejects` | `string` | `""` | Regular expression over the artifact type; matching artifacts are skipped. Empty rejects nothing. |

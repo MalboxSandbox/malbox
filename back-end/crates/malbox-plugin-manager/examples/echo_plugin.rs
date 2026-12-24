@@ -12,7 +12,9 @@
 //!   own;
 //! - `detach`: starts `sleep 600`, writes its pid to
 //!   `<plugin_dir>/grandchild.pid` and finishes, leaving it running;
-//! - `big`: pushes bytes `big` of `echo.size` bytes.
+//! - `big`: pushes bytes `big` of `echo.size` bytes;
+//! - `reports`: reads the report index and every report in it, then pushes
+//!   JSON `reports` = `{"entries": [...], "reports": [...]}`.
 //!
 //! In a detonation the plugin adds the note `echo joined the detonation`
 //! when it starts and otherwise only receives events.
@@ -71,6 +73,15 @@ impl AnalyzeArtifact for EchoPlugin {
                 let child = Command::new("sleep").arg("600").spawn()?;
                 std::fs::write(dir()?.join("grandchild.pid"), child.id().to_string())?;
                 Ok(())
+            }
+            "reports" => {
+                let entries = task.report_index()?;
+                let reports = entries
+                    .iter()
+                    .map(|e| task.report(e.id))
+                    .collect::<malbox_plugin_sdk::Result<Vec<_>>>()?;
+                let body = serde_json::json!({ "entries": entries, "reports": reports });
+                ctx.results().push(PluginResult::json("reports", &body)?)
             }
             "big" => {
                 let size = task

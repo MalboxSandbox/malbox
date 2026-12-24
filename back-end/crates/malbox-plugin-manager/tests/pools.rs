@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use common::LiveManager;
 use malbox_config::plugins::PluginOverride;
 use malbox_plugin_core::job_config;
+use malbox_plugin_core::report::{ReportBuilder, ReportEntry, ReportError, ReportReader};
 use malbox_plugin_manager::discovery::PluginRegistry;
 use malbox_plugin_manager::discovery::settings::RegistrySettings;
 use malbox_plugin_manager::discovery::types::PluginId;
@@ -476,6 +477,76 @@ impl SessionHandler for RecordingSession {
             serde_json::to_vec(&response).expect("encode session response")
         })
     }
+}
+
+/// Length of the `raw` string of [`FakeReports`]' report: larger than the
+/// session service's initial 64 KiB slice.
+const BIG_RAW_LEN: usize = 200_000;
+
+/// One `pe` report, id 5, whose `raw` is a [`BIG_RAW_LEN`]-char string.
+#[derive(Debug)]
+struct FakeReports;
+
+#[async_trait::async_trait]
+impl ReportReader for FakeReports {
+    async fn index(&self) -> Result<Vec<ReportEntry>, ReportError> {
+        let mut entry = ReportEntry::default();
+        entry.id = 5;
+        entry.plugin = "pe".into();
+        entry.version = "1.0.0".into();
+        Ok(vec![entry])
+    }
+
+    async fn report(&self, id: i32) -> Result<String, ReportError> {
+        if id != 5 {
+            return Err(ReportError::NotFound(id));
+        }
+        let report = ReportBuilder::new("pe", "1.0.0")
+            .raw("x".repeat(BIG_RAW_LEN))
+            .build();
+        Ok(serde_json::to_string(&report).expect("encode report"))
+    }
+}
+
+#[tokio::test]
+async fn final_task_reads_reports_over_ipc() {
+    let f = fixture("echo-reports", "persistent");
+    let handle = f.acquire().await;
+
+    let config = HashMap::from([
+        ("echo.mode".to_owned(), "reports".to_owned()),
+        (job_config::REPORTS.to_owned(), "true".to_owned()),
+    ]);
+    let outputs = handle
+        .execute_task(
+            1,
+            f.sample.to_str().expect("utf-8 sample path"),
+            config,
+            TASK_TIMEOUT,
+            TaskObservers {
+                reports: Some(Arc::new(FakeReports)),
+                ..TaskObservers::default()
+            },
+        )
+        .await
+        .expect("final task");
+
+    let output = outputs
+        .iter()
+        .find(|o| o.result_name == "reports")
+        .expect("reports output");
+    let body: serde_json::Value = serde_json::from_slice(&output.data).expect("reports json");
+    assert_eq!(body["entries"][0]["id"], 5);
+    assert_eq!(
+        body["reports"][0]["raw"].as_str().map(str::len),
+        Some(BIG_RAW_LEN)
+    );
+
+    // The same instance serves plain tasks afterwards.
+    f.echo(&handle).await;
+
+    handle.release().await;
+    f.live.shutdown().await;
 }
 
 #[tokio::test]

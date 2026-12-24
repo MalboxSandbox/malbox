@@ -40,9 +40,22 @@ impl Connector for Probe {
     }
 
     fn task(ctx: &Context, task: &TaskSummary) -> Result<Outcome, Failure> {
+        // `task:{id}:{reports}:{summary of the first report}`.
+        let entries = malbox_wasm_sdk::reports::index()?;
+        let first_summary = match entries.first() {
+            Some(entry) => malbox_wasm_sdk::reports::get(entry.id)?
+                .summary
+                .unwrap_or_default(),
+            None => String::new(),
+        };
         Ok(ctx
             .report()
-            .summary(format!("task:{}", task.task_id))
+            .summary(format!(
+                "task:{}:{}:{}",
+                task.task_id,
+                entries.len(),
+                first_summary
+            ))
             .verdict(Classification::Malicious, Some(100), None)
             .build()
             .into())

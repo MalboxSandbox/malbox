@@ -382,10 +382,29 @@ fn rejects_dynamic_stage() {
 }
 
 #[test]
-fn rejects_final_stage() {
+fn accepts_final_stage_on_native_host() {
+    let m = parse_str("[routing]\nstage = \"final\"\ntimeout = 60\n", HOST_HEAD).unwrap();
+    assert_eq!(m.routing().stage, Stage::Final);
+    assert_eq!(m.routing().timeout, Some(60));
+}
+
+#[test]
+fn rejects_bad_final_stage() {
     assert_invalid(
-        parse_str("[routing]\nstage = \"final\"\n", HOST_HEAD),
-        "routing.stage = final is reserved for task connectors",
+        parse_str(
+            "[routing]\nstage = \"final\"\naccepts = \"pe/.*\"\n",
+            HOST_HEAD,
+        ),
+        "may only set stage and timeout",
+    );
+    let routing = "[routing]\nstage = \"static\"\n";
+    assert!(WASM_MANIFEST.contains(routing));
+    assert_invalid(
+        parse_str(
+            "",
+            &WASM_MANIFEST.replace(routing, "[routing]\nstage = \"final\"\n"),
+        ),
+        "only valid for native host plugins",
     );
 }
 

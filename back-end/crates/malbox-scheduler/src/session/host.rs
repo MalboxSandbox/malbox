@@ -55,6 +55,20 @@ pub(crate) struct Participant {
     pub(crate) creates_process: bool,
 }
 
+/// The refusal of a report request: a detonation never serves reports.
+fn report_refusal(request: &SessionRequest) -> Option<SessionResponse> {
+    matches!(
+        request,
+        SessionRequest::ReportIndex | SessionRequest::Report { .. }
+    )
+    .then(|| {
+        refusal(
+            "unsupported",
+            "reports are only available to final-stage plugins",
+        )
+    })
+}
+
 /// An error answer.
 pub(crate) fn refusal(code: &str, message: impl Into<String>) -> SessionResponse {
     SessionResponse::Err {
@@ -514,6 +528,10 @@ impl Session<'_> {
             let _ = reply.send(refusal("invalid", "unknown participant"));
             return;
         };
+        if let Some(refused) = report_refusal(&request) {
+            let _ = reply.send(refused);
+            return;
+        }
         if let Some(why) = seat.refuses(&request) {
             let _ = reply.send(refusal("forbidden", why));
             return;

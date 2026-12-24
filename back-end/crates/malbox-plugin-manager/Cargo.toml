@@ -6,7 +6,7 @@ description = "Daemon side of the plugin system: discovers installed plugins and
 
 [dependencies]
 malbox-plugin-transport = { workspace = true, features = ["ipc", "grpc-tls"] }
-malbox-plugin-core = { workspace = true, features = ["binary"] }
+malbox-plugin-core = { workspace = true, features = ["binary", "report-reader"] }
 malbox-config = { workspace = true }
 malbox-plugin-wasm = { workspace = true }
 
@@ -30,6 +30,7 @@ hex.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
 malbox-guest = { workspace = true, features = ["pki"] }
 tempfile.workspace = true
 tonic = "0.14.6"

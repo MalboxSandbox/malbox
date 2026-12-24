@@ -18,6 +18,7 @@ use crate::manager::error::{ManagerError, Result};
 use crate::manager::instance::{PluginInstance, PluginLifecycle, stop_instance};
 use crate::manager::pool::Pool;
 use malbox_plugin_core::manifest::PluginStateConfig;
+use malbox_plugin_core::report::ReportReader;
 use malbox_plugin_transport::daemon::GrpcClient;
 use malbox_plugin_transport::error::TransportError;
 use malbox_plugin_transport::grpc::proto;
@@ -144,6 +145,10 @@ pub struct TaskObservers {
     /// Answers the session requests the plugin sends during the run. Only
     /// host plugins on the IPC channel send them.
     pub session: Option<Arc<dyn SessionHandler>>,
+    /// Reads the task's reports for a final-stage job: host plugins on the
+    /// IPC channel reach it through report session requests, WASM plugins
+    /// through their report imports.
+    pub reports: Option<Arc<dyn ReportReader>>,
 }
 
 impl std::fmt::Debug for TaskObservers {
@@ -153,6 +158,7 @@ impl std::fmt::Debug for TaskObservers {
             .field("progress", &self.progress.is_some())
             .field("events", &self.events.is_some())
             .field("session", &self.session.is_some())
+            .field("reports", &self.reports.is_some())
             .finish()
     }
 }

@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
 use malbox_plugin_core::job_config;
 use malbox_plugin_core::manifest::{ConnectorConfig, RateLimit};
+use malbox_plugin_core::report::{
+    ReportBuilder, ReportEntry, ReportError, ReportReader, TaskSummary,
+};
 use malbox_plugin_wasm::{
     Component, Grants, MemoryStore, Output, OutputLimits, RunError, RunRequest, Runtime, WasmError,
     WasmSettings,
@@ -138,6 +141,7 @@ impl Env {
             config,
             timeout,
             progress: None,
+            reports: None,
             limits: OutputLimits {
                 max_output_bytes: 1 << 20,
                 max_task_bytes: 4 << 20,
@@ -238,32 +242,74 @@ async fn connector_indicators_merge_into_one_report() {
     assert_eq!(report.sections[0].topic.as_deref(), Some("intel"));
 }
 
+/// One report, id 3, whose summary is `upstream`.
+#[derive(Debug)]
+struct FakeReports;
+
+#[async_trait::async_trait]
+impl ReportReader for FakeReports {
+    async fn index(&self) -> Result<Vec<ReportEntry>, ReportError> {
+        let mut entry = ReportEntry::default();
+        entry.id = 3;
+        entry.plugin = "pe".into();
+        entry.version = "1.0.0".into();
+        Ok(vec![entry])
+    }
+
+    async fn report(&self, id: i32) -> Result<String, ReportError> {
+        if id != 3 {
+            return Err(ReportError::NotFound(id));
+        }
+        let report = ReportBuilder::new("pe", "1.0.0")
+            .summary("upstream")
+            .build();
+        Ok(serde_json::to_string(&report).expect("encode report"))
+    }
+}
+
+/// A task connector request for task 7.
+fn task_request(env: &Env, reports: Option<Arc<dyn ReportReader>>) -> RunRequest {
+    let summary_json = serde_json::to_string(&TaskSummary {
+        task_id: 7,
+        target: "sample.exe".to_owned(),
+        sha256: "ab".repeat(32),
+        ..TaskSummary::default()
+    })
+    .expect("encode task summary");
+    let mut req = env.connector_request(&[(job_config::TASK_SUMMARY, summary_json)]);
+    req.reports = reports;
+    req
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn task_report_loses_its_verdict() {
+async fn task_connector_reads_reports() {
     if !enabled() {
         return;
     }
     let env = Env::new();
     let connector = env.load_connector(ConnectorConfig::Task {}).await;
-    let summary_json = serde_json::to_string(&malbox_plugin_core::report::TaskSummary {
-        task_id: 7,
-        target: "sample.exe".to_owned(),
-        sha256: "ab".repeat(32),
-        tags: Vec::new(),
-        verdict: None,
-        score: None,
-        labels: Vec::new(),
-        indicators: Vec::new(),
-        ttps: Vec::new(),
-    })
-    .unwrap();
     let outputs = connector
-        .run(env.connector_request(&[(job_config::TASK_SUMMARY, summary_json)]))
+        .run(task_request(&env, Some(Arc::new(FakeReports))))
         .await
         .unwrap();
     let report = report(&outputs);
-    assert_eq!(report.summary.as_deref(), Some("task:7"));
-    assert!(report.verdict.is_none(), "{:?}", report.verdict);
+    assert_eq!(report.summary.as_deref(), Some("task:7:1:upstream"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn task_connector_without_reader_fails() {
+    if !enabled() {
+        return;
+    }
+    let env = Env::new();
+    let connector = env.load_connector(ConnectorConfig::Task {}).await;
+    match connector.run(task_request(&env, None)).await {
+        Err(RunError::Failed(message)) => assert!(
+            message.contains("only available to task connectors"),
+            "{message}"
+        ),
+        other => panic!("expected a failure, got {other:?}"),
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

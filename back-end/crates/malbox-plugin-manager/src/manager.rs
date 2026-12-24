@@ -17,6 +17,7 @@ pub mod ipc_reactor;
 mod limits;
 mod log_router;
 mod pool;
+mod report_session;
 mod workload;
 
 pub use crate::discovery::types::PoolPolicy;

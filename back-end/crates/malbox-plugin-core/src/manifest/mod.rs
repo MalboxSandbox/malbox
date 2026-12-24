@@ -316,8 +316,8 @@ pub enum Stage {
     Post,
     /// Final review and scoring.
     Review,
-    /// Task connectors, once the rest of the task is done; reserved, not
-    /// selectable by plugins.
+    /// Once per task after every other stage: native host plugins and task
+    /// connectors.
     Final,
 }
 
@@ -648,9 +648,23 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), ManifestError>
         ));
     }
     if routing.stage == Stage::Final {
-        return Err(ManifestError::Invalid(
-            "routing.stage = final is reserved for task connectors".into(),
-        ));
+        if manifest.is_wasm() {
+            return Err(ManifestError::Invalid(
+                "routing.stage = final is only valid for native host plugins; \
+                 WASM plugins use [connector] trigger = \"task\""
+                    .into(),
+            ));
+        }
+        let rest = RoutingConfig {
+            stage: default_stage(),
+            timeout: None,
+            ..routing.clone()
+        };
+        if rest != RoutingConfig::default() {
+            return Err(ManifestError::Invalid(
+                "[routing] of a final-stage plugin may only set stage and timeout".into(),
+            ));
+        }
     }
     if manifest.plugin.plugin_type == PluginTypeConfig::Guest && manifest.routing.is_some() {
         return Err(ManifestError::Invalid(

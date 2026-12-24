@@ -27,7 +27,7 @@ See [File types](/results/artifacts#file-types) for identification and [Artifact
 
 ## Stages
 
-Analysis jobs are released stage by stage for each artifact. A stage starts only after every job of the earlier analysis stages on that artifact has finished. The reserved `final` stage runs task connectors on the root artifact after every other job of the task.
+Analysis jobs are released stage by stage for each artifact. A stage starts only after every job of the earlier analysis stages on that artifact has finished. The `final` stage runs final-stage host plugins and task connectors on the root artifact after every other job of the task.
 
 | Stage | Typical use |
 |-------|-------------|
@@ -37,7 +37,7 @@ Analysis jobs are released stage by stage for each artifact. A stage starts only
 | `dynamic` | Detonation. Reserved for detonation jobs. |
 | `post` | Analysis that needs dynamic results. |
 | `review` | Final scoring and summaries. |
-| `final` | [Task connectors](/plugin-guides/creating-a-connector#task-connectors). Reserved: runs once per completed task, on the root artifact, after every other job of the task. |
+| `final` | Native host plugins with `stage = "final"` and [task connectors](/plugin-guides/creating-a-connector#task-connectors). Runs once per completed task, on the root artifact, after every other job of the task. These jobs can read every report of the task except those of other final-stage jobs, and their reports never change the task verdict. |
 
 A host plugin chooses its stage with [`[routing]`](/reference/plugins/manifest#routing).
 

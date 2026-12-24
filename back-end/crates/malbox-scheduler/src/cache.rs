@@ -65,7 +65,9 @@ pub(crate) fn is_cacheable(spec: &AnalyzerSpec, params: &SubmissionParams) -> bo
         && !spec.uses_indicators
         && spec.monitored_keys.is_empty()
         && !params.ignore_cache
-        // Indicator and task connectors read other plugins' output.
+        // Final-stage plugins, indicator and task connectors read other
+        // plugins' output.
+        && !spec.once_per_task()
         && matches!(
             spec.connector,
             None | Some(ConnectorConfig::Artifact { .. })
@@ -147,6 +149,15 @@ mod tests {
         // A job planned before the operator changed `tool` and run after it
         // must not be stored under the key it was planned with.
         assert_ne!(planned, host_job_key("s", &zip("/usr/bin/7z"), &plain));
+    }
+
+    #[test]
+    fn final_stage_plugins_are_not_cacheable() {
+        let params = SubmissionParams::default();
+        let mut spec = zip("/opt/7z");
+        assert!(is_cacheable(&spec, &params));
+        spec.stage = malbox_plugin_core::manifest::Stage::Final;
+        assert!(!is_cacheable(&spec, &params));
     }
 
     #[test]
