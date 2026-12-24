@@ -5,7 +5,16 @@ use malbox_machinery::{
     StopMode,
 };
 use std::error::Error;
+use std::time::{Duration, Instant};
+use tracing::warn;
 use virt::domain::Domain;
+
+/// How long a graceful stop waits for the guest to power off. A Windows 10
+/// guest takes about half a minute; killing it earlier loses changes it has
+/// not flushed (registry hives, files), and a provisioning snapshot of that
+/// disk misses them.
+const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(180);
+const STOP_POLL: Duration = Duration::from_millis(500);
 
 #[async_trait]
 impl Allocate for LibvirtProvider {
@@ -125,7 +134,8 @@ impl Allocate for LibvirtProvider {
     /// Shut down a running libvirt domain.
     ///
     /// With [`StopMode::Graceful`], sends an ACPI shutdown signal and waits up
-    /// to 5s for the guest to power off. Falls back to force-kill if it doesn't.
+    /// to [`GRACEFUL_STOP_TIMEOUT`] for the guest to power off. Falls back to
+    /// force-kill if it doesn't.
     /// With [`StopMode::Force`], kills immediately.
     async fn stop(
         &self,
@@ -146,9 +156,17 @@ impl Allocate for LibvirtProvider {
         } else {
             // Try ACPI shutdown, fall back to force-kill
             if domain.shutdown().is_ok() {
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                let deadline = Instant::now() + GRACEFUL_STOP_TIMEOUT;
+                while domain.is_active().unwrap_or(false) && Instant::now() < deadline {
+                    tokio::time::sleep(STOP_POLL).await;
+                }
             }
             if domain.is_active().unwrap_or(false) {
+                warn!(
+                    domain = %domain_name,
+                    timeout_secs = GRACEFUL_STOP_TIMEOUT.as_secs(),
+                    "guest did not power off; forcing it off"
+                );
                 domain.destroy().map_err(LibvirtError::from)?;
             }
         }
