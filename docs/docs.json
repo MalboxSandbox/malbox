@@ -264,7 +264,9 @@
                     "icon": "list-checks",
                     "pages": [
                       "GET /v1/tasks/{id}/jobs",
-                      "POST /v1/tasks/{id}/jobs/{job_id}/cancel"
+                      "POST /v1/tasks/{id}/jobs/{job_id}/cancel",
+                      "GET /v1/tasks/{id}/jobs/{job_id}/logs",
+                      "GET /v1/tasks/{id}/jobs/{job_id}/logs/{log_id}/content"
                     ]
                   },
                   {
