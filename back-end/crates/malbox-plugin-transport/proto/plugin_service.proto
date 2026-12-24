@@ -106,6 +106,8 @@ message TaskResult {
   bool is_final = 5;
   ResultKind kind = 6;
   ArtifactMeta artifact = 7;
+  // Job log: stored with the job, never as an artifact or control result.
+  bool log = 8;
 }
 
 enum ArtifactRelation {
@@ -117,6 +119,7 @@ enum ArtifactRelation {
   ARTIFACT_RELATION_DOWNLOADED = 5;
   ARTIFACT_RELATION_PCAP = 6;
   ARTIFACT_RELATION_OUTPUT = 7;
+  ARTIFACT_RELATION_TELEMETRY = 8;
 }
 
 message ArtifactMeta {
@@ -159,6 +162,8 @@ message ResultRef {
   ResultFormat format = 3;
   uint64 size_bytes = 4;
   ArtifactMeta artifact = 5;
+  // Job log: stored with the job, never as an artifact or control result.
+  bool log = 6;
 }
 
 message PullResultRequest {

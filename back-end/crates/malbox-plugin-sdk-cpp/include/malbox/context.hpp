@@ -268,6 +268,27 @@ public:
         flush(std::span<const PluginResult>(&result, 1));
     }
 
+    /// Push a diagnostic log of the current job. Logs are stored with the
+    /// job, never as artifacts.
+    void push_log(const PluginResult& r) const {
+        switch (r.tag()) {
+            case PluginResult::Tag::Json:
+                detail::check_rc(malbox_context_push_log(
+                    ptr_, r.name().c_str(), r.data().data(), r.data().size(), 1));
+                break;
+            case PluginResult::Tag::Bytes:
+                detail::check_rc(malbox_context_push_log(
+                    ptr_, r.name().c_str(), r.data().data(), r.data().size(), 2));
+                break;
+            case PluginResult::Tag::File:
+                detail::check_rc(malbox_context_push_log(
+                    ptr_, r.name().c_str(),
+                    reinterpret_cast<const uint8_t*>(r.path().c_str()),
+                    r.path().size() + 1, 3));
+                break;
+        }
+    }
+
     /// Push a JSON-encoded result from raw bytes.
     void push_json(const char* name, std::span<const uint8_t> data) const {
         const char* names[] = {name};

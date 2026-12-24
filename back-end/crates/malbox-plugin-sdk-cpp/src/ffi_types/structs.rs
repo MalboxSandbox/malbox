@@ -43,7 +43,7 @@ pub struct MalboxPluginMeta {
 /// One auto-collect rule: files matching `include` (and not `exclude`) are
 /// pushed as artifacts with the given relation.
 ///
-/// `relation` is 1-7 (see `ArtifactRelation`); `analyze` is -1 (relation
+/// `relation` is 1-8 (see `ArtifactRelation`); `analyze` is -1 (relation
 /// default), 0 (false) or 1 (true).
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -56,7 +56,7 @@ pub struct MalboxAutoCollectRule {
     pub exclude: *const *const c_char,
     /// Number of entries in `exclude`.
     pub exclude_count: usize,
-    /// `ArtifactRelation` wire value (1-7) assigned to collected files.
+    /// `ArtifactRelation` wire value (1-8) assigned to collected files.
     pub relation: i32,
     /// Analysis override: -1 uses the relation default, 0 disables, 1 enables.
     pub analyze: i32,

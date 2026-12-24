@@ -118,6 +118,7 @@ impl PluginService for TestHandler {
                 format: proto::ResultFormat::Bytes.into(),
                 size_bytes: 5 * 1024 * 1024,
                 artifact: None,
+                log: false,
             };
 
             tokio::spawn(async move {
@@ -130,6 +131,7 @@ impl PluginService for TestHandler {
                         is_final: false,
                         kind: proto::ResultKind::ResultRef.into(),
                         artifact: None,
+                        log: false,
                     }))
                     .await;
 
@@ -142,6 +144,7 @@ impl PluginService for TestHandler {
                         is_final: true,
                         kind: proto::ResultKind::Result.into(),
                         artifact: None,
+                        log: false,
                     }))
                     .await;
             });
@@ -156,6 +159,7 @@ impl PluginService for TestHandler {
                         is_final: false,
                         kind: proto::ResultKind::Result.into(),
                         artifact: None,
+                        log: false,
                     }))
                     .await;
 
@@ -168,6 +172,7 @@ impl PluginService for TestHandler {
                         is_final: true,
                         kind: proto::ResultKind::Result.into(),
                         artifact: None,
+                        log: false,
                     }))
                     .await;
                 // tx is dropped here, closing the stream

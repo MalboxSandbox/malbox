@@ -379,6 +379,42 @@ pub unsafe extern "C" fn malbox_context_flush_results(
     0
 }
 
+/// Push a diagnostic log of the current job. Logs are stored with the job,
+/// never as artifacts.
+///
+/// `format`: 1 = JSON, 2 = Bytes, 3 = File (data is a null-terminated path
+/// string), as for [`malbox_context_flush_results`].
+///
+/// Returns `0` on success, `-1` on failure.
+///
+/// # Safety
+/// - `ctx` must be valid; `name` must be null-terminated.
+/// - `data` must point to `data_len` bytes; for format 3 (File) it must point
+///   to a null-terminated path string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn malbox_context_push_log(
+    ctx: *const MalboxContext,
+    name: *const c_char,
+    data: *const u8,
+    data_len: usize,
+    format: i32,
+) -> i32 {
+    // SAFETY: forwarded from this function's caller contract on `ctx`.
+    let Some(context) = (unsafe { ctx_ref(ctx) }) else {
+        return -1;
+    };
+    if name.is_null() {
+        set_last_error("log name must not be null");
+        return -1;
+    }
+    // SAFETY: the caller's contract on `name`, `data` and `format` is
+    // `flush_entry`'s contract for one entry.
+    let Some(result) = (unsafe { flush_entry(0, name, data, data_len, format) }) else {
+        return -1;
+    };
+    result_to_rc(context.results().push_log(result)).0
+}
+
 /// Read a non-null, NUL-terminated UTF-8 C string, setting the last error on failure.
 ///
 /// # Safety
@@ -402,8 +438,8 @@ unsafe fn required_str<'a>(ptr: *const c_char, what: &str) -> Option<&'a str> {
 ///
 /// - `source_kind`: 1 = bytes (`data`/`data_len`), 2 = file path (UTF-8 path
 ///   of `data_len` bytes in `data`, not NUL-terminated).
-/// - `relation`: 1-7 (extracted, dropped, unpacked, memdump, downloaded,
-///   pcap, output); root (0) is reserved.
+/// - `relation`: 1-8 (extracted, dropped, unpacked, memdump, downloaded,
+///   pcap, output, telemetry); root (0) is reserved.
 /// - `analyze`: -1 = relation default, 0 = false, 1 = true.
 /// - `allow_dynamic_recursion`: non-zero allows child detonation.
 ///

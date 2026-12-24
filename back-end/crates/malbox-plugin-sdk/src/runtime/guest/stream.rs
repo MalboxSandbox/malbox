@@ -65,6 +65,7 @@ fn send_ready(
         is_final: false,
         kind: proto::ResultKind::Ready.into(),
         artifact: None,
+        log: false,
     };
     if let Err(e) = proto_tx.blocking_send(Ok(ready_result)) {
         error!(error = %e, "Failed to send READY signal");

@@ -451,7 +451,7 @@ typedef struct MalboxGuestPluginVtable {
  * One auto-collect rule: files matching `include` (and not `exclude`) are
  * pushed as artifacts with the given relation.
  *
- * `relation` is 1-7 (see `ArtifactRelation`); `analyze` is -1 (relation
+ * `relation` is 1-8 (see `ArtifactRelation`); `analyze` is -1 (relation
  * default), 0 (false) or 1 (true).
  */
 typedef struct MalboxAutoCollectRule {
@@ -472,7 +472,7 @@ typedef struct MalboxAutoCollectRule {
      */
     uintptr_t exclude_count;
     /**
-     * `ArtifactRelation` wire value (1-7) assigned to collected files.
+     * `ArtifactRelation` wire value (1-8) assigned to collected files.
      */
     int32_t relation;
     /**
@@ -749,12 +749,32 @@ int32_t malbox_context_flush_results(const struct MalboxContext *ctx,
                                      uintptr_t count);
 
 /**
+ * Push a diagnostic log of the current job. Logs are stored with the job,
+ * never as artifacts.
+ *
+ * `format`: 1 = JSON, 2 = Bytes, 3 = File (data is a null-terminated path
+ * string), as for [`malbox_context_flush_results`].
+ *
+ * Returns `0` on success, `-1` on failure.
+ *
+ * # Safety
+ * - `ctx` must be valid; `name` must be null-terminated.
+ * - `data` must point to `data_len` bytes; for format 3 (File) it must point
+ *   to a null-terminated path string.
+ */
+int32_t malbox_context_push_log(const struct MalboxContext *ctx,
+                                const char *name,
+                                const uint8_t *data,
+                                uintptr_t data_len,
+                                int32_t format);
+
+/**
  * Push a child artifact to the daemon.
  *
  * - `source_kind`: 1 = bytes (`data`/`data_len`), 2 = file path (UTF-8 path
  *   of `data_len` bytes in `data`, not NUL-terminated).
- * - `relation`: 1-7 (extracted, dropped, unpacked, memdump, downloaded,
- *   pcap, output); root (0) is reserved.
+ * - `relation`: 1-8 (extracted, dropped, unpacked, memdump, downloaded,
+ *   pcap, output, telemetry); root (0) is reserved.
  * - `analyze`: -1 = relation default, 0 = false, 1 = true.
  * - `allow_dynamic_recursion`: non-zero allows child detonation.
  *

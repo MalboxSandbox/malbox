@@ -63,6 +63,28 @@ impl ResultSink<'_> {
         self.send(&tx, result, None)
     }
 
+    /// Push a diagnostic log of this job (status JSON, a tool's log file, ...).
+    ///
+    /// Logs are stored per job and listed with it. They are never artifacts:
+    /// not deduplicated, identified, analysed, linked from reports or charged
+    /// to the task's artifact budget. The result's name is the log's name;
+    /// JSON results keep JSON format. Not available to WASM plugins.
+    ///
+    /// # Errors
+    ///
+    /// Returns `SdkError::InvalidContext` if the result's name is empty, and
+    /// fails like [`push`](Self::push) otherwise.
+    pub fn push_log(&self, result: PluginResult) -> Result<()> {
+        if result.name().is_empty() {
+            return Err(SdkError::InvalidContext("log name must not be empty"));
+        }
+        let tx = self.sender()?;
+        let mut msg = self.classify_and_build(result)?;
+        msg.log = true;
+        tx.send(msg)
+            .map_err(|e| SdkError::Channel(format!("push_log: {e}")))
+    }
+
     /// Push a file the plugin extracted, dropped, unpacked, dumped or
     /// produced as an artifact of the current one.
     ///
@@ -221,6 +243,7 @@ impl ResultSink<'_> {
             stash_format: ResultFormat::Unspecified,
             stash_size: 0,
             artifact: None,
+            log: false,
         }
     }
 
@@ -374,6 +397,7 @@ fn build_ref_message(
         stash_format: format,
         stash_size: size_bytes,
         artifact: None,
+        log: false,
     }
 }
 
@@ -506,6 +530,73 @@ mod tests {
         assert_eq!(msg.kind, ResultKind::Result);
         assert_eq!(msg.result_name, "small");
         assert_eq!(msg.data, vec![1, 2, 3]);
+        assert!(!msg.log);
+    }
+
+    #[test]
+    fn push_log_marks_the_message_as_a_log() {
+        let (ctx, mut rx) = artifact_ctx(HashMap::new());
+        ctx.results()
+            .push_log(PluginResult::json("status", &serde_json::json!({"ok": true})).unwrap())
+            .unwrap();
+        ctx.results()
+            .push(PluginResult::bytes("plain", vec![1]))
+            .unwrap();
+        let log = rx.try_recv().unwrap();
+        assert_eq!(log.result_name, "status");
+        assert_eq!(log.kind, ResultKind::Result);
+        assert_eq!(log.format, ResultFormat::Json);
+        assert!(log.log);
+        assert!(log.artifact.is_none());
+        let plain = rx.try_recv().unwrap();
+        assert!(!plain.log);
+    }
+
+    #[test]
+    fn push_log_refuses_an_empty_name() {
+        let (ctx, mut rx) = artifact_ctx(HashMap::new());
+        let err = ctx
+            .results()
+            .push_log(PluginResult::bytes("", vec![1]))
+            .unwrap_err();
+        assert!(matches!(err, SdkError::InvalidContext(_)));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[cfg(feature = "rpc")]
+    #[test]
+    fn large_push_log_goes_to_stash_as_a_log_ref() {
+        use crate::stash::{ResultStash, StashConfig};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let stash = Arc::new(
+            ResultStash::new(
+                tmp.path().join("_stash"),
+                StashConfig {
+                    threshold_bytes: 10,
+                    ttl: std::time::Duration::from_mins(1),
+                },
+            )
+            .unwrap(),
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let ctx = Context::new(
+            7,
+            PathBuf::new(),
+            HashMap::new(),
+            noop_emitter(),
+            Some(tx),
+            Some(Arc::clone(&stash)),
+        );
+
+        ctx.results()
+            .push_log(PluginResult::bytes("analysis.log", vec![b'a'; 64]))
+            .unwrap();
+
+        let msg = rx.try_recv().unwrap();
+        assert_eq!(msg.kind, ResultKind::ResultRef);
+        assert_eq!(msg.result_name, "analysis.log");
+        assert!(msg.log);
     }
 
     #[cfg(feature = "rpc")]

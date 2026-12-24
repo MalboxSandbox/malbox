@@ -1,4 +1,4 @@
-plugin_api = 3.4
+plugin_api = 3.5
 malbox-plugin-transport/src/env.rs: pub const PLUGIN_ID : & str = "MALBOX_PLUGIN_ID" ;
 malbox-plugin-transport/src/env.rs: pub const PLUGIN_DIR : & str = "MALBOX_PLUGIN_DIR" ;
 malbox-plugin-transport/src/env.rs: pub const LOG_FILTER : & str = "MALBOX_LOG_FILTER" ;
@@ -12,6 +12,7 @@ malbox-plugin-transport/src/ipc/headers.rs: # [derive (Debug , Clone , Copy , De
 malbox-plugin-transport/src/ipc/headers.rs: # [derive (Debug , Clone , Copy , Default , ZeroCopySend)] # [type_name ("malbox::EventHeader")] # [repr (C)] pub struct EventHeader { pub event_type : u16 , pub source_plugin_id : i32 , pub associated_id : i32 , pub api_major : u16 , pub api_minor : u16 , pub reserved : [u8 ; 2] , }
 malbox-plugin-transport/src/ipc/headers.rs: pub const FLAG_IS_FINAL : u8 = 0b0000_0001 ;
 malbox-plugin-transport/src/ipc/headers.rs: pub const FLAG_HAS_MORE_CHUNKS : u8 = 0b0000_0010 ;
+malbox-plugin-transport/src/ipc/headers.rs: pub const FLAG_LOG : u8 = 0b0000_0100 ;
 malbox-plugin-transport/src/ipc/headers.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq)] # [repr (u8)] pub enum ResponseKind { Result = 0 , Progress = 1 , Ready = 2 , FileRef = 3 , Error = 4 , ArtifactMeta = 5 , }
 malbox-plugin-transport/src/ipc/headers.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq)] # [repr (u8)] # [non_exhaustive] pub enum ResultFormat { Bytes = 0 , Json = 1 , Postcard = 2 , }
 malbox-plugin-transport/src/ipc/headers.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq)] # [repr (u16)] # [non_exhaustive] pub enum EventKind { TaskCreated = 0 , TaskStarting = 1 , TaskCompleted = 2 , TaskFailed = 3 , TaskCanceled = 4 , PluginStarted = 10 , PluginStopped = 11 , DaemonShutdown = 30 , ConfigReloaded = 31 , }
@@ -65,7 +66,7 @@ malbox-plugin-core/src/api.rs::info_record: pub const MAGIC : [u8 ; 4] = * b"MBX
 malbox-plugin-core/src/api.rs::info_record: pub const RECORD_FORMAT : u16 = 1 ;
 malbox-plugin-core/src/api.rs::info_record: pub const RECORD_LEN : usize = 16 ;
 malbox-plugin-core/src/api.rs::info_record: # [derive (Debug , Clone , PartialEq , Eq , thiserror :: Error)] # [non_exhaustive] pub enum DecodeError { # [error ("not a malbox plugin info record")] NotARecord , # [error ("unsupported plugin info record format {0} (upgrade malbox)")] UnsupportedFormat (u16) , }
-malbox-plugin-core/src/artifact.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Hash)] # [repr (u8)] # [non_exhaustive] pub enum ArtifactRelation { Root = 0 , Extracted = 1 , Dropped = 2 , Unpacked = 3 , Memdump = 4 , Downloaded = 5 , Pcap = 6 , Output = 7 , }
+malbox-plugin-core/src/artifact.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , Hash)] # [repr (u8)] # [non_exhaustive] pub enum ArtifactRelation { Root = 0 , Extracted = 1 , Dropped = 2 , Unpacked = 3 , Memdump = 4 , Downloaded = 5 , Pcap = 6 , Output = 7 , Telemetry = 8 , }
 malbox-plugin-core/src/artifact.rs: # [derive (Debug , Clone , PartialEq , Eq , thiserror :: Error)] # [error ("unknown artifact relation {0}")] pub struct UnknownArtifactRelation (String) ;
 malbox-plugin-core/src/artifact.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq)] pub struct ArtifactMeta { pub relation : ArtifactRelation , pub analyze : bool , pub allow_dynamic_recursion : bool , }
 malbox-plugin-core/src/job_config.rs: pub const ANALYSIS_TIMEOUT : & str = "analysis_timeout" ;
@@ -174,6 +175,7 @@ malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_contex
 malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_warn (ctx : * const MalboxContext , message : * const c_char ,) -> i32
 malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_mark_collected (ctx : * const MalboxContext , path : * const c_char ,) -> i32
 malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_flush_results (ctx : * const MalboxContext , names : * const * const c_char , datas : * const * const u8 , data_lens : * const usize , formats : * const i32 , count : usize ,) -> i32
+malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_push_log (ctx : * const MalboxContext , name : * const c_char , data : * const u8 , data_len : usize , format : i32 ,) -> i32
 malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_push_artifact (ctx : * const MalboxContext , name : * const c_char , data : * const u8 , data_len : usize , source_kind : i32 , relation : i32 , analyze : i32 , allow_dynamic_recursion : i32 ,) -> i32
 malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_shared_put (ctx : * const MalboxContext , key : * const c_char , json_value : * const c_char ,) -> i32
 malbox-plugin-sdk-cpp/src/ffi_context.rs: pub unsafe extern "C" fn malbox_context_drop_artifact (ctx : * const MalboxContext) -> i32
@@ -280,6 +282,7 @@ proto: ResultFormat format = 4;
 proto: bool is_final = 5;
 proto: ResultKind kind = 6;
 proto: ArtifactMeta artifact = 7;
+proto: bool log = 8;
 proto: }
 proto: enum ArtifactRelation {
 proto: ARTIFACT_RELATION_UNSPECIFIED = 0;
@@ -290,6 +293,7 @@ proto: ARTIFACT_RELATION_MEMDUMP = 4;
 proto: ARTIFACT_RELATION_DOWNLOADED = 5;
 proto: ARTIFACT_RELATION_PCAP = 6;
 proto: ARTIFACT_RELATION_OUTPUT = 7;
+proto: ARTIFACT_RELATION_TELEMETRY = 8;
 proto: }
 proto: message ArtifactMeta {
 proto: ArtifactRelation relation = 1;
@@ -322,6 +326,7 @@ proto: string result_name = 2;
 proto: ResultFormat format = 3;
 proto: uint64 size_bytes = 4;
 proto: ArtifactMeta artifact = 5;
+proto: bool log = 6;
 proto: }
 proto: message PullResultRequest {
 proto: string handle = 1;

@@ -34,7 +34,7 @@ enum class EventTag : int32_t {
 };
 
 /// How a pushed artifact relates to the artifact being analysed.
-/// Values match the C ABI (`relation` 1-7); root is reserved for submissions.
+/// Values match the C ABI (`relation` 1-8); root is reserved for submissions.
 enum class ArtifactRelation : int32_t {
     Extracted = 1,
     Dropped = 2,
@@ -43,6 +43,7 @@ enum class ArtifactRelation : int32_t {
     Downloaded = 5,
     Pcap = 6,
     Output = 7,
+    Telemetry = 8,
 };
 
 } // namespace malbox

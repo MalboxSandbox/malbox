@@ -136,6 +136,7 @@ pub(crate) fn message_to_proto(msg: TaskResultMessage) -> proto::TaskResult {
                 format: result_format_to_proto(msg.stash_format).into(),
                 size_bytes: msg.stash_size,
                 artifact,
+                log: msg.log,
             };
             proto::TaskResult {
                 task_id: msg.task_id,
@@ -145,6 +146,7 @@ pub(crate) fn message_to_proto(msg: TaskResultMessage) -> proto::TaskResult {
                 is_final: msg.is_final,
                 kind: proto::ResultKind::ResultRef.into(),
                 artifact: None,
+                log: false,
             }
         }
         ResultKind::Progress => proto::TaskResult {
@@ -155,6 +157,7 @@ pub(crate) fn message_to_proto(msg: TaskResultMessage) -> proto::TaskResult {
             is_final: msg.is_final,
             kind: proto::ResultKind::Progress.into(),
             artifact: None,
+            log: false,
         },
         ResultKind::Result => proto::TaskResult {
             task_id: msg.task_id,
@@ -164,6 +167,7 @@ pub(crate) fn message_to_proto(msg: TaskResultMessage) -> proto::TaskResult {
             is_final: msg.is_final,
             kind: proto::ResultKind::Result.into(),
             artifact,
+            log: msg.log,
         },
         ResultKind::SessionEvent => proto::TaskResult {
             task_id: msg.task_id,
@@ -173,6 +177,7 @@ pub(crate) fn message_to_proto(msg: TaskResultMessage) -> proto::TaskResult {
             is_final: msg.is_final,
             kind: proto::ResultKind::SessionEvent.into(),
             artifact: None,
+            log: false,
         },
         ResultKind::Error => proto::TaskResult {
             task_id: msg.task_id,
@@ -182,6 +187,7 @@ pub(crate) fn message_to_proto(msg: TaskResultMessage) -> proto::TaskResult {
             is_final: true,
             kind: proto::ResultKind::Error.into(),
             artifact: None,
+            log: false,
         },
     }
 }
@@ -210,6 +216,7 @@ pub(crate) fn send_final_marker(task_id: i32, result_tx: &ResultSender) {
         stash_format: ResultFormat::Unspecified,
         stash_size: 0,
         artifact: None,
+        log: false,
     };
     if result_tx.send(final_marker).is_err() {
         error!(task_id, "Failed to queue final marker");
@@ -984,8 +991,39 @@ mod agent {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_MESSAGE_BYTES, check_host_api, inline_threshold};
+    use super::{MAX_MESSAGE_BYTES, check_host_api, inline_threshold, message_to_proto};
+    use crate::context::message::{ResultFormat, ResultKind, TaskResultMessage};
     use malbox_plugin_core::api::ApiVersion;
+    use malbox_plugin_transport::grpc::proto;
+    use prost::Message;
+
+    fn message(kind: ResultKind) -> TaskResultMessage {
+        TaskResultMessage {
+            task_id: 1,
+            result_name: "status".into(),
+            data: b"{}".to_vec(),
+            format: ResultFormat::Json,
+            is_final: false,
+            kind,
+            stash_handle: "h".into(),
+            stash_format: ResultFormat::Bytes,
+            stash_size: 64,
+            artifact: None,
+            log: true,
+        }
+    }
+
+    #[test]
+    fn log_flag_reaches_inline_results_and_refs() {
+        let inline = message_to_proto(message(ResultKind::Result));
+        assert!(inline.log);
+
+        let outer = message_to_proto(message(ResultKind::ResultRef));
+        assert!(!outer.log);
+        let inner = proto::ResultRef::decode(outer.data.as_slice()).unwrap();
+        assert!(inner.log);
+        assert_eq!(inner.result_name, "status");
+    }
 
     #[test]
     fn inline_threshold_stays_below_message_limit() {

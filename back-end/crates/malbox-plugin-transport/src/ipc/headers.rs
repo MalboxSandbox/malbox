@@ -97,6 +97,9 @@ impl EventHeader {
 pub const FLAG_IS_FINAL: u8 = 0b0000_0001;
 /// [`TaskResponseHeader::flags`] bit marking a chunked result with more chunks to come.
 pub const FLAG_HAS_MORE_CHUNKS: u8 = 0b0000_0010;
+/// [`TaskResponseHeader::flags`] bit: the result frame carries a job log, not
+/// an artifact or control result.
+pub const FLAG_LOG: u8 = 0b0000_0100;
 
 // --- Discriminant enums ---
 

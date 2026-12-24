@@ -43,6 +43,7 @@ ArtifactRelation: TypeAlias = Literal[
     "downloaded",
     "pcap",
     "output",
+    "telemetry",
 ]
 
 class Classification:

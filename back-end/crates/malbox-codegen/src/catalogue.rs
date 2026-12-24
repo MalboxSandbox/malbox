@@ -232,7 +232,7 @@ pub(crate) fn cpp() -> Result<String, String> {
         "};\n\
          \n\
          /// How a pushed artifact relates to the artifact being analysed.\n\
-         /// Values match the C ABI (`relation` 1-7); root is reserved for submissions.\n\
+         /// Values match the C ABI (`relation` 1-8); root is reserved for submissions.\n\
          enum class ArtifactRelation : int32_t {\n",
     );
     for relation in ArtifactRelation::EMITTABLE {

@@ -251,6 +251,17 @@ impl PyResultSink {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
     }
 
+    fn push_log(&self, result: &Bound<'_, PyPluginResult>) -> PyResult<()> {
+        let inner = std::mem::replace(
+            &mut result.borrow_mut().inner,
+            PluginResult::bytes("", vec![]),
+        );
+        ctx_from_ptr(self.ptr, &self.valid)?
+            .results()
+            .push_log(inner)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
+    }
+
     fn push_json(&self, name: &str, data: &[u8]) -> PyResult<()> {
         ctx_from_ptr(self.ptr, &self.valid)?
             .results()

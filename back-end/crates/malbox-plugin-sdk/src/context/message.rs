@@ -59,4 +59,6 @@ pub struct TaskResultMessage {
     pub stash_size: u64,
     /// Artifact metadata when this result is an artifact push.
     pub artifact: Option<malbox_plugin_core::artifact::ArtifactMeta>,
+    /// Job log: stored with the job, never as an artifact.
+    pub log: bool,
 }

@@ -457,6 +457,11 @@ fn forward_result_to_ipc(active_request: &ActiveTaskRequest, msg: &TaskResultMes
         task_id: msg.task_id,
         kind: u8::from(kind),
         format: u8::from(ipc_format),
+        flags: if msg.log {
+            malbox_plugin_transport::ipc::headers::FLAG_LOG
+        } else {
+            0
+        },
         name_len,
         ..Default::default()
     };

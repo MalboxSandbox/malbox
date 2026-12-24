@@ -296,6 +296,7 @@ impl Context {
                 stash_format: ResultFormat::Unspecified,
                 stash_size: 0,
                 artifact: None,
+                log: false,
             };
 
             tx.send(msg)
@@ -365,6 +366,7 @@ impl Context {
             stash_format: ResultFormat::Unspecified,
             stash_size: 0,
             artifact: None,
+            log: false,
         };
         tx.send(msg)
             .map_err(|e| SdkError::Channel(format!("session event: {e}")))

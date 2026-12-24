@@ -54,6 +54,7 @@ pub fn event_to_task_result(task_id: i32, event: &Event) -> proto::TaskResult {
         is_final: false,
         kind: proto::ResultKind::Event.into(),
         artifact: None,
+        log: false,
     }
 }
 

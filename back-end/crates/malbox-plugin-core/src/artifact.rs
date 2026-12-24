@@ -30,6 +30,9 @@ pub enum ArtifactRelation {
     Pcap = 6,
     /// A plugin output such as a report or log. Stored, not analysed by default.
     Output = 7,
+    /// Raw behaviour telemetry recorded during a detonation (ETW recordings,
+    /// API-call logs, normalised events); analysed by downstream plugins.
+    Telemetry = 8,
 }
 
 impl From<ArtifactRelation> for u8 {
@@ -54,6 +57,7 @@ impl ArtifactRelation {
         Self::Downloaded,
         Self::Pcap,
         Self::Output,
+        Self::Telemetry,
     ];
 
     /// Whether a plugin may push an artifact with this relation.
@@ -72,6 +76,7 @@ impl ArtifactRelation {
             Self::Downloaded => "downloaded",
             Self::Pcap => "pcap",
             Self::Output => "output",
+            Self::Telemetry => "telemetry",
         }
     }
 
@@ -99,6 +104,7 @@ impl TryFrom<u8> for ArtifactRelation {
             5 => Self::Downloaded,
             6 => Self::Pcap,
             7 => Self::Output,
+            8 => Self::Telemetry,
             _ => return Err(UnknownArtifactRelation(v.to_string())),
         })
     }
@@ -118,6 +124,7 @@ impl FromStr for ArtifactRelation {
             "downloaded" => Self::Downloaded,
             "pcap" => Self::Pcap,
             "output" => Self::Output,
+            "telemetry" => Self::Telemetry,
             _ => return Err(UnknownArtifactRelation(s.to_owned())),
         })
     }
@@ -140,21 +147,21 @@ mod tests {
 
     #[test]
     fn relation_roundtrip() {
-        for v in 0..=7u8 {
+        for v in 0..=8u8 {
             let r = ArtifactRelation::try_from(v).unwrap();
             assert_eq!(u8::from(r), v);
             assert_eq!(r.as_str().parse::<ArtifactRelation>().unwrap(), r);
         }
         assert_eq!(
-            ArtifactRelation::try_from(8).unwrap_err().to_string(),
-            "unknown artifact relation 8"
+            ArtifactRelation::try_from(9).unwrap_err().to_string(),
+            "unknown artifact relation 9"
         );
         assert!("Extracted".parse::<ArtifactRelation>().is_err());
     }
 
     #[test]
     fn every_relation_but_root_is_emittable() {
-        for v in 0..=7u8 {
+        for v in 0..=8u8 {
             let r = ArtifactRelation::try_from(v).unwrap();
             assert_eq!(r.is_emittable(), r != ArtifactRelation::Root, "{r:?}");
         }
@@ -162,7 +169,7 @@ mod tests {
             .iter()
             .map(|r| u8::from(*r))
             .collect();
-        assert_eq!(wire, [1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(wire, [1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]
@@ -171,5 +178,6 @@ mod tests {
         assert!(ArtifactRelation::Pcap.default_analyze());
         assert!(!ArtifactRelation::Memdump.default_analyze());
         assert!(!ArtifactRelation::Output.default_analyze());
+        assert!(ArtifactRelation::Telemetry.default_analyze());
     }
 }
