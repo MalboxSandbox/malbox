@@ -81,7 +81,7 @@ This copy is limited by `detonation_companion_max_files` and `detonation_compani
 
 ## Submitted archives
 
-Opening an archive in the guest runs nothing, so a submitted archive whose detonation the submission chose, with a `platform`, `snapshot_id`, `machine_id`, or `params.detonation.profile`, passes that detonation on to the files extracted from it:
+Opening an archive in the guest runs nothing. When a submission chooses an archive's detonation with a `platform`, `snapshot_id`, `machine_id`, or `params.detonation.profile`, Malbox passes that detonation on to the files extracted from it:
 
 - Extracted executables, installers, scripts, shortcuts, Java and Android files, and documents are detonated with the submission's settings, the same as [picked members](#picking-archive-members), and compete for the [detonation budget](#detonation-budget).
 - An extracted archive passes the detonation on to its own members in the same way.
