@@ -3,6 +3,7 @@ pub(crate) mod artifacts;
 pub(crate) mod cancel;
 pub(crate) mod create;
 pub(crate) mod get;
+pub(crate) mod logs;
 pub(crate) mod report;
 
 /// OpenAPI operations of `/v1/tasks/*` (all submodules).
@@ -22,6 +23,8 @@ pub(crate) mod report;
     artifacts::promote_artifact,
     artifacts::get_jobs,
     artifacts::cancel_job,
+    logs::list_job_logs,
+    logs::get_job_log_content,
     report::get_task_report,
     report::get_plugin_report,
 ))]

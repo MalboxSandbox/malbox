@@ -3380,6 +3380,227 @@
         ]
       }
     },
+    "/v1/tasks/{id}/jobs/{job_id}/logs": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "List a job's logs",
+        "description": "Returns the logs the job's plugins pushed and, for a detonation, what each\nguest plugin logged during each boot, oldest first. Logs of every attempt\nare kept. A job replayed from the result cache has no logs of its own.",
+        "operationId": "list_job_logs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Task id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "description": "Job id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The job's logs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/JobLog"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A path id is not an integer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `log:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No task with this id is visible to you, or the task has no such job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "log:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "log:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/tasks/{id}/jobs/{job_id}/logs/{log_id}/content": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Download a job log",
+        "description": "Streams the content of a job log as an attachment. The `Content-Type`\nfollows the log's format: `application/json`, `text/plain;\ncharset=utf-8` or `application/octet-stream`.",
+        "operationId": "download_job_log",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Task id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "description": "Job id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "log_id",
+            "in": "path",
+            "description": "Log id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The log's content.",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`attachment; filename=\"<name>\"`."
+              },
+              "Content-Length": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "description": "Content size in bytes."
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A path id is not an integer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `log:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No task with this id is visible to you, or the job has no such log.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "log:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "log:read"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/tasks/{id}/report": {
       "get": {
         "tags": [
@@ -8372,7 +8593,7 @@
           },
           "relation": {
             "type": "string",
-            "description": "Relation of the earliest incoming edge (`extracted`, `dropped`,\n`unpacked`, `memdump`, `downloaded`, `pcap` or `output`); `root` for the root."
+            "description": "Relation of the earliest incoming edge (`extracted`, `dropped`,\n`unpacked`, `memdump`, `downloaded`, `pcap`, `output` or `telemetry`);\n`root` for the root."
           },
           "verdict": {
             "oneOf": [
@@ -8465,7 +8686,7 @@
           },
           "relation": {
             "type": "string",
-            "description": "How the child was produced: `extracted`, `dropped`, `unpacked`,\n`memdump`, `downloaded`, `pcap` or `output`."
+            "description": "How the child was produced: `extracted`, `dropped`, `unpacked`,\n`memdump`, `downloaded`, `pcap`, `output` or `telemetry`."
           },
           "name": {
             "type": [
@@ -10080,6 +10301,69 @@
           }
         }
       },
+      "JobLog": {
+        "type": "object",
+        "description": "A diagnostic log a job produced: one a plugin pushed, or what a guest\nplugin logged during one boot of a detonation (`guest-boot<n>.log`).",
+        "required": [
+          "id",
+          "job_id",
+          "plugin",
+          "name",
+          "format",
+          "size_bytes",
+          "truncated",
+          "attempt",
+          "created_on",
+          "content_url"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Log id."
+          },
+          "job_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Job that produced the log."
+          },
+          "plugin": {
+            "type": "string",
+            "description": "Plugin that produced the log."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name of the log."
+          },
+          "format": {
+            "type": "string",
+            "description": "`json`, `text` (UTF-8) or `bytes`."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Stored size in bytes, after truncation."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "`true` when the log was cut short by a size limit."
+          },
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The job's attempt that produced the log."
+          },
+          "created_on": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the log was stored (RFC 3339)."
+          },
+          "content_url": {
+            "type": "string",
+            "description": "Path of `GET /v1/tasks/{id}/jobs/{job_id}/logs/{log_id}/content`."
+          }
+        }
+      },
       "JobProgress": {
         "type": "object",
         "description": "Progress a plugin reported for a running job.",
@@ -10826,7 +11110,7 @@
       },
       "Permission": {
         "type": "string",
-        "description": "A permission name. `task:read`: list and read tasks, samples, reports, search and the event stream. `task:create`: submit samples and change the visibility of your own tasks. `task:control`: cancel, rescan and reprioritize tasks you own. `task:all`: see and change every task regardless of owner and visibility. `artifact:download`: download artifact content. `search:admin`: administer the search index. `recipe:write`: create recipes and change your own. `recipe:manage`: read, change and delete every recipe. `transform:manage`: create, change and delete transforms. `identify:manage`: change identification sources and run test identifications. `machine:manage`: manage images, machines and snapshots. `user:manage`: administer user accounts and registration requests. `audit:read`: read the audit log. `plugin:manage`: install, update and remove plugins, which can build and run code on the daemon host.",
+        "description": "A permission name. `task:read`: list and read tasks, samples, reports, search and the event stream. `task:create`: submit samples and change the visibility of your own tasks. `task:control`: cancel, rescan and reprioritize tasks you own. `task:all`: see and change every task regardless of owner and visibility. `artifact:download`: download artifact content. `search:admin`: administer the search index. `recipe:write`: create recipes and change your own. `recipe:manage`: read, change and delete every recipe. `transform:manage`: create, change and delete transforms. `identify:manage`: change identification sources and run test identifications. `machine:manage`: manage images, machines and snapshots. `user:manage`: administer user accounts and registration requests. `audit:read`: read the audit log. `plugin:manage`: install, update and remove plugins, which can build and run code on the daemon host. `log:read`: read the logs of a task's jobs.",
         "enum": [
           "task:read",
           "task:create",
@@ -10841,7 +11125,8 @@
           "machine:manage",
           "user:manage",
           "audit:read",
-          "plugin:manage"
+          "plugin:manage",
+          "log:read"
         ]
       },
       "PluginInfo": {
@@ -13823,7 +14108,8 @@
           "attempts",
           "max_attempts",
           "reruns",
-          "progress"
+          "progress",
+          "log_count"
         ],
         "properties": {
           "id": {
@@ -13919,6 +14205,11 @@
               "$ref": "#/components/schemas/PluginProgress"
             },
             "description": "Latest progress of each plugin of the running job, sorted by plugin\nname; empty when the job is not running or reported no progress."
+          },
+          "log_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Number of stored logs of this job."
           }
         }
       },

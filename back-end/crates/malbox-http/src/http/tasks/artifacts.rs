@@ -13,6 +13,7 @@ use malbox_database::repositories::{
         ArtifactEdge, TaskArtifact, fetch_artifact, fetch_task_artifacts, fetch_task_edges,
         set_promoted_task,
     },
+    job_logs::count_task_job_logs,
     jobs::{Job, fetch_task_jobs},
     plugin_reports::{DbClassification, fetch_plugin_reports_for_task},
     tasks::Task,
@@ -125,7 +126,8 @@ struct ArtifactDto {
     /// task target for the root, or the SHA-256 when there is none.
     name: String,
     /// Relation of the earliest incoming edge (`extracted`, `dropped`,
-    /// `unpacked`, `memdump`, `downloaded`, `pcap` or `output`); `root` for the root.
+    /// `unpacked`, `memdump`, `downloaded`, `pcap`, `output` or `telemetry`);
+    /// `root` for the root.
     relation: String,
     /// Verdict of the plugin reports about this artifact; `null` until a
     /// report carries a classification.
@@ -149,7 +151,7 @@ struct EdgeDto {
     /// Artifact derived from the parent.
     child_artifact_id: i64,
     /// How the child was produced: `extracted`, `dropped`, `unpacked`,
-    /// `memdump`, `downloaded`, `pcap` or `output`.
+    /// `memdump`, `downloaded`, `pcap`, `output` or `telemetry`.
     relation: String,
     /// Name the child had in the parent, for example an archive entry path.
     name: Option<String>,
@@ -214,6 +216,8 @@ struct JobDto {
     /// Latest progress of each plugin of the running job, sorted by plugin
     /// name; empty when the job is not running or reported no progress.
     progress: Vec<ProgressDto>,
+    /// Number of stored logs of this job.
+    log_count: i64,
 }
 
 /// Latest progress one plugin reported for a running job.
@@ -235,7 +239,7 @@ fn rfc3339(t: Option<OffsetDateTime>) -> Option<String> {
 
 impl JobDto {
     /// DTO of `j`, taking its live progress out of `progress`.
-    fn new(j: Job, progress: &mut HashMap<i64, Vec<JobProgress>>) -> Self {
+    fn new(j: Job, progress: &mut HashMap<i64, Vec<JobProgress>>, log_count: i64) -> Self {
         let progress = progress
             .remove(&j.id)
             .unwrap_or_default()
@@ -263,15 +267,25 @@ impl JobDto {
             started_on: rfc3339(j.started_on),
             completed_on: rfc3339(j.completed_on),
             progress,
+            log_count,
         }
     }
 }
 
-/// DTOs of a task's jobs with the live progress of the running ones.
-fn job_dtos(state: &AppState, task_id: i32, jobs: Vec<Job>) -> Vec<JobDto> {
+/// DTOs of a task's jobs with the live progress of the running ones and
+/// their number of logs.
+fn job_dtos(
+    state: &AppState,
+    task_id: i32,
+    jobs: Vec<Job>,
+    log_counts: &HashMap<i64, i64>,
+) -> Vec<JobDto> {
     let mut progress = state.orchestrator.job_progress(task_id);
     jobs.into_iter()
-        .map(|j| JobDto::new(j, &mut progress))
+        .map(|j| {
+            let logs = log_counts.get(&j.id).copied().unwrap_or(0);
+            JobDto::new(j, &mut progress, logs)
+        })
         .collect()
 }
 
@@ -374,6 +388,9 @@ async fn get_tree(
         .map_err(db)?;
     let edges = fetch_task_edges(&state.pool, task_id).await.map_err(db)?;
     let jobs = fetch_task_jobs(&state.pool, task_id).await.map_err(db)?;
+    let log_counts = count_task_job_logs(&state.pool, task_id)
+        .await
+        .map_err(db)?;
     let reports = fetch_plugin_reports_for_task(&state.pool, task_id)
         .await
         .map_err(db)?;
@@ -430,7 +447,7 @@ async fn get_tree(
         root_artifact_id,
         artifacts: artifact_dtos,
         edges: edges.into_iter().map(EdgeDto::from).collect(),
-        jobs: job_dtos(&state, task_id, jobs),
+        jobs: job_dtos(&state, task_id, jobs, &log_counts),
     }))
 }
 
@@ -463,15 +480,17 @@ async fn get_jobs(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<JobDto>>> {
     let task_id = task.id;
-    let jobs = fetch_task_jobs(&state.pool, task_id)
+    let db = |e: malbox_database::error::DatabaseError| Error::Internal(e.to_string());
+    let jobs = fetch_task_jobs(&state.pool, task_id).await.map_err(db)?;
+    let log_counts = count_task_job_logs(&state.pool, task_id)
         .await
-        .map_err(|e| Error::Internal(e.to_string()))?;
-    Ok(Json(job_dtos(&state, task_id, jobs)))
+        .map_err(db)?;
+    Ok(Json(job_dtos(&state, task_id, jobs, &log_counts)))
 }
 
 /// Raw file content.
 // Hand-written: utoipa describes byte vectors as integer arrays.
-struct FileContent;
+pub(super) struct FileContent;
 
 impl utoipa::PartialSchema for FileContent {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {

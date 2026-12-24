@@ -306,6 +306,7 @@ fn api_router(max_upload_size: usize) -> Routes {
         .merge(tasks::get::routes())
         .merge(tasks::report::routes())
         .merge(tasks::artifacts::routes())
+        .merge(tasks::logs::routes())
         .merge(samples::routes())
         .merge(images::routes())
         .merge(machines::routes())
