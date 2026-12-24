@@ -51,7 +51,7 @@ Although `iso_url` is described as accepting a URL in its variable declaration, 
 
 The QEMU source uses qcow2, KVM, a VirtIO disk, an `e1000` network device, and the host CPU model. Explicit drive arguments attach the output disk, Windows ISO, and VirtIO ISO. The answer file and `scripts/enable-winrm.ps1` are supplied on a floppy.
 
-Windows Setup runs unattended using `Autounattend.xml`. Its embedded setup scripts install VirtIO guest tools, change update and Defender settings, and configure WinRM. The first-logon command runs the separate `scripts/enable-winrm.ps1` script, which configures HTTPS on port 5986 with a self-signed certificate and removes the HTTP listener.
+Windows Setup runs unattended using `Autounattend.xml`. Its embedded setup scripts enable the built-in Administrator account (found by its SID, so localized names work), install VirtIO guest tools, change update and Defender settings, and configure WinRM. The first-logon command runs the separate `scripts/enable-winrm.ps1` script, which configures HTTPS on port 5986 with a self-signed certificate and removes the HTTP listener.
 
 Packer sets `boot_wait` to `6m` before attempting WinRM communication. The WinRM communicator uses SSL on port 5986, skips certificate verification, and has a `6h` timeout. The QEMU user network forwards a host port to the guest's port 5986.
 
