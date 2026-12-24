@@ -80,7 +80,7 @@
 					: 'No overall score'}
 		>
 			<div class="report-list flex flex-col border-y border-[var(--color-border)]/60">
-				{#each scoreRows as r (r.pluginName)}
+				{#each scoreRows as r (r.key)}
 					<div class="grid min-h-10 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-[13px]">
 						<span class="truncate text-[var(--color-text-primary)]">{r.source}</span>
 						<VerdictPill

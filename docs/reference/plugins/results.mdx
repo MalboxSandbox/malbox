@@ -164,6 +164,26 @@ A results tab (Static analysis, Dynamic analysis, or a [view](#views)) is one pa
 
 Sections from every plugin sit side by side under a topic, so title a section for what it shows, not "Overview" or "Results": "PE file" under File summary, "String extraction" under Strings. Put a tool's summary of its own run (its version, settings, run time, counts) in the topic of what the tool looks at, rather than in `summary`. Title it for that topic, such as "String extraction" for a string extractor. The plugin's name is shown beside each section, so titles need not repeat it.
 
+#### Files, registry, network and detections
+
+The web UI merges the tables of some topics into one list per topic, across every plugin, with a filter, the selected entry's details beside it, and a tree where entries have a folder, key or process. It recognises a table by its topic and its column keys. Any plugin that reports these columns gets the same view:
+
+| Topic | Columns needed | Also used |
+|-------|----------------|-----------|
+| `filesystem` | `path`, `time` | `pid`, `image`, `count` |
+| `registry` | `key`, `time` | `details` or `data`, `pid`, `image`, `count` |
+| `network` | `kind` (`dns` for a lookup), `destination` | `port`, `first_seen`, `pid`, `image`, `count` |
+| `detections` | `rule` and one of `level`, `severity`, `score`, `namespace` | `source`, `description`, `reference`, `tags`, `attack`, `pid`, `first_seen`, `count` |
+| `detections`, matched strings | `rule`, `pattern`, `offset` | `preview`, `encoding`, `xor_key`, `data_hex` |
+| `detections`, pattern totals | `rule`, `pattern`, `count` | |
+| `detections`, rule metadata | `rule`, `key`, `value` | |
+
+Other columns show in the entry's details. Times are dates (`2026-01-31T10:00:00Z`). With a [process tree](#process-trees) in the same report, entries are split into those of the sample and the processes it started, and those of every other process. A detection without a level or a score is shown without one.
+
+Everything else in these topics, including tables with other columns and tables in [collapsed](#section) sections, is shown as a section below the list.
+
+On the Static analysis tab, Network lists the addresses in the plugins' `indicators`, with how each was found, and Embedded content lists the files that plugins extracted.
+
 ### Views
 
 A plugin can add tabs of its own to the report page, next to Overview, Static analysis and the others, by listing them in the report's `views` array. A section joins a view by naming it in `view`. A view shows only when at least one section joins it. Views appear after Dynamic analysis; past three, the extra ones move into a "More" menu.

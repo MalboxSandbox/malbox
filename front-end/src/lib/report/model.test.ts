@@ -7,8 +7,12 @@ import {
 	pluginStages,
 	pluginTabs,
 	scoreRows,
+	shownLabel,
 	signals,
+	sourcesByPlugin,
 	tabContent,
+	tabSources,
+	toggleShown,
 	findingSources
 } from './model';
 import { groupByTactic, tacticOf } from './tactics';
@@ -207,6 +211,135 @@ describe('tabContent', () => {
 	});
 });
 
+describe('run-data reports', () => {
+	it('keeps one plugin’s reports on several bundles apart, in the dynamic tab', () => {
+		const behaviour = (artifactId: number, artifactLabel: string) => ({
+			...plugin('behaviour-detector', {
+				report: {
+					schema_version: 1,
+					plugin: { id: 'behaviour-detector', display_name: 'Behaviour', version: '1' },
+					sections: [
+						{
+							id: 'processes',
+							title: 'Processes',
+							topic: 'processes',
+							blocks: [{ type: 'callout' as const, level: 'warn' as const, text: 'Odd child' }]
+						}
+					]
+				}
+			}),
+			artifactId,
+			artifactLabel
+		});
+		const views = [behaviour(23, 'CAPE Monitor'), behaviour(25, 'Rustinel Capture')];
+		const tree: TaskTree = {
+			task_id: 1,
+			root_artifact_id: 1,
+			artifacts: [],
+			edges: [],
+			jobs: [job('behaviour-detector', { artifact_id: 23 })]
+		};
+		const stages = pluginStages(views, tree, new Map([['behaviour-detector', 'host']]));
+
+		const sections = flattenSections(tabContent(views, stages, 'dynamic').topics);
+		expect(sections.map((s) => [s.anchor, s.source, s.pluginKey])).toEqual([
+			['behaviour-detector-23-processes', 'Behaviour · CAPE Monitor v1', 'behaviour-detector@23'],
+			[
+				'behaviour-detector-25-processes',
+				'Behaviour · Rustinel Capture v1',
+				'behaviour-detector@25'
+			]
+		]);
+		expect(tabContent(views, stages, 'static').topics).toEqual([]);
+		expect(signals(views).map((s) => s.anchor)).toEqual([
+			'behaviour-detector-23-processes',
+			'behaviour-detector-25-processes'
+		]);
+		expect(scoreRows(views).map((r) => r.key)).toEqual([
+			'behaviour-detector@23',
+			'behaviour-detector@25'
+		]);
+
+		const sources = tabSources(views, tabContent(views, stages, 'dynamic'));
+		expect(sources).toEqual([
+			{
+				key: 'behaviour-detector@23',
+				label: 'Behaviour · CAPE Monitor',
+				plugin: 'Behaviour',
+				input: 'CAPE Monitor',
+				sections: 1
+			},
+			{
+				key: 'behaviour-detector@25',
+				label: 'Behaviour · Rustinel Capture',
+				plugin: 'Behaviour',
+				input: 'Rustinel Capture',
+				sections: 1
+			}
+		]);
+		expect(tabSources(views, tabContent(views, stages, 'static'))).toEqual([]);
+	});
+});
+
+describe('plugin filter', () => {
+	const source = (key: string, plugin: string, input: string | null = null) => ({
+		key,
+		label: input ? `${plugin} · ${input}` : plugin,
+		plugin,
+		input,
+		sections: 1
+	});
+	const sources = [
+		source('b@1', 'Behaviour', 'CAPE'),
+		source('cape', 'CAPE'),
+		source('life', 'Lifecycle'),
+		source('b@2', 'Behaviour', 'Rustinel'),
+		source('net', 'Network')
+	];
+
+	it('lists a plugin that ran twice once', () => {
+		expect(sourcesByPlugin(sources).map((g) => [g.plugin, g.sources.map((s) => s.key)])).toEqual([
+			['Behaviour', ['b@1', 'b@2']],
+			['CAPE', ['cape']],
+			['Lifecycle', ['life']],
+			['Network', ['net']]
+		]);
+	});
+
+	it('starts with everything ticked and keeps tab order', () => {
+		expect(toggleShown(null, ['life'], sources)).toEqual(['b@1', 'cape', 'b@2', 'net']);
+		expect(toggleShown(new Set(['net']), ['cape'], sources)).toEqual(['cape', 'net']);
+	});
+
+	it('ticks a half-shown plugin before unticking it', () => {
+		expect(toggleShown(new Set(['b@1', 'cape']), ['b@1', 'b@2'], sources)).toEqual([
+			'b@1',
+			'cape',
+			'b@2'
+		]);
+		expect(toggleShown(null, ['b@1', 'b@2'], sources)).toEqual(['cape', 'life', 'net']);
+	});
+
+	it('shows everything again when none or all are kept', () => {
+		expect(toggleShown(new Set(['life']), ['life'], sources)).toBeNull();
+		expect(toggleShown(new Set(['b@1', 'cape', 'b@2', 'net']), ['life'], sources)).toBeNull();
+	});
+
+	it('drops keys the tab does not have', () => {
+		expect(toggleShown(new Set(['gone', 'cape']), ['net'], sources)).toEqual(['cape', 'net']);
+	});
+
+	it('says what is shown', () => {
+		const label = (...keys: string[]) => shownLabel(keys.length ? new Set(keys) : null, sources);
+		expect(label()).toBe('All plugins');
+		expect(label('cape')).toBe('CAPE');
+		expect(label('b@1')).toBe('Behaviour · CAPE');
+		expect(label('b@1', 'b@2')).toBe('Behaviour');
+		expect(label('b@1', 'cape', 'b@2', 'net')).toBe('All but Lifecycle');
+		expect(label('cape', 'net')).toBe('2 of 5 results');
+	});
+});
+
 describe('signals', () => {
 	it('turns callouts into signals by level', () => {
 		const p = plugin('net', {
@@ -397,7 +530,13 @@ describe('sources', () => {
 			['Office', [['Overview', 'Office v2', false]]]
 		]);
 		expect(failed).toEqual([
-			{ key: 'office:xlm', pluginName: 'office', label: 'Office · xlm', summary: null }
+			{
+				key: 'office:xlm',
+				pluginName: 'office',
+				pluginKey: 'office',
+				label: 'Office · xlm',
+				summary: null
+			}
 		]);
 	});
 

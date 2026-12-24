@@ -1,8 +1,8 @@
 import { SvelteMap } from 'svelte/reactivity';
 import type { Section } from '#lib/api/types.ts';
 
-/** Fetches the full top-level sections `ids` of plugin `pluginName`'s report. */
-export type FetchSections = (pluginName: string, ids: string[]) => Promise<Section[]>;
+/** Fetches the full top-level sections `ids` of the report keyed `key` (its `pluginKey`). */
+export type FetchSections = (key: string, ids: string[]) => Promise<Section[]>;
 
 /** A requested section: loading while both are null. */
 export interface LoadedSection {

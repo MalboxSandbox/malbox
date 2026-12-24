@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import {
 		isProcessTree,
@@ -9,24 +10,49 @@
 	import { buildProcessGraph, processCount } from '#lib/report/processes.ts';
 	import type { ProcessViewMode } from '#lib/report/processLayout.ts';
 	import type { SectionLoader } from '#lib/report/sectionLoader.svelte.ts';
+	import { isNeeded, type TopicFindings } from '#lib/report/findings/panels.ts';
 	import ReportSection from '../ReportSection.svelte';
 	import BlockRenderer from '../BlockRenderer.svelte';
 	import ViewSwitch from '../processes/ViewSwitch.svelte';
+	import Finding from '../findings/Finding.svelte';
+	import { FindingLinks, setFindingLinks } from '../findings/state.svelte.ts';
 
 	/**
 	 * A tab of plugin results (Static, Dynamic, or a view a plugin added) as
 	 * one page: every plugin's sections grouped by topic, then what didn't
 	 * finish. Sections arrive as outlines; the blocks an outline left out load
-	 * when their section is open and comes near the screen.
+	 * when their section is open and comes near the screen. Topics whose tables
+	 * a finding component can draw (files, registry, network, detections) show
+	 * as that, with whatever it does not cover below it.
 	 */
 	interface Props {
 		content: TabContent;
 		loader: SectionLoader;
+		/** The finding components of this tab, by topic id. */
+		findings: Map<string, TopicFindings>;
 		/** What an empty tab says, e.g. while the run is still going. */
 		emptyText: string;
 		onOpenJobs: () => void;
 	}
-	let { content, loader, emptyText, onOpenJobs }: Props = $props();
+	let { content, loader, findings, emptyText, onOpenJobs }: Props = $props();
+
+	setFindingLinks(new FindingLinks(() => loader));
+
+	/** Loads what a topic's finding component is made of. */
+	function loadTopic(id: string) {
+		for (const s of content.topics.find((t) => t.id === id)?.sections ?? []) {
+			if (isNeeded(id, s)) loader.request(s.pluginKey, s.id);
+		}
+	}
+
+	// A detection names what its process changed, which other topics hold.
+	const inProcesses = $derived(
+		findings.get('detections')?.set?.items.some((i) => i.path.length > 0) ?? false
+	);
+	$effect(() => {
+		if (!inProcesses) return;
+		untrack(() => ['registry', 'filesystem', 'network'].forEach(loadTopic));
+	});
 
 	/** How each section with a process tree shows it. */
 	const processViews = new SvelteMap<string, ProcessViewMode>();
@@ -58,7 +84,7 @@
 	<ReportSection
 		id={s.anchor}
 		title={s.title}
-		meta={count ?? (level === 1 ? s.by : null)}
+		meta={count}
 		actions={count ? viewSwitch : undefined}
 		source={level === 1 ? s.source : null}
 		collapsible
@@ -70,9 +96,12 @@
 				<BlockRenderer {block} artifacts={s.artifacts} processView={processViews.get(s.anchor)} />
 			{/each}
 			{#if s.omitted > 0}
-				{@const error = loader.get(root.pluginName, root.id)?.error}
+				{@const error = loader.get(root.pluginKey, root.id)?.error}
 				<div
-					use:whenNear={() => loader.request(root.pluginName, root.id)}
+					use:whenNear={() => {
+						// A failed section waits for Retry, or it would ask again each time it is drawn.
+						if (!error) loader.request(root.pluginKey, root.id);
+					}}
 					class="flex min-h-24 items-center gap-3 rounded-lg border border-dashed border-[var(--color-border)] px-4 text-[13px] text-[var(--color-text-secondary)]"
 				>
 					{#if error}
@@ -80,7 +109,7 @@
 						<button
 							type="button"
 							class="font-medium text-[var(--color-accent-hover)]"
-							onclick={() => loader.request(root.pluginName, root.id)}>Retry</button
+							onclick={() => loader.request(root.pluginKey, root.id)}>Retry</button
 						>
 					{:else}
 						Loading…
@@ -138,17 +167,44 @@
 		{/if}
 
 		{#each content.topics as topic (topic.id)}
-			<section id="section-{topic.anchor}" class="flex scroll-mt-6 flex-col gap-10">
-				<div class="flex items-baseline gap-3 border-b border-[var(--color-border)]/60 pb-3">
-					<h2 class="text-xl font-semibold text-[var(--color-text-primary)]">{topic.label}</h2>
-					<span class="text-xs text-[var(--color-text-secondary)]"
-						>{topic.sections.length === 1 ? '1 section' : `${topic.sections.length} sections`}</span
+			{@const found = findings.get(topic.id)}
+			<section id="section-{topic.anchor}" class="relative flex scroll-mt-6 flex-col gap-10">
+				{#if found}
+					<!-- Links to the sections the component stands for lead to the topic. -->
+					{#each topic.sections.filter((s) => !found.rest.some((r) => r.anchor === s.anchor)) as s (s.anchor)}
+						<span id="section-{s.anchor}" class="absolute top-0 scroll-mt-6"></span>
+					{/each}
+				{/if}
+				{#if found?.set}
+					{#key loader}<Finding set={found.set} label={topic.label} />{/key}
+				{:else}
+					<div class="flex items-baseline gap-3 border-b border-[var(--color-border)]/60 pb-3">
+						<h2 class="text-xl font-semibold text-[var(--color-text-primary)]">{topic.label}</h2>
+						{#if !found?.loading}
+							<span class="text-xs text-[var(--color-text-secondary)]"
+								>{topic.sections.length === 1
+									? '1 section'
+									: `${topic.sections.length} sections`}</span
+							>
+						{/if}
+					</div>
+				{/if}
+				{#if found?.loading}
+					<div
+						use:whenNear={() => loadTopic(topic.id)}
+						class="flex min-h-24 items-center rounded-xl border border-[var(--color-border)]/60 px-4 text-[13px] text-[var(--color-text-secondary)]"
 					>
-				</div>
-				{#each topic.sections as s (s.anchor)}
-					{@const full = loader.get(s.pluginName, s.id)?.section}
-					{@render section(full ? sectionView(s, full) : s, 1, s)}
-				{/each}
+						Loading…
+					</div>
+				{/if}
+				{#if found}
+					{#each found.rest as s (s.anchor)}{@render section(s, 1, s)}{/each}
+				{:else}
+					{#each topic.sections as s (s.anchor)}
+						{@const full = loader.get(s.pluginKey, s.id)?.section}
+						{@render section(full ? sectionView(s, full) : s, 1, s)}
+					{/each}
+				{/if}
 			</section>
 		{/each}
 	</div>

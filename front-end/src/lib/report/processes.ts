@@ -631,23 +631,29 @@ export function buildProcessGraph(
 
 	const nodes = [...byId.values()];
 
-	// ISO times count from the first one.
+	const wanted = sampleName?.toLowerCase();
+	const sample = wanted ? nodes.find((n) => n.name.toLowerCase() === wanted) : undefined;
+
+	// ISO times count from the sample's start, as every collector's tree of
+	// one run does (see RunInfo), else from the first one; nothing is earlier.
 	const epochs = [...epochEvents].map((e) => e.time);
 	if (epochs.length) {
-		const start = epochs.reduce((a, b) => Math.min(a, b));
+		const start =
+			sample && epochNodes.has(sample) && sample.time !== null
+				? sample.time
+				: epochs.reduce((a, b) => Math.min(a, b));
+		const shift = (t: number) => Math.max(0, t - start);
 		for (const n of epochNodes) {
-			if (n.time !== null) n.time -= start;
-			if (typeof n.ended === 'number') n.ended -= start;
+			if (n.time !== null) n.time = shift(n.time);
+			if (typeof n.ended === 'number') n.ended = shift(n.ended);
 		}
-		for (const e of epochEdges) if (e.time !== null) e.time -= start;
-		for (const e of epochEvents) e.time -= start;
+		for (const e of epochEdges) if (e.time !== null) e.time = shift(e.time);
+		for (const e of epochEvents) e.time = shift(e.time);
 	}
 
 	// The sample, and with it what was there before it.
 	const startedBy = new Map<string, string>();
 	for (const e of edges) if (e.action === null) startedBy.set(e.to, e.from);
-	const wanted = sampleName?.toLowerCase();
-	const sample = wanted ? nodes.find((n) => n.name.toLowerCase() === wanted) : undefined;
 	if (sample) {
 		sample.sample = true;
 		const parentOf = new Map(edges.map((e) => [e.to, e.from]));
