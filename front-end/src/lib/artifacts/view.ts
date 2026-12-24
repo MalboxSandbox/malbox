@@ -13,8 +13,8 @@ import { auth } from '#lib/stores/auth.svelte.ts';
  * What kind of file an artifact is, for grouping in the report.
  *
  * - `file`: extracted, dropped, unpacked or downloaded; may be analysed as a sample.
- * - `capture`: memory dumps and network captures.
- * - `output`: files a plugin wrote as evidence (screenshots, logs, decoded data).
+ * - `capture`: memory dumps, network captures and behaviour telemetry.
+ * - `output`: files a plugin wrote as evidence (screenshots, decoded data).
  */
 export type ArtifactGroup = 'file' | 'capture' | 'output';
 
@@ -60,7 +60,8 @@ const GROUP: Record<ArtifactRelation, ArtifactGroup | null> = {
 	downloaded: 'file',
 	memdump: 'capture',
 	pcap: 'capture',
-	output: 'output'
+	output: 'output',
+	telemetry: 'capture'
 };
 
 export const GROUP_ORDER: readonly ArtifactGroup[] = ['file', 'capture', 'output'];

@@ -74,7 +74,8 @@ export type ArtifactRelation =
 	| 'memdump'
 	| 'downloaded'
 	| 'pcap'
-	| 'output';
+	| 'output'
+	| 'telemetry';
 export type ArtifactState = 'stored' | 'dropped' | 'pending' | 'running' | 'done' | 'canceled';
 export type JobKind = 'host' | 'detonation';
 export type JobState =
@@ -145,6 +146,22 @@ export interface TaskJob {
 	completed_on: string | null;
 	/** Latest progress of each plugin of a running job, sorted by plugin; empty when none. */
 	progress: JobPluginProgress[];
+	/** Stored logs of the job. */
+	log_count: number;
+}
+
+/** A diagnostic log a plugin or guest stored for a job. */
+export interface JobLog {
+	id: number;
+	job_id: number;
+	plugin: string;
+	name: string;
+	format: 'json' | 'text' | 'bytes';
+	size_bytes: number;
+	truncated: boolean;
+	attempt: number;
+	created_on: string;
+	content_url: string;
 }
 
 /** Latest progress one plugin reported for a running job. */

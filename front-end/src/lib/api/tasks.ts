@@ -12,7 +12,8 @@ import type {
 	CreateTaskFromUrlRequest,
 	RescanSampleRequest,
 	ReportOptions,
-	TaskVisibility
+	TaskVisibility,
+	JobLog
 } from './types';
 
 export interface ListTasksParams {
@@ -236,4 +237,12 @@ export async function rescanSample(
 		}
 	);
 	return { task_id: res.task_id, sha256: res.sample.sha256 };
+}
+
+export async function listJobLogs(
+	fetchFn: FetchLike,
+	taskId: number,
+	jobId: number
+): Promise<JobLog[]> {
+	return requestJson<JobLog[]>(fetchFn, `/v1/tasks/${taskId}/jobs/${jobId}/logs`);
 }

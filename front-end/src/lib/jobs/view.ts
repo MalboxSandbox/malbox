@@ -24,6 +24,8 @@ export interface JobView {
 	/** Wall time from start to finish; null until both are known. */
 	durationMs: number | null;
 	machineId: number | null;
+	/** Stored logs of the job. */
+	logCount: number;
 }
 
 export interface JobSummary {
@@ -105,7 +107,8 @@ export function taskJobViews(tree: TaskTree): JobView[] {
 			errorClass: j.error_class,
 			error: j.error_message,
 			durationMs: duration(j),
-			machineId: j.machine_id
+			machineId: j.machine_id,
+			logCount: j.log_count
 		}));
 }
 
@@ -134,7 +137,7 @@ export function jobSubject(
 	const recording = tree.edges.find(
 		(e) =>
 			e.child_artifact_id === job.targetId &&
-			(e.relation === 'output' || e.relation === 'pcap') &&
+			(e.relation === 'output' || e.relation === 'pcap' || e.relation === 'telemetry') &&
 			e.source_plugin
 	);
 	return recording?.source_plugin ? pluginName(recording.source_plugin) : job.target;

@@ -56,6 +56,7 @@ function job(id: number, artifactId: number, analyzer: string): TaskJob {
 		state: 'completed',
 		attempts: 1,
 		max_attempts: 3,
+		log_count: 0,
 		reruns: 0,
 		error_class: null,
 		error_message: null,

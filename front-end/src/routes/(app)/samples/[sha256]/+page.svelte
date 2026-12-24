@@ -139,7 +139,7 @@
 			.filter(
 				(e) =>
 					e.parent_artifact_id === tree.root_artifact_id &&
-					(e.relation === 'output' || e.relation === 'pcap') &&
+					(e.relation === 'output' || e.relation === 'pcap' || e.relation === 'telemetry') &&
 					e.source_job_id !== null &&
 					detonations.has(e.source_job_id)
 			)

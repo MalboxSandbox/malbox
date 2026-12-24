@@ -1,6 +1,6 @@
 <script lang="ts" module>
 	/** What the open menu shows. */
-	export type RunMenuView = 'runs' | 'jobs' | 'visibility';
+	export type RunMenuView = 'runs' | 'jobs' | 'logs' | 'visibility';
 </script>
 
 <script lang="ts">
@@ -16,14 +16,24 @@
 		TriangleAlertIcon,
 		UsersIcon
 	} from '@lucide/svelte';
-	import type { Task, TaskSummary, TaskTree, TaskVisibility } from '#lib/api/types.ts';
-	import { formatDuration } from '#lib/api/format.ts';
+	import type {
+		ArtifactLink,
+		JobLog,
+		Task,
+		TaskSummary,
+		TaskTree,
+		TaskVisibility
+	} from '#lib/api/types.ts';
+	import { formatBytes, formatDuration } from '#lib/api/format.ts';
+	import { listJobLogs } from '#lib/api/tasks.ts';
+	import { auth } from '#lib/stores/auth.svelte.ts';
 	import {
 		JOB_ERROR_LABEL,
 		JOB_STATE_LABEL,
 		jobSubject,
 		jobSummary,
-		taskJobViews
+		taskJobViews,
+		type JobView
 	} from '#lib/jobs/view.ts';
 	import {
 		RUN_ALERT_LABEL,
@@ -34,6 +44,7 @@
 		type RunAlert
 	} from '#lib/report/runs.ts';
 	import Popover from '#lib/components/ui/Popover.svelte';
+	import ArtifactPreview from './ArtifactPreview.svelte';
 
 	/**
 	 * Everything about the shown run behind one button: which run it is, its
@@ -79,6 +90,12 @@
 	let unfolded = $state(false);
 	/** The view the menu came back from, whose row gets the focus. */
 	let leftView = $state<RunMenuView | null>(null);
+	/** The job whose logs the logs view lists. */
+	let logJob = $state<JobView | null>(null);
+	let logs = $state<JobLog[] | null>(null);
+	let logsError = $state<string | null>(null);
+	/** The log open in the preview. */
+	let preview = $state<ArtifactLink | null>(null);
 
 	const active = $derived(runs.find((r) => String(r.id) === activeId) ?? null);
 	const newestId = $derived(runs.length > 0 ? String(runs[0].id) : null);
@@ -121,6 +138,19 @@
 		leftView = view;
 		view = next;
 	}
+	function openLogs(j: JobView) {
+		logJob = j;
+		logs = null;
+		logsError = null;
+		show('logs');
+		listJobLogs(fetch, run!.id, j.id)
+			.then((l) => {
+				if (logJob?.id === j.id) logs = l;
+			})
+			.catch((e) => {
+				if (logJob?.id === j.id) logsError = e instanceof Error ? e.message : 'Failed to load logs';
+			});
+	}
 	function choose(id: string) {
 		view = null;
 		button?.focus();
@@ -152,11 +182,11 @@
 	{/if}
 {/snippet}
 
-{#snippet back(title: string)}
+{#snippet back(title: string, to: RunMenuView = 'runs')}
 	<button
 		type="button"
-		aria-label="Back to runs"
-		onclick={() => show('runs')}
+		aria-label="Back to {to}"
+		onclick={() => show(to)}
 		class="flex h-8 w-full items-center gap-1.5 rounded-lg pl-1 pr-2 font-semibold transition-colors {IDLE} {FOCUS}"
 		{@attach focused(true)}
 	>
@@ -304,6 +334,16 @@
 								>
 							{/if}
 							<span class={ASIDE}>
+								{#if j.logCount > 0 && auth.can('log:read')}
+									<button
+										type="button"
+										aria-label="Logs of {name}"
+										title="{j.logCount} logs"
+										onclick={() => openLogs(j)}
+										class="rounded px-1 text-xs underline-offset-2 hover:underline {FOCUS}"
+										>Logs</button
+									>
+								{/if}
 								{#if j.state === 'failed'}
 									{@render alertIcon('failed')}<span class="sr-only">{why}</span>
 								{:else if j.state === 'running'}
@@ -314,6 +354,46 @@
 						</li>
 					{/each}
 				</ul>
+			{:else if view === 'logs'}
+				{@render back(
+					`Logs · ${logJob?.kind === 'detonation' ? 'Detonation' : pluginName(logJob?.analyzer ?? '')}`,
+					'jobs'
+				)}
+				{#if logsError}
+					<div class="{ROW} text-red-400">{logsError}</div>
+				{:else if logs === null}
+					<div class="{ROW} text-[var(--color-text-secondary)]">Loading…</div>
+				{:else if logs.length === 0}
+					<div class="{ROW} text-[var(--color-text-secondary)]">No logs</div>
+				{:else}
+					<ul class="max-h-80 overflow-y-auto">
+						{#each logs as l (l.id)}
+							<li>
+								<button
+									type="button"
+									title="{pluginName(l.plugin)}, attempt {l.attempt}"
+									onclick={() => {
+										preview = {
+											result_name: l.name,
+											format: l.format,
+											size_bytes: l.size_bytes,
+											url: l.content_url,
+											artifact_id: l.id,
+											analyze: false
+										};
+										view = null;
+									}}
+									class="{ROW} {IDLE}"
+								>
+									<span class="min-w-0 truncate">{l.name}</span>
+									<span class={ASIDE}
+										>{formatBytes(l.size_bytes)}{l.truncated ? ' · truncated' : ''}</span
+									>
+								</button>
+							</li>
+						{/each}
+					</ul>
+				{/if}
 			{:else}
 				{@render back('Visibility')}
 				{#each VISIBILITY as v (v.id)}
@@ -344,3 +424,5 @@
 		</Popover>
 	{/if}
 </div>
+
+<ArtifactPreview artifact={preview} onclose={() => (preview = null)} />

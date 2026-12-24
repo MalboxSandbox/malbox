@@ -87,6 +87,7 @@ function extOf(name: string): string {
 
 export function previewKind(name: string, format?: string): PreviewKind {
 	if (format === 'json') return 'json';
+	if (format === 'text') return 'text';
 	return EXT_PREVIEW[extOf(name)] ?? 'none';
 }
 

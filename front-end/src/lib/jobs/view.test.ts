@@ -41,6 +41,7 @@ function job(
 		state,
 		attempts: 1,
 		max_attempts: 3,
+		log_count: 0,
 		reruns: 0,
 		error_class: null,
 		error_message: null,
@@ -114,6 +115,11 @@ describe('taskJobViews', () => {
 		});
 	});
 
+	it('carries the number of stored logs', () => {
+		const [v] = taskJobViews(tree([job(1, 1, 'completed', 'static', { log_count: 2 })]));
+		expect(v.logCount).toBe(2);
+	});
+
 	it('falls back to the artifact id for a file missing from the tree', () => {
 		const [v] = taskJobViews(tree([job(1, 99, 'completed')]));
 		expect(v.target).toBe('artifact #99');
@@ -164,7 +170,7 @@ describe('jobSubject', () => {
 			{
 				parent_artifact_id: 1,
 				child_artifact_id: 3,
-				relation: 'output',
+				relation: 'telemetry',
 				name: 'capelogs',
 				source_job_id: 1,
 				source_plugin: 'cape-monitor'

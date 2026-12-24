@@ -44,8 +44,8 @@
 
 	const GROUPS: { key: ArtifactGroup; label: string; hint: string }[] = [
 		{ key: 'file', label: 'Dropped and extracted', hint: 'Analysed as samples when possible' },
-		{ key: 'capture', label: 'Captures', hint: 'Memory and network' },
-		{ key: 'output', label: 'Outputs', hint: 'Screenshots, logs and decoded data' }
+		{ key: 'capture', label: 'Captures', hint: 'Memory, network and behaviour telemetry' },
+		{ key: 'output', label: 'Outputs', hint: 'Screenshots and decoded data' }
 	];
 	const groups = $derived(
 		GROUPS.map((g) => ({ ...g, rows: views.filter((v) => v.group === g.key) })).filter(
@@ -60,11 +60,15 @@
 		downloaded: 'Downloaded',
 		memdump: 'Memory dump',
 		pcap: 'Network capture',
+		telemetry: 'Telemetry',
 		output: 'Plugin output'
 	};
 	function origin(v: ArtifactView): string {
 		const how = (v.relation && ORIGIN[v.relation]) || 'Stored';
-		return v.parentName && v.relation !== 'pcap' && v.relation !== 'output'
+		return v.parentName &&
+			v.relation !== 'pcap' &&
+			v.relation !== 'output' &&
+			v.relation !== 'telemetry'
 			? `${how} from ${v.parentName}`
 			: how;
 	}

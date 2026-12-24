@@ -37,6 +37,7 @@ function job(analyzer: string, extra: Partial<TaskJob> = {}): TaskJob {
 		state: 'completed',
 		attempts: 1,
 		max_attempts: 1,
+		log_count: 0,
 		reruns: 0,
 		error_class: null,
 		error_message: null,

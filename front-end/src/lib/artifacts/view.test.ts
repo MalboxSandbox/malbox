@@ -80,6 +80,13 @@ describe('taskArtifactViews', () => {
 		]);
 	});
 
+	it('groups behaviour telemetry with captures', () => {
+		const [v] = taskArtifactViews(
+			tree([artifact(1, 'sample.exe', 'root'), artifact(2, 'recording', 'telemetry')], [])
+		);
+		expect(v.group).toBe('capture');
+	});
+
 	it('takes the producing plugin and parent from the first parent edge', () => {
 		const views = taskArtifactViews(
 			tree(
