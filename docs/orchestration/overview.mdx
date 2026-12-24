@@ -67,7 +67,7 @@ Submission
        no  -> Stored or dropped
        yes -> Stages: filter -> extract -> static -> dynamic -> post -> review
   -> Reports
-  -> Task connectors    (when no job is left)
+  -> Final stage        (when no job is left: final-stage host plugins and task connectors)
   -> Task completed
 ```
 
@@ -81,7 +81,7 @@ Jobs contribute reports and may produce child artifacts. Those new files return 
 
 Plugins can also pass information through the task. For example, a password recovered by one plugin can let an archive extractor try a file again. The daemon coordinates this exchange; plugins do not need to call one another directly.
 
-For a task that completes normally, task connectors run after the analysis jobs across the whole artifact tree have finished. This is a task-level step before completion, not a stage repeated for every artifact.
+For a task that completes normally, the [`final` stage](/reference/orchestration/jobs#stages) runs after the analysis jobs across the whole artifact tree have finished. It runs final-stage host plugins and task connectors once, on the root artifact, and they can read the task's reports. This is a task-level step before completion, not a stage repeated for every artifact.
 
 ## Planning and execution
 

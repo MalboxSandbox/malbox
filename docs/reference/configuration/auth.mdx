@@ -118,7 +118,7 @@ Every task has an owner (the user who submitted it) and a visibility:
 - Searching sample-level indicators, labels and TTPs requires effective `task:all`, because those values combine analyses across the instance. Without it, use the **Findings** tab to search visible tasks.
 - Tasks created before accounts existed have no owner and are `instance`. They cannot be made private.
 
-Set the visibility when you submit (`visibility` form field or JSON key, or `malbox task submit --visibility`), and change it later with `PATCH /v1/tasks/{id}` or the toggle on the sample page.
+Set the visibility when you submit (`visibility` form field or JSON key, or `malbox task submit --visibility`), and change it later with `PATCH /v1/tasks/{id}` or **Visibility** in the run menu on the sample page.
 
 ## Recipe ownership
 
