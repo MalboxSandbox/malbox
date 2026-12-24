@@ -25,9 +25,10 @@
         password: "{{ guest_profile.user.password }}"
         password_never_expires: yes
         user_cannot_change_password: yes
+        # Well-known SIDs: group names are localized (Administrateurs, ...).
         groups:
-          - Users
-          - Administrators
+          - S-1-5-32-545  # Users
+          - S-1-5-32-544  # Administrators
         state: present
 
     - name: Enable auto logon

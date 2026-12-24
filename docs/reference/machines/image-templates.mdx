@@ -61,6 +61,16 @@ The Ansible provisioner runs `back-end/configuration/infrastructure/ansible/play
 
 The shutdown command requests a forced Windows shutdown after 10 seconds, with a `15m` shutdown timeout.
 
+### Non-English installation media
+
+The answer file sets the `en-GB` language and a US keyboard, and logs on automatically as `Administrator`. Windows Setup needs a language that the ISO contains, and localized Windows renames the built-in account, for example to `Administrateur` in French. For other ISOs, copy `Autounattend.xml` outside the repository and change:
+
+- `UILanguage` (in both passes), `SystemLocale` and `UserLocale` to the ISO's language, such as `fr-FR`, and `InputLocale` to its keyboard, such as `040c:0000040c`.
+- The automatic-logon `Username` to the localized account name.
+- Both password values, if you do not keep `packer`.
+
+Pass the copy with `-var autounattend_path=<path>` (the file must keep the name `Autounattend.xml`), and the account and password with `winrm_username` and `winrm_password`. Give the same account to later provisioning as `winrm.user` in the [Ansible configuration](/reference/machines/provisioning#winrm-credentials).
+
 ## Linux template
 
 ### Variables
