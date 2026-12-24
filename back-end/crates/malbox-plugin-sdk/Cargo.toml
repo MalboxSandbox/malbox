@@ -43,7 +43,7 @@ tempfile = "3.27"
 futures = { workspace = true }
 malbox-plugin-core = { workspace = true, features = ["binary"] }
 malbox-plugin-transport = { workspace = true, features = ["ipc", "grpc-tls"] }
-syn = { version = "2.0.117", features = ["full"] }
+syn = { version = "3.0.10", features = ["full"] }
 quote = "1.0.45"
 
 [lints]
