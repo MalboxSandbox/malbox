@@ -275,6 +275,7 @@ fn boot_report(boot: u32) -> PluginOutput {
         data: serde_json::to_vec(&report).expect("report encodes"),
         format: malbox_plugin_manager::manager::handle::OutputFormat::Json,
         artifact: None,
+        log: false,
     }
 }
 

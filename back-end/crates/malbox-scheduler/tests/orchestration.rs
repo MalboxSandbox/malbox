@@ -17,6 +17,7 @@ use async_trait::async_trait;
 use malbox_config::OrchestrationConfig;
 use malbox_database::connect_and_migrate;
 use malbox_database::repositories::artifacts::{self, TaskArtifact};
+use malbox_database::repositories::job_logs;
 use malbox_database::repositories::jobs::{self, Job, NewJob};
 use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_database::repositories::plugin_reports::{self, DbClassification};
@@ -32,9 +33,10 @@ use malbox_scheduler::fetch::FetchError;
 use malbox_scheduler::routing::anchored;
 use malbox_scheduler::{
     AcquireResult, AnalyzerSpec, CacheUse, ChildDetonation, DescendantPolicy, DetonationJobRequest,
-    DetonationProfile, DetonationRunner, HostJobRequest, HostJobRunner, JobRunError, Lease,
-    LiveEvent, NewSubmission, OrchestratorCore, OrchestratorHandle, PluginOutputs, RoutingTable,
-    SubmissionParams, create_task, start_with_runners,
+    DetonationProfile, DetonationRun, DetonationRunner, GuestLogCapture, HostJobRequest,
+    HostJobRunner, JobRunError, Lease, LiveEvent, NewSubmission, OrchestratorCore,
+    OrchestratorHandle, PluginOutputs, RoutingTable, SubmissionParams, create_task,
+    start_with_runners,
 };
 use malbox_utils::{BlobStore, hashing};
 use serde_json::json;
@@ -265,6 +267,8 @@ struct FakeDetonationRunner {
     runs: Mutex<Vec<String>>,
     /// `(artifact name, companion guest paths)` per run.
     companions: Mutex<Vec<(String, Vec<String>)>>,
+    /// Guest logs the next run returns.
+    guest_logs: Mutex<Vec<GuestLogCapture>>,
 }
 
 impl FakeDetonationRunner {
@@ -276,6 +280,7 @@ impl FakeDetonationRunner {
             script: Box::new(|_| Vec::new()),
             runs: Mutex::default(),
             companions: Mutex::default(),
+            guest_logs: Mutex::default(),
         }
     }
 
@@ -303,11 +308,16 @@ impl FakeDetonationRunner {
             script: Box::new(script),
             runs: Mutex::default(),
             companions: Mutex::default(),
+            guest_logs: Mutex::default(),
         })
     }
 
     fn runs(&self) -> Vec<String> {
         self.runs.lock().unwrap().clone()
+    }
+
+    fn set_guest_logs(&self, logs: Vec<GuestLogCapture>) {
+        *self.guest_logs.lock().unwrap() = logs;
     }
 
     /// Companion guest paths staged for `name`'s last detonation.
@@ -351,7 +361,7 @@ impl DetonationRunner for FakeDetonationRunner {
         _lease: Lease,
         req: DetonationJobRequest,
         _cancel: CancellationToken,
-    ) -> Result<Vec<PluginOutputs>, JobRunError> {
+    ) -> DetonationRun {
         let name = req.base_config[job_config::ARTIFACT_NAME].clone();
         self.runs.lock().unwrap().push(name.clone());
         self.companions.lock().unwrap().push((
@@ -363,7 +373,10 @@ impl DetonationRunner for FakeDetonationRunner {
         ));
         let out = (self.script)(&name);
         *self.free.lock().unwrap() += 1;
-        Ok(out)
+        DetonationRun {
+            result: Ok(out),
+            guest_logs: std::mem::take(&mut *self.guest_logs.lock().unwrap()),
+        }
     }
 }
 
@@ -379,6 +392,7 @@ fn artifact(name: &str, data: &[u8], relation: ArtifactRelation) -> PluginOutput
             analyze: relation.default_analyze(),
             allow_dynamic_recursion: false,
         }),
+        log: false,
     }
 }
 
@@ -393,6 +407,7 @@ fn report(plugin: &str, labels: &[&str]) -> PluginOutput {
         data: serde_json::to_vec(&body).unwrap(),
         format: OutputFormat::Json,
         artifact: None,
+        log: false,
     }
 }
 
@@ -412,6 +427,7 @@ fn ioc_report(plugin: &str, indicators: &[(&str, &str)]) -> PluginOutput {
         data: serde_json::to_vec(&body).unwrap(),
         format: OutputFormat::Json,
         artifact: None,
+        log: false,
     }
 }
 
@@ -421,6 +437,7 @@ fn deferral(state: &str, after_secs: u64) -> PluginOutput {
         data: serde_json::to_vec(&json!({"state": state, "after_secs": after_secs})).unwrap(),
         format: OutputFormat::Json,
         artifact: None,
+        log: false,
     }
 }
 
@@ -430,6 +447,17 @@ fn shared(value: &serde_json::Value) -> PluginOutput {
         data: serde_json::to_vec(value).unwrap(),
         format: OutputFormat::Json,
         artifact: None,
+        log: false,
+    }
+}
+
+fn log_output(name: &str, data: &[u8], format: OutputFormat) -> PluginOutput {
+    PluginOutput {
+        result_name: name.to_string(),
+        data: data.to_vec(),
+        format,
+        artifact: None,
+        log: true,
     }
 }
 
@@ -911,6 +939,148 @@ async fn retried_detonation_admits_only_the_successful_capture() {
     let arts = env.artifacts(id).await;
     assert_eq!(arts["network.pcap"].sha256, hashing::get_sha256(b"final"));
     assert_eq!(host.calls("network", "network.pcap"), 1);
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn host_logs_are_job_logs_not_artifacts() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|_, _, _| {
+        Reply::Outputs(vec![
+            report("logger", &[]),
+            log_output("logger_status", br#"{"ok":true}"#, OutputFormat::Json),
+        ])
+    });
+    let run = env
+        .start(
+            routing(vec![spec("logger", Stage::Static, ".*")], vec![]),
+            host,
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let id = env
+        .submit(&run, b"logged", "l.bin", SubmissionParams::default())
+        .await;
+
+    assert_eq!(env.wait_terminal(id).await.status, TaskState::Completed);
+    assert_eq!(env.artifacts(id).await.len(), 1, "logs are not artifacts");
+    let jobs = env.jobs(id).await;
+    let logger = jobs.iter().find(|j| j.analyzer == "logger").unwrap();
+    let logs = job_logs::fetch_job_logs(env.pool(), logger.id)
+        .await
+        .unwrap();
+    assert_eq!(logs.len(), 1);
+    let log = &logs[0];
+    assert_eq!(
+        (
+            log.name.as_str(),
+            log.format.as_str(),
+            log.plugin_name.as_str(),
+            log.size_bytes,
+            log.truncated
+        ),
+        ("logger_status", "json", "logger", 11, false)
+    );
+    assert_eq!(log.attempt, logger.attempts);
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn failed_detonation_keeps_guest_logs() {
+    let Some(env) = Env::new(|c| c.max_attempts = 1).await else {
+        return;
+    };
+    let lease = env.seed_machine().await;
+    let runner = FakeDetonationRunner::slots(lease, 1, |_| {
+        vec![PluginOutputs {
+            plugin: "mon".into(),
+            result: Err(JobRunError::Nonrecoverable("boom".into())),
+        }]
+    });
+    runner.set_guest_logs(vec![GuestLogCapture {
+        plugin: "mon".into(),
+        boot: 1,
+        text: b"[1] [INFO] [mon] up\n".to_vec(),
+        truncated: false,
+    }]);
+    let run = env
+        .start(
+            routing(vec![], vec![profile("dyn", "executable/.*")]),
+            FakeHostRunner::new(|_, _, _| Reply::Outputs(vec![])),
+            runner,
+        )
+        .await;
+    let id = env
+        .submit(&run, b"MZ fails", "f.exe", SubmissionParams::default())
+        .await;
+
+    env.wait_terminal(id).await;
+    let jobs = env.jobs(id).await;
+    let detonation = jobs.iter().find(|j| j.kind == "detonation").unwrap();
+    assert_eq!(detonation.state, "failed");
+    let logs = job_logs::fetch_job_logs(env.pool(), detonation.id)
+        .await
+        .unwrap();
+    assert_eq!(logs.len(), 1);
+    assert_eq!(
+        (
+            logs[0].name.as_str(),
+            logs[0].format.as_str(),
+            logs[0].plugin_name.as_str()
+        ),
+        ("guest-boot1.log", "text", "mon")
+    );
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn job_log_budget_truncates_then_drops() {
+    let Some(env) = Env::new(|c| c.max_job_log_bytes = 4).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|_, _, _| {
+        Reply::Outputs(vec![
+            log_output("first", b"0123456789", OutputFormat::Bytes),
+            log_output("second", b"x", OutputFormat::Bytes),
+        ])
+    });
+    let run = env
+        .start(
+            routing(vec![spec("logger", Stage::Static, ".*")], vec![]),
+            host,
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let id = env
+        .submit(&run, b"chatty", "c.bin", SubmissionParams::default())
+        .await;
+
+    assert_eq!(env.wait_terminal(id).await.status, TaskState::Completed);
+    let jobs = env.jobs(id).await;
+    let logger = jobs.iter().find(|j| j.analyzer == "logger").unwrap();
+    let logs = job_logs::fetch_job_logs(env.pool(), logger.id)
+        .await
+        .unwrap();
+    assert_eq!(logs.len(), 1);
+    assert_eq!(
+        (
+            logs[0].size_bytes,
+            logs[0].truncated,
+            logs[0].format.as_str()
+        ),
+        (4, true, "text")
+    );
+    assert!(
+        logger
+            .error_message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("1 logs not stored: max_job_log_bytes reached"),
+        "{:?}",
+        logger.error_message
+    );
     env.finish(run).await;
 }
 
@@ -1884,6 +2054,7 @@ async fn final_plugin_reads_earlier_reports() {
                 data: serde_json::to_vec(&report).unwrap(),
                 format: OutputFormat::Json,
                 artifact: None,
+                log: false,
             }])
         }
         _ => extract_two(analyzer, name, n),

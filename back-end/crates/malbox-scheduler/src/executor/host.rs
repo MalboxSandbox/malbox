@@ -176,7 +176,7 @@ async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
             defer(shared, &job, &d.state, d.after_secs).await;
         } else {
             let invalid = Err(JobRunError::Nonrecoverable("invalid deferral".into()));
-            finish_job(shared, task, job, artifact, None, invalid).await;
+            finish_job(shared, task, job, artifact, None, invalid, Vec::new()).await;
         }
         return;
     }
@@ -194,7 +194,7 @@ async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
         }]
     });
     let cache_spec = (!cap_reached).then_some(&spec);
-    finish_job(shared, task, job, artifact, cache_spec, result).await;
+    finish_job(shared, task, job, artifact, cache_spec, result, Vec::new()).await;
 }
 
 /// The `malbox.defer` output a plugin returns to run the job again later.
@@ -205,7 +205,8 @@ struct Deferral {
 }
 
 fn is_deferral(output: &PluginOutput) -> bool {
-    output.artifact.is_none()
+    !output.log
+        && output.artifact.is_none()
         && output.format == OutputFormat::Json
         && output.result_name == DEFER_RESULT_NAME
 }

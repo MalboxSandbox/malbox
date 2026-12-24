@@ -6,115 +6,109 @@
 //!
 //! 1. Forwards each log entry to the daemon's own tracing system so operators
 //!    see plugin output in the daemon log.
-//! 2. Writes each entry to a per-plugin, per-run log file for post-mortem
-//!    analysis.
+//! 2. Captures each entry as a formatted line in memory, so the scheduler
+//!    can store it with the job the plugin ran for.
 
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
+use tokio_stream::{Stream, StreamExt as _};
 use tracing::{debug, error, info, trace, warn};
 
 use crate::discovery::types::PluginId;
 use malbox_plugin_transport::grpc::proto;
 
-/// Spawn a background task that consumes a guest plugin's log stream.
-///
-/// The task reads from the provided `tonic::Streaming<proto::LogEntry>`,
-/// forwards each entry to the daemon's tracing infrastructure and writes it
-/// to a log file at `<log_dir>/<plugin_id>/<run_id>.log`.
-///
-/// Returns the join handle for the consumer task and the path to the log file.
-pub(crate) fn spawn_log_consumer(
-    plugin_id: PluginId,
-    mut stream: tonic::Streaming<proto::LogEntry>,
-    log_dir: &Path,
-    run_id: &str,
-) -> (JoinHandle<()>, PathBuf) {
-    let dir = log_dir.join(plugin_id.as_str());
-    let log_file_path = dir.join(format!("{run_id}.log"));
-    let returned_path = log_file_path.clone();
+/// Bytes of formatted lines kept per capture; later lines are not kept.
+const GUEST_LOG_CAPTURE_BYTES: usize = 8 << 20;
 
-    let handle = tokio::spawn(async move {
-        // Create the directory tree and open the log file.
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            warn!(
-                plugin = %plugin_id,
-                error = %e,
-                path = %dir.display(),
-                "failed to create log directory, file logging disabled"
-            );
-        }
+/// How long after a stop entries still arriving are kept, at most.
+const STOP_DRAIN: Duration = Duration::from_millis(250);
 
-        let file = match std::fs::File::create(&log_file_path) {
-            Ok(f) => f,
-            Err(e) => {
-                warn!(
-                    plugin = %plugin_id,
-                    error = %e,
-                    path = %log_file_path.display(),
-                    "failed to create log file, file logging disabled"
-                );
-                // Continue without file logging — tracing forwarding still works.
-                consume_stream_no_file(&plugin_id, &mut stream).await;
-                return;
-            }
-        };
-
-        let mut writer = std::io::BufWriter::new(file);
-
-        info!(
-            target: "guest",
-            plugin = %plugin_id,
-            path = %log_file_path.display(),
-            "Guest plugin log file opened"
-        );
-
-        loop {
-            match stream.message().await {
-                Ok(Some(entry)) => {
-                    forward_to_tracing(&plugin_id, &entry);
-                    write_to_file(&mut writer, &entry);
-                    let _ = writer.flush();
-                }
-                Ok(None) => {
-                    debug!(plugin = %plugin_id, "log stream ended (EOF)");
-                    break;
-                }
-                Err(e) => {
-                    warn!(plugin = %plugin_id, error = %e, "log stream error, stopping consumer");
-                    break;
-                }
-            }
-        }
-
-        // Flush any remaining buffered data.
-        let _ = writer.flush();
-    });
-
-    (handle, returned_path)
+/// Formatted log lines a guest plugin streamed during one registration.
+#[derive(Debug, Default)]
+pub struct CapturedGuestLog {
+    /// Lines of `[timestamp_ns] [LEVEL] [target] message {fields}`, each
+    /// ending in `\n`.
+    pub text: Vec<u8>,
+    /// Whether lines were left out because the capture was full.
+    pub truncated: bool,
 }
 
-/// Consume the stream forwarding only to tracing (when file creation failed).
-async fn consume_stream_no_file(
-    plugin_id: &PluginId,
-    stream: &mut tonic::Streaming<proto::LogEntry>,
-) {
-    loop {
-        match stream.message().await {
-            Ok(Some(entry)) => {
-                forward_to_tracing(plugin_id, &entry);
+impl CapturedGuestLog {
+    fn push_line(&mut self, line: &str) {
+        if self.truncated {
+            return;
+        }
+        if self.text.len() + line.len() + 1 > GUEST_LOG_CAPTURE_BYTES {
+            self.truncated = true;
+            return;
+        }
+        self.text.extend_from_slice(line.as_bytes());
+        self.text.push(b'\n');
+    }
+}
+
+/// A running guest log capture.
+#[derive(Debug)]
+pub struct GuestLog {
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<CapturedGuestLog>,
+}
+
+impl GuestLog {
+    /// Stop capturing and return what was captured. Entries still arriving
+    /// within 250 ms of the stop are kept.
+    pub async fn finish(self) -> CapturedGuestLog {
+        let _ = self.stop.send(());
+        self.task.await.unwrap_or_default()
+    }
+}
+
+/// Spawn a background task that consumes a guest plugin's log stream,
+/// forwarding each entry to the daemon's tracing and capturing it until
+/// [`GuestLog::finish`], the end of the stream or a stream error.
+pub(crate) fn spawn_log_consumer<S>(plugin_id: PluginId, mut stream: S) -> GuestLog
+where
+    S: Stream<Item = Result<proto::LogEntry, tonic::Status>> + Unpin + Send + 'static,
+{
+    let (stop, mut stop_rx) = oneshot::channel();
+    let task = tokio::spawn(async move {
+        let mut captured = CapturedGuestLog::default();
+        let mut keep = |entry: &proto::LogEntry| {
+            forward_to_tracing(&plugin_id, entry);
+            if !captured.truncated {
+                captured.push_line(&format_entry(entry));
             }
-            Ok(None) => {
-                debug!(plugin = %plugin_id, "log stream ended (EOF)");
-                break;
+        };
+        let stopped = loop {
+            tokio::select! {
+                biased;
+                _ = &mut stop_rx => break true,
+                msg = stream.next() => match msg {
+                    Some(Ok(entry)) => keep(&entry),
+                    Some(Err(e)) => {
+                        warn!(plugin = %plugin_id, error = %e, "log stream error, stopping consumer");
+                        break false;
+                    }
+                    None => {
+                        debug!(plugin = %plugin_id, "log stream ended (EOF)");
+                        break false;
+                    }
+                },
             }
-            Err(e) => {
-                warn!(plugin = %plugin_id, error = %e, "log stream error, stopping consumer");
-                break;
+        };
+        if stopped {
+            // One deadline for the whole drain: a guest that keeps logging
+            // must not hold up the job.
+            let deadline = tokio::time::Instant::now() + STOP_DRAIN;
+            while let Ok(Some(Ok(entry))) = tokio::time::timeout_at(deadline, stream.next()).await {
+                keep(&entry);
             }
         }
-    }
+        captured
+    });
+    GuestLog { stop, task }
 }
 
 /// Forward a single log entry to the daemon's tracing system.
@@ -181,10 +175,9 @@ fn forward_to_tracing(plugin_id: &PluginId, entry: &proto::LogEntry) {
     }
 }
 
-/// Write a single log entry to the log file.
-///
-/// Format: `[timestamp_ns] [LEVEL] [target] message {fields}`
-fn write_to_file(writer: &mut std::io::BufWriter<std::fs::File>, entry: &proto::LogEntry) {
+/// One log entry as a line without its newline:
+/// `[timestamp_ns] [LEVEL] [target] message {fields}`.
+fn format_entry(entry: &proto::LogEntry) -> String {
     let level = proto::LogLevel::try_from(entry.level).unwrap_or(proto::LogLevel::Info);
     let level_str = match level {
         proto::LogLevel::Trace => "TRACE",
@@ -206,11 +199,11 @@ fn write_to_file(writer: &mut std::io::BufWriter<std::fs::File>, entry: &proto::
     };
 
     // Every text part is plugin-controlled: strip escape sequences and
-    // control characters so the file cannot forge lines or drive a terminal.
+    // control characters so the log cannot forge lines or drive a terminal.
     let line = strip_terminal_controls(
         format!("[{}] {}{}", entry.target, entry.message, fields_str).as_bytes(),
     );
-    let _ = writeln!(writer, "[{}] [{}] {}", entry.timestamp_ns, level_str, line);
+    format!("[{}] [{}] {}", entry.timestamp_ns, level_str, line)
 }
 
 /// Plugin-controlled text made safe for a log file or terminal: CSI escape
@@ -259,11 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn plugin_log_file_never_contains_escapes_or_forged_lines() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("run.log");
-        let mut writer =
-            std::io::BufWriter::new(std::fs::File::create(&path).expect("create log file"));
+    fn plugin_log_lines_never_contain_escapes_or_forged_lines() {
         let entry = proto::LogEntry {
             timestamp_ns: 1,
             level: i32::from(proto::LogLevel::Warn),
@@ -271,12 +260,65 @@ mod tests {
             message: "\x1b[31mred\x1b[0m\n[2] [ERROR] [forged] line".into(),
             fields: std::collections::HashMap::from([("k".into(), "v\r\x07".into())]),
         };
-        write_to_file(&mut writer, &entry);
-        drop(writer);
-        let text = std::fs::read_to_string(&path).expect("read log file");
         assert_eq!(
-            text, "[1] [WARN] [tool] red[2] [ERROR] [forged] line {k=v}\n",
+            format_entry(&entry),
+            "[1] [WARN] [tool] red[2] [ERROR] [forged] line {k=v}",
             "escapes and control characters must be stripped"
         );
+    }
+
+    fn entry(timestamp_ns: u64, message: String) -> proto::LogEntry {
+        proto::LogEntry {
+            timestamp_ns,
+            level: i32::from(proto::LogLevel::Info),
+            target: "mon".into(),
+            message,
+            fields: std::collections::HashMap::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn capture_stops_at_its_cap() {
+        let entries = (0..3000).map(|i| Ok(entry(i, "x".repeat(4096))));
+        let log = spawn_log_consumer(PluginId::new("mon"), tokio_stream::iter(entries));
+        let captured = log.finish().await;
+        assert!(captured.truncated);
+        assert!(captured.text.len() <= GUEST_LOG_CAPTURE_BYTES);
+    }
+
+    #[tokio::test]
+    async fn finish_returns_while_the_guest_keeps_logging() {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while tx.send(Ok(entry(1, "tick".into()))).is_ok() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        let log = spawn_log_consumer(
+            PluginId::new("mon"),
+            tokio_stream::wrappers::UnboundedReceiverStream::new(rx),
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let captured = tokio::time::timeout(Duration::from_secs(2), log.finish())
+            .await
+            .expect("the drain ends at its deadline");
+        assert!(captured.text.starts_with(b"[1] [INFO] [mon] tick\n"));
+    }
+
+    #[tokio::test]
+    async fn finish_keeps_every_streamed_line() {
+        let entries = vec![entry(1, "up".into()), entry(2, "down".into())];
+        let expected = format!(
+            "{}\n{}\n",
+            format_entry(&entries[0]),
+            format_entry(&entries[1])
+        );
+        let log = spawn_log_consumer(
+            PluginId::new("mon"),
+            tokio_stream::iter(entries.into_iter().map(Ok)),
+        );
+        let captured = log.finish().await;
+        assert!(!captured.truncated);
+        assert_eq!(String::from_utf8(captured.text).unwrap(), expected);
     }
 }

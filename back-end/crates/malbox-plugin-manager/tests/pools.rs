@@ -116,7 +116,7 @@ execution = "parallel"
         "echo plugin not registered"
     );
     Fixture {
-        live: LiveManager::start(registry, HEALTH_INTERVAL, tmp.path().join(".logs")),
+        live: LiveManager::start(registry, HEALTH_INTERVAL, &tmp.path().join("wasm")),
         binary: std::fs::canonicalize(&binary).expect("canonical binary"),
         dir,
         sample,

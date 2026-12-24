@@ -505,7 +505,6 @@ fn init_plugin_manager(
         ipc.clone(),
         Duration::from_secs(10),
         shutdown_token.child_token(),
-        config.paths.data_dir.join("logs"),
         GuestClientTls::from_pem(
             guest_pki.ca_pem(),
             &daemon_cert.cert_pem,

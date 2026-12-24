@@ -44,6 +44,8 @@ pub struct PluginOutput {
     pub format: OutputFormat,
     /// Artifact metadata the plugin attached to this output, if any.
     pub artifact: Option<ArtifactMeta>,
+    /// Job log pushed with `push_log`; never an artifact or control result.
+    pub log: bool,
 }
 
 /// One progress update a plugin reported while running a task

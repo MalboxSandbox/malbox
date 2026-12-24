@@ -26,11 +26,11 @@ use malbox_plugin_core::jobs::PluginJob;
 use malbox_plugin_core::report::ReportReader;
 use malbox_plugin_core::{REPORT_RESULT_NAME, SAMPLE_RESULT_NAME, job_config};
 use malbox_plugin_manager::discovery::types::PluginId;
-use malbox_plugin_manager::manager::PluginManager;
 use malbox_plugin_manager::manager::error::ManagerError;
 use malbox_plugin_manager::manager::handle::{
     OutputFormat, PluginHandle, PluginOutput, SessionHandler, TaskObservers,
 };
+use malbox_plugin_manager::manager::{GuestLog, PluginManager};
 use malbox_plugin_transport::daemon::GuestEndpoint;
 use malbox_resources::{AcquireOutcome, MachinePool, MachineRequest, ResolvedTransport};
 use thiserror::Error;
@@ -194,6 +194,29 @@ pub struct PluginOutputs {
     pub result: Result<Vec<PluginOutput>, JobRunError>,
 }
 
+/// What one guest plugin logged during one boot of a detonation.
+#[derive(Debug, Clone)]
+pub struct GuestLogCapture {
+    /// Guest plugin name.
+    pub plugin: String,
+    /// Boot of the detonation, from 1.
+    pub boot: u32,
+    /// Formatted log lines.
+    pub text: Vec<u8>,
+    /// Whether lines were left out because the capture was full.
+    pub truncated: bool,
+}
+
+/// A finished detonation run: its result, and the guests' logs, kept even
+/// when it failed.
+#[derive(Debug)]
+pub struct DetonationRun {
+    /// The plugins' outputs, or why the run failed.
+    pub result: Result<Vec<PluginOutputs>, JobRunError>,
+    /// The guests' log captures, per plugin and boot.
+    pub guest_logs: Vec<GuestLogCapture>,
+}
+
 /// A machine reserved for one detonation.
 #[derive(Debug, Clone)]
 pub struct Lease {
@@ -224,13 +247,14 @@ pub trait DetonationRunner: Send + Sync {
     async fn abandon(&self, lease: Lease);
     /// Run one detonation session. The session's report, and a launch
     /// failure if there was one, are [`DETONATION_REPORT_PLUGIN`] entries next to the
-    /// plugins' outputs.
+    /// plugins' outputs. The guests' logs are returned even when the run
+    /// failed.
     async fn run(
         &self,
         lease: Lease,
         req: DetonationJobRequest,
         cancel: CancellationToken,
-    ) -> Result<Vec<PluginOutputs>, JobRunError>;
+    ) -> DetonationRun;
 }
 
 /// `base` with [`job_config::PARAMS`] set to plugin `name`'s resolved
@@ -487,7 +511,7 @@ impl HostJobRunner for PluginManagerHostRunner {
         .await?;
         Ok(outputs
             .into_iter()
-            .find(|o| o.result_name == SAMPLE_RESULT_NAME && o.artifact.is_none())
+            .find(|o| !o.log && o.result_name == SAMPLE_RESULT_NAME && o.artifact.is_none())
             .map(|o| o.data))
     }
 }
@@ -858,6 +882,42 @@ struct GuestTasks<'a> {
     params: &'a SubmissionParams,
     target: &'a str,
     cancel: &'a CancellationToken,
+    logs: &'a GuestLogSink,
+}
+
+/// The guest log captures of one detonation, per plugin and boot.
+///
+/// A poisoned lock is recovered: the only work done under it is a
+/// `Vec::push`, which leaves the list whole even if it panics.
+#[derive(Default)]
+struct GuestLogSink(std::sync::Mutex<Vec<(String, u32, GuestLog)>>);
+
+impl GuestLogSink {
+    fn push(&self, plugin: &str, boot: u32, log: GuestLog) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((plugin.to_owned(), boot, log));
+    }
+
+    /// Stop every capture at once and return what each kept, in
+    /// registration order.
+    async fn finish(self) -> Vec<GuestLogCapture> {
+        let logs = self
+            .0
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        futures::future::join_all(logs.into_iter().map(|(plugin, boot, log)| async move {
+            let captured = log.finish().await;
+            GuestLogCapture {
+                plugin,
+                boot,
+                text: captured.text,
+                truncated: captured.truncated,
+            }
+        }))
+        .await
+    }
 }
 
 #[async_trait]
@@ -871,7 +931,7 @@ impl GuestStarter for GuestTasks<'_> {
         let task_id = self.req.task.id;
         let handles = self
             .runner
-            .register_guests(self.plugins, self.guest)
+            .register_guests(self.plugins, self.guest, boot, self.logs)
             .await?;
         let handles = release_all_unless(
             handles,
@@ -1158,11 +1218,14 @@ impl MachineDetonationRunner {
         Ok((machine, snapshot, profile))
     }
 
-    /// Register every selected guest plugin; on failure, release the ones already registered.
+    /// Register every selected guest plugin for `boot`, capturing its log
+    /// stream into `logs`; on failure, release the ones already registered.
     async fn register_guests(
         &self,
         plugins: &[(String, u16)],
         guest: &GuestHost,
+        boot: u32,
+        logs: &GuestLogSink,
     ) -> Result<Vec<(String, PluginHandle)>, JobRunError> {
         let mut handles: Vec<(String, PluginHandle)> = Vec::with_capacity(plugins.len());
         for (name, port) in plugins {
@@ -1171,7 +1234,12 @@ impl MachineDetonationRunner {
                 .register_guest(&PluginId::new(name), &guest.endpoint(*port))
                 .await
             {
-                Ok(h) => handles.push((name.clone(), h)),
+                Ok((h, log)) => {
+                    if let Some(log) = log {
+                        logs.push(name, boot, log);
+                    }
+                    handles.push((name.clone(), h));
+                }
                 Err(e) => {
                     for (_, h) in handles {
                         h.release().await;
@@ -1382,6 +1450,25 @@ impl DetonationRunner for MachineDetonationRunner {
         lease: Lease,
         req: DetonationJobRequest,
         cancel: CancellationToken,
+    ) -> DetonationRun {
+        let logs = GuestLogSink::default();
+        let result = self.detonate(lease, req, cancel, &logs).await;
+        // The machine is released already, so it reverts while logs drain.
+        DetonationRun {
+            result,
+            guest_logs: logs.finish().await,
+        }
+    }
+}
+
+impl MachineDetonationRunner {
+    /// Run one detonation session, collecting the guests' log captures in `logs`.
+    async fn detonate(
+        &self,
+        lease: Lease,
+        req: DetonationJobRequest,
+        cancel: CancellationToken,
+        logs: &GuestLogSink,
     ) -> Result<Vec<PluginOutputs>, JobRunError> {
         let mut guard = ReleaseGuard {
             pool: Arc::clone(&self.pool),
@@ -1425,6 +1512,7 @@ impl DetonationRunner for MachineDetonationRunner {
             params: &params,
             target: &target,
             cancel: &cancel,
+            logs,
         };
         let (seats, static_creator) =
             match self.participants(&req, plan.as_ref().ok(), &cancel).await {
@@ -1664,6 +1752,7 @@ fn pcap_output(data: Vec<u8>) -> PluginOutput {
             analyze: true,
             allow_dynamic_recursion: false,
         }),
+        log: false,
     }
 }
 
@@ -1693,6 +1782,7 @@ fn detonation_outputs(
         data: result.timeline.report(&result.summary),
         format: OutputFormat::Json,
         artifact: None,
+        log: false,
     }];
     report.extend(capture);
     out.push(PluginOutputs {

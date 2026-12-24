@@ -157,7 +157,8 @@ pub(crate) fn merge_segment_reports(mut reports: Vec<Vec<u8>>) -> Vec<u8> {
 }
 
 fn is_report(output: &PluginOutput) -> bool {
-    output.artifact.is_none()
+    !output.log
+        && output.artifact.is_none()
         && output.format == OutputFormat::Json
         && output.result_name == REPORT_RESULT_NAME
 }
@@ -187,6 +188,7 @@ pub(crate) fn merge_segments(mut segments: Vec<GuestResult>) -> GuestResult {
             data: merge_segment_reports(reports.into_iter().map(|r| r.data).collect()),
             format: OutputFormat::Json,
             artifact: None,
+            log: false,
         }),
     }
     Ok(outputs)
@@ -355,6 +357,7 @@ mod tests {
             data: data.to_vec(),
             format: OutputFormat::Json,
             artifact: None,
+            log: false,
         }
     }
 

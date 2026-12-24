@@ -136,23 +136,7 @@ impl Channel {
                     }
                     other => ManagerError::ExecutionFailed(plugin_id.clone(), other.to_string()),
                 })?;
-                Ok(outputs
-                    .into_iter()
-                    .map(|o| PluginOutput {
-                        result_name: if o.artifact.is_some() {
-                            sanitize_name(&o.name)
-                        } else {
-                            o.name
-                        },
-                        data: o.data,
-                        format: if o.json {
-                            OutputFormat::Json
-                        } else {
-                            OutputFormat::Bytes
-                        },
-                        artifact: o.artifact,
-                    })
-                    .collect())
+                Ok(outputs.into_iter().map(wasm_output).collect())
             }
         }
     }
@@ -282,6 +266,7 @@ where
                     outputs.push(PluginOutput {
                         format: output_format(result.format),
                         artifact: result.artifact.as_ref().and_then(artifact_meta_from_proto),
+                        log: result.log,
                         result_name: name,
                         data: result.data,
                     });
@@ -303,6 +288,25 @@ where
         if is_final {
             return Ok((outputs, pending_refs));
         }
+    }
+}
+
+/// A WASM plugin's output. WASM plugins push no logs.
+fn wasm_output(o: malbox_plugin_wasm::Output) -> PluginOutput {
+    PluginOutput {
+        result_name: if o.artifact.is_some() {
+            sanitize_name(&o.name)
+        } else {
+            o.name
+        },
+        data: o.data,
+        format: if o.json {
+            OutputFormat::Json
+        } else {
+            OutputFormat::Bytes
+        },
+        artifact: o.artifact,
+        log: false,
     }
 }
 
@@ -349,6 +353,7 @@ fn pending_result(
             .artifact
             .as_ref()
             .and_then(artifact_meta_from_proto),
+        log: reference.log,
     };
     let pull = PendingPull {
         index,
@@ -557,6 +562,37 @@ mod tests {
         assert_eq!(outputs.len(), 1);
         assert_eq!(outputs[0].result_name, "..x");
         assert_eq!(outputs[0].data, b"ok");
+        assert!(!outputs[0].log);
+    }
+
+    #[tokio::test]
+    async fn log_flag_survives_inline_results_and_refs() {
+        let reference = proto::ResultRef {
+            handle: "h".into(),
+            result_name: "analysis.log".into(),
+            size_bytes: 4,
+            log: true,
+            ..Default::default()
+        };
+        let (outputs, pulls) = collect(vec![
+            proto::TaskResult {
+                log: true,
+                ..result("status", b"{}")
+            },
+            proto::TaskResult {
+                kind: ResultKind::ResultRef.into(),
+                data: reference.encode_to_vec(),
+                is_final: true,
+                ..Default::default()
+            },
+        ])
+        .await
+        .unwrap();
+        assert_eq!(pulls.len(), 1);
+        assert_eq!(outputs[0].result_name, "status");
+        assert!(outputs[0].log);
+        assert_eq!(outputs[1].result_name, "analysis.log");
+        assert!(outputs[1].log);
     }
 
     #[tokio::test]

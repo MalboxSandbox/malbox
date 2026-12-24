@@ -250,9 +250,9 @@ async fn execute(
     };
 
     let token = shared.running.register(job.id);
-    let result = if token.is_cancelled() {
+    let (result, guest_logs) = if token.is_cancelled() {
         runner.abandon(lease).await;
-        Err(JobRunError::Canceled)
+        (Err(JobRunError::Canceled), Vec::new())
     } else {
         let req = DetonationJobRequest {
             task: task.clone(),
@@ -265,11 +265,12 @@ async fn execute(
             routing: shared.routing.load_full(),
             progress: ProgressReporter::new(Arc::clone(&shared.live), task.id, job.id),
         };
-        runner.run(lease, req, token).await
+        let run = runner.run(lease, req, token).await;
+        (run.result, run.guest_logs)
     };
     if shared.token.is_cancelled() {
         // Shutdown: leave the job running; startup recovery re-queues it.
         return;
     }
-    finish_job(shared, task, job, artifact, None, result).await;
+    finish_job(shared, task, job, artifact, None, result, guest_logs).await;
 }

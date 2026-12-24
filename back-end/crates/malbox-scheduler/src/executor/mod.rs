@@ -10,6 +10,7 @@ use malbox_database::repositories::artifacts::{self, TaskArtifact};
 use malbox_database::repositories::jobs::{self, Job};
 use malbox_database::repositories::result_cache;
 use malbox_database::repositories::tasks::{self, Task};
+use malbox_plugin_manager::manager::handle::OutputFormat;
 use tokio::sync::Notify;
 use tracing::{debug, error, warn};
 
@@ -19,11 +20,13 @@ use crate::cache::{host_job_key, is_cacheable};
 use crate::config::{secs_from_now, to_i64};
 use crate::coordinator::Command;
 use crate::error::{Result, SchedulerError};
-use crate::ingest::{IngestContext, IngestSummary, ingest_outputs, is_report};
+use crate::ingest::{
+    IngestContext, IngestSummary, LogBudget, LogInput, ingest_log, ingest_outputs, is_report,
+};
 use crate::live::LiveEvent;
 use crate::plan::JobKindPlan;
 use crate::routing::AnalyzerSpec;
-use crate::runner::{DETONATION_REPORT_PLUGIN, JobRunError, PluginOutputs};
+use crate::runner::{DETONATION_REPORT_PLUGIN, GuestLogCapture, JobRunError, PluginOutputs};
 use crate::submission::task_params;
 
 /// Longest wait a plugin can impose on a job with one `malbox.defer` or
@@ -136,6 +139,8 @@ pub(crate) async fn skip_job(shared: &Shared, job: &Job, message: &str) {
 ///
 /// `cache_spec` is the analyzer of a host job whose result may be cached;
 /// `None` for detonations and for runs whose outputs depend on the task.
+/// `guest_logs` are the guests' log streams of a detonation, stored whatever
+/// the result.
 pub(crate) async fn finish_job(
     shared: &Shared,
     task: Task,
@@ -143,6 +148,7 @@ pub(crate) async fn finish_job(
     artifact: TaskArtifact,
     cache_spec: Option<&AnalyzerSpec>,
     result: Result<Vec<PluginOutputs>, JobRunError>,
+    guest_logs: Vec<GuestLogCapture>,
 ) {
     let job_id = job.id;
     let task_id = job.task_id;
@@ -151,7 +157,7 @@ pub(crate) async fn finish_job(
         job,
         artifact,
     };
-    let outcome = match finish_inner(shared, &ctx, cache_spec, result).await {
+    let outcome = match finish_inner(shared, &ctx, cache_spec, result, guest_logs).await {
         Ok(Some(outcome)) => outcome,
         Ok(None) => {
             let _ = shared.commands.send(Command::JobRetrying(task_id, job_id));
@@ -177,17 +183,25 @@ async fn finish_inner(
     ctx: &IngestContext,
     cache_spec: Option<&AnalyzerSpec>,
     result: Result<Vec<PluginOutputs>, JobRunError>,
+    guest_logs: Vec<GuestLogCapture>,
 ) -> Result<Option<JobOutcome>> {
     let core = &shared.core;
     let job = &ctx.job;
 
+    // A failed run stores its guests' logs before returning; a successful
+    // one after the plugins' own logs, which they must not crowd out.
+    let mut logs = LogBudget::new(core.settings.max_job_log_bytes);
     let per_plugin = match result {
         Ok(per_plugin) => per_plugin,
         Err(JobRunError::Canceled) => {
+            ingest_guest_logs(core, ctx, guest_logs, &mut logs).await;
             set_state(shared, job, "canceled", None, None).await?;
             return Ok(Some(JobOutcome::Canceled));
         }
-        Err(e) => return handle_error(shared, job, e).await,
+        Err(e) => {
+            ingest_guest_logs(core, ctx, guest_logs, &mut logs).await;
+            return handle_error(shared, job, e).await;
+        }
     };
 
     let (launch_entries, per_plugin): (Vec<_>, Vec<_>) = per_plugin
@@ -204,9 +218,11 @@ async fn finish_inner(
         if !any_ok || launch_error.is_some() {
             outputs.retain(is_report);
         }
-        summary.merge(ingest_outputs(core, ctx, DETONATION_REPORT_PLUGIN, outputs).await?);
+        summary
+            .merge(ingest_outputs(core, ctx, DETONATION_REPORT_PLUGIN, outputs, &mut logs).await?);
     }
     if !any_ok {
+        ingest_guest_logs(core, ctx, guest_logs, &mut logs).await;
         if per_plugin
             .iter()
             .all(|p| matches!(p.result, Err(JobRunError::Canceled)))
@@ -229,14 +245,18 @@ async fn finish_inner(
     for p in per_plugin {
         match p.result {
             Ok(outputs) => {
-                let s = ingest_outputs(core, ctx, &p.plugin, outputs).await?;
+                let s = ingest_outputs(core, ctx, &p.plugin, outputs, &mut logs).await?;
                 summary.merge(s);
             }
             Err(e) => messages.push(format!("guest plugin {} failed: {e}", p.plugin)),
         }
     }
+    ingest_guest_logs(core, ctx, guest_logs, &mut logs).await;
     if let Some(m) = summary.discard_message() {
         messages.insert(0, m);
+    }
+    if let Some(m) = logs.drop_message() {
+        messages.push(m);
     }
 
     let failure = if let Some(e) = &summary.invalid_report {
@@ -257,6 +277,26 @@ async fn finish_inner(
         }
     }
     Ok(Some(JobOutcome::Completed(summary)))
+}
+
+/// Store a detonation's guest log captures as `guest-boot<n>.log` job logs.
+async fn ingest_guest_logs(
+    core: &crate::OrchestratorCore,
+    ctx: &IngestContext,
+    guest_logs: Vec<GuestLogCapture>,
+    logs: &mut LogBudget,
+) {
+    for g in guest_logs {
+        let name = format!("guest-boot{}.log", g.boot);
+        let log = LogInput {
+            plugin: &g.plugin,
+            name: &name,
+            data: g.text,
+            format: OutputFormat::Bytes,
+            truncated: g.truncated,
+        };
+        ingest_log(core, ctx, log, logs).await;
+    }
 }
 
 /// Store a completed host job's result in the cache when the run qualifies for caching.

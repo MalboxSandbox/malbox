@@ -7,7 +7,6 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -120,8 +119,6 @@ pub(crate) struct PluginInstance {
     pub(crate) started_at: Option<Instant>,
     /// Wall-clock time of the most recent successful health check.
     pub(crate) last_health_check: Option<Instant>,
-    /// Path to the log file for this plugin instance's log stream.
-    pub(crate) log_file_path: Option<PathBuf>,
 }
 
 impl PluginInstance {
@@ -135,7 +132,6 @@ impl PluginInstance {
             tasks_served: 0,
             started_at: Some(Instant::now()),
             last_health_check: None,
-            log_file_path: None,
         }
     }
 
@@ -201,7 +197,6 @@ impl fmt::Debug for PluginInstance {
             .field("tasks_served", &self.tasks_served)
             .field("started_at", &self.started_at)
             .field("last_health_check", &self.last_health_check)
-            .field("log_file_path", &self.log_file_path)
             .finish()
     }
 }

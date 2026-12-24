@@ -61,8 +61,8 @@ pub use params::*;
 pub use plan::DetonationRequest;
 pub use routing::{AnalyzerSpec, DetonationProfile, RoutingTable};
 pub use runner::{
-    AcquireResult, Companion, DetonationJobRequest, DetonationRunner, HostJobRequest,
-    HostJobRunner, JobRunError, Lease, PluginOutputs,
+    AcquireResult, Companion, DetonationJobRequest, DetonationRun, DetonationRunner,
+    GuestLogCapture, HostJobRequest, HostJobRunner, JobRunError, Lease, PluginOutputs,
 };
 pub use submission::{NewSubmission, TaskOwner, create_task, ensure_sample_for_artifact};
 

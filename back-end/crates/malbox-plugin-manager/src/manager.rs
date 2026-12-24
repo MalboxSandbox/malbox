@@ -22,8 +22,9 @@ mod workload;
 
 pub use crate::discovery::types::PoolPolicy;
 pub use events::EventFanout;
+pub use log_router::{CapturedGuestLog, GuestLog};
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -68,7 +69,6 @@ struct ManagerCore {
     registry: Arc<PluginRegistry>,
     ipc: IpcReactorHandle,
     events: EventFanout,
-    log_dir: PathBuf,
     /// Mutual-TLS credentials for every guest plugin connection.
     guest_tls: GuestClientTls,
     /// Counter making every instance's ipc channel key unique.
@@ -101,7 +101,6 @@ impl std::fmt::Debug for PluginManager {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PluginManager")
             .field("pools", &self.core.pools.len())
-            .field("log_dir", &self.core.log_dir)
             .finish_non_exhaustive()
     }
 }
@@ -121,7 +120,6 @@ impl PluginManager {
         ipc: IpcReactorHandle,
         health_check_interval: Duration,
         token: CancellationToken,
-        log_dir: PathBuf,
         guest_tls: GuestClientTls,
         wasm: malbox_plugin_wasm::Runtime,
     ) -> Self {
@@ -130,7 +128,6 @@ impl PluginManager {
             registry,
             events: EventFanout::new(ipc.clone()),
             ipc,
-            log_dir,
             guest_tls,
             next_instance: AtomicU64::new(0),
             wasm,
@@ -209,7 +206,9 @@ impl PluginManager {
     /// Establishes mutual-TLS gRPC connections to `endpoint` and creates a
     /// [`PluginInstance`] in the [`Ready`](PluginLifecycle::Ready) state.
     /// Returns a [`PluginHandle`] that the caller owns exclusively; the
-    /// instance is never pooled, so parallel tasks do not contend.
+    /// instance is never pooled, so parallel tasks do not contend. With it
+    /// comes the capture of the guest's log stream, unless the stream could
+    /// not be opened.
     ///
     /// # Errors
     ///
@@ -223,7 +222,7 @@ impl PluginManager {
         &self,
         plugin_id: &PluginId,
         endpoint: &GuestEndpoint,
-    ) -> Result<PluginHandle> {
+    ) -> Result<(PluginHandle, Option<GuestLog>)> {
         let snapshot = self.core.registry.snapshot();
         let entry = registered_entry(&snapshot, plugin_id)?;
 
@@ -250,24 +249,11 @@ impl PluginManager {
             ));
         }
 
-        // Start consuming the guest plugin's log stream in the background.
-        let log_file_path = match grpc_client.stream_logs(LogReplay::IncludeBuffered).await {
+        // Start capturing the guest plugin's log stream in the background.
+        let log = match grpc_client.stream_logs(LogReplay::IncludeBuffered).await {
             Ok(stream) => {
-                let run_id = format!(
-                    "{}",
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis()
-                );
-                let (_handle, log_path) = log_router::spawn_log_consumer(
-                    plugin_id.clone(),
-                    stream,
-                    &self.core.log_dir,
-                    &run_id,
-                );
                 debug!(plugin = %plugin_id, "log stream consumer started");
-                Some(log_path)
+                Some(log_router::spawn_log_consumer(plugin_id.clone(), stream))
             }
             Err(e) => {
                 warn!(
@@ -279,22 +265,22 @@ impl PluginManager {
             }
         };
 
-        let mut instance = PluginInstance::new(
+        let instance = PluginInstance::new(
             Arc::clone(entry),
             Workload::Guest,
             Channel::Rpc(grpc_client),
         );
-        instance.log_file_path = log_file_path;
 
         info!(plugin = %plugin_id, addr = %endpoint.addr, "guest plugin registered");
 
-        Ok(PluginHandle::new(
+        let handle = PluginHandle::new(
             plugin_id.clone(),
             Arc::clone(entry),
             Arc::new(Mutex::new(instance)),
             Some(control_client),
             None,
-        ))
+        );
+        Ok((handle, log))
     }
 
     /// Reconcile the pools with the current registry state. Never interrupts

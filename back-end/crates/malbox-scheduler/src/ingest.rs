@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use malbox_database::repositories::artifacts::{self, NewArtifact, TaskArtifact};
+use malbox_database::repositories::job_logs::{self, LogFormat, NewJobLog};
 use malbox_database::repositories::jobs::{self, Job};
 use malbox_database::repositories::plugin_reports::{
     self, DbClassification, DbConfidence, InsertPluginReport,
@@ -104,7 +105,7 @@ const MAX_EDGE_NAME_CHARS: usize = 1024;
 /// sample (an archive entry or dropped file called `malbox.drop`), and those
 /// outputs are artifacts.
 fn is_control(o: &PluginOutput, name: &str) -> bool {
-    o.artifact.is_none() && o.format == OutputFormat::Json && o.result_name == name
+    !o.log && o.artifact.is_none() && o.format == OutputFormat::Json && o.result_name == name
 }
 
 pub(crate) fn is_report(o: &PluginOutput) -> bool {
@@ -112,7 +113,184 @@ pub(crate) fn is_report(o: &PluginOutput) -> bool {
 }
 
 fn is_artifact(o: &PluginOutput) -> bool {
-    !is_report(o) && !is_control(o, SHARED_RESULT_NAME) && !is_control(o, DROP_RESULT_NAME)
+    !o.log
+        && !is_report(o)
+        && !is_control(o, SHARED_RESULT_NAME)
+        && !is_control(o, DROP_RESULT_NAME)
+}
+
+/// Bytes of logs a job run may still store.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LogBudget {
+    remaining: u64,
+    /// Logs not stored because nothing was left.
+    dropped: u32,
+}
+
+impl LogBudget {
+    pub(crate) fn new(bytes: u64) -> Self {
+        Self {
+            remaining: bytes,
+            dropped: 0,
+        }
+    }
+
+    /// The job message for dropped logs, if any.
+    pub(crate) fn drop_message(&self) -> Option<String> {
+        (self.dropped > 0).then(|| {
+            format!(
+                "{} logs not stored: max_job_log_bytes reached",
+                self.dropped
+            )
+        })
+    }
+}
+
+/// One log of a job, as a plugin pushed it or a guest streamed it.
+pub(crate) struct LogInput<'a> {
+    /// Plugin that produced the log.
+    pub(crate) plugin: &'a str,
+    /// Name of the log.
+    pub(crate) name: &'a str,
+    /// The log's bytes.
+    pub(crate) data: Vec<u8>,
+    /// Format the producer declared; JSON is kept only when it parses.
+    pub(crate) format: OutputFormat,
+    /// Whether the producer already cut the log short.
+    pub(crate) truncated: bool,
+}
+
+/// A log as it is stored, after [`fit_log`].
+#[derive(Debug, PartialEq)]
+struct FittedLog {
+    data: Vec<u8>,
+    format: LogFormat,
+    /// Cut short by the budget.
+    truncated: bool,
+}
+
+/// The stored bytes, format and truncation of a log declared as `declared`,
+/// charged to `budget`; `None` when no budget is left.
+fn fit_log(mut data: Vec<u8>, declared: OutputFormat, budget: &mut LogBudget) -> Option<FittedLog> {
+    if budget.remaining == 0 {
+        budget.dropped = budget.dropped.saturating_add(1);
+        return None;
+    }
+    let utf8 = std::str::from_utf8(&data).ok();
+    let text = utf8.is_some();
+    let len = u64::try_from(data.len()).unwrap_or(u64::MAX);
+    let (format, truncated) = if len <= budget.remaining {
+        let json = declared == OutputFormat::Json
+            && serde_json::from_slice::<serde::de::IgnoredAny>(&data).is_ok();
+        let format = if json {
+            LogFormat::Json
+        } else if text {
+            LogFormat::Text
+        } else {
+            LogFormat::Bytes
+        };
+        (format, false)
+    } else {
+        // `remaining` < `data.len()`, so it fits a usize.
+        let cut = usize::try_from(budget.remaining).unwrap_or(usize::MAX);
+        let cut = utf8.map_or(cut, |s| s.floor_char_boundary(cut));
+        data.truncate(cut);
+        // Truncated JSON is no longer JSON.
+        let format = if text {
+            LogFormat::Text
+        } else {
+            LogFormat::Bytes
+        };
+        (format, true)
+    };
+    budget.remaining = budget
+        .remaining
+        .saturating_sub(u64::try_from(data.len()).unwrap_or(u64::MAX));
+    Some(FittedLog {
+        data,
+        format,
+        truncated,
+    })
+}
+
+/// Store one log of the job, charged to `logs`. Logs are diagnostics: a log
+/// the budget has no room for, or that cannot be stored, is dropped with a
+/// warning and never fails the job.
+pub(crate) async fn ingest_log(
+    core: &OrchestratorCore,
+    ctx: &IngestContext,
+    log: LogInput<'_>,
+    logs: &mut LogBudget,
+) {
+    let (plugin_name, name) = (log.plugin, log.name);
+    if let Err(e) = store_log(core, ctx, log, logs).await {
+        warn!(
+            task_id = ctx.task.id,
+            job_id = ctx.job.id,
+            plugin_name,
+            name,
+            error = %e,
+            "job log not stored"
+        );
+    }
+}
+
+async fn store_log(
+    core: &OrchestratorCore,
+    ctx: &IngestContext,
+    log: LogInput<'_>,
+    logs: &mut LogBudget,
+) -> Result<()> {
+    let LogInput {
+        plugin: plugin_name,
+        name,
+        data,
+        format: declared,
+        truncated: already_truncated,
+    } = log;
+    // Validating and hashing can take a while for large logs.
+    let mut budget = *logs;
+    let (fitted, budget) = tokio::task::spawn_blocking(move || {
+        let fitted = fit_log(data, declared, &mut budget).map(|f| {
+            let sha256 = hashing::get_sha256(&f.data);
+            (f, sha256)
+        });
+        (fitted, budget)
+    })
+    .await
+    .map_err(|e| SchedulerError::Internal(format!("job log task failed: {e}")))?;
+    *logs = budget;
+    let Some((fitted, sha256)) = fitted else {
+        warn!(
+            task_id = ctx.task.id,
+            job_id = ctx.job.id,
+            plugin_name,
+            name,
+            "job log dropped: max_job_log_bytes reached"
+        );
+        return Ok(());
+    };
+    let size_bytes = i64::try_from(fitted.data.len()).unwrap_or(i64::MAX);
+    let storage_key = core
+        .blobs
+        .put_job_log(ctx.task.id, ctx.job.id, &sha256, Bytes::from(fitted.data))
+        .await?;
+    job_logs::insert_job_log(
+        &core.db,
+        &NewJobLog {
+            task_id: ctx.task.id,
+            job_id: ctx.job.id,
+            attempt: ctx.job.attempts,
+            plugin_name,
+            name: &edge_name(name),
+            format: fitted.format,
+            size_bytes,
+            truncated: fitted.truncated || already_truncated,
+            storage_key: &storage_key,
+        },
+    )
+    .await?;
+    Ok(())
 }
 
 /// Edge name as stored: Postgres text rejects NUL, and names derived from
@@ -157,6 +335,7 @@ pub(crate) async fn ingest_outputs(
     ctx: &IngestContext,
     plugin_name: &str,
     outputs: Vec<PluginOutput>,
+    logs: &mut LogBudget,
 ) -> Result<IngestSummary> {
     let mut summary = IngestSummary::default();
     let per_job_cap = usize::try_from(core.settings.max_artifacts_per_job).unwrap_or(usize::MAX);
@@ -168,7 +347,16 @@ pub(crate) async fn ingest_outputs(
     let mut ingested = 0usize;
 
     for output in outputs {
-        if is_report(&output) {
+        if output.log {
+            let log = LogInput {
+                plugin: plugin_name,
+                name: &output.result_name,
+                data: output.data,
+                format: output.format,
+                truncated: false,
+            };
+            ingest_log(core, ctx, log, logs).await;
+        } else if is_report(&output) {
             ingest_report(
                 core,
                 ctx,
@@ -499,6 +687,7 @@ mod tests {
             data: b"{}".to_vec(),
             format,
             artifact,
+            log: false,
         }
     }
 
@@ -517,6 +706,103 @@ mod tests {
             // The SDK's own control result.
             assert!(!is_artifact(&output(name, OutputFormat::Json, None)));
         }
+    }
+
+    #[test]
+    fn log_outputs_are_neither_control_nor_artifacts() {
+        let log = PluginOutput {
+            log: true,
+            ..output(REPORT_RESULT_NAME, OutputFormat::Json, None)
+        };
+        assert!(!is_report(&log));
+        assert!(!is_artifact(&log));
+    }
+
+    /// A log stored whole.
+    fn kept(data: &[u8], format: LogFormat) -> FittedLog {
+        FittedLog {
+            data: data.to_vec(),
+            format,
+            truncated: false,
+        }
+    }
+
+    /// A log cut short to `data`.
+    fn cut(data: &[u8], format: LogFormat) -> FittedLog {
+        FittedLog {
+            data: data.to_vec(),
+            format,
+            truncated: true,
+        }
+    }
+
+    #[test]
+    fn fit_log_keeps_what_fits_exactly() {
+        let mut budget = LogBudget::new(11);
+        let status = br#"{"ok":true}"#;
+        assert_eq!(
+            fit_log(status.to_vec(), OutputFormat::Json, &mut budget),
+            Some(kept(status, LogFormat::Json))
+        );
+        assert_eq!(budget.remaining, 0);
+        assert!(budget.drop_message().is_none());
+    }
+
+    #[test]
+    fn declared_json_that_does_not_parse_is_text() {
+        let mut budget = LogBudget::new(64);
+        assert_eq!(
+            fit_log(b"{not json".to_vec(), OutputFormat::Json, &mut budget),
+            Some(kept(b"{not json", LogFormat::Text))
+        );
+        assert_eq!(
+            fit_log(vec![0xff], OutputFormat::Json, &mut budget),
+            Some(kept(&[0xff], LogFormat::Bytes))
+        );
+    }
+
+    #[test]
+    fn truncated_json_becomes_text() {
+        let mut budget = LogBudget::new(4);
+        assert_eq!(
+            fit_log(br#"{"ok":true}"#.to_vec(), OutputFormat::Json, &mut budget),
+            Some(cut(b"{\"ok", LogFormat::Text))
+        );
+    }
+
+    #[test]
+    fn truncation_does_not_split_a_char() {
+        let mut budget = LogBudget::new(2);
+        assert_eq!(
+            fit_log("aé".as_bytes().to_vec(), OutputFormat::Bytes, &mut budget),
+            Some(cut(b"a", LogFormat::Text))
+        );
+        // The unused byte stays available.
+        assert_eq!(budget.remaining, 1);
+    }
+
+    #[test]
+    fn non_utf8_logs_stay_bytes() {
+        let mut budget = LogBudget::new(10);
+        assert_eq!(
+            fit_log(vec![0xff, 0xfe], OutputFormat::Bytes, &mut budget),
+            Some(kept(&[0xff, 0xfe], LogFormat::Bytes))
+        );
+        assert_eq!(
+            fit_log(vec![0xff; 20], OutputFormat::Bytes, &mut budget),
+            Some(cut(&[0xff; 8], LogFormat::Bytes))
+        );
+    }
+
+    #[test]
+    fn spent_budget_drops_and_counts() {
+        let mut budget = LogBudget::new(0);
+        assert!(fit_log(b"x".to_vec(), OutputFormat::Bytes, &mut budget).is_none());
+        assert!(fit_log(b"y".to_vec(), OutputFormat::Bytes, &mut budget).is_none());
+        assert_eq!(
+            budget.drop_message().as_deref(),
+            Some("2 logs not stored: max_job_log_bytes reached")
+        );
     }
 
     #[test]

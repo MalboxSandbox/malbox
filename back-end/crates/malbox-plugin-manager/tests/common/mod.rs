@@ -1,7 +1,7 @@
 //! A plugin manager on a live IPC reactor, shared by the manager tests.
 
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -27,15 +27,15 @@ pub(crate) struct LiveManager {
 
 impl LiveManager {
     /// Start a manager over `registry` health-checking every `health_interval`.
-    /// Its WASM runtime keeps its code cache and secrets under `log_dir`.
+    /// Its WASM runtime keeps its code cache and secrets under `wasm_dir`.
     pub(crate) fn start(
         registry: Arc<PluginRegistry>,
         health_interval: Duration,
-        log_dir: PathBuf,
+        wasm_dir: &Path,
     ) -> Self {
         let wasm = Runtime::new(WasmSettings {
-            cache_dir: log_dir.join("wasm/cache"),
-            secrets_dir: log_dir.join("wasm/secrets"),
+            cache_dir: wasm_dir.join("cache"),
+            secrets_dir: wasm_dir.join("secrets"),
             store: Arc::new(MemoryStore::new()),
         })
         .expect("start wasm runtime");
@@ -48,7 +48,6 @@ impl LiveManager {
             ipc.clone(),
             health_interval,
             CancellationToken::new(),
-            log_dir,
             GuestClientTls::from_pem(b"", b"", b""),
             wasm,
         );

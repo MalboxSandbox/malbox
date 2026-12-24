@@ -23,8 +23,8 @@ use malbox_plugin_core::api::{ApiVersion, PLUGIN_API, PLUGIN_API_MIN_SUPPORTED, 
 use malbox_plugin_core::artifact::ArtifactMeta;
 use malbox_plugin_transport::error::TransportError;
 use malbox_plugin_transport::ipc::headers::{
-    EventKind, FLAG_HAS_MORE_CHUNKS, FLAG_IS_FINAL, ResponseKind, ResultFormat, TaskRequestHeader,
-    TaskResponseHeader,
+    EventKind, FLAG_HAS_MORE_CHUNKS, FLAG_IS_FINAL, FLAG_LOG, ResponseKind, ResultFormat,
+    TaskRequestHeader, TaskResponseHeader,
 };
 use malbox_plugin_transport::ipc::notify::NotifyKind;
 use malbox_plugin_transport::ipc::{
@@ -425,6 +425,8 @@ struct ChunkAccum {
     chunked_format: OutputFormat,
     /// Artifact metadata attached to the in-progress chunked transfer.
     chunked_meta: Option<ArtifactMeta>,
+    /// Whether the in-progress chunked transfer is a job log.
+    chunked_log: bool,
     /// Metadata frame received ahead of the next completed output.
     pending_meta: Option<ArtifactMeta>,
 }
@@ -437,6 +439,7 @@ impl ChunkAccum {
             chunked_data: Vec::new(),
             chunked_format: OutputFormat::Bytes,
             chunked_meta: None,
+            chunked_log: false,
             pending_meta: None,
         }
     }
@@ -449,6 +452,7 @@ impl ChunkAccum {
                 data: std::mem::take(&mut self.chunked_data),
                 format: self.chunked_format,
                 artifact: self.chunked_meta.take(),
+                log: std::mem::take(&mut self.chunked_log),
             });
         }
     }
@@ -981,6 +985,7 @@ impl Reactor {
     ) {
         let format = output_format(h.format);
         let has_more = h.flags & FLAG_HAS_MORE_CHUNKS != 0;
+        let log = h.flags & FLAG_LOG != 0;
 
         let name_len = usize::from(h.name_len);
         let (result_name, data) = if name_len > 0 && payload.len() >= name_len {
@@ -998,6 +1003,7 @@ impl Reactor {
                 accum.chunked_data = data;
                 accum.chunked_format = format;
                 accum.chunked_meta = accum.pending_meta.take();
+                accum.chunked_log = log;
                 // The total is only a preallocation hint; skip it if it does not fit.
                 if let Ok(total) = usize::try_from(h.total_size)
                     && total > 0
@@ -1024,6 +1030,7 @@ impl Reactor {
                 data,
                 format,
                 artifact: accum.pending_meta.take(),
+                log,
             });
         }
     }
@@ -1044,6 +1051,7 @@ impl Reactor {
                     data,
                     format: output_format(h.format),
                     artifact: accum.pending_meta.take(),
+                    log: h.flags & FLAG_LOG != 0,
                 });
             }
             Err(e) => {
@@ -1074,6 +1082,59 @@ impl Reactor {
 mod tests {
     use super::*;
     use malbox_plugin_transport::ipc::{EventHeader, PluginEventPublisher, SessionClient};
+
+    /// A result frame named `name` with `flags`, as chunk `chunk_index`.
+    fn result_frame(
+        name: &str,
+        data: &[u8],
+        flags: u8,
+        chunk_index: u32,
+    ) -> (TaskResponseHeader, Vec<u8>) {
+        let header = TaskResponseHeader {
+            task_id: 1,
+            kind: u8::from(ResponseKind::Result),
+            format: u8::from(ResultFormat::Bytes),
+            flags,
+            name_len: u8::try_from(name.len()).expect("short name"),
+            chunk_index,
+            ..Default::default()
+        };
+        let mut payload = name.as_bytes().to_vec();
+        payload.extend_from_slice(data);
+        (header, payload)
+    }
+
+    #[test]
+    fn log_flag_marks_single_and_chunked_results() {
+        let id = PluginId::new("p");
+        let mut accum = ChunkAccum::new();
+        let mut feed = |(h, payload): (TaskResponseHeader, Vec<u8>)| {
+            Reactor::handle_result_frame(&id, 1, &h, payload, &mut accum);
+        };
+        feed(result_frame("status", b"{}", FLAG_LOG, 0));
+        feed(result_frame("plain", b"x", 0, 0));
+        feed(result_frame(
+            "big.log",
+            b"ab",
+            FLAG_LOG | FLAG_HAS_MORE_CHUNKS,
+            0,
+        ));
+        feed(result_frame("big.log", b"cd", 0, 1));
+
+        let seen: Vec<(&str, &[u8], bool)> = accum
+            .outputs
+            .iter()
+            .map(|o| (o.result_name.as_str(), o.data.as_slice(), o.log))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("status", &b"{}"[..], true),
+                ("plain", &b"x"[..], false),
+                ("big.log", &b"abcd"[..], true),
+            ]
+        );
+    }
 
     /// A node in a namespace of its own, so the test neither sees nor
     /// disturbs a daemon or another test run on the same machine.

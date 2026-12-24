@@ -147,7 +147,7 @@ async fn reload_runs_the_new_component() {
     let live = LiveManager::start(
         Arc::clone(&registry),
         Duration::from_mins(1),
-        tmp.path().join(".logs"),
+        &tmp.path().join("wasm"),
     );
 
     assert_eq!(report_summary(&live, &id, &sample).await, "ok");
@@ -179,7 +179,7 @@ async fn truncated_component_is_an_invalid_component() {
         PluginRegistry::new(plugins, Arc::new(RegistrySettings::default()))
             .expect("scan plugin dir"),
     );
-    let live = LiveManager::start(registry, Duration::from_mins(1), tmp.path().join(".logs"));
+    let live = LiveManager::start(registry, Duration::from_mins(1), &tmp.path().join("wasm"));
     let result = live
         .manager
         .acquire(&PluginId::new("wasm-truncated"), 1)

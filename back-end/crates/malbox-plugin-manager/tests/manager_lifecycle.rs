@@ -18,7 +18,7 @@ fn empty_manager(tmp: &TempDir) -> LiveManager {
             .expect("scan empty plugin dir"),
     );
     assert!(registry.snapshot().is_empty(), "registry not empty");
-    LiveManager::start(registry, Duration::from_mins(1), tmp.path().join(".logs"))
+    LiveManager::start(registry, Duration::from_mins(1), &tmp.path().join("wasm"))
 }
 
 /// Acquiring an unknown plugin returns [`ManagerError::PluginNotFound`].
