@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto, invalidate } from '$app/navigation';
-	import { onMount, tick, untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { isJobFinished, refreshOnEvents } from '#lib/api/events.ts';
 	import {
 		formatBytes,
@@ -21,16 +21,17 @@
 	} from '#lib/api/tasks.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { getSamplePluginReport } from '#lib/api/samples.ts';
-	import { listAvailablePlugins, listPlugins } from '#lib/api/plugins.ts';
+	import { listPlugins } from '#lib/api/plugins.ts';
 	import { isApiError } from '#lib/api/errors.ts';
 	import { reportStore, type ReportNavSub, type ReportNavView } from '#lib/stores/report.svelte.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
-	import SubmissionConfigModal from '#lib/components/SubmissionConfigModal.svelte';
+	import OptionsDialog from '#lib/components/submission/OptionsDialog.svelte';
 	import {
 		defaultConfig,
-		toSubmissionParams,
+		toSubmissionFields,
 		type SubmissionConfig
 	} from '#lib/submission/config.ts';
+	import { submissionError } from '#lib/submission/errors.ts';
 	import RunTabStrip from '#lib/components/report/RunTabStrip.svelte';
 	import ScoreCircle from '#lib/components/report/ScoreCircle.svelte';
 	import CopyButton from '#lib/components/ui/CopyButton.svelte';
@@ -348,35 +349,20 @@
 		}
 	}
 
-	let rescanConfig = $state<SubmissionConfig>(defaultConfig());
+	let rescanConfig = $state.raw<SubmissionConfig>(defaultConfig());
+	let rescanOpen = $state(false);
 	let rescanning = $state(false);
-	let hostPlugins = $state<string[]>([]);
-	onMount(() => {
-		listAvailablePlugins(fetch)
-			.then((res) => (hostPlugins = res.host.map((p) => p.name)))
-			.catch(() => (hostPlugins = []));
-	});
 
 	async function handleRescan() {
 		if (rescanning) return;
 		rescanning = true;
 		try {
-			const { task_id } = await rescanSample(fetch, sample.id, {
-				...(rescanConfig.timeout !== null && { timeout: rescanConfig.timeout }),
-				...(rescanConfig.vmMode !== 'no-vm' && { platform: rescanConfig.vmMode }),
-				...(rescanConfig.tags.length > 0 && { tags: rescanConfig.tags.join(',') }),
-				...(rescanConfig.plugins.length > 0 && { plugins: rescanConfig.plugins.join(',') }),
-				...(rescanConfig.snapshotId !== null && { snapshot_id: rescanConfig.snapshotId }),
-				machine_id: rescanConfig.machineId ?? undefined,
-				params: toSubmissionParams(rescanConfig, hostPlugins),
-				priority: rescanConfig.priority
-			});
+			const { task_id } = await rescanSample(fetch, sample.id, toSubmissionFields(rescanConfig));
 			toasts.push({ kind: 'success', message: `Re-analysis task #${task_id} submitted.` });
 			await invalidate('malbox:sample');
 			await selectRun(String(task_id));
 		} catch (err) {
-			const msg = isApiError(err) ? err.message : 'Re-analysis failed.';
-			toasts.push({ kind: 'error', message: msg });
+			toasts.push({ kind: 'error', message: submissionError(err, 'Re-analysis failed.') });
 		} finally {
 			rescanning = false;
 		}
@@ -748,7 +734,12 @@
 					{canceling ? 'Canceling…' : 'Cancel run'}
 				</button>
 			{/if}
-			{#snippet rescanIcon()}
+			<button
+				type="button"
+				disabled={rescanning}
+				onclick={() => (rescanOpen = true)}
+				class={BUTTON}
+			>
 				<svg
 					viewBox="0 0 24 24"
 					fill="none"
@@ -764,16 +755,16 @@
 						d="M8 16H3v5"
 					/></svg
 				>
-			{/snippet}
-			<SubmissionConfigModal
+				{rescanning ? 'Submitting…' : 'Re-analyze'}
+			</button>
+			<OptionsDialog
+				open={rescanOpen}
 				config={rescanConfig}
-				onApply={(c) => {
-					rescanConfig = c;
-					handleRescan();
-				}}
-				triggerLabel={rescanning ? 'Submitting…' : 'Re-analyze'}
-				triggerClass={BUTTON}
-				triggerIcon={rescanIcon}
+				submitLabel="Re-analyze"
+				disabled={rescanning}
+				onchange={(c) => (rescanConfig = c)}
+				onsubmit={handleRescan}
+				onclose={() => (rescanOpen = false)}
 			/>
 		</div>
 	</header>

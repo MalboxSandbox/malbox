@@ -191,6 +191,7 @@ export async function createTaskFromFile(
 	if (req.visibility !== undefined) form.append('visibility', req.visibility);
 	if (req.target_filename !== undefined) form.append('target_filename', req.target_filename);
 	if (req.plugins !== undefined) form.append('plugins', req.plugins);
+	if (req.excluded_plugins !== undefined) form.append('excluded_plugins', req.excluded_plugins);
 	if (req.snapshot_id !== undefined) form.append('snapshot_id', req.snapshot_id);
 	if (req.machine_id !== undefined) form.append('machine_id', String(req.machine_id));
 	if (req.params !== undefined) form.append('params', JSON.stringify(req.params));
@@ -206,13 +207,18 @@ export async function createTaskFromFile(
 export async function createTaskFromUrl(
 	fetchFn: FetchLike,
 	req: CreateTaskFromUrlRequest
-): Promise<{ task_id: number }> {
+): Promise<{ task_id: number; sha256: string }> {
 	const { url, ...rest } = req;
-	return requestJson<{ task_id: number }>(fetchFn, '/v1/tasks', {
-		method: 'POST',
-		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify({ source: { url }, ...rest })
-	});
+	const res = await requestJson<{ task_id: number; sample: { sha256: string } }>(
+		fetchFn,
+		'/v1/tasks',
+		{
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ source: { url }, ...rest })
+		}
+	);
+	return { task_id: res.task_id, sha256: res.sample.sha256 };
 }
 
 export async function rescanSample(

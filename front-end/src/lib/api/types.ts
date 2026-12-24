@@ -264,11 +264,19 @@ export interface Plugin {
 	api: string;
 }
 
+/** A plugin setting a submission may change. */
+export interface PluginParameter {
+	type: 'bool' | 'int' | 'string' | 'list';
+	default: boolean | number | string | string[];
+	description: string | null;
+}
+
 export interface HostPluginInfo {
 	name: string;
 	version: string;
 	description: string | null;
 	execution: string;
+	parameters?: Record<string, PluginParameter>;
 }
 
 export interface GuestPluginInfo {
@@ -278,6 +286,7 @@ export interface GuestPluginInfo {
 	execution: string;
 	provisioned: boolean;
 	snapshot_ids: string[];
+	parameters?: Record<string, PluginParameter>;
 }
 
 export interface AvailablePlugins {
@@ -371,40 +380,33 @@ export interface ProvisionRun {
 	updated_at: string | null;
 }
 
-export interface CreateTaskFromFileRequest {
-	file: File;
+/** Submission options, the same for an upload, a URL and a stored sample. */
+export interface SubmissionFields {
 	timeout?: number;
 	priority?: number;
 	platform?: Platform;
+	/** Comma-separated. */
 	tags?: string;
 	/** Omitted: the server's default visibility applies. */
 	visibility?: TaskVisibility;
 	target_filename?: string;
+	/** Comma-separated plugins to run instead of every routed one. */
 	plugins?: string;
+	/** Comma-separated host plugins never to run. */
+	excluded_plugins?: string;
 	snapshot_id?: string;
 	machine_id?: number;
 	params?: SubmissionParams;
 }
 
-export interface RescanSampleRequest {
-	timeout?: number;
-	priority?: number;
-	platform?: string;
-	tags?: string;
-	/** Omitted: the server's default visibility applies. */
-	visibility?: TaskVisibility;
-	target_filename?: string;
-	plugins?: string;
-	snapshot_id?: string;
-	machine_id?: number;
-	params?: SubmissionParams;
+export interface CreateTaskFromFileRequest extends SubmissionFields {
+	file: File;
 }
 
-export interface CreateTaskFromUrlRequest {
+export type RescanSampleRequest = SubmissionFields;
+
+export interface CreateTaskFromUrlRequest extends SubmissionFields {
 	url: string;
-	tags?: string;
-	timeout?: number;
-	priority?: number;
 }
 
 export interface ProvisionMachineRequest {
