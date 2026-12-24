@@ -87,7 +87,7 @@ keywords: ["changelog", "releases", "authentication", "RBAC"]
 - **Plugin API 3.1.** Malbox now implements plugin API 3.1 and still runs plugins built for 3.0.
 - **Plugin API is now 3.3.** It adds `[build] assets` and `[detonation] attach`. Plugins built for 3.0 to 3.2 keep working.
 - **Plugin API is now 3.5.** It adds `push_log` and the `telemetry` relation. Plugins built for earlier 3.x versions keep working.
-- **Official collector plugins use job logs.** `cape-monitor`'s `cape_status` and `analysis.log` and `rustinel`'s `capture_status` are job logs instead of artifacts, and the `cape/logs`, `rustinel/recording` and `behaviour/events.ndjson.gz` bundles use the `telemetry` relation. The `cape/logs` bundle no longer contains `analysis.log`.
+- **Official collector plugins use job logs.** `cape-monitor`'s `cape_status` and `analysis.log`, and `rustinel`'s `capture_status`, are job logs instead of artifacts. The `cape/logs`, `rustinel/recording` and `behaviour/events.ndjson.gz` bundles use the `telemetry` relation. The `cape/logs` bundle no longer contains `analysis.log`.
 
 ## Bug fixes
 
