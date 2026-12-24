@@ -11,7 +11,7 @@ Malbox runs a detonation as one job on an analysis machine, with selected guest 
 
 An analysed artifact can have at most one [detonation job](/reference/orchestration/jobs#job-types). Malbox selects its settings in the following order:
 
-1. If the submission names a `platform`, `snapshot_id`, or `machine_id`, the submitted sample is detonated there. The job is named `submission` and uses the submission's `timeout` and `plugins`.
+1. If the submission names a `platform`, `snapshot_id`, or `machine_id`, the submitted sample is detonated there. The job is named `submission` and uses the submission's `timeout` and `plugins`. An archive is handled differently; see [Submitted archives](#submitted-archives).
 2. If the submission names a profile in `params.detonation.profile`, the submitted sample uses that profile.
 3. Otherwise, the first [detonation profile](/reference/orchestration/settings#detonation-profiles) whose `accepts` matches the artifact type is used. This is also how child artifacts get their detonation, except when you [pick archive members](#picking-archive-members).
 
@@ -78,6 +78,16 @@ Malbox does not launch the sample again after reboot. Programs the sample config
 A sample may depend on nearby files, such as a DLL or configuration file included in the same archive. Before detonating an extracted file, Malbox copies the other files from that archive into the guest, preserving their paths within the archive.
 
 This copy is limited by `detonation_companion_max_files` and `detonation_companion_max_bytes`. These limits cannot be changed by submissions; see the [archive sibling configuration](/reference/orchestration/settings#archive-siblings) for their values. Set `params.detonate_alone` to run the extracted file without its siblings.
+
+## Submitted archives
+
+Opening an archive in the guest runs nothing, so a submitted archive whose detonation the submission chose, with a `platform`, `snapshot_id`, `machine_id`, or `params.detonation.profile`, passes that detonation on to the files extracted from it:
+
+- Extracted executables, installers, scripts, shortcuts, Java and Android files, and documents are detonated with the submission's settings, the same as [picked members](#picking-archive-members), and compete for the [detonation budget](#detonation-budget).
+- An extracted archive passes the detonation on to its own members in the same way.
+- The archive's own detonation job is `skipped` with the message `archive members are detonated instead`.
+
+The archive is detonated itself when no extracted file takes over, for example when no installed plugin extracts it, or its password is unknown. An archive detonated through a [detonation profile](/reference/orchestration/settings#detonation-profiles) matching its type is detonated as usual. To choose which members run, use `pick`.
 
 ## Picking archive members
 

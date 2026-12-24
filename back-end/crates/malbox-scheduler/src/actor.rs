@@ -24,10 +24,10 @@ use crate::config::{EffectiveLimits, secs_from_now};
 use crate::coordinator::Command;
 use crate::error::{Result, SchedulerError};
 use crate::ingest::IngestSummary;
-use crate::interest::{Candidate, order_candidates};
+use crate::interest::{Candidate, interest_class, order_candidates};
 use crate::live::LiveEvent;
 use crate::params::{ChildDetonation, SubmissionParams, pick_matches};
-use crate::plan::{JobKindPlan, PlanInput, TaskSelection, plan_artifact};
+use crate::plan::{JobKindPlan, PlanInput, SUBMISSION_PROFILE, TaskSelection, plan_artifact};
 use crate::recursion::{DYNAMIC, ParentContext, RecursionOverrides, forbidden_for_child};
 use crate::rescan::{RescanPlan, plan_rescan};
 use crate::routing::AnalyzerSpec;
@@ -40,6 +40,9 @@ const TICK: Duration = Duration::from_secs(5);
 const LOAD_RETRY: Duration = Duration::from_secs(5);
 pub(crate) const BUDGET_MESSAGE: &str = "detonation budget reached";
 pub(crate) const NOT_PICKED_MESSAGE: &str = "not selected by params.detonation.pick";
+pub(crate) const HANDED_TO_MEMBERS_MESSAGE: &str = "archive members are detonated instead";
+/// Artifact types of archives, whose detonation goes to their extracted members.
+const ARCHIVE_PREFIX: &str = "archive/";
 /// `canceled_by` of artifacts canceled with their task.
 const TASK_CANCELED: &str = "task_canceled";
 
@@ -555,9 +558,11 @@ impl TaskActor {
 
     fn prevention_from_jobs(&self, parent: i64) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
+        let hands_off = self.hands_off(parent);
         for j in self.jobs_of(parent) {
             if j.kind == "detonation" {
                 if j.state != "skipped"
+                    && !hands_off
                     && self.params.detonate_children == ChildDetonation::Extracted
                 {
                     out.insert(DYNAMIC.to_string());
@@ -638,8 +643,8 @@ impl TaskActor {
             excluded: self.task.excluded_plugins.clone(),
         };
         let routing = self.shared.routing.load_full();
-        let picked = self.is_picked(id);
-        let explicit = if (is_root && self.params.detonation.pick.is_empty()) || picked {
+        let inherits = !is_root && self.inherits_submission(id);
+        let explicit = if (is_root && self.params.detonation.pick.is_empty()) || inherits {
             explicit_detonation(&self.task, &self.params, &routing)
         } else {
             None
@@ -654,7 +659,7 @@ impl TaskActor {
             source_analyzers: &sources,
             routing: &routing,
             explicit: explicit.as_ref(),
-            picked,
+            inherits,
         });
         let existing: HashSet<String> = self.jobs_of(id).map(|j| j.analyzer.clone()).collect();
         let settings = &self.shared.core.settings;
@@ -1048,6 +1053,12 @@ impl TaskActor {
             }
 
             if current == Stage::Dynamic {
+                if self.handed_to_members(id) {
+                    for j in &stage_jobs {
+                        self.skip_job(j.id, HANDED_TO_MEMBERS_MESSAGE).await?;
+                    }
+                    continue;
+                }
                 if depth > 0 {
                     if !self.candidates.iter().any(|(c, _)| *c == id) {
                         self.candidates.push((id, Instant::now()));
@@ -1124,12 +1135,75 @@ impl TaskActor {
         if self.artifacts.get(&id).is_none_or(|a| a.depth == 0) {
             return false;
         }
+        self.first_parent_edge(id).is_some_and(|e| {
+            e.relation == "extracted" && e.name.as_deref().is_some_and(|n| pick_matches(pick, n))
+        })
+    }
+
+    /// The earliest edge into `id` from another artifact.
+    fn first_parent_edge(&self, id: i64) -> Option<&ArtifactEdge> {
         self.incoming
-            .get(&id)
-            .and_then(|edges| edges.iter().find(|e| e.parent_artifact_id != id))
-            .is_some_and(|e| {
-                e.relation == "extracted"
-                    && e.name.as_deref().is_some_and(|n| pick_matches(pick, n))
+            .get(&id)?
+            .iter()
+            .find(|e| e.parent_artifact_id != id)
+    }
+
+    /// Whether non-root `id` is detonated with the submission's settings: a
+    /// member selected by `pick`, or one taking over its archive's detonation.
+    fn inherits_submission(&self, id: i64) -> bool {
+        self.is_picked(id)
+            || self
+                .archive_member_of(id)
+                .is_some_and(|p| self.hands_off(p))
+    }
+
+    /// The parent `id` was extracted from, when `id` could take over that
+    /// parent's detonation: no `pick` is set, `id` is a file worth running
+    /// (see [`interest_class`]) or another archive, and its earliest parent
+    /// edge is `extracted`.
+    fn archive_member_of(&self, id: i64) -> Option<i64> {
+        if self.pick.is_some() {
+            return None;
+        }
+        let art = self.artifacts.get(&id)?;
+        if art.depth == 0
+            || (interest_class(&art.artifact_type) == 0
+                && !art.artifact_type.starts_with(ARCHIVE_PREFIX))
+        {
+            return None;
+        }
+        let edge = self.first_parent_edge(id)?;
+        let parent = self.artifacts.get(&edge.parent_artifact_id)?;
+        (edge.relation == "extracted" && parent.depth < art.depth).then_some(parent.id)
+    }
+
+    /// Whether archive `id` passes its detonation to its extracted members:
+    /// no `pick` is set, `id` is the root or inherits the submission's
+    /// settings itself, and its detonation is the one the submission chose
+    /// (machine, platform, snapshot or `detonation.profile`) rather than a
+    /// detonation profile matching its type.
+    fn hands_off(&self, id: i64) -> bool {
+        let Some(art) = self.artifacts.get(&id) else {
+            return false;
+        };
+        self.pick.is_none()
+            && art.artifact_type.starts_with(ARCHIVE_PREFIX)
+            && (art.depth == 0 || self.inherits_submission(id))
+            && self.jobs_of(id).any(|j| {
+                j.kind == "detonation"
+                    && (j.analyzer == SUBMISSION_PROFILE
+                        || self.params.detonation.profile.as_deref() == Some(&j.analyzer))
+            })
+    }
+
+    /// Whether archive `id` is not detonated because an extracted member
+    /// has a detonation in its place. An archive that extracted none is
+    /// detonated itself.
+    fn handed_to_members(&self, id: i64) -> bool {
+        self.hands_off(id)
+            && self.children_of(id).into_iter().any(|c| {
+                self.archive_member_of(c) == Some(id)
+                    && self.jobs_of(c).any(|j| j.kind == "detonation")
             })
     }
 

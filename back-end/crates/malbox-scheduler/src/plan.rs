@@ -93,8 +93,10 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) routing: &'a RoutingTable,
     /// Explicit root detonation from the submission.
     pub(crate) explicit: Option<&'a DetonationRequest>,
-    /// Member selected by `params.detonation.pick`.
-    pub(crate) picked: bool,
+    /// Member detonated with the submission's settings: selected by
+    /// `params.detonation.pick`, or taking over the detonation of the archive
+    /// it was extracted from.
+    pub(crate) inherits: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -119,7 +121,8 @@ pub(crate) fn selected_guest_plugins(
 }
 
 /// A detonation request from a configured profile. `root_overrides` carries the
-/// submission's launch overrides and is `Some` only for the root or a picked member.
+/// submission's launch overrides and is `Some` only for the root or a member
+/// inheriting them.
 pub(crate) fn request_from_profile(
     profile: &DetonationProfile,
     selection: &TaskSelection,
@@ -206,14 +209,14 @@ pub(crate) fn plan_artifact(input: &PlanInput<'_>) -> Vec<PlannedJob> {
 fn plan_detonation(input: &PlanInput<'_>) -> Option<DetonationRequest> {
     let params = input.params;
     if params.detonate == DetonateMode::Never
-        || (input.forbidden.contains(DYNAMIC) && !input.picked)
+        || (input.forbidden.contains(DYNAMIC) && !input.inherits)
     {
         return None;
     }
     if input.is_root && !params.detonation.pick.is_empty() {
         return None;
     }
-    let overridden = input.is_root || input.picked;
+    let overridden = input.is_root || input.inherits;
     if overridden && let Some(explicit) = input.explicit {
         return Some(explicit.clone());
     }
@@ -229,7 +232,7 @@ fn plan_detonation(input: &PlanInput<'_>) -> Option<DetonationRequest> {
             overridden.then_some(&params.detonation),
         ));
     }
-    if (input.is_root && params.detonate == DetonateMode::Always) || input.picked {
+    if (input.is_root && params.detonate == DetonateMode::Always) || input.inherits {
         return Some(DetonationRequest {
             profile: UNMATCHED_PROFILE.to_string(),
             platform: None,
@@ -305,7 +308,7 @@ mod tests {
         params: SubmissionParams,
         forbidden: BTreeSet<String>,
         sources: BTreeSet<String>,
-        picked: bool,
+        inherits: bool,
         depth: u32,
     }
 
@@ -317,7 +320,7 @@ mod tests {
                 params: SubmissionParams::default(),
                 forbidden: BTreeSet::new(),
                 sources: BTreeSet::new(),
-                picked: false,
+                inherits: false,
                 depth: 0,
             }
         }
@@ -342,7 +345,7 @@ mod tests {
                 source_analyzers: &self.sources,
                 routing: &self.routing,
                 explicit,
-                picked: self.picked,
+                inherits: self.inherits,
             })
         }
 
@@ -579,7 +582,7 @@ mod tests {
     fn picked_child_without_profile_is_unmatched() {
         let mut f = Fixture::new(table(vec![], vec![profile("exe", "executable/.*")]));
         f.params.detonation.pick = vec!["*.txt".into()];
-        f.picked = true;
+        f.inherits = true;
         let jobs = f.plan("text/plain", false, None);
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].analyzer, UNMATCHED_PROFILE);
@@ -606,7 +609,7 @@ mod tests {
             f.names("executable/windows/pe32", false),
             Vec::<String>::new()
         );
-        f.picked = true;
+        f.inherits = true;
         assert_eq!(f.names("executable/windows/pe32", false), vec!["win"]);
     }
 
@@ -621,7 +624,7 @@ mod tests {
         f.params.detonation.plugins = Some(vec!["clicker".into()]);
         let unpicked = f.plan("executable/windows/dll32", false, None);
         assert_eq!(unpicked[0].detonation.as_ref().unwrap().package, None);
-        f.picked = true;
+        f.inherits = true;
         let jobs = f.plan("executable/windows/dll32", false, None);
         let req = jobs[0].detonation.as_ref().unwrap();
         assert_eq!(req.package.as_deref(), Some("dll"));

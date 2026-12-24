@@ -529,6 +529,17 @@ impl Env {
         name: &str,
         params: SubmissionParams,
     ) -> (Task, TaskArtifact) {
+        self.create_on(data, name, params, None).await
+    }
+
+    /// [`Env::create`], detonating on `machine_id` when given.
+    async fn create_on(
+        &self,
+        data: &[u8],
+        name: &str,
+        params: SubmissionParams,
+        machine_id: Option<i32>,
+    ) -> (Task, TaskArtifact) {
         let sha256 = hashing::get_sha256(data);
         self.core
             .blobs
@@ -562,7 +573,7 @@ impl Env {
                 priority: 1,
                 platform: None,
                 snapshot_id: None,
-                machine_id: None,
+                machine_id,
                 owner: None,
                 visibility: TaskVisibility::Instance,
                 tags: None,
@@ -582,6 +593,15 @@ impl Env {
         params: SubmissionParams,
     ) -> i32 {
         let (task, _) = self.create(data, name, params).await;
+        run.handle.submit(task.id);
+        task.id
+    }
+
+    /// [`Env::submit`] with an explicit machine.
+    async fn submit_on(&self, run: &Running, data: &[u8], name: &str, machine_id: i32) -> i32 {
+        let (task, _) = self
+            .create_on(data, name, SubmissionParams::default(), Some(machine_id))
+            .await;
         run.handle.submit(task.id);
         task.id
     }
@@ -1516,6 +1536,100 @@ async fn pick_detonates_only_selected_members() {
             .all(|j| j.kind != "detonation")
     );
     assert_eq!(detonation.runs(), vec!["b.exe"]);
+    env.finish(run).await;
+}
+
+/// An archive submitted to a machine is not run itself: its extracted
+/// programs, also those of nested archives, run on that machine instead.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn archive_on_machine_detonates_its_members() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let lease = env.seed_machine().await;
+    let host = FakeHostRunner::new(|analyzer, name, _| match (analyzer, name) {
+        ("extractor", "a.zip") => Reply::Outputs(vec![
+            artifact("x.exe", b"MZ x", ArtifactRelation::Extracted),
+            artifact("y.txt", b"hello", ArtifactRelation::Extracted),
+            artifact("inner.zip", b"PK inner", ArtifactRelation::Extracted),
+        ]),
+        ("extractor", "inner.zip") => Reply::Outputs(vec![artifact(
+            "z.exe",
+            b"MZ z",
+            ArtifactRelation::Extracted,
+        )]),
+        _ => Reply::Outputs(vec![]),
+    });
+    let detonation = FakeDetonationRunner::slots(lease.clone(), 4, |_| mon(vec![]));
+    let routing = routing(
+        vec![spec("extractor", Stage::Extract, "archive/zip")],
+        vec![],
+    );
+    let run = env.start(routing, host, Arc::clone(&detonation)).await;
+    let task_id = env.submit_on(&run, ZIP, "a.zip", lease.machine_id).await;
+    let task = env.wait_terminal(task_id).await;
+
+    assert_eq!(task.status, TaskState::Completed);
+    let arts = env.artifacts(task_id).await;
+    let jobs = env.jobs(task_id).await;
+    for name in ["root", "inner.zip"] {
+        let j = job(&jobs, &arts[name], "submission");
+        assert_eq!(j.state, "skipped", "{name}");
+        assert_eq!(
+            j.error_message.as_deref(),
+            Some("archive members are detonated instead"),
+            "{name}"
+        );
+    }
+    for name in ["x.exe", "z.exe"] {
+        let j = job(&jobs, &arts[name], "submission");
+        assert_eq!(j.state, "completed", "{name}");
+        assert_eq!(j.machine_id, Some(lease.machine_id), "{name}");
+    }
+    assert!(
+        jobs_on(&jobs, &arts["y.txt"])
+            .iter()
+            .all(|j| j.kind != "detonation")
+    );
+    let mut runs = detonation.runs();
+    runs.sort();
+    assert_eq!(runs, vec!["x.exe", "z.exe"]);
+    env.finish(run).await;
+}
+
+/// An archive submitted to a machine that extracts nothing worth running,
+/// e.g. without the right password, is run itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn archive_on_machine_without_runnable_members_detonates_itself() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let lease = env.seed_machine().await;
+    let host = FakeHostRunner::new(|analyzer, name, _| {
+        if analyzer == "extractor" && name == "a.zip" {
+            Reply::Outputs(vec![artifact(
+                "y.txt",
+                b"hello",
+                ArtifactRelation::Extracted,
+            )])
+        } else {
+            Reply::Outputs(vec![])
+        }
+    });
+    let detonation = FakeDetonationRunner::slots(lease.clone(), 2, |_| mon(vec![]));
+    let routing = routing(
+        vec![spec("extractor", Stage::Extract, "archive/zip")],
+        vec![],
+    );
+    let run = env.start(routing, host, Arc::clone(&detonation)).await;
+    let task_id = env.submit_on(&run, ZIP, "a.zip", lease.machine_id).await;
+    let task = env.wait_terminal(task_id).await;
+
+    assert_eq!(task.status, TaskState::Completed);
+    let arts = env.artifacts(task_id).await;
+    let jobs = env.jobs(task_id).await;
+    assert_eq!(job(&jobs, &arts["root"], "submission").state, "completed");
+    assert_eq!(detonation.runs(), vec!["a.zip"]);
     env.finish(run).await;
 }
 
