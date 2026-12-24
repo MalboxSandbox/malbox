@@ -54,6 +54,19 @@
       loop: "{{ guest_plugins }}"
       when: item.assets is not none
 
+    # Before the plugin first listens: an unknown listening program gets a
+    # firewall prompt and per-program block rules, which beat this allow rule.
+    - name: Allow inbound gRPC traffic for guest plugin
+      win_firewall_rule:
+        name: "{{ item.firewall_rule }}"
+        program: "{{ item.dest }}"
+        localport: "{{ item.port }}"
+        action: allow
+        direction: in
+        protocol: tcp
+        enabled: yes
+      loop: "{{ guest_plugins }}"
+
     - name: Register guest plugin as scheduled task (interactive session)
       win_scheduled_task:
         name: "{{ item.task_name }}"
@@ -78,14 +91,4 @@
     - name: Start guest plugin now
       win_command: >
         schtasks /Run /TN "{{ item.task_folder }}{{ item.task_name }}"
-      loop: "{{ guest_plugins }}"
-
-    - name: Allow inbound gRPC traffic for guest plugin
-      win_firewall_rule:
-        name: "{{ item.firewall_rule }}"
-        localport: "{{ item.port }}"
-        action: allow
-        direction: in
-        protocol: tcp
-        enabled: yes
       loop: "{{ guest_plugins }}"

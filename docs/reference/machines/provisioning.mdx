@@ -156,7 +156,7 @@ Paths below are relative to `back-end/configuration/infrastructure/ansible/playb
 |----------|---------|
 | `windows/windows.yml` | Prepare `C:\Tools` during a Packer image build. |
 | `windows/configure-autologin.yml` | Create the profile's sandbox account and configure an interactive desktop session. |
-| `windows/deploy-guest-plugin.yml` | Create the profile's directories, copy the configured plugins to their `dest`, register a scheduled task per plugin for the profile's user at logon, start it, and open its port in the firewall. |
+| `windows/deploy-guest-plugin.yml` | Create the profile's directories, copy the configured plugins to their `dest`, open each plugin's port in the firewall for its executable, register a scheduled task per plugin for the profile's user at logon, and start it. |
 | `linux/base.yml` | Base Linux configuration used by Packer. |
 | `linux/deploy-guest-plugin-container.yml` | Create the profile's user and directories, copy the configured plugins to their `dest`, and write a startup script per plugin at its `autostart` path for container startup. |
 
