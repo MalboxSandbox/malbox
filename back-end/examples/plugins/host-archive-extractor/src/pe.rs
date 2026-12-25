@@ -1,6 +1,7 @@
 //! Windows executables: self-extracting overlays, NSIS installers and
 //! debloating of inflated samples.
 
+use crate::sevenzip_cli::Outcome;
 use crate::{Job, cabx, copy_tail, find_first, rar, sevenz, sevenzip_cli, zipx};
 use malbox::prelude::*;
 use malbox_plugin_extraction::debloat::{self, debloat_file, pe_image_end};
@@ -35,7 +36,9 @@ pub(crate) fn extract(job: &mut Job<'_>, path: &Path, name: &str) -> Result<()> 
         if n >= 4 + NSIS_MAGIC.len() && &magic[4..4 + NSIS_MAGIC.len()] == NSIS_MAGIC {
             job.facts.format = Some("NSIS installer".to_owned());
             if job.sevenzip.is_some() {
-                sevenzip_cli::extract(job, path, Some("Nsis"))?;
+                if let Outcome::NotArchive(why) = sevenzip_cli::extract(job, path, Some("Nsis"))? {
+                    job.facts.warnings.push(format!("NSIS installer: {why}"));
+                }
                 job.sink.hit(catalog::INSTALLER, "nsis");
             } else {
                 job.facts

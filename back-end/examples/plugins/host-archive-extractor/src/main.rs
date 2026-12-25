@@ -16,6 +16,7 @@ use malbox::prelude::*;
 use malbox_plugin_extraction::heuristics::catalog;
 use malbox_plugin_extraction::passwords;
 use malbox_plugin_extraction::sink::EntrySink;
+use sevenzip_cli::Outcome;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -84,7 +85,7 @@ impl Job<'_> {
     }
 }
 
-/// How the input is handled.
+/// The native reader of the input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Zip,
@@ -95,11 +96,11 @@ enum Kind {
     Cab,
     Msi,
     Executable,
-    SevenZipCli,
 }
 
-fn kind_of(artifact_type: &str) -> Kind {
-    match artifact_type {
+/// The native reader for `artifact_type`; `None` leaves the input to 7-Zip.
+fn kind_of(artifact_type: &str) -> Option<Kind> {
+    Some(match artifact_type {
         "archive/zip" => Kind::Zip,
         "archive/7-zip" => Kind::SevenZ,
         "archive/rar" => Kind::Rar,
@@ -109,7 +110,27 @@ fn kind_of(artifact_type: &str) -> Kind {
         "archive/cab" => Kind::Cab,
         "installer/windows/msi" => Kind::Msi,
         t if t.starts_with("executable/windows/") => Kind::Executable,
-        _ => Kind::SevenZipCli,
+        _ => return None,
+    })
+}
+
+/// Extract `path` with the native reader `kind`.
+fn extract_native(
+    job: &mut Job<'_>,
+    kind: Kind,
+    path: &Path,
+    artifact_type: &str,
+    name: &str,
+) -> Result<()> {
+    match kind {
+        Kind::Zip => zipx::extract(job, path),
+        Kind::SevenZ => sevenz::extract(job, path),
+        Kind::Rar => rar::extract(job, path),
+        Kind::Tar => tarx::extract(job, path),
+        Kind::Stream => stream::extract(job, path, artifact_type, name),
+        Kind::Cab => cabx::extract(job, path),
+        Kind::Msi => msi::extract(job, path),
+        Kind::Executable => pe::extract(job, path, name),
     }
 }
 
@@ -150,35 +171,42 @@ pub(crate) fn run(ctx: &Context) -> Result<()> {
     }
 
     let kind = kind_of(&artifact_type);
-    let native = match kind {
-        Kind::Zip => zipx::extract(&mut job, &path),
-        Kind::SevenZ => sevenz::extract(&mut job, &path),
-        Kind::Rar => rar::extract(&mut job, &path),
-        Kind::Tar => tarx::extract(&mut job, &path),
-        Kind::Stream => stream::extract(&mut job, &path, &artifact_type, &name),
-        Kind::Cab => cabx::extract(&mut job, &path),
-        Kind::Msi => msi::extract(&mut job, &path),
-        Kind::Executable => pe::extract(&mut job, &path, &name),
-        Kind::SevenZipCli => {
+    let outcome = match kind {
+        None => {
             job.facts.format = Some(artifact_type.trim_start_matches("archive/").to_owned());
-            sevenzip_cli::extract(&mut job, &path, None)
+            sevenzip_cli::extract(&mut job, &path, None)?
         }
+        Some(kind) => match extract_native(&mut job, kind, &path, &artifact_type, &name) {
+            Ok(()) => Outcome::Handled,
+            Err(e) if job.sink.total() == 0 && job.sevenzip.is_some() => {
+                warn!(error = %e, "native extraction failed; falling back to 7-Zip");
+                let outcome = sevenzip_cli::extract(&mut job, &path, None)?;
+                if outcome == Outcome::Handled {
+                    job.facts
+                        .warnings
+                        .push(format!("native extraction failed ({e}); used 7-Zip"));
+                }
+                outcome
+            }
+            Err(e) => return Err(e),
+        },
     };
     if job.facts.method.is_none() && job.sink.total() > 0 {
         job.facts.method = Some("native");
     }
-    if let Err(e) = native {
-        if kind == Kind::SevenZipCli || job.sink.total() > 0 || job.sevenzip.is_none() {
-            return Err(e);
-        }
-        warn!(error = %e, "native extraction failed; falling back to 7-Zip");
-        job.facts
-            .warnings
-            .push(format!("native extraction failed ({e}); used 7-Zip"));
-        sevenzip_cli::extract(&mut job, &path, None)?;
+    // Identification can name a format the file is not in; that is a
+    // finding about the file, not a failure of the job.
+    if let Outcome::NotArchive(why) = outcome {
+        let format = job
+            .facts
+            .format
+            .as_deref()
+            .unwrap_or_else(|| artifact_type.trim_start_matches("archive/"));
+        let warning = format!("Not a readable {format} archive: {why}; nothing was extracted");
+        job.facts.warnings.push(warning);
     }
 
-    if kind == Kind::Executable
+    if kind == Some(Kind::Executable)
         && job.sink.total() == 0
         && !job.sink.has_hits()
         && job.facts.warnings.is_empty()

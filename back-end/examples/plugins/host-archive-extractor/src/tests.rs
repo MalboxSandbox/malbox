@@ -332,10 +332,7 @@ fn msi_stream_names_round_trip() {
 
 #[test]
 fn sevenzip_cli_extracts_tar() {
-    let Some(bin) = crate::sevenzip_cli::find_7zz("") else {
-        println!("skipping: 7zz not installed");
-        return;
-    };
+    let bin = sevenzip();
     let dir = tempfile::tempdir().expect("tempdir");
     let src = dir.path().join("payload.txt");
     std::fs::write(&src, b"via seven zip").expect("payload");
@@ -357,6 +354,40 @@ fn sevenzip_cli_extracts_tar() {
         "{:?}",
         artifacts.iter().map(|a| a.0).collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn misidentified_cab_is_a_warning_not_a_failure() {
+    sevenzip();
+    // Neither the cab reader nor 7-Zip can open this, like the raw DEFLATE
+    // resource streams that Magika takes for cabinets.
+    let mut state = 0x2545_f491_u32;
+    let data: Vec<u8> = (0..2048)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state.to_le_bytes()[0]
+        })
+        .collect();
+    let out = run_on("archive/cab", "costura.costura.dll.compressed", &data, &[]);
+    assert_eq!(out.artifacts(), Vec::<(&str, &[u8])>::new());
+    assert!(!out.dropped());
+    let report = out.report().expect("report").to_string();
+    assert!(
+        report.contains(
+            "Not a readable cab archive: 7-Zip cannot open the file as an archive; nothing was extracted"
+        ),
+        "{report}"
+    );
+    // 7-Zip failed too: no warning claims it was used.
+    assert!(!report.contains("used 7-Zip"), "{report}");
+}
+
+/// The 7-Zip binary the 7-Zip tests run; the nix dev shell provides `7zz`.
+fn sevenzip() -> PathBuf {
+    crate::sevenzip_cli::find_7zz("")
+        .expect("7zz or 7z must be on PATH for this test; the nix dev shell provides 7zz")
 }
 
 fn fixture(name: &str) -> PathBuf {

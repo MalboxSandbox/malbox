@@ -105,6 +105,16 @@ fn wrong_password(stderr: &str) -> bool {
     stderr.contains("Wrong password") || stderr.contains("Can not open encrypted archive")
 }
 
+/// 7-Zip found no archive it can read: `Cannot open the file as archive`,
+/// `Cannot open the file as [Nsis] archive` with `-t`, and older releases'
+/// `Can not open ...`.
+fn not_an_archive(stderr: &str) -> bool {
+    stderr.lines().any(|line| {
+        (line.contains("Cannot open the file as") || line.contains("Can not open the file as"))
+            && line.contains("archive")
+    })
+}
+
 /// 7-Zip exit codes 0 (ok) and 1 (non-fatal warnings) both mean the
 /// operation completed.
 fn completed(status: Option<ExitStatus>) -> bool {
@@ -170,7 +180,18 @@ fn run_bounded(
     })
 }
 
-pub(crate) fn extract(job: &mut Job<'_>, path: &Path, type_flag: Option<&str>) -> Result<()> {
+/// What [`extract`] made of the input.
+#[derive(Debug, PartialEq, Eq)]
+#[must_use]
+pub(crate) enum Outcome {
+    /// 7-Zip took the input as an archive, or what kept it from extracting
+    /// (no 7-Zip, the deadline, a password) is recorded.
+    Handled,
+    /// 7-Zip cannot open the input as an archive, for the reason given.
+    NotArchive(String),
+}
+
+pub(crate) fn extract(job: &mut Job<'_>, path: &Path, type_flag: Option<&str>) -> Result<Outcome> {
     let Some(bin) = job.sevenzip.clone() else {
         let msg = "unsupported: 7-Zip not installed";
         let name = job
@@ -185,7 +206,7 @@ pub(crate) fn extract(job: &mut Job<'_>, path: &Path, type_flag: Option<&str>) -
             .warnings
             .push("7-Zip is not installed; this format cannot be extracted".to_owned());
         job.sink.ctx().warn("7-Zip not installed")?;
-        return Ok(());
+        return Ok(Outcome::Handled);
     };
     job.facts.method = Some("7-Zip");
     let deadline = Instant::now() + job.timeout;
@@ -200,12 +221,18 @@ pub(crate) fn extract(job: &mut Job<'_>, path: &Path, type_flag: Option<&str>) -
         let out = run_bounded(cmd, &work, deadline, None)?;
         if let Some(why) = out.killed {
             job.sink.hit(catalog::TRUNCATED, why);
-            return Ok(());
+            return Ok(Outcome::Handled);
         }
         if completed(out.status) && !out.stdout.trim().is_empty() {
             listing = Some(parse_listing(&out.stdout));
             list_pw = pw;
             break;
+        }
+        if not_an_archive(&out.stderr) {
+            return Ok(Outcome::NotArchive(match type_flag {
+                Some(t) => format!("7-Zip cannot open the file as a {t} archive"),
+                None => "7-Zip cannot open the file as an archive".to_owned(),
+            }));
         }
         if !wrong_password(&out.stderr) {
             let first = out
@@ -219,7 +246,7 @@ pub(crate) fn extract(job: &mut Job<'_>, path: &Path, type_flag: Option<&str>) -
     let Some(listing) = listing else {
         job.sink.hit(catalog::ENCRYPTED_LISTING, "7-Zip listing");
         job.sink.hit(catalog::PASSWORD_FAILED, "7-Zip listing");
-        return Ok(());
+        return Ok(Outcome::Handled);
     };
     if !list_pw.is_empty() {
         job.password_worked(&list_pw);
@@ -323,7 +350,7 @@ pub(crate) fn extract(job: &mut Job<'_>, path: &Path, type_flag: Option<&str>) -
         job.sink.hit(catalog::TRUNCATED, why);
     }
     let _ = std::fs::remove_dir_all(&scratch);
-    Ok(())
+    Ok(Outcome::Handled)
 }
 
 fn dir_size(dir: &Path) -> u64 {
