@@ -530,6 +530,12 @@
 		return facts;
 	});
 
+	// Right after another run is opened the feed still has the last one's tree.
+	const runTree = $derived(runFeed.tree?.task_id === runTaskId ? runFeed.tree : null);
+	const showRawFiles = $derived(
+		runTaskId !== null && (auth.can('artifact:download') || auth.can('log:read'))
+	);
+
 	// ---- the sidebar: the report's views, the open one's sections ----
 	const overviewSubs = $derived.by<ReportNavSub[]>(() => {
 		const subs: ReportNavSub[] = [];
@@ -661,7 +667,8 @@
 								: [
 										{ id: 'det-file', label: 'File' },
 										{ id: 'det-run', label: 'This run' },
-										...(breakdown.length ? [{ id: 'det-score', label: 'Score breakdown' }] : [])
+										...(breakdown.length ? [{ id: 'det-score', label: 'Score breakdown' }] : []),
+										...(showRawFiles ? [{ id: 'det-logs', label: 'Logs and telemetry' }] : [])
 									];
 			const count =
 				t.id === 'artifacts' && artifactViews.length
@@ -999,6 +1006,14 @@
 			scoreRows={breakdown}
 			{score}
 			analyzing={verdict === 'analyzing'}
+			rawFiles={showRawFiles
+				? {
+						tree: runTree,
+						error: runFeed.error,
+						runOpen,
+						pluginName: (name) => labels.get(name) ?? name
+					}
+				: null}
 		/>
 	{/if}
 

@@ -13,7 +13,9 @@ import { auth } from '#lib/stores/auth.svelte.ts';
  * What kind of file an artifact is, for grouping in the report.
  *
  * - `file`: extracted, dropped, unpacked or downloaded; may be analysed as a sample.
- * - `capture`: memory dumps, network captures and behaviour telemetry.
+ * - `capture`: memory dumps, network captures and behaviour telemetry. The
+ *   Artifacts tab lists the first two; telemetry is listed with the run's
+ *   logs (see {@link taskTelemetryViews}).
  * - `output`: files a plugin wrote as evidence (screenshots, decoded data).
  */
 export type ArtifactGroup = 'file' | 'capture' | 'output';
@@ -168,13 +170,30 @@ export function toPreviewLink(v: ArtifactView): ArtifactLink | null {
 }
 
 /**
- * Every artifact of a run except the submitted sample, ordered by group
- * (files, captures, outputs) and then by id.
+ * The files the Artifacts tab lists: every artifact of a run except the
+ * submitted sample and the behaviour telemetry, ordered by group (files,
+ * captures, outputs) and then by id.
+ */
+export function taskArtifactViews(tree: TaskTree): ArtifactView[] {
+	return runArtifactViews(tree, (v) => v.relation !== 'telemetry');
+}
+
+/**
+ * The run's behaviour telemetry (ETW recordings, API logs, normalised
+ * events), listed with its logs rather than its files.
+ */
+export function taskTelemetryViews(tree: TaskTree): ArtifactView[] {
+	return runArtifactViews(tree, (v) => v.relation === 'telemetry');
+}
+
+/**
+ * The views of a run's artifacts that `keep` accepts, the submitted sample
+ * aside, ordered by group and then by id.
  *
  * The producing plugin and parent come from each artifact's first parent
  * edge; the API returns edges by creation time.
  */
-export function taskArtifactViews(tree: TaskTree): ArtifactView[] {
+function runArtifactViews(tree: TaskTree, keep: (v: ArtifactView) => boolean): ArtifactView[] {
 	const names = new Map<number, string>();
 	for (const a of tree.artifacts) names.set(a.id, fileName(a.name));
 
@@ -192,7 +211,7 @@ export function taskArtifactViews(tree: TaskTree): ArtifactView[] {
 	for (const a of tree.artifacts) {
 		if (a.id === tree.root_artifact_id) continue;
 		const v = fromTaskArtifact(a, firstEdge.get(a.id));
-		if (v.group) views.push(v);
+		if (v.group && keep(v)) views.push(v);
 	}
 	return views.sort(
 		(x, y) => GROUP_ORDER.indexOf(x.group!) - GROUP_ORDER.indexOf(y.group!) || x.id - y.id

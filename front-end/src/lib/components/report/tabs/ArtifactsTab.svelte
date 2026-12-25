@@ -44,7 +44,7 @@
 
 	const GROUPS: { key: ArtifactGroup; label: string; hint: string }[] = [
 		{ key: 'file', label: 'Dropped and extracted', hint: 'Analysed as samples when possible' },
-		{ key: 'capture', label: 'Captures', hint: 'Memory, network and behaviour telemetry' },
+		{ key: 'capture', label: 'Captures', hint: 'Memory dumps and network captures' },
 		{ key: 'output', label: 'Outputs', hint: 'Screenshots and decoded data' }
 	];
 	const groups = $derived(
@@ -60,15 +60,11 @@
 		downloaded: 'Downloaded',
 		memdump: 'Memory dump',
 		pcap: 'Network capture',
-		telemetry: 'Telemetry',
 		output: 'Plugin output'
 	};
 	function origin(v: ArtifactView): string {
 		const how = (v.relation && ORIGIN[v.relation]) || 'Stored';
-		return v.parentName &&
-			v.relation !== 'pcap' &&
-			v.relation !== 'output' &&
-			v.relation !== 'telemetry'
+		return v.parentName && v.relation !== 'pcap' && v.relation !== 'output'
 			? `${how} from ${v.parentName}`
 			: how;
 	}

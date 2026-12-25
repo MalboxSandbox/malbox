@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { artifactTag, fromArtifactLink, taskArtifactViews, toPreviewLink } from './view';
+import {
+	artifactTag,
+	fromArtifactLink,
+	taskArtifactViews,
+	taskTelemetryViews,
+	toPreviewLink
+} from './view';
 import type { ArtifactEdge, ArtifactRelation, TaskArtifact, TaskTree } from '#lib/api/types.ts';
 
 function artifact(
@@ -81,11 +87,18 @@ describe('taskArtifactViews', () => {
 		]);
 	});
 
-	it('groups behaviour telemetry with captures', () => {
-		const [v] = taskArtifactViews(
-			tree([artifact(1, 'sample.exe', 'root'), artifact(2, 'recording', 'telemetry')], [])
+	it('lists behaviour telemetry with the logs, not with the files', () => {
+		const run = tree(
+			[
+				artifact(1, 'sample.exe', 'root'),
+				artifact(2, 'recording', 'telemetry'),
+				artifact(3, 'network.pcap', 'pcap')
+			],
+			[]
 		);
-		expect(v.group).toBe('capture');
+		expect(taskArtifactViews(run).map((v) => v.id)).toEqual([3]);
+		const [v] = taskTelemetryViews(run);
+		expect([v.id, v.group]).toEqual([2, 'capture']);
 	});
 
 	it('takes the producing plugin and parent from the first parent edge', () => {

@@ -13,6 +13,9 @@ const ICONS = {
 		'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0M21 15l-3.086-3.086a2 2 0 0 0-2.828 0L6 21',
 	csv: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM3 9h18M3 15h18M9 9v12M15 9v12',
 	archive: 'M3 4h18v4H3zM5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4',
+	telemetry:
+		'M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2',
+	json: 'M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1M16 21h1a2 2 0 0 0 2-2v-5a2 2 0 0 1 2-2 2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1',
 	file: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v4a2 2 0 0 0 2 2h4'
 } as const;
 
@@ -42,7 +45,7 @@ const BY_TAG: Record<string, FileKind> = {
 	CSV: 'csv',
 	TXT: 'text',
 	LOG: 'text',
-	JSON: 'text',
+	JSON: 'json',
 	XML: 'text',
 	ZIP: 'archive',
 	RAR: 'archive',
@@ -55,6 +58,7 @@ const BY_TAG: Record<string, FileKind> = {
 export function fileKind(v: Pick<ArtifactView, 'tag' | 'type' | 'relation'>): FileKind {
 	if (v.relation === 'memdump') return 'memdump';
 	if (v.relation === 'pcap') return 'pcap';
+	if (v.relation === 'telemetry') return 'telemetry';
 	const byTag = BY_TAG[v.tag];
 	if (byTag) return byTag;
 	if (v.type?.startsWith('executable') || v.type?.startsWith('pe')) return 'pe';

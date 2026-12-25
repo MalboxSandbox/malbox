@@ -9,9 +9,11 @@
 
 	interface Props {
 		artifact: ArtifactLink | null;
+		/** Who made the file, where the name alone does not say. */
+		source?: string;
 		onclose: () => void;
 	}
-	let { artifact, onclose }: Props = $props();
+	let { artifact, source, onclose }: Props = $props();
 
 	let dialogEl: HTMLDialogElement | undefined = $state();
 	let textContent = $state<string | null>(null);
@@ -134,6 +136,10 @@
 					{/each}
 				</button>
 				<div class="mt-0.5 flex items-center gap-2 text-xs text-[var(--color-text-secondary)]">
+					{#if source}
+						<span class="truncate">{source}</span>
+						<span>&middot;</span>
+					{/if}
 					<span class="uppercase">{artifact.format}</span>
 					<span>&middot;</span>
 					<span>{formatBytes(artifact.size_bytes)}</span>

@@ -1,13 +1,14 @@
 <script lang="ts">
-	import type { SampleInfo } from '#lib/api/types.ts';
+	import type { SampleInfo, TaskTree } from '#lib/api/types.ts';
 	import { formatBytes } from '#lib/api/format.ts';
 	import type { ScoreRow } from '#lib/report/model.ts';
 	import { contextmenu } from '#lib/actions/contextmenu.ts';
 	import CopyButton from '#lib/components/ui/CopyButton.svelte';
+	import RawFilesSection from '../RawFilesSection.svelte';
 	import ReportSection from '../ReportSection.svelte';
 	import VerdictPill from '../VerdictPill.svelte';
 
-	/** The facts behind the report: the file, the run, and how the score was built. */
+	/** The facts behind the report: the file, the run, how the score was built, and its raw files. */
 	interface Props {
 		sample: SampleInfo;
 		runFacts: { label: string; value: string }[];
@@ -16,8 +17,15 @@
 		score: number | null;
 		/** The run is still going and there is no verdict yet. */
 		analyzing?: boolean;
+		/** The run's raw files; null when they cannot be shown. */
+		rawFiles: {
+			tree: TaskTree | null;
+			error: string | null;
+			runOpen: boolean;
+			pluginName: (name: string) => string;
+		} | null;
 	}
-	let { sample, runFacts, scoreRows, score, analyzing = false }: Props = $props();
+	let { sample, runFacts, scoreRows, score, analyzing = false, rawFiles }: Props = $props();
 
 	const fileFacts = $derived([
 		{ label: 'Type', value: sample.file_type, copy: false },
@@ -107,5 +115,9 @@
 				{/each}
 			</div>
 		</ReportSection>
+	{/if}
+
+	{#if rawFiles}
+		<RawFilesSection {...rawFiles} />
 	{/if}
 </div>
