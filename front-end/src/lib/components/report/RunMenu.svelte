@@ -207,9 +207,9 @@
 		aria-label="Run: {label}{status ? `, ${status.toLowerCase()}` : ''}"
 		title={status ?? undefined}
 		onclick={toggle}
-		class="inline-flex h-8 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--color-border)] pl-3 pr-2 text-[13px] font-medium text-[var(--color-text-primary)] transition-colors {FOCUS} {isNewest
-			? `hover:bg-[var(--color-bg-tertiary)] ${view ? 'bg-[var(--color-bg-tertiary)]' : ''}`
-			: 'bg-[var(--color-bg-card)] hover:bg-[var(--color-tab-active)]'}"
+		class="inline-flex h-8 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--color-border)] pl-3 pr-2 text-[13px] font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-tertiary)] {FOCUS} {view
+			? 'bg-[var(--color-bg-tertiary)]'
+			: ''}"
 	>
 		{#if alert}
 			{@render alertIcon(alert)}
