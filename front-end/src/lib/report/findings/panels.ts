@@ -166,8 +166,7 @@ export function tabFindings(input: FindingsInput): Map<string, TopicFindings> {
 					graph: buildProcessGraph(b.nodes, { sampleName: input.sampleName })
 				}))
 			)
-		),
-		input.sampleName
+		)
 	);
 	align(
 		run,

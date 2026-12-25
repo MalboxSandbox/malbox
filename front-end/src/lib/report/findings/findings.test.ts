@@ -24,7 +24,7 @@ const TREE = [
 
 function run(...times: string[]): RunInfo {
 	const graph = buildProcessGraph(TREE, { sampleName: 'sample.exe' });
-	const info = new RunInfo([{ key: 'monitor', graph }], 'sample.exe');
+	const info = new RunInfo([{ key: 'monitor', graph }]);
 	info.align('monitor', [], [START, ...times]);
 	return info;
 }
@@ -56,7 +56,7 @@ describe('RunInfo', () => {
 	});
 
 	it('counts every process when the sample is unknown', () => {
-		expect(new RunInfo([], null).isSample('1')).toBe(true);
+		expect(new RunInfo([]).isSample('1')).toBe(true);
 	});
 });
 

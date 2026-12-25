@@ -375,6 +375,26 @@ export function parseDestination(
 	return known ? { name: target, protocol: null, url: null } : null;
 }
 
+// The scheduler shortens a sample's name to this many characters.
+const MAX_GUEST_NAME = 100;
+
+/**
+ * Whether a process has the name the sample runs under. In the guest a file
+ * keeps its name with unusual characters replaced by `_`, and gets the
+ * extension of its type when it has another one: `a b.bin` runs as `a_b.bin.exe`.
+ */
+export function runsAs(process: string, sampleName: string): boolean {
+	const name = process.toLowerCase();
+	const given = sampleName.toLowerCase();
+	const inGuest = given.replace(/[^a-z0-9._-]/gu, '_').slice(0, MAX_GUEST_NAME);
+	return [given, inGuest].some(
+		(wanted) =>
+			wanted !== '' &&
+			name.startsWith(wanted) &&
+			/^(\.[a-z0-9]{1,5})?$/.test(name.slice(wanted.length))
+	);
+}
+
 /** Builds the graph of a process-style tree block. */
 export function buildProcessGraph(
 	trees: TreeNode[],
@@ -631,8 +651,9 @@ export function buildProcessGraph(
 
 	const nodes = [...byId.values()];
 
-	const wanted = sampleName?.toLowerCase();
-	const sample = wanted ? nodes.find((n) => n.name.toLowerCase() === wanted) : undefined;
+	const sample = sampleName
+		? nodes.find((n) => n.kind !== 'net' && runsAs(n.name, sampleName))
+		: undefined;
 
 	// ISO times count from the sample's start, as every collector's tree of
 	// one run does (see RunInfo), else from the first one; nothing is earlier.

@@ -37,10 +37,10 @@ export class RunInfo {
 	#sampleTime = new Map<string, number>();
 	#origins = new Map<string, number>();
 
-	constructor(trees: RunTree[], sampleName: string | null) {
+	constructor(trees: RunTree[]) {
 		this.#trees = trees;
 		for (const { key, graph } of trees) {
-			const root = sampleNode(graph, sampleName);
+			const root = sampleNode(graph);
 			if (root?.pid) {
 				this.sample.add(root.pid);
 				if (root.time !== null) this.#sampleTime.set(key, root.time);
@@ -164,14 +164,10 @@ export function epoch(time: string | null): number | null {
 	return t?.epoch ? t.seconds : null;
 }
 
-/** The sample's own process: by name (a sample runs under a name with an extension), else the only root. */
-function sampleNode(graph: ProcessGraph, sampleName: string | null): ProcessNode | null {
+/** The sample's own process: the one the graph marks, else the only root. */
+function sampleNode(graph: ProcessGraph): ProcessNode | null {
 	const marked = graph.nodes.find((n) => n.sample);
 	if (marked) return marked;
-	const wanted = sampleName?.toLowerCase();
-	const named =
-		wanted && graph.nodes.find((n) => n.kind !== 'net' && n.name.toLowerCase().startsWith(wanted));
-	if (named) return named;
 	const reached = new Set(graph.edges.map((e) => e.to));
 	const roots = graph.nodes.filter((n) => n.kind !== 'net' && !reached.has(n.id));
 	return roots.length === 1 ? roots[0] : null;

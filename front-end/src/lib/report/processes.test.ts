@@ -5,6 +5,7 @@ import {
 	parseDestination,
 	parseTime,
 	processCount,
+	runsAs,
 	type ProcessGraph
 } from './processes.ts';
 import { DEMO_TREE, repeatedTree } from './processes.fixture.ts';
@@ -112,6 +113,29 @@ describe('buildProcessGraph', () => {
 		expect(edge(g, '5', '680')).toMatchObject({ action: null });
 		expect(edge(g, '20', '680')).toMatchObject({ action: 'cred' });
 		expect(g.nodes.filter((n) => n.outside).map((n) => n.id)).toEqual(['10', '5', '680']);
+	});
+
+	it('marks the sample under the name it runs under', () => {
+		const g = buildProcessGraph(
+			[
+				{
+					label: 'my_file__1_.bin.exe (PID 1)',
+					children: [{ label: 'child.exe (PID 2)' }]
+				},
+				{ label: 'svchost.exe (PID 3)' }
+			],
+			{ sampleName: 'my file (1).bin' }
+		);
+		expect(g.nodes.map((n) => [n.id, n.sample, n.outside])).toEqual([
+			['1', true, false],
+			['2', false, false],
+			['3', false, true]
+		]);
+		expect(runsAs('SETUP.EXE', 'setup.exe')).toBe(true);
+		expect(runsAs(`${'a'.repeat(100)}.exe`, 'a'.repeat(150))).toBe(true);
+		expect(runsAs('invoice2.exe', 'invoice')).toBe(false);
+		expect(runsAs('invoice.exe', 'invoice.dll')).toBe(false);
+		expect(runsAs('anything.exe', '')).toBe(false);
 	});
 
 	it('counts ISO times from the first event', () => {
