@@ -400,7 +400,8 @@ The web UI shows a `process` tree in its section with a **Graph**, **Tree** and 
 The UI reads each node's label and `meta` as follows:
 
 - A node is a process when its label contains `(PID n)`, looks like a file name such as `cmd.exe`, or has children. A label containing `->` is never a process.
-- Any other leaf is something its parent did, such as `credential dump -> lsass.exe (PID 680)`. The text before `->` names the action. A target with `(PID n)` links to that process, and a target that is a `host:port`, URL, domain or address becomes a network destination node.
+- Any other leaf is something its parent did, such as `credential dump -> lsass.exe (PID 680)`. The text before `->` names the action. A target with `(PID n)` links to that process, and a target that is a `host:port`, URL, domain or address becomes a network destination node. An action counts as a finding of its process when it has a `technique` or `severity`, or its name says what it was, such as `credential dump` or `C2 beacon`. Anything else that reaches a node, such as `DNS lookup -> example.com`, is only drawn as an arrow.
+- Under its name, a process shows one icon per kind of finding.
 - `[tag]` in a label is a finding of that process. `[injected]` on a child process draws the parent's injection into it instead of a start.
 - Times in `meta` place processes and actions in the replay. They accept `+2.9s`, `T+8.4s`, `1m 5s`, a number of seconds or an ISO 8601 date.
 

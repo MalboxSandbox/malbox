@@ -93,7 +93,7 @@ export class ProcessExplorer {
 		return disclose(this.relations, this.#disclosure, hits ? (id) => hits.has(id) : null);
 	});
 	/** Grey only means something next to processes that did more. */
-	readonly greyQuiet = $derived.by(() => this.graph.nodes.some((n) => n.findings.length > 0));
+	readonly greyQuiet = $derived.by(() => this.relations.noted);
 
 	/** Every process the node stands for: more than one for a stack. */
 	peers(id: string): string[] {

@@ -133,16 +133,36 @@ describe('layouts', () => {
 
 describe('graphLine', () => {
 	it('leaves a nearly level action from the side, a distant one from the top', () => {
-		expect(graphLine({ x: 92, y: 100 }, { x: 272, y: 88 }, true, false).d).toBe('M115 88H242');
-		expect(graphLine({ x: 92, y: 100 }, { x: 272, y: 20 }, true, false).d).toBe(
+		expect(graphLine({ x: 92, y: 100 }, { x: 272, y: 88 }, 'action', false).d).toBe('M115 88H242');
+		expect(graphLine({ x: 92, y: 100 }, { x: 272, y: 20 }, 'action', false).d).toBe(
 			'M92 74V28L100 20H242'
 		);
 	});
 
+	it('takes an action that goes down past the name, between the columns', () => {
+		const down = graphLine({ x: 92, y: 100 }, { x: 272, y: 140 }, 'action', false);
+		expect(down.d).toBe('M115 100H174L182 108V132L190 140H242');
+		// A name reaches at most 88 to the right; the icon is 20 wide.
+		expect(down.icon!.x - 10).toBeGreaterThan(92 + 88);
+		expect(graphLine({ x: 92, y: 100 }, { x: 272, y: 108 }, 'action', false).d).toBe(
+			'M115 108H242'
+		);
+	});
+
+	it('draws ordinary contact as an arrow without an icon, up and down alike', () => {
+		const [up, down] = [60, 140].map((y) =>
+			graphLine({ x: 92, y: 100 }, { x: 272, y }, 'contact', false)
+		);
+		expect(up.d).toBe('M115 100H174L182 92V68L190 60H242');
+		expect(down.d).toBe('M115 100H174L182 108V132L190 140H242');
+		expect([up.icon, down.icon]).toEqual([null, null]);
+		expect(up.head).not.toBe('');
+	});
+
 	it('goes around the shapes to reach an earlier or the same column', () => {
-		const down = graphLine({ x: 272, y: 50 }, { x: 272, y: 200 }, true, false);
+		const down = graphLine({ x: 272, y: 50 }, { x: 272, y: 200 }, 'action', false);
 		expect(down.d).toBe('M249 50H218L210 58V192L218 200H242');
-		const back = graphLine({ x: 272, y: 50 }, { x: 92, y: 200 }, true, false);
+		const back = graphLine({ x: 272, y: 50 }, { x: 92, y: 200 }, 'action', false);
 		expect(back.d.endsWith('H122')).toBe(true);
 		expect(back.head).toBe('M115.5 200l7 -4v8z');
 	});

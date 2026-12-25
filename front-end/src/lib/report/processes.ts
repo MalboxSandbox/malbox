@@ -75,6 +75,8 @@ export interface ProcessNode {
 	parent: { name: string; pid: string | null } | null;
 	/** Protocol of a destination. */
 	protocol: string | null;
+	/** How a process reached a destination that is no finding: `DNS lookup`, `Connection`. */
+	contact: string | null;
 	/** Result names of files it wrote. */
 	files: string[];
 	/** Everything else the plugin said about it. */
@@ -102,6 +104,35 @@ export interface ProcessEvent {
 	node: string;
 	label: string;
 	severity: ProcessSeverity | null;
+}
+
+/** What a process did of one kind, as one icon under its name. */
+export interface Behaviour {
+	kind: FindingKind;
+	severity: ProcessSeverity | null;
+	/** Every finding of the kind. */
+	title: string;
+}
+
+/** Whether something done has an icon that says what it was, or at least how bad. */
+export function hasIcon(kind: FindingKind, severity: ProcessSeverity | null): boolean {
+	return kind !== 'other' || severity !== null;
+}
+
+/** One entry per kind of behaviour, with its worst severity. Findings come worst first. */
+export function behaviours(findings: ProcessFinding[]): Behaviour[] {
+	const kinds = new Map<FindingKind, Behaviour & { labels: Set<string> }>();
+	for (const { kind, severity, label } of findings) {
+		if (!hasIcon(kind, severity)) continue;
+		const same = kinds.get(kind);
+		if (same) same.labels.add(label);
+		else kinds.set(kind, { kind, severity, title: '', labels: new Set([label]) });
+	}
+	return [...kinds.values()].map(({ kind, severity, labels }) => ({
+		kind,
+		severity,
+		title: [...labels].join('. ')
+	}));
 }
 
 export interface ProcessGraph {
@@ -431,6 +462,7 @@ export function buildProcessGraph(
 			integrity: null,
 			parent: null,
 			protocol: null,
+			contact: null,
 			files: [],
 			facts: [],
 			factGroups: [],
@@ -618,10 +650,14 @@ export function buildProcessGraph(
 			}
 		}
 
+		// Ordinary contact is no finding: the line to what it reached tells it.
+		const plain = !technique && !hasIcon(kind, severity) && target !== null && target !== from;
+		if (plain && target!.kind === 'net') target!.contact ??= verb;
+
 		const known = technique && from.findings.find((f) => f.technique === technique && !f.target);
 		const finding = { kind, severity, label: verb, target: targetText ? name : null, technique };
 		if (known) Object.assign(known, finding);
-		else from.findings.push(finding);
+		else if (!plain) from.findings.push(finding);
 
 		if (target && target !== from) {
 			addEdge(
@@ -718,7 +754,6 @@ export function buildProcessGraph(
 		return out;
 	};
 	for (const n of nodes) n.quiet = !leadsToLoud(n.id);
-
 	events.sort((a, b) => a.time - b.time);
 	return { nodes, edges, events, end: events.at(-1)?.time ?? 0 };
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	behaviours,
 	buildProcessGraph,
 	formatTime,
 	parseDestination,
@@ -55,6 +56,46 @@ describe('buildProcessGraph', () => {
 			{ label: 'Packed', technique: 'T1027.002' }
 		]);
 		expect(node(demo, '4388').findings[0]).toMatchObject({ label: 'PowerShell' });
+	});
+
+	it('does not count ordinary contact as a finding', () => {
+		const g = buildProcessGraph(
+			[
+				{
+					label: 'a.bin.exe (PID 1)',
+					children: [
+						{ label: 'DNS lookup -> example.com' },
+						{ label: 'Connection -> 192.0.2.1:443', meta: { timestamp: '+2s' } },
+						{ label: 'Connection -> 192.0.2.2:443' },
+						{ label: 'Connection -> 192.0.2.3:443', meta: { severity: 'suspicious' } }
+					]
+				}
+			],
+			{ sampleName: 'a.bin' }
+		);
+		expect(node(g, '1').findings).toMatchObject([
+			{ label: 'Connection', target: '192.0.2.3:443', severity: 'suspicious' }
+		]);
+		expect(node(g, 'example.com').contact).toBe('DNS lookup');
+		expect(node(g, '192.0.2.1:443')).toMatchObject({ contact: 'Connection', quiet: false });
+		expect(node(g, '192.0.2.3:443').contact).toBeNull();
+		expect(edge(g, '1', '192.0.2.1:443')).toMatchObject({ verb: 'Connection', time: 2 });
+	});
+
+	it('gives a node one icon per kind of behaviour', () => {
+		const finding = { target: null, technique: null };
+		expect(
+			behaviours([
+				{ ...finding, kind: 'persist', severity: 'malicious', label: 'Service' },
+				{ ...finding, kind: 'c2', severity: 'suspicious', label: 'Beacon' },
+				{ ...finding, kind: 'persist', severity: 'suspicious', label: 'Run key' },
+				{ ...finding, kind: 'c2', severity: 'suspicious', label: 'Beacon' },
+				{ ...finding, kind: 'other', severity: null, label: 'Opened a window' }
+			])
+		).toEqual([
+			{ kind: 'persist', severity: 'malicious', title: 'Service. Run key' },
+			{ kind: 'c2', severity: 'suspicious', title: 'Beacon' }
+		]);
 	});
 
 	it('marks the sample, what was there before it and what did nothing', () => {

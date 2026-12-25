@@ -1,4 +1,5 @@
 import {
+	behaviours,
 	severityRank,
 	type ProcessEdge,
 	type ProcessGraph,
@@ -56,6 +57,8 @@ export interface Relations {
 	stackOf: Map<string, string>;
 	/** Same for nodes that are alike in everything shown. */
 	signature: Map<string, string>;
+	/** Whether any process has a finding or did something to another node. */
+	noted: boolean;
 }
 
 export function relate(graph: ProcessGraph): Relations {
@@ -136,7 +139,8 @@ export function relate(graph: ProcessGraph): Relations {
 			for (const id of group) stackOf.set(id, group[0]);
 		}
 	}
-	return { byId, inEdge, children, roots, stacks, stackOf, signature };
+	const noted = inAction.size > 0 || graph.nodes.some((n) => n.findings.length > 0);
+	return { byId, inEdge, children, roots, stacks, stackOf, signature, noted };
 }
 
 /** The process a node came from, null for a root. */
@@ -283,14 +287,15 @@ export function graphLayout(rel: Relations, shown: Shown): GraphLayout {
 	const column = new Map<string, number>();
 	const more = new Map<string, Point>();
 	const offsets = new Map<string, { id: string | null; offset: number }[]>();
-	const noted = [...rel.byId.values()].some((n) => n.findings.length > 0);
 
 	/** Room a node and all under it need above and below its own line. */
 	const measure = (id: string): [number, number] => {
 		const n = rel.byId.get(id)!;
 		const own: [number, number] = [
 			22,
-			n.findings.length || n.tags.length || n.sample || n.protocol ? 72 : 48
+			n.sample || n.tags.length || n.protocol || n.contact || behaviours(n.findings).length
+				? 72
+				: 48
 		];
 		const items: { id: string | null; room: [number, number]; offset: number }[] = (
 			shown.children.get(id) ?? []
@@ -305,9 +310,9 @@ export function graphLayout(rel: Relations, shown: Shown): GraphLayout {
 			item.offset = i ? bottom + GAP + item.room[0] : 0;
 			bottom = item.offset + item.room[1];
 		});
-		// Without a single finding there is nothing to be level with but the children themselves.
+		// Without anything of note there is nothing to be level with but the children themselves.
 		const loud = items.filter(
-			(item) => item.id !== null && (!noted || !rel.byId.get(item.id)!.quiet)
+			(item) => item.id !== null && (!rel.noted || !rel.byId.get(item.id)!.quiet)
 		);
 		const [first, last] = [loud[0]?.offset ?? 0, loud.at(-1)?.offset ?? 0];
 		// Level with the first of a long run, so there is something to see next to the parent.
@@ -472,8 +477,17 @@ const GRAPH_HALF = { x: 19, y: 22 };
 const ROW_HALF = { x: 12, y: 14 };
 /** Room the back plates of a stack take on the right. */
 const PLATES = 10;
+/** Down to here a line can leave from the side of a shape without a bend. */
+const LEVEL = 10;
 
-export function graphLine(a: Point, b: Point, action: boolean, stacked: boolean): Line {
+/**
+ * `start` is a parent and its child, `action` what one node did to another with
+ * an icon on the line, `contact` an ordinary connection: an arrow without one.
+ */
+export type LineKind = 'start' | 'action' | 'contact';
+
+export function graphLine(a: Point, b: Point, kind: LineKind, stacked: boolean): Line {
+	const action = kind !== 'start';
 	const right = a.x + GRAPH_HALF.x + 4 + (stacked ? PLATES : 0);
 	const tail = action ? 11 : 4;
 	const down = b.y > a.y ? 1 : -1;
@@ -489,7 +503,7 @@ export function graphLine(a: Point, b: Point, action: boolean, stacked: boolean)
 			d: `M${from} ${a.y}H${gutter + CUT}L${gutter} ${a.y + down * CUT}V${b.y - down * CUT}L${gutter + turn * CUT} ${b.y}H${end}`,
 			stub: '',
 			head: action ? `M${tip} ${b.y}l${-7 * turn} -4v8z` : '',
-			icon: action ? { x: gutter, y: (a.y + b.y) / 2 } : null
+			icon: kind === 'action' ? { x: gutter, y: (a.y + b.y) / 2 } : null
 		};
 	}
 	const end = b.x - GRAPH_HALF.x - tail;
@@ -498,18 +512,20 @@ export function graphLine(a: Point, b: Point, action: boolean, stacked: boolean)
 	let d: string;
 	if (a.y === b.y) d = `M${right} ${a.y}H${end}`;
 	// Nearly level: the line leaves from the side of the shape rather than across it.
-	else if (action && Math.abs(b.y - a.y) < GRAPH_HALF.y + 4 + CUT) {
+	else if (kind === 'action' && b.y < a.y + LEVEL && b.y > a.y - GRAPH_HALF.y - 4 - CUT) {
 		d = `M${right} ${b.y}H${end}`;
-	} else if (action) {
-		d = `M${a.x} ${a.y + down * (GRAPH_HALF.y + 4)}V${b.y - down * CUT}L${a.x + CUT} ${b.y}H${end}`;
+	} else if (kind === 'action' && b.y < a.y) {
+		d = `M${a.x} ${a.y - GRAPH_HALF.y - 4}V${b.y + CUT}L${a.x + CUT} ${b.y}H${end}`;
 	} else {
+		// Down, an action goes between the columns too: below a shape are its name and tags.
 		d = `M${right} ${a.y}H${middle - cut}L${middle} ${a.y + down * cut}V${b.y - down * cut}L${middle + cut} ${b.y}H${end}`;
 	}
 	return {
 		d,
 		stub: '',
 		head: action ? `M${b.x - GRAPH_HALF.x - 4.5} ${b.y}l-7 -4v8z` : '',
-		icon: action ? { x: middle, y: b.y } : null
+		// Clear of the name on the left, which can reach the bend.
+		icon: kind === 'action' ? { x: b.y < a.y + LEVEL ? middle : middle + 20, y: b.y } : null
 	};
 }
 

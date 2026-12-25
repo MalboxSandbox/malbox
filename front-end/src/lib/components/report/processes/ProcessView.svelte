@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import {
+		behaviours,
 		formatTime,
 		FINDING_LABELS,
+		hasIcon,
 		type FindingKind,
 		type ProcessEdge,
 		type ProcessNode
@@ -94,6 +96,12 @@
 	const lit = (id: string) =>
 		!explorer.hits || explorer.hits.has(id) || (!preview && explorer.chain.has(id));
 
+	/** Whether the list needs its column of icons. */
+	const anyIcon = $derived(
+		explorer.graph.nodes.some((n) => behaviours(n.findings).length > 0) ||
+			explorer.graph.edges.some((e) => e.action !== null && hasIcon(e.action, e.severity))
+	);
+
 	const isStack = (id: string) => shown.closedStacks.has(id);
 	/** How many processes a drawn node stands for, 0 for one. */
 	const pile = (id: string) => {
@@ -164,12 +172,14 @@
 	// Lit lines last, on top of the others.
 	const order = (lines: Drawn[]) => lines.sort((a, b) => Number(a.hot) - Number(b.hot));
 
+	const lineKind = (e: ProcessEdge) =>
+		e.action === null ? 'start' : hasIcon(e.action, e.severity) ? 'action' : 'contact';
 	const graphLines = $derived.by(() => {
 		const { at, more } = graphAt;
 		const lines = explorer.graph.edges
 			.filter((e) => shown.visible.has(e.from) && shown.visible.has(e.to))
 			.map((e) =>
-				draw(e, graphLine(at.get(e.from)!, at.get(e.to)!, e.action !== null, pile(e.from) > 0))
+				draw(e, graphLine(at.get(e.from)!, at.get(e.to)!, lineKind(e), pile(e.from) > 0))
 			);
 		for (const [id, p] of more) {
 			const d = graphMoreLine(at.get(id)!, p, pile(id) > 0);
@@ -430,7 +440,10 @@
 				{@const quiet = explorer.greyQuiet && n.quiet}
 				{@const selected = !preview && n.id === explorer.selected}
 				{@const row = rowText(n, way)}
-				{@const acted = mode === 'list' && !n.findings.length && !!way?.action}
+				{@const tiles = behaviours(n.findings)}
+				{@const wayIcon = !!way?.action && hasIcon(way.action, way.severity)}
+				{@const acted = mode === 'list' && !n.findings.length && wayIcon}
+				{@const reached = n.protocol ?? n.contact}
 				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 				<div
 					class="node"
@@ -518,16 +531,15 @@
 					</span>
 
 					{#if graphMode}
-						{#if n.sample || n.tags.length || n.findings.length || n.protocol}
+						{#if n.sample || n.tags.length || tiles.length || reached}
 							<span class="effects">
 								{#if n.sample}<span class="tag">Sample</span>{/if}
 								{#each n.tags as tag (tag)}<span class="tag">{tag}</span>{/each}
-								{#each n.findings.slice(0, tileLimit) as f, i (i)}
-									<FindingTile kind={f.kind} severity={f.severity} title={f.label} />
+								{#each tiles.slice(0, tileLimit) as t (t.kind)}
+									<FindingTile kind={t.kind} severity={t.severity} title={t.title} />
 								{/each}
-								{#if n.findings.length > tileLimit}<span>+{n.findings.length - tileLimit}</span
-									>{/if}
-								{n.protocol ?? ''}
+								{#if tiles.length > tileLimit}<span>+{tiles.length - tileLimit}</span>{/if}
+								{reached ?? ''}
 							</span>
 						{/if}
 					{:else}
@@ -538,16 +550,16 @@
 									findingsX -
 									(mode === 'list' ? 90 : 150)}px"
 							>
-								<span class="tiles">
-									{#each n.findings.slice(0, tileLimit) as f, i (i)}
-										<FindingTile kind={f.kind} severity={f.severity} title={f.label} />
+								<span class="tiles" class:iconless={!anyIcon}>
+									{#each tiles.slice(0, tileLimit) as t (t.kind)}
+										<FindingTile kind={t.kind} severity={t.severity} title={t.title} />
 									{/each}
 									{#if acted}
 										<FindingTile kind={way!.action!} severity={way!.severity} title={way!.verb} />
 									{/if}
 								</span>
-								{#if mode === 'tree' && n.findings.length > tileLimit}
-									<span>+{n.findings.length - tileLimit}</span>
+								{#if mode === 'tree' && tiles.length > tileLimit}
+									<span>+{tiles.length - tileLimit}</span>
 								{/if}
 								{#if mode === 'list'}
 									<span class="words" class:muted={row.quiet}>{row.text}</span>
@@ -556,8 +568,8 @@
 							</span>
 						{/if}
 						<span class="right" style="left: {rightX - p.x}px">
-							{#if mode === 'tree' && way?.action}
-								<FindingTile kind={way.action} severity={way.severity} />
+							{#if mode === 'tree' && wayIcon}
+								<FindingTile kind={way!.action!} severity={way!.severity} />
 							{/if}
 							{rightText(n, way)}
 						</span>
@@ -899,7 +911,7 @@
 		top: -10px;
 		transform: none;
 	}
-	.list .tiles {
+	.list .tiles:not(.iconless) {
 		width: 68px;
 	}
 	/* Words fade in once the shapes are on their way. */
