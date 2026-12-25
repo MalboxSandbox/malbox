@@ -241,6 +241,17 @@ function readSeverity(v: string | undefined): ProcessSeverity | null {
 	return null;
 }
 
+/** What a script host was told to hide, read off its command line. */
+function hiddenBy(command: string | null): string | null {
+	if (!command) return null;
+	const how = [
+		/\s-w(in(dowstyle)?)?\s+(hidden|1)\b/i.test(command) && 'hidden window',
+		/\s-e(p|x\w*)\s+(bypass|unrestricted)\b/i.test(command) && 'policy bypass',
+		/\s-e(nc?|ncodedcommand)?\s+[a-z0-9+/=]{16,}/i.test(command) && 'encoded command'
+	].filter((x) => x !== false);
+	return how.length ? sentence(how.join(', ')) : null;
+}
+
 const PID = /\(PID\s+(\d+)\)/i;
 const LOOKS_LIKE_PROCESS = /\.\w{2,4}(\s|$)|\(PID\s+\d+\)/i;
 
@@ -522,14 +533,15 @@ export function buildProcessGraph(
 			});
 		}
 		if (technique) {
-			const kind = kindFromTechnique(technique) ?? 'other';
+			const hidden = /^T1059/.test(technique) ? hiddenBy(command) : null;
+			const kind = hidden ? 'hidden' : (kindFromTechnique(technique) ?? 'other');
 			const same = findings.find((f) => f.kind === kind);
 			if (same) same.technique = technique;
 			else {
 				findings.push({
 					kind,
 					severity: DEFAULT_SEVERITY[kind] ?? verdict,
-					label: techniqueLabel(technique, kind),
+					label: hidden ?? techniqueLabel(technique, kind),
 					target: null,
 					technique
 				});

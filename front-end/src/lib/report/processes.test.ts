@@ -55,7 +55,23 @@ describe('buildProcessGraph', () => {
 		expect(node(demo, '3312').findings).toMatchObject([
 			{ label: 'Packed', technique: 'T1027.002' }
 		]);
-		expect(node(demo, '4388').findings[0]).toMatchObject({ label: 'PowerShell' });
+		expect(node(demo, '4388').findings).toMatchObject([
+			{ kind: 'hidden', label: 'Hidden window, policy bypass', technique: 'T1059.001' },
+			{ kind: 'download', technique: 'T1105' }
+		]);
+	});
+
+	it('names a script host by its technique when nothing on its command line hides', () => {
+		const g = buildProcessGraph(
+			[
+				{
+					label: 'powershell.exe (PID 1)',
+					meta: { technique: 'T1059.001', commandline: 'powershell.exe -File a.ps1' }
+				}
+			],
+			{ techniques: new Map([['T1059.001', 'PowerShell']]) }
+		);
+		expect(node(g, '1').findings).toMatchObject([{ kind: 'other', label: 'PowerShell' }]);
 	});
 
 	it('does not count ordinary contact as a finding', () => {
