@@ -79,6 +79,9 @@ pub(crate) struct ArtifactInfo {
     pub state: String,
     /// Why the artifact was not analyzed, if dropped.
     pub drop_reason: Option<String>,
+    /// Index of the task's artifact rule that decided the artifact, if any.
+    #[serde(default)]
+    pub artifact_rule: Option<i16>,
     /// Display name of the artifact.
     pub name: String,
     /// Relation to its parent artifact.

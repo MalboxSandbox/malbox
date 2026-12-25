@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Write};
+use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(
@@ -126,9 +127,13 @@ struct SubmitArgs {
     /// Never detonate (host analysis only)
     #[arg(long)]
     no_detonate: bool,
-    /// Which child artifacts may be detonated
+    /// Shortcut for a final catch-all rule: none = never, all = profile
     #[arg(long, value_parser = ["extracted", "none", "all"])]
     detonate_children: Option<String>,
+    /// JSON file holding an array of artifact rules (the submission's `artifact_rules`
+    /// parameter); checked before --pick / --detonate-children
+    #[arg(long)]
+    artifact_rules: Option<PathBuf>,
     /// Maximum number of detonations for this task
     #[arg(long)]
     max_detonations: Option<u32>,
@@ -141,8 +146,9 @@ struct SubmitArgs {
     /// Password to try on encrypted content (repeatable)
     #[arg(long = "password")]
     passwords: Vec<String>,
-    /// Archive member to detonate, as a glob over its full path or base name (repeatable)
-    #[arg(long = "pick")]
+    /// Detonate only artifacts whose name matches (repeatable); shortcut for a submission rule
+    /// plus a final never rule
+    #[arg(long = "pick", conflicts_with = "detonate_children")]
     pick: Vec<String>,
     /// Detonate files without their archive siblings
     #[arg(long)]
@@ -466,6 +472,9 @@ fn render_tree(tree: &TaskTree) -> Vec<String> {
         if let Some(r) = &a.drop_reason {
             let _ = write!(line, " ({r})");
         }
+        if let Some(n) = a.artifact_rule {
+            let _ = write!(line, " (rule {})", i32::from(n) + 1);
+        }
         lines.push(line);
         for j in tree.jobs.iter().filter(|j| j.artifact_id == id) {
             let mut job_line = format!("{indent}  - #{} {} {}", j.id, j.analyzer, j.state);
@@ -493,8 +502,9 @@ fn build_params(args: &SubmitArgs) -> Result<Option<serde_json::Value>> {
     if args.no_detonate {
         params.insert("detonate".into(), "never".into());
     }
-    if let Some(mode) = &args.detonate_children {
-        params.insert("detonate_children".into(), mode.clone().into());
+    let rules = artifact_rules(args)?;
+    if !rules.is_empty() {
+        params.insert("artifact_rules".into(), rules.into());
     }
     if let Some(n) = args.max_detonations {
         params.insert("max_detonations".into(), n.into());
@@ -509,12 +519,6 @@ fn build_params(args: &SubmitArgs) -> Result<Option<serde_json::Value>> {
         params.insert(
             "initial_data".into(),
             serde_json::json!({ "passwords": args.passwords }),
-        );
-    }
-    if !args.pick.is_empty() {
-        params.insert(
-            "detonation".into(),
-            serde_json::json!({ "pick": args.pick }),
         );
     }
     if args.detonate_alone {
@@ -536,6 +540,38 @@ fn build_params(args: &SubmitArgs) -> Result<Option<serde_json::Value>> {
         params.insert("plugin_params".into(), serde_json::to_value(plugin_params)?);
     }
     Ok((!params.is_empty()).then_some(serde_json::Value::Object(params)))
+}
+
+/// `params.artifact_rules` from the flags: the `--artifact-rules` file's
+/// rules, then the `--pick` and `--detonate-children` shortcuts.
+fn artifact_rules(args: &SubmitArgs) -> Result<Vec<serde_json::Value>> {
+    let mut rules: Vec<serde_json::Value> = match &args.artifact_rules {
+        Some(path) => {
+            let text = std::fs::read_to_string(path).map_err(|e| {
+                CliError::InvalidArgument(format!(
+                    "cannot read --artifact-rules {}: {e}",
+                    path.display()
+                ))
+            })?;
+            serde_json::from_str(&text).map_err(|e| {
+                CliError::InvalidArgument(format!(
+                    "--artifact-rules must hold a JSON array of rules: {e}"
+                ))
+            })?
+        }
+        None => Vec::new(),
+    };
+    let catch_all = |detonate: &str| serde_json::json!({"match": {}, "detonate": detonate});
+    if !args.pick.is_empty() {
+        rules.push(serde_json::json!({"match": {"name": args.pick}, "detonate": "submission"}));
+        rules.push(catch_all("never"));
+    }
+    match args.detonate_children.as_deref() {
+        Some("none") => rules.push(catch_all("never")),
+        Some("all") => rules.push(catch_all("profile")),
+        _ => {}
+    }
+    Ok(rules)
 }
 
 fn parse_param(raw: &str) -> Result<(String, String, serde_json::Value)> {
@@ -591,6 +627,7 @@ mod tests {
             mime: "text/plain".into(),
             state: state.into(),
             drop_reason: None,
+            artifact_rule: None,
             name: name.into(),
             relation: relation.into(),
             verdict: None,
@@ -616,11 +653,22 @@ mod tests {
             artifacts: vec![
                 artifact(1, "root", "sample.zip", "done"),
                 artifact(2, "extracted", "test-sample.sh", "done"),
+                ArtifactInfo {
+                    drop_reason: Some("discarded".into()),
+                    artifact_rule: Some(0),
+                    ..artifact(3, "extracted", "logo.png", "dropped")
+                },
             ],
-            edges: vec![EdgeInfo {
-                parent_artifact_id: 1,
-                child_artifact_id: 2,
-            }],
+            edges: vec![
+                EdgeInfo {
+                    parent_artifact_id: 1,
+                    child_artifact_id: 2,
+                },
+                EdgeInfo {
+                    parent_artifact_id: 1,
+                    child_artifact_id: 3,
+                },
+            ],
             jobs: vec![
                 job(10, 1, "x", "completed", 0),
                 job(11, 2, "linux-dev", "completed", 3),
@@ -633,6 +681,7 @@ mod tests {
                 "  - #10 x completed",
                 "  extracted test-sample.sh [text/plain] done",
                 "    - #11 linux-dev completed (3 logs)",
+                "  extracted logo.png [text/plain] dropped (discarded) (rule 1)",
             ]
         );
     }
@@ -667,7 +716,10 @@ mod tests {
         assert_eq!(
             build_params(&args).unwrap(),
             Some(serde_json::json!({
-                "detonation": {"pick": ["*.exe"]},
+                "artifact_rules": [
+                    {"match": {"name": ["*.exe"]}, "detonate": "submission"},
+                    {"match": {}, "detonate": "never"},
+                ],
                 "detonate_alone": true,
                 "plugin_params": {"host-archive-extractor": {
                     "continue_after_extract": true,
@@ -688,6 +740,18 @@ mod tests {
             build_params(&args).unwrap(),
             Some(serde_json::json!({
                 "plugin_params": {"host-archive-extractor": {"continue_after_extract": false}},
+            }))
+        );
+    }
+
+    #[test]
+    fn detonate_children_all_is_a_profile_catch_all() {
+        let args = SubmitArgs::try_parse_from(["submit", "kit.zip", "--detonate-children", "all"])
+            .unwrap();
+        assert_eq!(
+            build_params(&args).unwrap(),
+            Some(serde_json::json!({
+                "artifact_rules": [{"match": {}, "detonate": "profile"}],
             }))
         );
     }
