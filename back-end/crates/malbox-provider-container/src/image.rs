@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use tracing::info;
 
 use crate::error::tolerate;
-use crate::{BASE_REPO, ContainerError, ContainerProvider};
+use crate::{BASE_REPO, ContainerError, ContainerProvider, NO_INSPECT_OPTIONS};
 
 impl ContainerProvider {
     /// Ensure the archive at `path` is loaded and return its image reference.
@@ -36,7 +36,12 @@ impl ContainerProvider {
         let tag = hex::encode(hasher.finalize())[..16].to_string();
         let reference = format!("{BASE_REPO}:{tag}");
 
-        if tolerate(docker.inspect_image(&reference).await, &[404])?.is_some() {
+        if tolerate(
+            docker.inspect_image(&reference, NO_INSPECT_OPTIONS).await,
+            &[404],
+        )?
+        .is_some()
+        {
             return Ok(reference);
         }
 

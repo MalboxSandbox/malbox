@@ -47,6 +47,10 @@ pub(crate) const SNAPSHOT_REPO: &str = "malbox-snapshot";
 /// Repository for loaded base image archives.
 pub(crate) const BASE_REPO: &str = "malbox-base";
 
+/// `inspect_image` with the engine's default options; names the type the
+/// `None` stands for.
+pub(crate) const NO_INSPECT_OPTIONS: Option<bollard::query_parameters::InspectImageOptions> = None;
+
 /// Container provider (Docker/Podman Engine API).
 pub struct ContainerProvider {
     /// Un-negotiated client built by [`ContainerProvider::new`].

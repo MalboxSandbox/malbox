@@ -13,8 +13,8 @@ use tracing::info;
 use crate::error::{status, tolerate};
 use crate::spec::read_spec;
 use crate::{
-    ContainerError, ContainerProvider, LABEL_MACHINE, LABEL_SNAPSHOT_NAME, SNAPSHOT_REPO,
-    container_name,
+    ContainerError, ContainerProvider, LABEL_MACHINE, LABEL_SNAPSHOT_NAME, NO_INSPECT_OPTIONS,
+    SNAPSHOT_REPO, container_name,
 };
 
 impl ContainerProvider {
@@ -86,7 +86,12 @@ impl ContainerProvider {
         snapshot: &SnapshotId,
     ) -> Result<(), ContainerError> {
         let docker = self.docker().await?;
-        if tolerate(docker.inspect_image(&snapshot.0).await, &[404])?.is_none() {
+        if tolerate(
+            docker.inspect_image(&snapshot.0, NO_INSPECT_OPTIONS).await,
+            &[404],
+        )?
+        .is_none()
+        {
             return Err(ContainerError::NotFound(format!(
                 "snapshot '{}' not found",
                 snapshot.0

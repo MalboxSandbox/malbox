@@ -6,6 +6,7 @@ use bollard::query_parameters::CreateImageOptions;
 use futures::TryStreamExt;
 use tracing::info;
 
+use crate::NO_INSPECT_OPTIONS;
 use crate::error::ContainerError;
 use crate::error::tolerate;
 
@@ -76,7 +77,12 @@ impl Engine {
     /// Fails when a `localhost/` image is missing, the pull fails, or the
     /// engine reports neither a matching digest nor an id.
     pub(crate) async fn ensure_image(&self, reference: &str) -> Result<String, ContainerError> {
-        if let Some(image) = tolerate(self.docker.inspect_image(reference).await, &[404])? {
+        if let Some(image) = tolerate(
+            self.docker
+                .inspect_image(reference, NO_INSPECT_OPTIONS)
+                .await,
+            &[404],
+        )? {
             return pinned_reference(reference, &image);
         }
         if reference.starts_with("localhost/") {
@@ -107,7 +113,10 @@ impl Engine {
             }
         }
 
-        let image = self.docker.inspect_image(reference).await?;
+        let image = self
+            .docker
+            .inspect_image(reference, NO_INSPECT_OPTIONS)
+            .await?;
         pinned_reference(reference, &image)
     }
 }

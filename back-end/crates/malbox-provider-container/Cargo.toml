@@ -16,7 +16,7 @@ hex.workspace = true
 uuid.workspace = true
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["io"] }
-bollard = "0.21"
+bollard = "0.22"
 bytes = "1"
 tar = "0.4"
 

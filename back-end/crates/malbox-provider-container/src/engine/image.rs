@@ -6,6 +6,7 @@ use bollard::Docker;
 use bollard::query_parameters::ImportImageOptions;
 use futures::TryStreamExt;
 
+use crate::NO_INSPECT_OPTIONS;
 use crate::error::ContainerError;
 
 /// Load the image archive at `path` and return the loaded image reference.
@@ -42,7 +43,7 @@ pub(crate) async fn import_archive(docker: &Docker, path: &Path) -> Result<Strin
 ///
 /// Fails when the engine cannot inspect `image`.
 pub(crate) async fn volumes(docker: &Docker, image: &str) -> Result<Vec<String>, ContainerError> {
-    let inspect = docker.inspect_image(image).await?;
+    let inspect = docker.inspect_image(image, NO_INSPECT_OPTIONS).await?;
     Ok(inspect.config.and_then(|c| c.volumes).unwrap_or_default())
 }
 

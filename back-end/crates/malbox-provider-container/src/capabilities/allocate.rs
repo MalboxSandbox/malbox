@@ -46,7 +46,14 @@ fn map_state(state: Option<ContainerSummaryStateEnum>) -> MachineState {
             MachineState::Stopping
         }
         Some(ContainerSummaryStateEnum::DEAD) => MachineState::Failed,
-        _ => MachineState::Stopped,
+        // Podman reports `stopped` between stopping and cleanup.
+        Some(
+            ContainerSummaryStateEnum::STOPPED
+            | ContainerSummaryStateEnum::EXITED
+            | ContainerSummaryStateEnum::CREATED
+            | ContainerSummaryStateEnum::EMPTY,
+        )
+        | None => MachineState::Stopped,
     }
 }
 
@@ -355,6 +362,17 @@ mod tests {
             table.insert((*key).to_string(), entry.clone());
         }
         value
+    }
+
+    #[test]
+    fn podman_stopped_container_lists_as_stopped() {
+        // Podman's compat API reports `stopped` while a container shuts
+        // down; one such container must not fail the whole listing.
+        let summaries: Vec<bollard::models::ContainerSummary> =
+            serde_json::from_str(r#"[{"Id":"a","State":"stopped"},{"Id":"b","State":"running"}]"#)
+                .expect("a Podman container list decodes");
+        let states: Vec<MachineState> = summaries.into_iter().map(|c| map_state(c.state)).collect();
+        assert_eq!(states, [MachineState::Stopped, MachineState::Running]);
     }
 
     #[test]
