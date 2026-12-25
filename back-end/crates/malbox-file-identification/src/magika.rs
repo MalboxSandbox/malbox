@@ -29,6 +29,39 @@ const NEVER_DECIDE: [&str; 13] = [
     "unsupported",
 ];
 
+/// Leading bytes a label of a format with a fixed signature needs; without
+/// them the label is not taken. Magika takes some compressed or encrypted
+/// data, which has no structure of its own, for such formats: a raw DEFLATE
+/// stream for a cabinet, for example. Zip-based labels are not listed: a zip
+/// archive stays readable with data in front of it.
+const SIGNATURES: &[(&str, &[&[u8]])] = &[
+    ("cab", &[b"MSCF"]),
+    ("sevenzip", &[b"7z\xBC\xAF\x27\x1C"]),
+    ("rar", &[b"Rar!\x1A\x07"]),
+    ("gzip", &[b"\x1F\x8B"]),
+    ("bzip", &[b"BZh"]),
+    ("bzip3", &[b"BZ3v1"]),
+    ("xz", &[b"\xFD7zXZ\x00"]),
+    ("zst", &[b"\x28\xB5\x2F\xFD"]),
+    ("lz", &[b"LZIP"]),
+    ("lz4", &[b"\x04\x22\x4D\x18"]),
+    ("unixcompress", &[b"\x1F\x9D"]),
+    ("ar", &[b"!<arch>\n"]),
+    ("deb", &[b"!<arch>\n"]),
+    ("rpm", &[b"\xED\xAB\xEE\xDB"]),
+    ("msi", &[b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"]),
+    ("wim", &[b"MSWIM\x00\x00\x00"]),
+];
+
+/// Whether `data` starts with a signature `label` needs; true for labels
+/// that need none.
+pub(crate) fn has_signature(label: &str, data: &[u8]) -> bool {
+    SIGNATURES
+        .iter()
+        .find(|(name, _)| *name == label)
+        .is_none_or(|(_, signatures)| signatures.iter().any(|s| data.starts_with(s)))
+}
+
 /// Groups whose labels map to `<group>/<label>` when no table names them.
 const GENERIC_GROUPS: [&str; 7] = [
     "code",
@@ -190,5 +223,25 @@ mod tests {
         );
         assert_eq!(resolve(&p("txt", "text"), &BTreeMap::new()), None);
         assert_eq!(resolve(&p("ini", "text"), &BTreeMap::new()), None);
+    }
+
+    #[test]
+    fn container_labels_need_their_signature() {
+        // A raw DEFLATE stream (Costura's resource format) Magika took for a
+        // cabinet.
+        let deflate = b"\xed\x57\x7b\x6c\x14\xc7\x19\xff\xd6\x67\x3b\x67";
+        assert!(!has_signature("cab", deflate));
+        assert!(has_signature("cab", b"MSCF\0\0\0\0"));
+        assert!(!has_signature("sevenzip", b""));
+        // Labels without a fixed leading signature are left to the model.
+        assert!(has_signature("zip", deflate));
+        assert!(has_signature("tar", deflate));
+        assert!(has_signature("powershell", deflate));
+        for (label, _) in SIGNATURES {
+            assert!(
+                magika::ContentType::from_label(label).is_some(),
+                "`{label}` is not a Magika label"
+            );
+        }
     }
 }

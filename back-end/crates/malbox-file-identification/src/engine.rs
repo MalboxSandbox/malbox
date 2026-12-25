@@ -189,6 +189,17 @@ fn magika_stage(
     }
     match magika.identify(data) {
         Ok(prediction) => {
+            if !magika::has_signature(prediction.label, data) {
+                // Its MIME type names the same format: not used either.
+                run.note(
+                    Stage::Magika,
+                    format!(
+                        "label {} (rejected: the {} signature is missing)",
+                        prediction.label, prediction.label
+                    ),
+                );
+                return None;
+            }
             match magika::resolve(&prediction, &snapshot.config.magika_labels) {
                 Some((t, source)) => run.decide(
                     Stage::Magika,
