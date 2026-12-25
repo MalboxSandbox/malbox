@@ -133,12 +133,17 @@ pub trait SessionHandler: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Vec<u8>> + Send>>;
 }
 
+/// A guest plugin's READY: the jobs it reports, or the error it sends in
+/// place of READY when it cannot observe.
+pub type ReadyAnswer = std::result::Result<malbox_plugin_core::jobs::PluginJobs, String>;
+
 /// Per-run observers of a task execution.
 #[derive(Default)]
 pub struct TaskObservers {
-    /// Fires on the plugin's first READY message with the jobs it reports.
-    /// Only guest plugins send READY; host runtimes drop it.
-    pub ready: Option<oneshot::Sender<malbox_plugin_core::jobs::PluginJobs>>,
+    /// Fires on the plugin's first READY message, or on the error a guest
+    /// plugin sends in its place. Only guest plugins send READY; host
+    /// runtimes drop it.
+    pub ready: Option<oneshot::Sender<ReadyAnswer>>,
     /// Receives every progress update the plugin reports during the run.
     pub progress: Option<ProgressSink>,
     /// Receives every session event the plugin publishes during the run.

@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use serde_json::json;
 use tokio::sync::Notify;
 
+use malbox_plugin_core::jobs::PluginJobs;
 use malbox_plugin_manager::discovery::types::PluginId;
 use malbox_plugin_manager::manager::handle::SessionHandler;
 use malbox_plugin_transport::session::SessionResponse;
@@ -263,6 +264,8 @@ struct FakeStarter {
     creators: BTreeSet<String>,
     /// Plugins declaring `[detonation] attach = "required"`.
     attach_required: Vec<&'static str>,
+    /// Plugins whose READY reports a failure: name, error.
+    failing: Vec<(&'static str, String)>,
 }
 
 /// A report with one section called `boot<n>`.
@@ -311,12 +314,18 @@ impl GuestStarter for FakeStarter {
                 if self.late.contains(name) {
                     // Keep the sender alive: READY never comes.
                     std::mem::forget(ready_tx);
+                } else if let Some((_, error)) =
+                    self.failing.iter().find(|(plugin, _)| plugin == name)
+                {
+                    ready_tx
+                        .send(Err(error.clone()))
+                        .expect("ready receiver alive");
                 } else {
                     let mut jobs = PluginJobs::default();
                     if self.creators.contains(*name) {
                         jobs.jobs.insert(PluginJob::CreateProcess);
                     }
-                    ready_tx.send(jobs).expect("ready receiver alive");
+                    ready_tx.send(Ok(jobs)).expect("ready receiver alive");
                 }
                 let stopped = Arc::new(Notify::new());
                 let outputs = if self.reports {
@@ -349,6 +358,7 @@ impl GuestStarter for FakeStarter {
                         launch_hangs: self.hung_creators.contains(name),
                     }),
                     ready,
+                    failed: None,
                     task,
                 }
             })
@@ -406,6 +416,8 @@ struct Scenario {
     hung_creators: Vec<&'static str>,
     /// Guest plugins declaring `[detonation] attach = "required"`.
     attach_required: Vec<&'static str>,
+    /// Guest plugins whose READY reports a failure: name, error.
+    failing: Vec<(&'static str, String)>,
     /// Variant store and build preset of the snapshot guest profile.
     variants: Option<(Arc<VariantStore>, String)>,
     timeout_secs: u64,
@@ -432,6 +444,7 @@ impl Scenario {
             reports: false,
             hung_creators: Vec::new(),
             attach_required: Vec::new(),
+            failing: Vec::new(),
             variants: None,
             timeout_secs: 60,
             cancel: CancellationToken::new(),
@@ -485,6 +498,7 @@ impl Scenario {
                 .map(ToString::to_string)
                 .collect(),
             attach_required: self.attach_required,
+            failing: self.failing,
         };
         let clock = Instant::now();
         let result = run(SessionInputs {
@@ -647,6 +661,77 @@ async fn required_attach_failure_kills_the_sample_and_fails_the_launch() {
         "{:?}",
         out.timeline()
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn required_plugin_that_failed_to_start_fails_the_launch_before_the_guest_changes() {
+    let mut launch = plan(&["s.bin"]);
+    launch.prepare = vec![Action::Exec {
+        argv: vec!["setup".into()],
+        timeout_secs: 5,
+    }];
+    let mut scenario = Scenario::new(Ok(launch));
+    scenario.guests = vec![("mon", Created::Ok), ("cape", Created::Ok)];
+    scenario.attach_required = vec!["cape"];
+    scenario.failing = vec![("cape", "analyzer did not arm".into())];
+    let out = scenario.run().await;
+
+    assert!(!out.logged("exec setup"), "{:?}", out.log);
+    assert!(!out.logged("create s.bin"), "{:?}", out.log);
+    assert_eq!(
+        out.result.launch_error.as_deref(),
+        Some("cape failed to start: analyzer did not arm")
+    );
+    assert!(
+        out.timeline()
+            .contains(&"ready: cape failed to start: analyzer did not arm".to_string()),
+        "{:?}",
+        out.timeline()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_required_plugin_fails_the_launch_instead_of_missing_the_sample() {
+    let mut scenario = Scenario::new(Ok(plan(&["s.bin"])));
+    scenario.attach_required = vec!["mon"];
+    scenario.late = vec!["mon"];
+    let out = scenario.run().await;
+
+    assert!(!out.logged("create s.bin"), "{:?}", out.log);
+    assert_eq!(
+        out.result.launch_error.as_deref(),
+        Some("mon failed to start: not ready within 60 s")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn long_start_failures_are_clipped_for_the_timeline_and_launch_error() {
+    let mut scenario = Scenario::new(Ok(plan(&["s.bin"])));
+    scenario.attach_required = vec!["mon"];
+    scenario.failing = vec![("mon", "é".repeat(400))];
+    let out = scenario.run().await;
+
+    let error = out.result.launch_error.as_deref().expect("launch error");
+    let why = error.strip_prefix("mon failed to start: ").expect("prefix");
+    assert_eq!(why, format!("{}…", "é".repeat(MAX_FAILURE_BYTES / 2)));
+    assert!(
+        out.timeline()
+            .contains(&format!("ready: mon failed to start: {why}")),
+        "{:?}",
+        out.timeline()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn optional_plugin_that_failed_to_start_is_left_out() {
+    let mut scenario = Scenario::new(Ok(plan(&["s.bin"])));
+    scenario.guests = vec![("mon", Created::Ok), ("cape", Created::Ok)];
+    scenario.failing = vec![("cape", "analyzer did not arm".into())];
+    let out = scenario.run().await;
+
+    assert_eq!(out.result.launch_error, None);
+    assert!(out.logged("created mon"), "{:?}", out.log);
+    assert!(!out.logged("created cape"), "{:?}", out.log);
 }
 
 #[tokio::test(start_paused = true)]

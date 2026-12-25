@@ -280,6 +280,8 @@ attach = "required"
 
 If its `SampleCreated` handler returns an error or misses the 10-second deadline, the daemon kills the suspended sample instead of resuming it, and records `kill: pid <pid>: required attach failed` in the detonation timeline. The detonation then stops as a launch failure (`launch failed:`), with the plugin's error, such as `<plugin> did not attach: <error>` or `<plugin> did not attach within 10 s`. With `"optional"`, a failed or late answer is only recorded in the timeline, and the sample resumes.
 
+If the plugin's `DetonationStarted` handler fails, the plugin is left out of the detonation and the timeline records `ready: <plugin> failed to start: <error>`. With `"required"`, the launch then fails before the prepare steps run and before the sample is created, with `<plugin> failed to start: <error>`; the same happens with `not ready within 60 s` when the plugin is not ready within 60 seconds. With `"optional"`, the sample runs without the plugin. The timeline and the launch error keep the first 300 bytes of the plugin's error; the plugin's own error and its guest log keep all of it.
+
 Choose a process creator that reports a PID. Malbox rejects `malbox.exec` before launch when any guest plugin requires attach. Use `malbox.agent` to keep the sample suspended until the handlers finish. A creator that reports a PID but cannot suspend the process allows it to run before monitoring starts.
 
 A host plugin, or a guest plugin with a `helper`, that sets `attach = "required"` is rejected with `[detonation] attach = "required" is only valid for guest plugins without a helper`.

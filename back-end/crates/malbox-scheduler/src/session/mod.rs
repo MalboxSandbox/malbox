@@ -20,9 +20,9 @@ use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_guest::build::VariantStore;
 use malbox_guest::launch::{LaunchOutcome, LaunchSpec, WaitOutcome};
 use malbox_guest::profile::DetonationNames;
-use malbox_plugin_core::jobs::{PluginJob, PluginJobs};
+use malbox_plugin_core::jobs::PluginJob;
 use malbox_plugin_core::manifest::DetonatorCapability;
-use malbox_plugin_manager::manager::handle::{EventSink, PluginEvent, PluginOutput};
+use malbox_plugin_manager::manager::handle::{EventSink, PluginEvent, PluginOutput, ReadyAnswer};
 use malbox_plugin_transport::session::{SessionEvent, SessionRequest};
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
@@ -56,6 +56,9 @@ use crate::capabilities::{self, Controlled};
 pub(crate) const GUEST_READY_TIMEOUT: Duration = Duration::from_mins(1);
 /// How long one plugin may take to acknowledge a created sample.
 const SAMPLE_CREATED_TIMEOUT: Duration = Duration::from_secs(10);
+/// Most bytes of a guest plugin's start failure kept for the timeline and
+/// the launch error; the plugin's own error and log keep all of it.
+const MAX_FAILURE_BYTES: usize = 300;
 
 /// The sample's root process as its creator reported it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,8 +98,13 @@ pub(crate) struct RunningGuest {
     /// answer fails the launch.
     pub(crate) attach_required: bool,
     pub(crate) control: Box<dyn GuestControl>,
-    /// Fires on the plugin's READY with the jobs it reports.
-    pub(crate) ready: oneshot::Receiver<PluginJobs>,
+    /// Fires on the plugin's READY with the jobs it reports, or with why
+    /// the plugin cannot observe.
+    pub(crate) ready: oneshot::Receiver<ReadyAnswer>,
+    /// Why the plugin does not observe: its READY reported a failure, or it
+    /// requires attach and was not ready in time. It is then left out of the
+    /// detonation.
+    pub(crate) failed: Option<String>,
     /// The plugin's task; ends after `stop` or its own timeout.
     pub(crate) task: JoinHandle<GuestResult>,
 }
@@ -280,6 +288,16 @@ fn helper_output<T: serde::de::DeserializeOwned>(out: &ExecOut) -> Result<T, Str
         .find(|line| !line.trim().is_empty())
         .ok_or("the helper printed no result")?;
     serde_json::from_str(line.trim()).map_err(|e| format!("unreadable helper result {line:?}: {e}"))
+}
+
+/// `text` cut to at most [`MAX_FAILURE_BYTES`] bytes on a char boundary,
+/// marked with `…` when cut.
+fn clip(mut text: String) -> String {
+    if text.len() > MAX_FAILURE_BYTES {
+        text.truncate(text.floor_char_boundary(MAX_FAILURE_BYTES));
+        text.push('…');
+    }
+    text
 }
 
 /// Sleep until `at`; forever when there is nothing to wait for.
@@ -500,8 +518,12 @@ impl Session<'_> {
         if let Some(e) = self.plan_error.clone() {
             return Ok(Some(e));
         }
-        // Resolve the creator before the prepare steps change the guest: a
-        // creator lacking a capability the package needs is refused up front.
+        // Refuse before the prepare steps change the guest: a plugin whose
+        // attach the sample requires is not observing, or the creator lacks
+        // a capability the package needs.
+        if let Some(refused) = self.unstarted_attach() {
+            return Ok(Some(refused));
+        }
         if let Err(e) = self.creator() {
             return Ok(Some(e));
         }
@@ -522,7 +544,7 @@ impl Session<'_> {
 
     /// Wait for every guest plugin's READY and every host plugin's `Ready`,
     /// up to [`GUEST_READY_TIMEOUT`] in total; the detonation goes ahead
-    /// without the ones that are late.
+    /// without the ones that are late or failed.
     async fn wait_ready(&mut self) {
         let deadline = self.wait_guests_ready().await;
         self.open_gate(deadline).await;
@@ -534,7 +556,7 @@ impl Session<'_> {
         let deadline = Instant::now() + GUEST_READY_TIMEOUT;
         // Each READY fires once: take the receivers so the inbox can be
         // served while waiting for them.
-        let mut pending: Vec<oneshot::Receiver<PluginJobs>> = self
+        let mut pending: Vec<oneshot::Receiver<ReadyAnswer>> = self
             .guests
             .iter_mut()
             .map(|guest| std::mem::replace(&mut guest.ready, oneshot::channel().1))
@@ -544,7 +566,7 @@ impl Session<'_> {
                 let mut ready = Vec::with_capacity(pending.len());
                 for receiver in &mut pending {
                     ready.push(match tokio::time::timeout_at(deadline, receiver).await {
-                        Ok(Ok(jobs)) => Some(jobs),
+                        Ok(Ok(answer)) => Some(answer),
                         _ => None,
                     });
                 }
@@ -554,23 +576,42 @@ impl Session<'_> {
         self.guest_creators = ready
             .iter()
             .enumerate()
-            .filter(|(_, jobs)| {
-                jobs.as_ref()
-                    .is_some_and(|jobs| jobs.jobs.contains(&PluginJob::CreateProcess))
+            .filter(|(_, answer)| {
+                matches!(answer, Some(Ok(jobs)) if jobs.jobs.contains(&PluginJob::CreateProcess))
             })
             .map(|(index, _)| index)
             .collect();
-        for (guest, ready) in self.guests.iter().zip(ready) {
-            if ready.is_some() {
-                self.timeline.push("ready", guest.name.clone());
-            } else {
-                warn!(
-                    task_id = self.task_id,
-                    plugin = %guest.name,
-                    "guest plugin not ready, launching without it"
-                );
-                self.timeline
-                    .error("ready", format!("{} not ready", guest.name));
+        for (guest, ready) in self.guests.iter_mut().zip(ready) {
+            match ready {
+                Some(Ok(_)) => self.timeline.push("ready", guest.name.clone()),
+                Some(Err(e)) => {
+                    warn!(
+                        task_id = self.task_id,
+                        plugin = %guest.name,
+                        error = %e,
+                        "guest plugin failed to start"
+                    );
+                    let e = clip(e);
+                    self.timeline
+                        .error("ready", format!("{} failed to start: {e}", guest.name));
+                    guest.failed = Some(e);
+                }
+                None => {
+                    warn!(
+                        task_id = self.task_id,
+                        plugin = %guest.name,
+                        "guest plugin not ready, launching without it"
+                    );
+                    self.timeline
+                        .error("ready", format!("{} not ready", guest.name));
+                    // Still busy setting up, it could not attach either.
+                    if guest.attach_required {
+                        guest.failed = Some(format!(
+                            "not ready within {} s",
+                            GUEST_READY_TIMEOUT.as_secs()
+                        ));
+                    }
+                }
             }
         }
         deadline
@@ -728,6 +769,15 @@ impl Session<'_> {
             .map(|need| capabilities::refusal(name, &plan.package, need))
     }
 
+    /// Why the sample must not run: a plugin whose attach it requires failed
+    /// to start, so the sample would run unobserved by it.
+    fn unstarted_attach(&self) -> Option<String> {
+        self.guests.iter().find_map(|guest| {
+            let why = guest.failed.as_deref().filter(|_| guest.attach_required)?;
+            Some(format!("{} failed to start: {why}", guest.name))
+        })
+    }
+
     /// Handle everything already in the inbox, so what arrived earlier is
     /// numbered before what the session publishes next.
     fn drain_inbox(&mut self) {
@@ -752,7 +802,15 @@ impl Session<'_> {
 
     /// Create the sample process: launch (suspended where the creator
     /// can), tell every plugin the PID, then resume.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the launch steps read best top to bottom in one place"
+    )]
     async fn launch(&mut self, mut spec: LaunchSpec) -> Result<SampleProcess, String> {
+        // Also reached from a runner's launch request.
+        if let Some(refused) = self.unstarted_attach() {
+            return Err(refused);
+        }
         let detonator = self.creator()?;
         spec.suspended = !matches!(detonator, Detonator::Exec);
         // Wrapping plugins run the sample under their own program.
@@ -978,7 +1036,9 @@ impl Session<'_> {
     /// answer in time, joined; the sample must then not run.
     async fn announce(&mut self, sample: &SampleProcess, seq: u64) -> Result<(), String> {
         let deadline = Instant::now() + SAMPLE_CREATED_TIMEOUT;
-        let answers = futures::future::join_all(self.guests.iter().map(|guest| async move {
+        // A plugin that failed to start does not observe.
+        let observers = self.guests.iter().filter(|guest| guest.failed.is_none());
+        let answers = futures::future::join_all(observers.map(|guest| async move {
             let answer =
                 tokio::time::timeout_at(deadline, guest.control.sample_created(sample)).await;
             (guest.name.as_str(), guest.attach_required, answer)

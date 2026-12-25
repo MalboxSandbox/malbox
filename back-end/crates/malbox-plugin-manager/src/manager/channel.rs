@@ -241,7 +241,7 @@ where
             ResultKind::Ready => {
                 debug!(plugin = %plugin_id, task_id = result.task_id, "plugin signaled ready");
                 if let Some(tx) = ready.take() {
-                    let _ = tx.send(ready_jobs(plugin_id, &result.data));
+                    let _ = tx.send(Ok(ready_jobs(plugin_id, &result.data)));
                 }
             }
             ResultKind::Event => {
@@ -278,10 +278,12 @@ where
                 outputs.push(output);
             }
             ResultKind::Error => {
-                return Err(ManagerError::Reported(
-                    plugin_id.clone(),
-                    String::from_utf8_lossy(&result.data).into_owned(),
-                ));
+                let message = String::from_utf8_lossy(&result.data).into_owned();
+                // A guest plugin that fails before READY sends this instead.
+                if let Some(tx) = ready.take() {
+                    let _ = tx.send(Err(message.clone()));
+                }
+                return Err(ManagerError::Reported(plugin_id.clone(), message));
             }
         }
 
@@ -418,6 +420,7 @@ mod tests {
         LogEntryStream, PluginService, PluginServiceServer, ResultChunkStream, TaskResultStream,
         guest_server_tls,
     };
+    use tokio::sync::oneshot;
     use tonic::{Request, Response};
 
     const LIMITS: RpcLimits = RpcLimits {
@@ -510,6 +513,36 @@ mod tests {
                     data: serde_json::Value::Null,
                 },
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_error_in_place_of_ready_answers_the_ready_observer() {
+        let (tx, rx) = oneshot::channel();
+        let observers = TaskObservers {
+            ready: Some(tx),
+            ..TaskObservers::default()
+        };
+        let error = proto::TaskResult {
+            task_id: 1,
+            data: b"analyzer did not arm".to_vec(),
+            kind: ResultKind::Error.into(),
+            is_final: true,
+            ..Default::default()
+        };
+        let id = PluginId::new("cape");
+        let mut budget = OutputBudget::new(&id, &LIMITS);
+        let mut stream = tokio_stream::iter([Ok(error)]);
+        let err = collect_stream(&id, &mut stream, observers, &mut budget)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, ManagerError::Reported(_, m) if m == "analyzer did not arm"),
+            "{err}"
+        );
+        assert_eq!(
+            rx.await.expect("ready answered"),
+            Err("analyzer did not arm".to_string())
         );
     }
 

@@ -988,6 +988,7 @@ impl GuestStarter for GuestTasks<'_> {
                     attach_required,
                     control: Box::new(ManagedGuest { task_id, handle }),
                     ready,
+                    failed: None,
                     task,
                 }
             })
