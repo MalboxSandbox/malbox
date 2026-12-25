@@ -225,23 +225,23 @@
 					Submission
 				</div>
 				<div
-					class="flex items-center gap-2.5 rounded-[10px] border border-[var(--color-border)]/60 p-2.5"
+					class="mx-3 flex items-center gap-2 rounded-lg border border-[var(--color-border)]/60 px-2 py-1.5"
 				>
 					<ScoreCircle
 						score={samplePage.score}
 						classification={samplePage.classification}
 						analyzing={samplePage.analyzing}
-						size={36}
+						size={28}
 						showLabel={false}
 					/>
 					<div class="min-w-0">
 						<div
-							class="truncate text-[13px] font-semibold text-[var(--color-text-primary)]"
+							class="truncate text-xs font-semibold text-[var(--color-text-primary)]"
 							title={samplePage.name}
 						>
 							{truncateMiddle(samplePage.name, SIDEBAR_NAME_MAX)}
 						</div>
-						<div class="truncate text-xs text-[var(--color-text-secondary)]">
+						<div class="truncate text-[11px] leading-[14px] text-[var(--color-text-secondary)]">
 							{samplePage.fileLabel}
 						</div>
 					</div>
