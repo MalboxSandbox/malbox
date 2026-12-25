@@ -148,7 +148,8 @@ enum ResultKind {
   RESULT_KIND_READY = 2;
   RESULT_KIND_RESULT_REF = 3;
   RESULT_KIND_EVENT = 4;
-  // The task failed: data is a UTF-8 error message and is_final is true.
+  // The task failed: data is a UTF-8 error message and is_final is true. A
+  // guest plugin that cannot observe sends it in place of READY.
   RESULT_KIND_ERROR = 5;
   // Detonation session event: result_name is the event kind and data is its
   // JSON payload.

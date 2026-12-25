@@ -223,6 +223,27 @@ pub(crate) fn send_final_marker(task_id: i32, result_tx: &ResultSender) {
     }
 }
 
+/// Queue the task's failure: `message` ends the task's stream, in place of
+/// the final marker.
+pub(crate) fn send_error(task_id: i32, message: &str, result_tx: &ResultSender) {
+    let error = TaskResultMessage {
+        task_id,
+        result_name: String::new(),
+        data: message.as_bytes().to_vec(),
+        format: ResultFormat::Unspecified,
+        is_final: true,
+        kind: ResultKind::Error,
+        stash_handle: String::new(),
+        stash_format: ResultFormat::Unspecified,
+        stash_size: 0,
+        artifact: None,
+        log: false,
+    };
+    if result_tx.send(error).is_err() {
+        error!(task_id, "Failed to queue the task error");
+    }
+}
+
 /// Convert a SDK [`LogEntry`] to the protobuf [`LogEntry`](proto::LogEntry) representation.
 fn log_entry_to_proto(entry: LogEntry) -> proto::LogEntry {
     proto::LogEntry {

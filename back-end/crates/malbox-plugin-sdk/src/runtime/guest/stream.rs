@@ -8,7 +8,7 @@
 use crate::context::{Context, ResultSender};
 use crate::event::{DetonationStop, Event};
 use crate::plugin::guest::GuestPlugin;
-use crate::runtime::rpc::send_final_marker;
+use crate::runtime::rpc::{send_error, send_final_marker};
 use crate::stash::ResultStash;
 use malbox_plugin_core::job_config;
 use malbox_plugin_core::jobs::PluginJobs;
@@ -78,7 +78,8 @@ fn send_ready(
 /// The sequence is:
 /// 1. `DetonationStarted` - plugin sets up monitoring
 /// 2. READY with the plugin's jobs, after which the daemon launches the
-///    sample
+///    sample; when the handler failed, its error in place of READY, after
+///    which the plugin only cleans up (`DetonationStopped`)
 /// 3. Wait for a `StopTask` signal or the analysis timeout
 /// 4. `DetonationStopped` - plugin flushes results
 /// 5. Auto-collect artifacts and external logs
@@ -135,18 +136,17 @@ pub(super) fn guest_linear_task<P: GuestPlugin>(
         }
     };
 
-    let started = plugin.on_event(&ctx, &Event::DetonationStarted);
-    // Sent whether or not the handler succeeded so the daemon never waits on
-    // a plugin that will not observe.
-    send_ready(task_id, &PluginJobs::new(plugin.jobs().list()), &proto_tx);
-
-    if let Err(e) = started {
+    if let Err(e) = plugin.on_event(&ctx, &Event::DetonationStarted) {
         warn!(error = %e, "DetonationStarted handler failed");
+        // In place of READY, so the daemon neither waits on nor counts on a
+        // plugin that will not observe. The error ends the task's stream:
+        // what the cleanup below pushes is not collected.
+        send_error(task_id, &e.to_string(), &result_tx);
         deliver(&Event::DetonationStopped(DetonationStop::new("stopped")));
         lock().remove(&task_id);
-        send_final_marker(task_id, &result_tx);
         return;
     }
+    send_ready(task_id, &PluginJobs::new(plugin.jobs().list()), &proto_tx);
 
     info!(timeout_secs = timeout, "Observing sample");
     let reason = match stop_rx.recv_timeout(Duration::from_secs(timeout)) {
@@ -194,4 +194,64 @@ pub(super) fn guest_linear_task<P: GuestPlugin>(
     }
 
     send_final_marker(task_id, &result_tx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::message::ResultKind;
+    use crate::error::SdkError;
+    use crate::stash::StashConfig;
+
+    /// A monitor whose setup fails.
+    struct Unarmed;
+
+    impl GuestPlugin for Unarmed {
+        fn on_event(&self, _ctx: &Context, event: &Event) -> crate::Result<()> {
+            match event {
+                Event::DetonationStarted => Err(SdkError::Plugin("did not arm".into())),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_start_sends_its_error_in_place_of_ready() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (result_tx, mut result_rx) = mpsc::unbounded_channel();
+        let (proto_tx, mut proto_rx) = mpsc::channel(4);
+        let (_stop_tx, stop_rx) = std::sync::mpsc::channel();
+        let off = AutoCollectSection {
+            enabled: false,
+            include: Vec::new(),
+            exclude: Vec::new(),
+            max_file_size: 0,
+            rules: Vec::new(),
+        };
+        let exec = TaskExecution {
+            task_id: 7,
+            sample_path: dir.path().join("sample.exe"),
+            config: HashMap::new(),
+            result_tx,
+            proto_tx,
+            stop_rx,
+            stash: Arc::new(
+                ResultStash::new(dir.path().join("stash"), StashConfig::default()).expect("stash"),
+            ),
+            artifact_dir: dir.path().join("artifacts"),
+            external_log_dir: dir.path().join("logs"),
+            auto_collect_artifacts: off.clone(),
+            auto_collect_external_logs: off,
+            default_timeout: 1,
+        };
+        let contexts = Mutex::new(HashMap::new());
+        guest_linear_task(&Unarmed, exec, &contexts);
+
+        assert!(proto_rx.try_recv().is_err(), "no READY");
+        let error = result_rx.try_recv().expect("the error is queued");
+        assert_eq!(error.kind, ResultKind::Error);
+        assert!(error.is_final);
+        assert_eq!(error.data, b"plugin error: did not arm");
+        assert!(contexts.lock().expect("contexts").is_empty());
+    }
 }
