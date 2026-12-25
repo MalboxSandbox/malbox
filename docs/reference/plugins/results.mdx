@@ -457,10 +457,10 @@ Used by the Table block.
 | Type | Description |
 |------|-------------|
 | `string` | Plain text (default) |
-| `number` | Numeric value, sorted numerically |
+| `number` | Numeric quantity, shown with digit grouping (`122,790`) and sorted numerically |
 | `bool` | Boolean value |
 | `datetime` | ISO 8601 timestamp, displayed in UTC with seconds (e.g. `2026-12-05 08:34:26 UTC`) |
-| `mono` | Monospace text for hashes and paths |
+| `mono` | Monospace text for hashes, paths and identifiers such as PIDs and ports; numbers are shown as is and still sorted numerically |
 | `hex` | `0x…` strings, monospace, sorted numerically and right-aligned |
 | `link` | http(s) reference rendered as an external link. Only for trusted references such as documentation, never for indicators. Values that are not http(s) URLs render as text |
 

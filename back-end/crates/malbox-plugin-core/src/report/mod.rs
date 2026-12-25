@@ -500,8 +500,9 @@ pub struct Column {
     pub key: String,
     /// Human-readable column header.
     pub label: String,
-    /// Rendering type hint: `"string"`, `"number"`, `"bool"`, `"datetime"`
-    /// (ISO 8601, shown in UTC), `"mono"` (monospace text: hashes, paths),
+    /// Rendering type hint: `"string"`, `"number"` (quantities, shown with
+    /// digit grouping), `"bool"`, `"datetime"` (ISO 8601, shown in UTC),
+    /// `"mono"` (monospace text: hashes, paths, identifiers such as PIDs),
     /// `"hex"` (`0x…` values, sorted numerically) or `"link"` (an http(s)
     /// reference rendered as a link; never use it for indicators).
     #[serde(default = "default_column_type")]
