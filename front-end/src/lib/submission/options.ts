@@ -1,5 +1,14 @@
 import type { AvailablePlugins, PluginParameter } from '#lib/api/types.ts';
-import { defaultConfig, parseEnv, type PluginParamValue, type SubmissionConfig } from './config.ts';
+import {
+	analysesMatches,
+	defaultConfig,
+	emptyRule,
+	matchesEverything,
+	parseEnv,
+	type ArtifactRuleConfig,
+	type PluginParamValue,
+	type SubmissionConfig
+} from './config.ts';
 
 export type SectionId = 'environment' | 'plugins' | 'files' | 'analysis' | 'details';
 
@@ -197,20 +206,6 @@ export const OPTIONS: Option[] = [
 		applies: runs
 	}),
 	option({
-		key: 'detonateChildren',
-		section: 'files',
-		label: 'Run files it contains or drops',
-		control: {
-			kind: 'segments',
-			choices: [
-				{ value: 'extracted', label: 'Contained' },
-				{ value: 'all', label: 'Both' },
-				{ value: 'none', label: 'None' }
-			]
-		},
-		applies: runs
-	}),
-	option({
 		key: 'maxDetonations',
 		section: 'files',
 		label: 'Files to run, at most',
@@ -225,13 +220,6 @@ export const OPTIONS: Option[] = [
 		},
 		applies: runs,
 		...nullableNumber
-	}),
-	option({
-		key: 'pick',
-		section: 'files',
-		label: 'Only run files matching',
-		control: { kind: 'list', placeholder: '*.exe', commas: true },
-		applies: (c) => runs(c) && c.detonateChildren !== 'none'
 	}),
 	option({
 		key: 'passwords',
@@ -438,6 +426,12 @@ export function changes(c: SubmissionConfig): Change[] {
 			text: `${name}: off`,
 			reset: (x) => setPluginEnabled(x, kind, name, true)
 		}));
+	const rules: Change[] = c.artifactRules.map((r, i) => ({
+		id: `rule:${i}`,
+		section: 'files',
+		text: `Artifact rule ${i + 1}: ${describeRule(r)}`,
+		reset: (x) => ({ ...x, artifactRules: x.artifactRules.toSpliced(i, 1) })
+	}));
 	const settings: Change[] = Object.entries(c.pluginParams).flatMap(([plugin, params]) =>
 		Object.entries(params).map(([name, value]) => ({
 			id: `${plugin}.${name}`,
@@ -454,6 +448,7 @@ export function changes(c: SubmissionConfig): Change[] {
 		...off('host', c.excludedHost),
 		...settings,
 		...own('files'),
+		...rules,
 		...own('analysis'),
 		...own('details')
 	];
@@ -471,9 +466,47 @@ export const PRESETS: Preset[] = [
 	{
 		id: 'thorough',
 		label: 'Thorough',
-		config: { ...DEFAULTS, deepScan: true, detonateChildren: 'all' }
+		config: {
+			...DEFAULTS,
+			deepScan: true,
+			artifactRules: [{ ...emptyRule(), detonate: 'profile' }]
+		}
 	}
 ];
+
+const DETONATE_TEXT: Record<ArtifactRuleConfig['detonate'], string> = {
+	auto: '',
+	profile: 'profile',
+	submission: 'run with submission settings',
+	never: 'never'
+};
+
+/** A rule in a few words, for example `*.png → discard` or `memdump → analyze with yara`. */
+export function describeRule(r: ArtifactRuleConfig): string {
+	const what = matchesEverything(r)
+		? 'everything'
+		: [
+				r.relation.join(', '),
+				r.source.length > 0 ? `from ${r.source.join(', ')}` : '',
+				r.name.join(', '),
+				r.type.trim() && `type ${r.type.trim()}`,
+				r.maxDepth !== null ? `depth ≤ ${r.maxDepth}` : '',
+				r.maxSize !== null ? `≤ ${r.maxSize} bytes` : '',
+				r.requested === null ? '' : r.requested ? 'plugin asked' : 'plugin did not ask'
+			]
+				.filter(Boolean)
+				.join(' ');
+	const analysed = analysesMatches(r);
+	const does = [
+		r.action === 'plugin' ? '' : r.action,
+		analysed && r.plugins !== null ? `with ${r.plugins.join(', ') || 'no plugin'}` : '',
+		analysed && r.excludedPlugins.length > 0 ? `without ${r.excludedPlugins.join(', ')}` : '',
+		analysed ? DETONATE_TEXT[r.detonate] : ''
+	]
+		.filter(Boolean)
+		.join(' ');
+	return `${what} → ${does || 'plugin decides'}`;
+}
 
 /** The preset the options equal, or null when they are the user's own mix. */
 export function activePreset(c: SubmissionConfig): Preset | null {

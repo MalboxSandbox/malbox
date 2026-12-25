@@ -237,11 +237,32 @@ export type LiveEventKind = LiveEvent['kind'];
 // --- Submission parameters (mirrors malbox_scheduler::SubmissionParams)
 
 export type DetonateMode = 'auto' | 'always' | 'never';
-export type ChildDetonation = 'extracted' | 'none' | 'all';
+export type ArtifactAction = 'plugin' | 'analyze' | 'store' | 'discard';
+export type ChildDetonate = 'auto' | 'profile' | 'submission' | 'never';
+
+/** Which child artifacts an artifact rule applies to; every field set must match. */
+export interface ArtifactMatch {
+	relation?: Exclude<ArtifactRelation, 'root'>[];
+	source?: string[];
+	name?: string[];
+	type?: string;
+	max_depth?: number;
+	max_size?: number;
+	requested?: boolean;
+}
+
+/** One entry of `artifact_rules`; the first matching rule decides. */
+export interface ArtifactRule {
+	match?: ArtifactMatch;
+	action?: ArtifactAction;
+	detonate?: ChildDetonate;
+	plugins?: string[];
+	excluded_plugins?: string[];
+}
 
 export interface SubmissionParams {
 	detonate?: DetonateMode;
-	detonate_children?: ChildDetonation;
+	artifact_rules?: ArtifactRule[];
 	max_depth?: number;
 	max_artifacts?: number;
 	max_detonations?: number;
@@ -264,7 +285,6 @@ export interface SubmissionParams {
 		cwd?: string;
 		env?: Record<string, string>;
 		plugins?: string[];
-		pick?: string[];
 	};
 }
 

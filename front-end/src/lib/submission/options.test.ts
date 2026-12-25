@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PluginParameter } from '#lib/api/types.ts';
-import { defaultConfig, type MachineTarget, type SubmissionConfig } from './config.ts';
+import { defaultConfig, emptyRule, type MachineTarget, type SubmissionConfig } from './config.ts';
 import {
 	OPTIONS,
 	PRESETS,
@@ -53,7 +53,6 @@ describe('options', () => {
 		expect(byId('timeout').applies({ ...c, target: TARGET })).toBe(true);
 		expect(byId('packageFunction').applies(c)).toBe(false);
 		expect(byId('packageFunction').applies({ ...c, package: 'dll' })).toBe(true);
-		expect(byId('pick').applies({ ...c, detonateChildren: 'none' })).toBe(false);
 		expect(byId('args').applies({ ...c, detonate: 'never' })).toBe(false);
 	});
 });
@@ -123,6 +122,25 @@ describe('changes', () => {
 		]);
 		for (const change of changes(c).reverse()) c = change.reset(c);
 		expect(c).toEqual(defaultConfig());
+	});
+
+	it('lists each artifact rule, and removes one on its own', () => {
+		const discard = { ...emptyRule(), name: ['*.png'], action: 'discard' as const };
+		const dump = {
+			...emptyRule(),
+			relation: ['memdump' as const],
+			action: 'analyze' as const,
+			plugins: ['yara']
+		};
+		const neverRule = { ...emptyRule(), detonate: 'never' as const };
+		const c = { ...defaultConfig(), artifactRules: [discard, dump, neverRule] };
+		expect(texts(c)).toEqual([
+			'Artifact rule 1: *.png → discard',
+			'Artifact rule 2: memdump → analyze with yara',
+			'Artifact rule 3: everything → never'
+		]);
+		const second = changes(c).find((x) => x.id === 'rule:1');
+		expect(second?.reset(c).artifactRules).toEqual([discard, neverRule]);
 	});
 
 	it('leaves out settings that have no effect', () => {

@@ -1,5 +1,9 @@
 import type {
-	ChildDetonation,
+	ArtifactAction,
+	ArtifactMatch,
+	ArtifactRelation,
+	ArtifactRule,
+	ChildDetonate,
 	DetonateMode,
 	Platform,
 	SubmissionFields,
@@ -20,6 +24,111 @@ export interface MachineTarget {
 
 export type PluginParamValue = boolean | number | string | string[];
 
+export type RuleRelation = Exclude<ArtifactRelation, 'root'>;
+
+/** Relations a plugin may give the artifacts it emits, which artifact rules can match. */
+export const RULE_RELATIONS: RuleRelation[] = [
+	'extracted',
+	'dropped',
+	'unpacked',
+	'memdump',
+	'downloaded',
+	'pcap',
+	'output',
+	'telemetry'
+];
+
+/** One artifact rule as the editor holds it; empty and null fields are left out when sent. */
+export interface ArtifactRuleConfig {
+	relation: RuleRelation[];
+	source: string[];
+	name: string[];
+	/** Regular expression over the artifact type; '' for any. */
+	type: string;
+	maxDepth: number | null;
+	/** Bytes. */
+	maxSize: number | null;
+	/** Whether the emitting plugin asked for analysis; null for either. */
+	requested: boolean | null;
+	action: ArtifactAction;
+	detonate: ChildDetonate;
+	/** Null: the task's plugins. */
+	plugins: string[] | null;
+	excludedPlugins: string[];
+}
+
+export function emptyRule(): ArtifactRuleConfig {
+	return {
+		relation: [],
+		source: [],
+		name: [],
+		type: '',
+		maxDepth: null,
+		maxSize: null,
+		requested: null,
+		action: 'plugin',
+		detonate: 'auto',
+		plugins: null,
+		excludedPlugins: []
+	};
+}
+
+/** Whether a rule's matching artifacts are analysed, so detonation and plugins apply. */
+export function analysesMatches(r: ArtifactRuleConfig): boolean {
+	return r.action !== 'store' && r.action !== 'discard';
+}
+
+/** Whether a rule matches every artifact. */
+export function matchesEverything(r: ArtifactRuleConfig): boolean {
+	return Object.keys(toArtifactMatch(r)).length === 0;
+}
+
+function toArtifactMatch(r: ArtifactRuleConfig): ArtifactMatch {
+	const type = r.type.trim();
+	return {
+		...(r.relation.length > 0 && { relation: r.relation }),
+		...(r.source.length > 0 && { source: r.source }),
+		...(r.name.length > 0 && { name: r.name }),
+		...(type && { type }),
+		...(r.maxDepth !== null && { max_depth: r.maxDepth }),
+		...(r.maxSize !== null && { max_size: r.maxSize }),
+		...(r.requested !== null && { requested: r.requested })
+	};
+}
+
+/**
+ * The rule as sent: default and empty fields left out. `runs` is whether the
+ * sample may detonate; without it `detonate` is left out, since the server
+ * refuses `profile` and `submission` with `detonate = never`.
+ */
+export function toArtifactRule(r: ArtifactRuleConfig, runs: boolean): ArtifactRule {
+	const analysed = analysesMatches(r);
+	return {
+		match: toArtifactMatch(r),
+		...(r.action !== 'plugin' && { action: r.action }),
+		...(runs && analysed && r.detonate !== 'auto' && { detonate: r.detonate }),
+		...(analysed && r.plugins !== null && { plugins: r.plugins }),
+		...(analysed && r.excludedPlugins.length > 0 && { excluded_plugins: r.excludedPlugins })
+	};
+}
+
+/**
+ * `rules` plus a rule running files whose name matches `globs` with the
+ * submission's settings, and a final rule running nothing else (unless the
+ * last rule already is one).
+ */
+export function withOnlyMatching(
+	rules: ArtifactRuleConfig[],
+	globs: string[]
+): ArtifactRuleConfig[] {
+	const last = rules.at(-1);
+	const hasCatchAll = last !== undefined && matchesEverything(last) && last.detonate === 'never';
+	const picked: ArtifactRuleConfig = { ...emptyRule(), name: globs, detonate: 'submission' };
+	const rest = hasCatchAll ? rules.slice(0, -1) : rules;
+	const catchAll = hasCatchAll ? last : { ...emptyRule(), detonate: 'never' as const };
+	return [...rest, picked, catchAll];
+}
+
 /** The options of one submission. Nullable fields are "let the server decide". */
 export interface SubmissionConfig {
 	detonate: DetonateMode;
@@ -39,9 +148,9 @@ export interface SubmissionConfig {
 	excludedGuest: string[];
 	/** Plugin settings that differ from their default, by plugin and parameter. */
 	pluginParams: Record<string, Record<string, PluginParamValue>>;
-	detonateChildren: ChildDetonation;
+	/** Ordered rules for child artifacts; the first match decides. */
+	artifactRules: ArtifactRuleConfig[];
 	maxDetonations: number | null;
-	pick: string[];
 	passwords: string[];
 	detonateAlone: boolean;
 	deepScan: boolean;
@@ -67,9 +176,8 @@ export function defaultConfig(): SubmissionConfig {
 		excludedHost: [],
 		excludedGuest: [],
 		pluginParams: {},
-		detonateChildren: 'extracted',
+		artifactRules: [],
 		maxDetonations: null,
-		pick: [],
 		passwords: [],
 		detonateAlone: false,
 		deepScan: false,
@@ -95,21 +203,20 @@ export function toSubmissionParams(c: SubmissionConfig): SubmissionParams {
 	const env = Object.fromEntries(c.env.map(parseEnv).filter((e) => e !== null));
 	const cwd = c.cwd.trim();
 	const fn = c.packageFunction.trim();
-	// The back-end rejects `pick` when nothing extracted may be detonated.
-	const pick = c.detonateChildren === 'none' ? [] : c.pick;
 	const detonation: SubmissionParams['detonation'] = runs
 		? {
 				...(c.package && { package: c.package }),
 				...(c.package === 'dll' && fn && { package_params: { function: fn } }),
 				...(c.args.length > 0 && { args: c.args }),
 				...(cwd && { cwd }),
-				...(Object.keys(env).length > 0 && { env }),
-				...(pick.length > 0 && { pick })
+				...(Object.keys(env).length > 0 && { env })
 			}
 		: {};
 	return {
 		...(c.detonate !== 'auto' && { detonate: c.detonate }),
-		...(runs && c.detonateChildren !== 'extracted' && { detonate_children: c.detonateChildren }),
+		...(c.artifactRules.length > 0 && {
+			artifact_rules: c.artifactRules.map((r) => toArtifactRule(r, runs))
+		}),
 		...(runs && c.maxDetonations !== null && { max_detonations: c.maxDetonations }),
 		...(runs && c.detonateAlone && { detonate_alone: true }),
 		...(c.deepScan && { deep_scan: true }),

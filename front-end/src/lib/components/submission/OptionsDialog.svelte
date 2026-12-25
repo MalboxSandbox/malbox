@@ -28,6 +28,7 @@
 		type SectionId
 	} from '#lib/submission/options.ts';
 	import { defaultConfig } from '#lib/submission/config.ts';
+	import ArtifactRulesEditor from './ArtifactRulesEditor.svelte';
 	import OptionRow from './OptionRow.svelte';
 	import SelectMenu from './SelectMenu.svelte';
 	import Switch from './Switch.svelte';
@@ -413,6 +414,14 @@
 						{#if group.name}<h4 class={HEADING}>{group.name}</h4>{/if}
 						{@render rows(group.options)}
 					{/each}
+					{#if section === 'files'}
+						<ArtifactRulesEditor
+							rules={config.artifactRules}
+							{runs}
+							plugins={[...catalog.plugins.host, ...catalog.plugins.guest].map((p) => p.name)}
+							onchange={(artifactRules) => onchange({ ...config, artifactRules })}
+						/>
+					{/if}
 				{/if}
 			</div>
 		</div>
