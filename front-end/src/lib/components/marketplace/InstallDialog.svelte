@@ -29,9 +29,9 @@
 	// Direct mode
 	let specifier = $state('');
 	let subdir = $state('');
+	// Both
 	let selector = $state<Selector>('release');
 	let selectorValue = $state('');
-	// Both
 	let strategy = $state<InstallStrategy>('auto');
 	let pre = $state(false);
 	let ignoreApi = $state(false);
@@ -63,12 +63,18 @@
 		);
 	}
 
+	/** Whether a registry plugin has a release to pick; without one it installs from a branch or commit. */
+	const hasReleases = $derived(!!plugin?.releases.some((r) => r.yanked === null));
 	const selected = $derived<MarketplaceRelease | null>(
-		plugin?.releases.find((r) => r.version === release) ?? null
+		selector === 'release' ? (plugin?.releases.find((r) => r.version === release) ?? null) : null
 	);
 	/** Prebuilt strategies are off for a release without a fitting archive and for branch/commit builds. */
 	const prebuiltDisabled = $derived(
-		plugin ? !!selected && !selected.installable : selector !== 'release'
+		selector !== 'release' || (!!selected && !selected.installable)
+	);
+	/** A branch or commit needs a value; an empty release means the latest, except for a registry plugin. */
+	const incomplete = $derived(
+		selector === 'release' ? plugin !== null && !release : !selectorValue.trim()
 	);
 	const buildsFromSource = $derived(
 		strategy === 'source' || (strategy === 'auto' && !!selected && !selected.installable)
@@ -87,7 +93,7 @@
 		release = plugin ? defaultRelease(plugin) : '';
 		specifier = '';
 		subdir = '';
-		selector = 'release';
+		selector = plugin && !hasReleases ? 'branch' : 'release';
 		selectorValue = '';
 		strategy = 'auto';
 		pre = false;
@@ -108,19 +114,20 @@
 
 	function request(): InstallPluginRequest {
 		const flags = { strategy, pre, ignore_api: ignoreApi, force };
+		const value = selector === 'release' && plugin ? release : selectorValue.trim();
+		const ref = value ? { [selector]: value } : {};
 		if (plugin) {
 			return {
 				plugin: plugin.plugin.name,
 				registry: plugin.plugin.registry,
-				...(release && { release }),
+				...ref,
 				...flags
 			};
 		}
-		const value = selectorValue.trim();
 		return {
 			plugin: specifier.trim(),
 			...(subdir.trim() && { path: subdir.trim() }),
-			...(value && { [selector]: value }),
+			...ref,
 			...flags
 		};
 	}
@@ -186,23 +193,7 @@
 			</button>
 		</div>
 
-		{#if plugin}
-			<div>
-				<label for="install-release" class={LABEL}>Release</label>
-				<select id="install-release" bind:value={release} class={INPUT}>
-					{#each plugin.releases as r (r.version)}
-						<option value={r.version} disabled={r.yanked !== null}>
-							{r.version} (plugin API {r.api}){r.yanked !== null
-								? ' — yanked'
-								: !r.compatible
-									? ' — incompatible'
-									: ''}
-						</option>
-					{/each}
-				</select>
-				{@render errors('release')}
-			</div>
-		{:else}
+		{#if !plugin}
 			<div>
 				<label for="install-plugin" class={LABEL}>owner/repo or local path</label>
 				<input
@@ -226,27 +217,54 @@
 				/>
 				{@render errors('path')}
 			</div>
-			<div>
-				<div class="mb-1 flex gap-4 text-xs text-[var(--color-text-secondary)]">
-					{#each SELECTORS as s (s.id)}
-						<label class="flex items-center gap-1.5">
-							<input type="radio" name="install-selector" value={s.id} bind:group={selector} />
-							{s.label}
-						</label>
+		{/if}
+
+		<div>
+			<div class="mb-1 flex gap-4 text-xs text-[var(--color-text-secondary)]">
+				{#each SELECTORS as s (s.id)}
+					<label class="flex items-center gap-1.5">
+						<input
+							type="radio"
+							name="install-selector"
+							value={s.id}
+							bind:group={selector}
+							disabled={s.id === 'release' && plugin !== null && !hasReleases}
+						/>
+						{s.label}
+					</label>
+				{/each}
+			</div>
+			{#if plugin && selector === 'release'}
+				<select aria-label="Release" bind:value={release} class={INPUT}>
+					{#each plugin.releases as r (r.version)}
+						<option value={r.version} disabled={r.yanked !== null}>
+							{r.version} (plugin API {r.api}){r.yanked !== null
+								? ' — yanked'
+								: !r.compatible
+									? ' — incompatible'
+									: ''}
+						</option>
 					{/each}
-				</div>
+				</select>
+			{:else}
 				<input
 					type="text"
 					aria-label={SELECTORS.find((s) => s.id === selector)?.label}
 					bind:value={selectorValue}
+					required={selector !== 'release'}
 					placeholder={SELECTORS.find((s) => s.id === selector)?.placeholder}
 					class={INPUT}
 				/>
-				{@render errors('release')}
-				{@render errors('branch')}
-				{@render errors('rev')}
-			</div>
-		{/if}
+			{/if}
+			{#if plugin && !hasReleases}
+				<p class="mt-1 text-xs text-[var(--color-text-secondary)]">
+					No releases published yet: install from a branch or commit.
+				</p>
+			{/if}
+			{@render errors('release')}
+			{@render errors('branch')}
+			{@render errors('rev')}
+		</div>
 
 		<div>
 			<label for="install-strategy" class={LABEL}>Strategy</label>
@@ -316,7 +334,7 @@
 			</button>
 			<button
 				type="submit"
-				disabled={busy || (plugin !== null && !release)}
+				disabled={busy || incomplete}
 				class="rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:opacity-90 disabled:opacity-50"
 			>
 				{busy ? 'Starting…' : 'Install'}
