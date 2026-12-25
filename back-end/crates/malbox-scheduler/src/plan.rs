@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::params::{DetonateMode, DetonationOverrides, SubmissionParams};
+use crate::params::{ChildDetonate, DetonateMode, DetonationOverrides, SubmissionParams};
 use crate::recursion::DYNAMIC;
 use crate::routing::{AnalyzerSpec, DetonationProfile, RoutingTable};
 
@@ -93,10 +93,15 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) routing: &'a RoutingTable,
     /// Explicit root detonation from the submission.
     pub(crate) explicit: Option<&'a DetonationRequest>,
-    /// Member detonated with the submission's settings: selected by
-    /// `params.detonation.pick`, or taking over the detonation of the archive
-    /// it was extracted from.
+    /// Member detonated with the submission's settings: its artifact rule
+    /// says `detonate = submission`, or it takes over the detonation of the
+    /// archive it was extracted from.
     pub(crate) inherits: bool,
+    /// How the artifact's rule lets it be detonated; `auto` for the root.
+    pub(crate) detonate: ChildDetonate,
+    /// Some artifact rule says `detonate = submission`: the root is not
+    /// detonated.
+    pub(crate) picks: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -209,11 +214,12 @@ pub(crate) fn plan_artifact(input: &PlanInput<'_>) -> Vec<PlannedJob> {
 fn plan_detonation(input: &PlanInput<'_>) -> Option<DetonationRequest> {
     let params = input.params;
     if params.detonate == DetonateMode::Never
+        || input.detonate == ChildDetonate::Never
         || (input.forbidden.contains(DYNAMIC) && !input.inherits)
     {
         return None;
     }
-    if input.is_root && !params.detonation.pick.is_empty() {
+    if input.is_root && input.picks {
         return None;
     }
     let overridden = input.is_root || input.inherits;
@@ -309,6 +315,8 @@ mod tests {
         forbidden: BTreeSet<String>,
         sources: BTreeSet<String>,
         inherits: bool,
+        detonate: ChildDetonate,
+        picks: bool,
         depth: u32,
     }
 
@@ -321,6 +329,8 @@ mod tests {
                 forbidden: BTreeSet::new(),
                 sources: BTreeSet::new(),
                 inherits: false,
+                detonate: ChildDetonate::Auto,
+                picks: false,
                 depth: 0,
             }
         }
@@ -346,6 +356,8 @@ mod tests {
                 routing: &self.routing,
                 explicit,
                 inherits: self.inherits,
+                detonate: self.detonate,
+                picks: self.picks,
             })
         }
 
@@ -581,7 +593,7 @@ mod tests {
     #[test]
     fn picked_child_without_profile_is_unmatched() {
         let mut f = Fixture::new(table(vec![], vec![profile("exe", "executable/.*")]));
-        f.params.detonation.pick = vec!["*.txt".into()];
+        f.detonate = ChildDetonate::Submission;
         f.inherits = true;
         let jobs = f.plan("text/plain", false, None);
         assert_eq!(jobs.len(), 1);
@@ -594,16 +606,28 @@ mod tests {
             vec![analyzer("zip", Stage::Extract, "archive/zip")],
             vec![profile("win", ".*")],
         ));
-        f.params.detonation.pick = vec!["*.exe".into()];
+        f.picks = true;
         let jobs = f.plan("archive/zip", true, None);
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].kind, JobKindPlan::Host);
     }
 
     #[test]
+    fn never_rule_blocks_inherited_detonation() {
+        let mut f = Fixture::new(table(vec![], vec![profile("win", ".*")]));
+        f.inherits = true;
+        assert_eq!(f.names("executable/windows/pe32", false), vec!["win"]);
+        f.detonate = ChildDetonate::Never;
+        assert_eq!(
+            f.names("executable/windows/pe32", false),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
     fn picked_child_ignores_dynamic_forbidden() {
         let mut f = Fixture::new(table(vec![], vec![profile("win", ".*")]));
-        f.params.detonation.pick = vec!["*.exe".into()];
+        f.detonate = ChildDetonate::Submission;
         f.forbidden.insert(DYNAMIC.into());
         assert_eq!(
             f.names("executable/windows/pe32", false),
@@ -616,7 +640,6 @@ mod tests {
     #[test]
     fn picked_child_receives_launch_overrides() {
         let mut f = Fixture::new(table(vec![], vec![profile("win", ".*")]));
-        f.params.detonation.pick = vec!["*.dll".into()];
         f.params.detonation.package = Some("dll".into());
         f.params.detonation.package_params =
             BTreeMap::from([("function".to_string(), serde_json::json!("Run"))]);

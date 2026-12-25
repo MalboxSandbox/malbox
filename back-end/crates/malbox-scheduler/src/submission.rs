@@ -130,6 +130,7 @@ pub async fn create_task(
             drop_reason: None,
             priority: task.priority,
             analyze_requested: false,
+            artifact_rule: None,
             dynamic_recursion_bypass: false,
             identification: trace_json.as_ref(),
         },

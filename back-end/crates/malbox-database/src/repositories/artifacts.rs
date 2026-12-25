@@ -20,7 +20,7 @@ macro_rules! artifact_columns {
             "id, task_id, sha256, size_bytes, storage_path, \"analyze\", sample_id, depth, \
              artifact_type, mime, state::text as state, drop_reason, priority, deadline, \
              canceled_by, promoted_task_id, dynamic_recursion_bypass, analyze_requested, \
-             created_on, ",
+             artifact_rule, created_on, ",
             $identification
         )
     };
@@ -35,7 +35,7 @@ const ARTIFACT_COLUMNS_UNTRACED: &str = artifact_columns!("null::jsonb as identi
 
 /// Every column of `artifact_edges`, enum columns cast to text.
 const EDGE_COLUMNS: &str = "task_id, parent_artifact_id, child_artifact_id, \
-    relation::text as relation, source_job_id, source_plugin, name, created_on";
+    relation::text as relation, source_job_id, source_plugin, name, created_on, plugin_analyze";
 
 /// One node of a task's artifact DAG: a blob seen during analysis.
 #[derive(Debug, Clone, FromRow, Serialize)]
@@ -77,6 +77,9 @@ pub struct TaskArtifact {
     pub dynamic_recursion_bypass: bool,
     /// Whether a plugin explicitly asked for this artifact to be analysed.
     pub analyze_requested: bool,
+    /// Index into the task's `params.artifact_rules` of the rule that
+    /// decided this artifact; `None` when no rule decided it.
+    pub artifact_rule: Option<i16>,
     /// When the row was inserted.
     pub created_on: OffsetDateTime,
     /// How the type was identified (stage trace); `None` for rows created
@@ -103,6 +106,9 @@ pub struct ArtifactEdge {
     pub name: Option<String>,
     /// When the edge was inserted.
     pub created_on: OffsetDateTime,
+    /// The emitting plugin's own analyze flag for this edge, before
+    /// artifact rules.
+    pub plugin_analyze: bool,
 }
 
 /// Column values for inserting a [`TaskArtifact`]; see its fields for meanings.
@@ -136,6 +142,8 @@ pub struct NewArtifact<'a> {
     pub analyze_requested: bool,
     /// Whether dynamic analysis may run despite the recursion limit.
     pub dynamic_recursion_bypass: bool,
+    /// Index into the task's `params.artifact_rules` of the deciding rule.
+    pub artifact_rule: Option<i16>,
     /// How the type was identified (stage trace).
     pub identification: Option<&'a serde_json::Value>,
 }
@@ -178,8 +186,9 @@ pub async fn insert_or_get_artifact(
     let sql = format!(
         "insert into task_artifacts (task_id, sha256, size_bytes, storage_path, \"analyze\", \
          sample_id, depth, artifact_type, mime, state, drop_reason, priority, \
-         analyze_requested, dynamic_recursion_bypass, identification) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::artifact_state, $11, $12, $13, $14, $15) \
+         analyze_requested, dynamic_recursion_bypass, identification, artifact_rule) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::artifact_state, $11, $12, $13, $14, $15, \
+         $16) \
          on conflict (task_id, sha256) do nothing returning {ARTIFACT_COLUMNS}"
     );
     let inserted = sqlx::query_as::<_, TaskArtifact>(AssertSqlSafe(sql))
@@ -198,6 +207,7 @@ pub async fn insert_or_get_artifact(
         .bind(a.analyze_requested)
         .bind(a.dynamic_recursion_bypass)
         .bind(a.identification)
+        .bind(a.artifact_rule)
         .fetch_optional(&mut *conn)
         .await
         .map_err(|e| {
@@ -233,6 +243,7 @@ pub async fn insert_or_get_artifact(
 /// Returns [`ArtifactError::InsertFailed`] when the insert fails.
 #[expect(
     clippy::too_many_arguments,
+    clippy::fn_params_excessive_bools,
     reason = "one parameter per column of artifact_edges"
 )]
 pub async fn insert_edge(
@@ -244,11 +255,12 @@ pub async fn insert_edge(
     source_job_id: Option<i64>,
     source_plugin: Option<&str>,
     name: Option<&str>,
+    plugin_analyze: bool,
 ) -> Result<()> {
     sqlx::query(
         "insert into artifact_edges (task_id, parent_artifact_id, child_artifact_id, relation, \
-         source_job_id, source_plugin, name) \
-         values ($1, $2, $3, $4::artifact_relation, $5, $6, $7) on conflict do nothing",
+         source_job_id, source_plugin, name, plugin_analyze) \
+         values ($1, $2, $3, $4::artifact_relation, $5, $6, $7, $8) on conflict do nothing",
     )
     .bind(task_id)
     .bind(parent)
@@ -257,14 +269,16 @@ pub async fn insert_edge(
     .bind(source_job_id)
     .bind(source_plugin)
     .bind(name)
+    .bind(plugin_analyze)
     .execute(conn)
     .await
     .map_err(|e| insert_err(format_args!("edge {parent} -> {child}"), e))?;
     Ok(())
 }
 
-/// Record that a plugin asked for this artifact to be analysed. `bypass`
-/// only ever turns `dynamic_recursion_bypass` on.
+/// Record that this artifact must be analysed. `bypass` only ever turns
+/// `dynamic_recursion_bypass` on; `rule` is recorded only when the artifact
+/// was not analyse-requested before (the first request decides).
 ///
 /// # Errors
 ///
@@ -273,17 +287,50 @@ pub async fn insert_edge(
     clippy::fn_params_excessive_bools,
     reason = "`bypass` is the value OR-ed into the boolean column, not a mode switch"
 )]
-pub async fn set_analyze_requested(conn: impl PgExecutor<'_>, id: i64, bypass: bool) -> Result<()> {
+pub async fn set_analyze_requested(
+    conn: impl PgExecutor<'_>,
+    id: i64,
+    bypass: bool,
+    rule: Option<i16>,
+) -> Result<()> {
+    // SET expressions see the old row, so `artifact_rule` reads the old
+    // `analyze_requested`.
     sqlx::query(
-        "update task_artifacts set analyze_requested = true, \
+        "update task_artifacts set \
+         artifact_rule = case when analyze_requested then artifact_rule else $3 end, \
+         analyze_requested = true, \
          dynamic_recursion_bypass = dynamic_recursion_bypass or $2 where id = $1",
     )
     .bind(id)
     .bind(bypass)
+    .bind(rule)
     .execute(conn)
     .await
     .map_err(|e| update_err(format_args!("artifact {id}"), e))?;
     Ok(())
+}
+
+/// Store the blob of an artifact that was kept without one (discarded or
+/// over budget). Returns `true` when the row changed.
+///
+/// # Errors
+///
+/// Returns [`ArtifactError::UpdateFailed`] when the update fails.
+pub async fn attach_artifact_blob(
+    conn: impl PgExecutor<'_>,
+    id: i64,
+    storage_path: &str,
+) -> Result<bool> {
+    let result = sqlx::query(
+        "update task_artifacts set storage_path = $2, state = 'stored', drop_reason = null \
+         where id = $1 and storage_path is null and state = 'dropped'",
+    )
+    .bind(id)
+    .bind(storage_path)
+    .execute(conn)
+    .await
+    .map_err(|e| update_err(format_args!("artifact {id}"), e))?;
+    Ok(result.rows_affected() > 0)
 }
 
 /// Root artifact id per task, for the given task ids.

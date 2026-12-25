@@ -43,6 +43,7 @@ mod live;
 pub mod package;
 mod params;
 mod plan;
+mod policy;
 mod recursion;
 mod reports;
 mod rescan;

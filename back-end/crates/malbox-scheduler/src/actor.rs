@@ -6,8 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use globset::GlobSet;
-use malbox_database::repositories::artifacts::{self, ArtifactEdge, NewArtifact, TaskArtifact};
+use malbox_database::repositories::artifacts::{self, ArtifactEdge, TaskArtifact};
 use malbox_database::repositories::jobs::{self, Job, NewJob};
 use malbox_database::repositories::plugin_reports;
 use malbox_database::repositories::result_cache;
@@ -23,11 +22,12 @@ use crate::cache::{host_job_key, is_cacheable};
 use crate::config::{EffectiveLimits, secs_from_now};
 use crate::coordinator::Command;
 use crate::error::{Result, SchedulerError};
-use crate::ingest::IngestSummary;
+use crate::ingest::{Blob, IngestSummary, NewChild, record_child};
 use crate::interest::{Candidate, interest_class, order_candidates};
 use crate::live::LiveEvent;
-use crate::params::{ChildDetonation, SubmissionParams, pick_matches};
+use crate::params::{ArtifactRule, ChildDetonate, SubmissionParams};
 use crate::plan::{JobKindPlan, PlanInput, SUBMISSION_PROFILE, TaskSelection, plan_artifact};
+use crate::policy::{ArtifactFacts, ArtifactPolicy, DISCARDED, Disposition};
 use crate::recursion::{DYNAMIC, ParentContext, RecursionOverrides, forbidden_for_child};
 use crate::rescan::{RescanPlan, plan_rescan};
 use crate::routing::AnalyzerSpec;
@@ -39,7 +39,6 @@ const TICK: Duration = Duration::from_secs(5);
 /// Back-off before retrying a task whose state could not be loaded.
 const LOAD_RETRY: Duration = Duration::from_secs(5);
 pub(crate) const BUDGET_MESSAGE: &str = "detonation budget reached";
-pub(crate) const NOT_PICKED_MESSAGE: &str = "not selected by params.detonation.pick";
 pub(crate) const HANDED_TO_MEMBERS_MESSAGE: &str = "archive members are detonated instead";
 /// Artifact types of archives, whose detonation goes to their extracted members.
 const ARCHIVE_PREFIX: &str = "archive/";
@@ -142,8 +141,8 @@ struct TaskActor {
     shared: Arc<Shared>,
     task: Task,
     params: SubmissionParams,
-    /// Compiled `params.detonation.pick`; `None` when every member may detonate.
-    pick: Option<GlobSet>,
+    /// Compiled `params.artifact_rules`.
+    policy: ArtifactPolicy,
     limits: EffectiveLimits,
     artifacts: BTreeMap<i64, TaskArtifact>,
     /// child → incoming edges, oldest first.
@@ -244,7 +243,7 @@ impl TaskActor {
         let mut actor = Self {
             shared,
             task,
-            pick: params.pick_set(),
+            policy: params.artifact_policy(),
             params,
             limits,
             artifacts: BTreeMap::new(),
@@ -526,30 +525,22 @@ impl TaskActor {
 
     async fn finish_artifact(&mut self, id: i64) -> Result<()> {
         self.set_artifact_state(id, "done", None, None).await?;
-        self.warn_pick_without_members(id);
         if let Some(sample_id) = self.artifacts.get(&id).and_then(|a| a.sample_id) {
             recompute_sample_verdict(&self.shared.core, sample_id, self.task.id).await;
         }
         Ok(())
     }
 
-    /// `detonation.pick` only selects archive members, but the root type is
-    /// unknown at submission: log when a finished root extracted nothing, so
-    /// the operator can tell why nothing was detonated.
-    fn warn_pick_without_members(&self, id: i64) {
-        if self.pick.is_none() || self.artifacts.get(&id).is_none_or(|a| a.depth != 0) {
-            return;
-        }
-        let extracted = self.outgoing.get(&id).into_iter().flatten().any(|c| {
-            self.incoming.get(c).is_some_and(|es| {
-                es.iter()
-                    .any(|e| e.parent_artifact_id == id && e.relation == "extracted")
-            })
-        });
-        if !extracted {
+    /// A `detonate = submission` rule replaces the root's detonation, but
+    /// what the task yields is unknown at submission: log when a finished
+    /// task has no artifact such a rule matched, so the operator can tell
+    /// why nothing was detonated.
+    fn warn_unmatched_submission_rules(&self) {
+        if self.policy.picks() && !self.artifacts.keys().any(|c| self.is_picked(*c)) {
             warn!(
                 task_id = self.task.id,
-                "params.detonation.pick is set but the root extracted no members; nothing was detonated"
+                "an artifact rule has detonate = submission but no artifact matched it; \
+                 the submitted sample was not detonated"
             );
         }
     }
@@ -561,10 +552,7 @@ impl TaskActor {
         let hands_off = self.hands_off(parent);
         for j in self.jobs_of(parent) {
             if j.kind == "detonation" {
-                if j.state != "skipped"
-                    && !hands_off
-                    && self.params.detonate_children == ChildDetonation::Extracted
-                {
+                if j.state != "skipped" && !hands_off {
                     out.insert(DYNAMIC.to_string());
                 }
             } else if let Some(spec) = self.shared.routing.load().analyzer(&j.analyzer) {
@@ -602,7 +590,7 @@ impl TaskActor {
         } else {
             forbidden_for_child(
                 &parents,
-                self.params.detonate_children,
+                self.child_detonate(id),
                 RecursionOverrides {
                     ignore_prevention: self.params.ignore_recursion_prevention,
                     dynamic_bypass: art.dynamic_recursion_bypass,
@@ -638,13 +626,11 @@ impl TaskActor {
         let is_root = art.depth == 0;
         let forbidden = self.forbidden_for(id, &mut HashMap::new(), &mut HashSet::new());
         let sources = self.source_analyzers(id);
-        let selection = TaskSelection {
-            selected: selected.unwrap_or_else(|| self.task.plugins.clone()),
-            excluded: self.task.excluded_plugins.clone(),
-        };
+        let selection = self.plugin_selection(id, selected);
+        let detonate = self.child_detonate(id);
         let routing = self.shared.routing.load_full();
         let inherits = !is_root && self.inherits_submission(id);
-        let explicit = if (is_root && self.params.detonation.pick.is_empty()) || inherits {
+        let explicit = if (is_root && !self.policy.picks()) || inherits {
             explicit_detonation(&self.task, &self.params, &routing)
         } else {
             None
@@ -660,6 +646,8 @@ impl TaskActor {
             routing: &routing,
             explicit: explicit.as_ref(),
             inherits,
+            detonate,
+            picks: self.policy.picks(),
         });
         let existing: HashSet<String> = self.jobs_of(id).map(|j| j.analyzer.clone()).collect();
         let settings = &self.shared.core.settings;
@@ -908,45 +896,49 @@ impl TaskActor {
         }
         let mut replayed = Vec::new();
         for (edge, child) in &children {
-            let (row, created) = artifacts::insert_or_get_artifact(
+            let decision = self.policy.decide(&ArtifactFacts {
+                relation: &edge.relation,
+                source: edge.source_plugin.as_deref(),
+                name: edge.name.as_deref(),
+                artifact_type: &child.artifact_type,
+                depth: art.depth + 1,
+                size_bytes: child.size_bytes,
+                requested: edge.plugin_analyze,
+            });
+            let discard = decision.disposition == Disposition::Discard;
+            let revisit = record_child(
                 &mut tx,
-                &NewArtifact {
-                    task_id: self.task.id,
+                &NewChild {
+                    parent: &art,
                     sha256: &child.sha256,
                     size_bytes: child.size_bytes,
-                    storage_path: child.storage_path.as_deref(),
-                    analyze: false,
-                    sample_id: None,
-                    depth: art.depth + 1,
+                    // A blobless source child was over its task's budget;
+                    // `replay_new_bytes` refuses those, so this stays exact.
+                    blob: if discard {
+                        Blob::Missing(DISCARDED)
+                    } else {
+                        child
+                            .storage_path
+                            .as_deref()
+                            .map_or(Blob::Missing("max_total_bytes"), Blob::Stored)
+                    },
                     artifact_type: &child.artifact_type,
                     mime: &child.mime,
-                    state: "stored",
-                    drop_reason: None,
-                    priority: art.priority,
-                    analyze_requested: child.analyze_requested,
-                    dynamic_recursion_bypass: child.dynamic_recursion_bypass,
                     identification: child.identification.as_ref(),
+                    decision,
+                    bypass: child.dynamic_recursion_bypass,
+                    relation: &edge.relation,
+                    source_job_id: job.id,
+                    source_plugin: edge.source_plugin.as_deref(),
+                    name: edge.name.as_deref(),
+                    plugin_analyze: edge.plugin_analyze,
                 },
             )
             .await?;
-            let newly_requested = !created && child.analyze_requested && !row.analyze_requested;
-            if !created && child.analyze_requested {
-                artifacts::set_analyze_requested(&mut *tx, row.id, child.dynamic_recursion_bypass)
-                    .await?;
-            }
-            artifacts::insert_edge(
-                &mut *tx,
-                self.task.id,
-                art.id,
-                row.id,
-                &edge.relation,
-                Some(job.id),
-                edge.source_plugin.as_deref(),
-                edge.name.as_deref(),
-            )
-            .await?;
-            if (created || newly_requested) && !replayed.contains(&row.id) {
-                replayed.push(row.id);
+            if let Some(id) = revisit
+                && !replayed.contains(&id)
+            {
+                replayed.push(id);
             }
         }
         jobs::mark_cached(&mut *tx, job.id, source.id).await?;
@@ -1001,7 +993,14 @@ impl TaskActor {
             {
                 return Ok(None);
             }
-            if !self.artifacts.values().any(|a| a.sha256 == child.sha256) {
+            // A row kept without its blob gets the source's blob attached,
+            // so it costs bytes too (also when this task's rules discard it:
+            // overcounting only makes the replay fall back to a run).
+            let stored_here = self
+                .artifacts
+                .values()
+                .any(|a| a.sha256 == child.sha256 && a.storage_path.is_some());
+            if !stored_here {
                 new_bytes = new_bytes.saturating_add(child.size_bytes);
             }
         }
@@ -1125,19 +1124,44 @@ impl TaskActor {
         self.decide_detonations().await
     }
 
-    /// Whether `id` is an archive member selected by `params.detonation.pick`:
-    /// its earliest parent edge is an `extracted` edge whose name (full path
-    /// or base name) matches.
-    fn is_picked(&self, id: i64) -> bool {
-        let Some(pick) = &self.pick else {
-            return false;
-        };
-        if self.artifacts.get(&id).is_none_or(|a| a.depth == 0) {
-            return false;
+    /// Plugins for `id`: a rescan's explicit `selected` list, else its
+    /// artifact rule's `plugins`, else the task's; excluded are the task's
+    /// exclusions plus the rule's.
+    fn plugin_selection(&self, id: i64, selected: Option<Vec<String>>) -> TaskSelection {
+        let rule = self.child_rule(id);
+        TaskSelection {
+            selected: selected
+                .or_else(|| rule.and_then(|r| r.plugins.clone()))
+                .unwrap_or_else(|| self.task.plugins.clone()),
+            excluded: self
+                .task
+                .excluded_plugins
+                .iter()
+                .chain(rule.map_or(&[][..], |r| r.excluded_plugins.as_slice()))
+                .cloned()
+                .collect(),
         }
-        self.first_parent_edge(id).is_some_and(|e| {
-            e.relation == "extracted" && e.name.as_deref().is_some_and(|n| pick_matches(pick, n))
-        })
+    }
+
+    /// The artifact rule recorded for non-root `id`, if any.
+    fn child_rule(&self, id: i64) -> Option<&ArtifactRule> {
+        let art = self.artifacts.get(&id).filter(|a| a.depth > 0)?;
+        self.params
+            .artifact_rules
+            .get(usize::try_from(art.artifact_rule?).ok()?)
+    }
+
+    /// How `id` may be detonated: its rule's choice, `auto` without one
+    /// (and always for the root).
+    fn child_detonate(&self, id: i64) -> ChildDetonate {
+        self.child_rule(id)
+            .map_or(ChildDetonate::Auto, |r| r.detonate)
+    }
+
+    /// Whether `id` is detonated with the submission's settings because its
+    /// artifact rule says `detonate = submission`.
+    fn is_picked(&self, id: i64) -> bool {
+        self.child_detonate(id) == ChildDetonate::Submission
     }
 
     /// The earliest edge into `id` from another artifact.
@@ -1148,8 +1172,9 @@ impl TaskActor {
             .find(|e| e.parent_artifact_id != id)
     }
 
-    /// Whether non-root `id` is detonated with the submission's settings: a
-    /// member selected by `pick`, or one taking over its archive's detonation.
+    /// Whether non-root `id` is detonated with the submission's settings: its
+    /// rule says `detonate = submission`, or it takes over its archive's
+    /// detonation.
     fn inherits_submission(&self, id: i64) -> bool {
         self.is_picked(id)
             || self
@@ -1158,11 +1183,11 @@ impl TaskActor {
     }
 
     /// The parent `id` was extracted from, when `id` could take over that
-    /// parent's detonation: no `pick` is set, `id` is a file worth running
-    /// (see [`interest_class`]) or another archive, and its earliest parent
-    /// edge is `extracted`.
+    /// parent's detonation: no rule detonates with the submission's
+    /// settings, `id` is a file worth running (see [`interest_class`]) or
+    /// another archive, and its earliest parent edge is `extracted`.
     fn archive_member_of(&self, id: i64) -> Option<i64> {
-        if self.pick.is_some() {
+        if self.policy.picks() {
             return None;
         }
         let art = self.artifacts.get(&id)?;
@@ -1178,15 +1203,16 @@ impl TaskActor {
     }
 
     /// Whether archive `id` passes its detonation to its extracted members:
-    /// no `pick` is set, `id` is the root or inherits the submission's
-    /// settings itself, and its detonation is the one the submission chose
+    /// no rule detonates with the submission's settings, `id` is the root or
+    /// inherits the submission's settings itself, and its detonation is the
+    /// one the submission chose
     /// (machine, platform, snapshot or `detonation.profile`) rather than a
     /// detonation profile matching its type.
     fn hands_off(&self, id: i64) -> bool {
         let Some(art) = self.artifacts.get(&id) else {
             return false;
         };
-        self.pick.is_none()
+        !self.policy.picks()
             && art.artifact_type.starts_with(ARCHIVE_PREFIX)
             && (art.depth == 0 || self.inherits_submission(id))
             && self.jobs_of(id).any(|j| {
@@ -1263,25 +1289,12 @@ impl TaskActor {
                 });
             }
             order_candidates(&mut list);
-            let list: Vec<(Candidate, bool)> = if self.pick.is_some() {
-                let (mut picked, rest): (Vec<_>, Vec<_>) = list
-                    .into_iter()
-                    .map(|c| {
-                        let p = self.is_picked(c.artifact_id);
-                        (c, p)
-                    })
-                    .partition(|(_, p)| *p);
-                picked.extend(rest);
-                picked
-            } else {
-                list.into_iter().map(|c| (c, true)).collect()
-            };
-            for (c, picked) in list {
+            if self.policy.picks() {
+                // Stable: picked artifacts first, each group still ordered.
+                list.sort_by_key(|c| !self.is_picked(c.artifact_id));
+            }
+            for c in list {
                 for job_id in self.blocked_detonations(c.artifact_id) {
-                    if !picked {
-                        self.skip_job(job_id, NOT_PICKED_MESSAGE).await?;
-                        continue;
-                    }
                     if self.detonations_used < i64::from(self.task.max_detonations) {
                         self.release(&[job_id], JobKindPlan::Detonation).await?;
                         self.detonations_used += 1;
@@ -1705,11 +1718,13 @@ impl TaskActor {
             .filter(|j| !is_final(j) && j.state == "failed")
             .count();
         let artifact_count = self.artifacts.values().filter(|a| a.analyze).count();
+        // An artifact a rule discarded was the submitter's choice, not a
+        // limit: it does not make the task partial.
         let partial = self.deadline_hit
-            || self
-                .artifacts
-                .values()
-                .any(|a| matches!(a.state.as_str(), "canceled" | "dropped"))
+            || self.artifacts.values().any(|a| {
+                a.state == "canceled"
+                    || (a.state == "dropped" && a.drop_reason.as_deref() != Some(DISCARDED))
+            })
             || self.jobs.values().any(|j| {
                 j.state == "skipped" && j.error_message.as_deref() == Some(BUDGET_MESSAGE)
             });
@@ -1740,6 +1755,7 @@ impl TaskActor {
             partial,
             "task finished"
         );
+        self.warn_unmatched_submission_rules();
         self.emit(match status {
             TaskState::Canceled => Event::TaskCanceled { task_id },
             TaskState::Failed => Event::TaskFailed { task_id },

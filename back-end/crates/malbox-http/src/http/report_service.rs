@@ -810,6 +810,7 @@ mod tests {
                     source_plugin: Some(plugin.into()),
                     name: Some(name.into()),
                     created_on: now,
+                    plugin_analyze: false,
                 },
                 TaskArtifact {
                     id,
@@ -830,6 +831,7 @@ mod tests {
                     promoted_task_id: None,
                     dynamic_recursion_bypass: false,
                     analyze_requested: false,
+                    artifact_rule: None,
                     created_on: now,
                     identification: None,
                 },
@@ -1143,6 +1145,7 @@ mod tests {
                 source_plugin: Some(plugin.into()),
                 name: Some(format!("{child}.bin")),
                 created_on: now,
+                plugin_analyze: false,
             },
             TaskArtifact {
                 id: child,
@@ -1163,6 +1166,7 @@ mod tests {
                 promoted_task_id: None,
                 dynamic_recursion_bypass: false,
                 analyze_requested: false,
+                artifact_rule: None,
                 created_on: now,
                 identification: None,
             },

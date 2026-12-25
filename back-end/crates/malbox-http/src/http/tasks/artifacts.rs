@@ -112,8 +112,12 @@ struct ArtifactDto {
     /// Analysis state: `stored`, `dropped`, `pending`, `running`, `done` or `canceled`.
     state: String,
     /// Which limit prevented analysis (`too_large`, `max_depth`,
-    /// `max_artifacts` or `max_total_bytes`); `null` when no limit applied.
+    /// `max_artifacts` or `max_total_bytes`), or `discarded` (blob not stored
+    /// because an artifact rule discards it); `null` when no limit applied.
     drop_reason: Option<String>,
+    /// Index of the task's `params.artifact_rules` entry that decided this
+    /// artifact; null when no rule matched.
+    artifact_rule: Option<i16>,
     /// Scheduling priority of the artifact's jobs; higher runs first.
     priority: i64,
     /// What canceled the artifact (`user`, `parent_canceled`, `task_canceled`,
@@ -430,6 +434,7 @@ async fn get_tree(
                 mime: a.mime.clone(),
                 state: a.state.clone(),
                 drop_reason: a.drop_reason.clone(),
+                artifact_rule: a.artifact_rule,
                 priority: a.priority,
                 canceled_by: a.canceled_by.clone(),
                 promoted_task_id: a.promoted_task_id,

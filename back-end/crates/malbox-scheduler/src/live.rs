@@ -45,7 +45,8 @@ pub struct ArtifactChanged {
     /// New artifact state: `stored`, `dropped`, `pending`, `running`, `done` or `canceled`.
     pub state: String,
     /// Which limit prevented analysis (`too_large`, `max_depth`, `max_artifacts`
-    /// or `max_total_bytes`); `null` when no limit applied.
+    /// or `max_total_bytes`), or `discarded` (blob not stored because an
+    /// artifact rule discards it); `null` when no limit applied.
     pub drop_reason: Option<String>,
     /// What canceled the artifact (`user`, `parent_canceled`, `task_canceled`,
     /// `task_deadline` or `artifact_deadline`); `null` unless it was canceled.

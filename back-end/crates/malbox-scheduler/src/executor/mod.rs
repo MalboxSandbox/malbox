@@ -152,7 +152,10 @@ pub(crate) async fn finish_job(
 ) {
     let job_id = job.id;
     let task_id = job.task_id;
+    let params = task_params(&task);
     let ctx = IngestContext {
+        policy: params.artifact_policy(),
+        params,
         task,
         job,
         artifact,
@@ -308,23 +311,23 @@ async fn store_cache_entry(
     summary: &IngestSummary,
 ) {
     let job = &ctx.job;
-    let params = task_params(&ctx.task);
+    let params = &ctx.params;
     // `key` was computed when the job was planned. A plugin reload since
     // (a new version, or new operator parameter values) means the run does
     // not match it, and storing it there would replay the wrong result.
-    if host_job_key(&ctx.artifact.sha256, spec, &params) != key {
+    if host_job_key(&ctx.artifact.sha256, spec, params) != key {
         debug!(
             job_id = job.id,
             "plugin changed since planning; result not cached"
         );
         return;
     }
-    if is_cacheable(spec, &params)
+    if is_cacheable(spec, params)
         && job.reruns == 0
         && !job.ignore_cache
         && summary.changed_shared_keys.is_empty()
         && !summary.drop_requested
-        && !summary.budget_limited
+        && !summary.task_dependent
     {
         let empty = !summary.had_report && summary.new_artifacts.is_empty();
         let ttl = if empty {

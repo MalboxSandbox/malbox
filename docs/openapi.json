@@ -8565,7 +8565,15 @@
               "string",
               "null"
             ],
-            "description": "Which limit prevented analysis (`too_large`, `max_depth`,\n`max_artifacts` or `max_total_bytes`); `null` when no limit applied."
+            "description": "Which limit prevented analysis (`too_large`, `max_depth`,\n`max_artifacts` or `max_total_bytes`), or `discarded` (blob not stored\nbecause an artifact rule discards it); `null` when no limit applied."
+          },
+          "artifact_rule": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Index of the task's `params.artifact_rules` entry that decided this\nartifact; null when no rule matched."
           },
           "priority": {
             "type": "integer",
@@ -8626,6 +8634,16 @@
           }
         }
       },
+      "ArtifactAction": {
+        "type": "string",
+        "description": "What happens to a child artifact an [`ArtifactRule`] matches: `plugin`\n(the default) keeps the emitting plugin's choice (analysed when it asked\nfor analysis, else stored), `analyze` analyses it as a sample of its own\n(size, depth and count limits still apply), `store` keeps its blob without\nanalysing it (a rescan can still analyse it), and `discard` stores no blob:\nthe artifact is listed as dropped with reason `discarded`.",
+        "enum": [
+          "plugin",
+          "analyze",
+          "store",
+          "discard"
+        ]
+      },
       "ArtifactChanged": {
         "type": "object",
         "description": "An artifact's state changed.",
@@ -8654,7 +8672,7 @@
               "string",
               "null"
             ],
-            "description": "Which limit prevented analysis (`too_large`, `max_depth`, `max_artifacts`\nor `max_total_bytes`); `null` when no limit applied."
+            "description": "Which limit prevented analysis (`too_large`, `max_depth`, `max_artifacts`\nor `max_total_bytes`), or `discarded` (blob not stored because an\nartifact rule discards it); `null` when no limit applied."
           },
           "canceled_by": {
             "type": [
@@ -8755,6 +8773,73 @@
           }
         }
       },
+      "ArtifactMatch": {
+        "type": "object",
+        "description": "Which child artifacts an [`ArtifactRule`] applies to. Every field is\noptional; a rule matches when every field it sets matches, so an empty\n`match` matches every child.",
+        "properties": {
+          "relation": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Relations to the parent (`extracted`, `dropped`, `unpacked`,\n`memdump`, `downloaded`, `pcap`, `output`, `telemetry`); matches any of them.",
+            "default": []
+          },
+          "source": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of the plugins that emitted the artifact; matches any of them.",
+            "default": []
+          },
+          "name": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Glob patterns (at most 32, case-insensitive), each matched against\nthe artifact's name inside its parent (full path and base name);\nmatches when any pattern does.",
+            "default": []
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Regular expression the whole identified artifact type must match,\nfor example `executable/windows/.*`.",
+            "default": null
+          },
+          "max_depth": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Matches artifacts at most this deep (the submitted sample is depth 0).",
+            "default": null,
+            "minimum": 0
+          },
+          "max_size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Matches artifacts of at most this many bytes.",
+            "default": null,
+            "minimum": 0
+          },
+          "requested": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Matches when the emitting plugin did (`true`) or did not (`false`)\nask for the artifact to be analysed.",
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
       "ArtifactPriorityChange": {
         "type": "object",
         "description": "New priority of an artifact.",
@@ -8772,6 +8857,55 @@
             "description": "Also apply the priority to every descendant. Defaults to `false`."
           }
         }
+      },
+      "ArtifactRule": {
+        "type": "object",
+        "description": "One entry of `artifact_rules`: which child artifacts it matches and what\nhappens to them. When several edges lead to one artifact, analysis\nrequests only add up and a discard never removes a stored blob.",
+        "properties": {
+          "match": {
+            "$ref": "#/components/schemas/ArtifactMatch",
+            "description": "Which child artifacts the rule applies to; empty matches every child.",
+            "default": {
+              "relation": [],
+              "source": [],
+              "name": [],
+              "type": null,
+              "max_depth": null,
+              "max_size": null,
+              "requested": null
+            }
+          },
+          "action": {
+            "$ref": "#/components/schemas/ArtifactAction",
+            "description": "What happens to a matching artifact. Defaults to `plugin`.",
+            "default": "plugin"
+          },
+          "detonate": {
+            "$ref": "#/components/schemas/ChildDetonate",
+            "description": "How a matching analysed artifact may be detonated. Defaults to `auto`;\nonly `auto` is allowed with action `store` or `discard`.",
+            "default": "auto"
+          },
+          "plugins": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Plugins analysing a matching artifact instead of the task's plugin\nselection; a rescan's explicit plugin list still wins.",
+            "default": null
+          },
+          "excluded_plugins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Plugins not run on a matching artifact, in addition to the task's\nexcluded plugins.",
+            "default": []
+          }
+        },
+        "additionalProperties": false
       },
       "ArtifactTree": {
         "type": "object",
@@ -9102,13 +9236,14 @@
           }
         }
       },
-      "ChildDetonation": {
+      "ChildDetonate": {
         "type": "string",
-        "description": "Which child artifacts may be detonated: `extracted` (the default) allows\nchildren of artifacts that were not themselves detonated, so files a\ndetonated sample dropped are not detonated again; `none` detonates no\nchild; `all` detonates every child a profile matches.",
+        "description": "How an analysed child artifact an [`ArtifactRule`] matches may be\ndetonated: `auto` (the default) when a profile matches its type, unless a\ndetonated parent or recursion prevention forbids it (files a detonated\nsample dropped are not detonated again); `profile` when a profile\nmatches, even below a detonated parent; `submission` with the\nsubmission's `detonation` settings, before other artifacts, and the\nsubmitted sample itself is then not detonated; `never` not at all.",
         "enum": [
-          "extracted",
-          "none",
-          "all"
+          "auto",
+          "profile",
+          "submission",
+          "never"
         ]
       },
       "ConfigResponse": {
@@ -9467,7 +9602,7 @@
       },
       "DetonationOverrides": {
         "type": "object",
-        "description": "Overrides of how the submitted sample (or the archive members `pick`\nselects) is detonated. Other child artifacts use their type-based settings.",
+        "description": "Overrides of how the submitted sample, and the artifacts whose artifact\nrule has `detonate = submission`, are detonated. Other child artifacts use\ntheir type-based settings.",
         "properties": {
           "profile": {
             "type": [
@@ -9531,14 +9666,6 @@
             },
             "description": "Plugins taking part in the detonation instead of the profile's: host\nplugins, helper guest plugins, or `malbox.agent` / `malbox.exec` to\nchoose who creates the sample process. The package's plugins are still added.",
             "default": null
-          },
-          "pick": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Glob patterns (at most 32, case-insensitive), each matched against an\narchive member's full path and its base name; only matching members are\ndetonated, instead of the submitted file. Cannot be combined with\n`detonate = never` or `detonate_children = none`.",
-            "default": []
           }
         },
         "additionalProperties": false
@@ -13491,10 +13618,13 @@
             "description": "Whether the submitted sample is detonated. Defaults to `auto`.",
             "default": "auto"
           },
-          "detonate_children": {
-            "$ref": "#/components/schemas/ChildDetonation",
-            "description": "Which child artifacts may be detonated. Defaults to `extracted`.",
-            "default": "extracted"
+          "artifact_rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactRule"
+            },
+            "description": "Ordered rules for child artifacts (at most 64); the first match\ndecides. Empty keeps the plugins' own choices.",
+            "default": []
           },
           "max_depth": {
             "type": [
@@ -13618,8 +13748,7 @@
               "args": [],
               "cwd": null,
               "env": {},
-              "plugins": null,
-              "pick": []
+              "plugins": null
             }
           }
         },

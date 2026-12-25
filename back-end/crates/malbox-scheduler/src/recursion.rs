@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::params::ChildDetonation;
+use crate::params::ChildDetonate;
 
 /// The category that stands for detonations.
 pub(crate) const DYNAMIC: &str = "dynamic";
@@ -12,7 +12,8 @@ pub(crate) struct ParentContext {
     /// Categories forbidden for the parent itself.
     pub(crate) forbidden: BTreeSet<String>,
     /// `recursion_prevention` of every analyzer with a job on the parent,
-    /// plus `"dynamic"` when the parent was detonated in `extracted` mode.
+    /// plus `"dynamic"` when the parent was detonated (and did not hand its
+    /// detonation to its archive members).
     pub(crate) prevention_from_jobs: BTreeSet<String>,
 }
 
@@ -25,9 +26,13 @@ pub(crate) struct RecursionOverrides {
     pub(crate) dynamic_bypass: bool,
 }
 
+/// Categories forbidden for a child whose artifact rule detonates it as
+/// `mode`: `never` always forbids `dynamic` (and so passes it on to its
+/// descendants), `profile` never does, `auto` and `submission` inherit it
+/// unless the child bypasses recursion prevention.
 pub(crate) fn forbidden_for_child(
     parents: &[ParentContext],
-    mode: ChildDetonation,
+    mode: ChildDetonate,
     overrides: RecursionOverrides,
 ) -> BTreeSet<String> {
     let RecursionOverrides {
@@ -44,13 +49,13 @@ pub(crate) fn forbidden_for_child(
             .collect()
     };
     match mode {
-        ChildDetonation::None => {
+        ChildDetonate::Never => {
             out.insert(DYNAMIC.to_string());
         }
-        ChildDetonation::All => {
+        ChildDetonate::Profile => {
             out.remove(DYNAMIC);
         }
-        ChildDetonation::Extracted => {
+        ChildDetonate::Auto | ChildDetonate::Submission => {
             if bypass {
                 out.remove(DYNAMIC);
             }
@@ -88,34 +93,36 @@ mod tests {
     };
 
     #[test]
-    fn extracted_inherits_parent_prevention() {
-        let f = forbidden_for_child(&[detonated_parent()], ChildDetonation::Extracted, NONE);
+    fn auto_inherits_parent_prevention() {
+        let f = forbidden_for_child(&[detonated_parent()], ChildDetonate::Auto, NONE);
         assert_eq!(f, set(&["dynamic", "extract"]));
     }
 
     #[test]
     fn bypass_allows_dynamic() {
-        let f = forbidden_for_child(&[detonated_parent()], ChildDetonation::Extracted, BYPASS);
-        assert_eq!(f, set(&["extract"]));
+        for mode in [ChildDetonate::Auto, ChildDetonate::Submission] {
+            let f = forbidden_for_child(&[detonated_parent()], mode, BYPASS);
+            assert_eq!(f, set(&["extract"]));
+        }
     }
 
     #[test]
-    fn none_mode_always_forbids_dynamic() {
-        let f = forbidden_for_child(&[], ChildDetonation::None, BYPASS);
+    fn never_always_forbids_dynamic() {
+        let f = forbidden_for_child(&[], ChildDetonate::Never, BYPASS);
         assert_eq!(f, set(&["dynamic"]));
-        let f = forbidden_for_child(&[], ChildDetonation::None, IGNORE);
+        let f = forbidden_for_child(&[], ChildDetonate::Never, IGNORE);
         assert_eq!(f, set(&["dynamic"]));
     }
 
     #[test]
-    fn all_mode_never_forbids_dynamic() {
-        let f = forbidden_for_child(&[detonated_parent()], ChildDetonation::All, NONE);
+    fn profile_never_forbids_dynamic() {
+        let f = forbidden_for_child(&[detonated_parent()], ChildDetonate::Profile, NONE);
         assert_eq!(f, set(&["extract"]));
     }
 
     #[test]
     fn ignore_recursion_prevention_clears() {
-        let f = forbidden_for_child(&[detonated_parent()], ChildDetonation::Extracted, IGNORE);
+        let f = forbidden_for_child(&[detonated_parent()], ChildDetonate::Auto, IGNORE);
         assert!(f.is_empty());
     }
 
@@ -129,7 +136,7 @@ mod tests {
             forbidden: BTreeSet::new(),
             prevention_from_jobs: set(&["b"]),
         };
-        let f = forbidden_for_child(&[a, b], ChildDetonation::Extracted, NONE);
+        let f = forbidden_for_child(&[a, b], ChildDetonate::Auto, NONE);
         assert_eq!(f, set(&["a", "b"]));
     }
 }

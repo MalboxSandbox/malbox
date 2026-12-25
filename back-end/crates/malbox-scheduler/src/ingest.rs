@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
+use malbox_database::PgConnection;
 use malbox_database::repositories::artifacts::{self, NewArtifact, TaskArtifact};
 use malbox_database::repositories::job_logs::{self, LogFormat, NewJobLog};
 use malbox_database::repositories::jobs::{self, Job};
@@ -24,12 +25,18 @@ use tracing::warn;
 
 use crate::OrchestratorCore;
 use crate::error::{Result, SchedulerError};
+use crate::params::SubmissionParams;
+use crate::policy::{ArtifactFacts, ArtifactPolicy, DISCARDED, Decision, Disposition};
 
 pub(crate) struct IngestContext {
     pub(crate) task: Task,
+    /// The task's parsed `params`.
+    pub(crate) params: SubmissionParams,
     pub(crate) job: Job,
     /// The job's input artifact.
     pub(crate) artifact: TaskArtifact,
+    /// The task's compiled `params.artifact_rules`.
+    pub(crate) policy: ArtifactPolicy,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -42,9 +49,9 @@ pub(crate) struct IngestSummary {
     /// Artifacts discarded by `max_artifacts_per_job`.
     pub(crate) discarded: u32,
     pub(crate) invalid_report: Option<String>,
-    /// Some artifact was kept without its blob because the task's
-    /// `max_total_bytes` was spent: the outputs depend on this task's budget.
-    pub(crate) budget_limited: bool,
+    /// Some artifact was kept without its blob (`max_total_bytes` spent or
+    /// an artifact rule discarded it): the outputs depend on this task.
+    pub(crate) task_dependent: bool,
 }
 
 impl IngestSummary {
@@ -63,7 +70,7 @@ impl IngestSummary {
         }
         self.drop_requested |= other.drop_requested;
         self.discarded += other.discarded;
-        self.budget_limited |= other.budget_limited;
+        self.task_dependent |= other.task_dependent;
         if self.invalid_report.is_none() {
             self.invalid_report = other.invalid_report;
         }
@@ -542,68 +549,155 @@ async fn ingest_artifact(
     .await
     .map_err(|e| SchedulerError::Internal(format!("identification task failed: {e}")))?;
 
+    let decision = ctx.policy.decide(&ArtifactFacts {
+        relation: meta.relation.as_str(),
+        source: Some(plugin_name),
+        name: Some(&name),
+        artifact_type: &ident.artifact_type,
+        depth: ctx.artifact.depth + 1,
+        size_bytes: size,
+        requested: meta.analyze,
+    });
+    let discard = decision.disposition == Disposition::Discard;
+
     // The task row stays locked until commit, so concurrent jobs of this
     // task check `max_total_bytes` one at a time.
     let mut tx = core.db.begin().await?;
     let used = artifacts::lock_task_artifact_bytes(&mut tx, ctx.task.id).await?;
-    let over_budget = used.saturating_add(size) > ctx.task.max_total_bytes;
-    let storage_path = if over_budget {
+    let over_budget = !discard && used.saturating_add(size) > ctx.task.max_total_bytes;
+    let storage_path = if discard || over_budget {
+        summary.task_dependent = true;
         None
     } else {
         Some(core.blobs.put_sample(&sha256, Bytes::from(data)).await?)
     };
-    let (state, drop_reason) = if over_budget {
-        summary.budget_limited = true;
-        ("dropped", Some("max_total_bytes"))
-    } else {
-        ("stored", None)
+    let blob = match &storage_path {
+        Some(path) => Blob::Stored(path),
+        None if discard => Blob::Missing(DISCARDED),
+        None => Blob::Missing("max_total_bytes"),
     };
 
     let trace_json = serde_json::to_value(&ident.trace).ok();
-    let conn = &mut *tx;
-    let (child, created) = artifacts::insert_or_get_artifact(
-        &mut *conn,
-        &NewArtifact {
-            task_id: ctx.task.id,
+    let revisit = record_child(
+        &mut tx,
+        &NewChild {
+            parent: &ctx.artifact,
             sha256: &sha256,
             size_bytes: size,
-            storage_path: storage_path.as_deref(),
-            analyze: false,
-            sample_id: None,
-            depth: ctx.artifact.depth + 1,
+            blob,
             artifact_type: &ident.artifact_type,
             mime: &ident.mime,
-            state,
-            drop_reason,
-            priority: ctx.artifact.priority,
-            analyze_requested: meta.analyze,
-            dynamic_recursion_bypass: meta.allow_dynamic_recursion,
             identification: trace_json.as_ref(),
+            decision,
+            bypass: meta.allow_dynamic_recursion,
+            relation: meta.relation.as_str(),
+            source_job_id: ctx.job.id,
+            source_plugin: Some(plugin_name),
+            name: Some(&name),
+            plugin_analyze: meta.analyze,
         },
-    )
-    .await?;
-    let newly_requested = !created && meta.analyze && !child.analyze_requested;
-    if !created && meta.analyze {
-        artifacts::set_analyze_requested(&mut *conn, child.id, meta.allow_dynamic_recursion)
-            .await?;
-    }
-    artifacts::insert_edge(
-        &mut *conn,
-        ctx.task.id,
-        ctx.artifact.id,
-        child.id,
-        meta.relation.as_str(),
-        Some(ctx.job.id),
-        Some(plugin_name),
-        Some(&name),
     )
     .await?;
     tx.commit().await?;
 
-    if (created || newly_requested) && !summary.new_artifacts.contains(&child.id) {
-        summary.new_artifacts.push(child.id);
+    if let Some(id) = revisit
+        && !summary.new_artifacts.contains(&id)
+    {
+        summary.new_artifacts.push(id);
     }
     Ok(())
+}
+
+/// Whether a child's blob was stored.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Blob<'a> {
+    /// Stored at this path, relative to the data directory.
+    Stored(&'a str),
+    /// Not stored, for this `drop_reason`.
+    Missing(&'static str),
+}
+
+/// A job's child artifact and the edge leading to it, as [`record_child`]
+/// writes them.
+pub(crate) struct NewChild<'a> {
+    /// The job's input artifact.
+    pub(crate) parent: &'a TaskArtifact,
+    pub(crate) sha256: &'a str,
+    pub(crate) size_bytes: i64,
+    pub(crate) blob: Blob<'a>,
+    pub(crate) artifact_type: &'a str,
+    pub(crate) mime: &'a str,
+    pub(crate) identification: Option<&'a Value>,
+    /// What the artifact rules decided for this edge.
+    pub(crate) decision: Decision,
+    /// Whether dynamic analysis may run despite the recursion limit.
+    pub(crate) bypass: bool,
+    pub(crate) relation: &'a str,
+    pub(crate) source_job_id: i64,
+    pub(crate) source_plugin: Option<&'a str>,
+    pub(crate) name: Option<&'a str>,
+    /// The emitting plugin's own analyze flag.
+    pub(crate) plugin_analyze: bool,
+}
+
+/// Insert or update a job's child and its edge. Returns the child id when
+/// admission must look at it again: it was created, gained its blob, or its
+/// analysis was newly requested.
+pub(crate) async fn record_child(conn: &mut PgConnection, c: &NewChild<'_>) -> Result<Option<i64>> {
+    let analyze = c.decision.disposition == Disposition::Analyze;
+    let (storage_path, state, drop_reason) = match c.blob {
+        Blob::Stored(path) => (Some(path), "stored", None),
+        Blob::Missing(reason) => (None, "dropped", Some(reason)),
+    };
+    let parent = c.parent;
+    let (child, created) = artifacts::insert_or_get_artifact(
+        &mut *conn,
+        &NewArtifact {
+            task_id: parent.task_id,
+            sha256: c.sha256,
+            size_bytes: c.size_bytes,
+            storage_path,
+            analyze: false,
+            sample_id: None,
+            depth: parent.depth + 1,
+            artifact_type: c.artifact_type,
+            mime: c.mime,
+            state,
+            drop_reason,
+            priority: parent.priority,
+            analyze_requested: analyze,
+            dynamic_recursion_bypass: c.bypass,
+            artifact_rule: c.decision.rule,
+            identification: c.identification,
+        },
+    )
+    .await?;
+    let mut revisit = created;
+    if !created {
+        if let Some(path) = storage_path
+            && child.storage_path.is_none()
+        {
+            revisit |= artifacts::attach_artifact_blob(&mut *conn, child.id, path).await?;
+        }
+        if analyze {
+            revisit |= !child.analyze_requested;
+            artifacts::set_analyze_requested(&mut *conn, child.id, c.bypass, c.decision.rule)
+                .await?;
+        }
+    }
+    artifacts::insert_edge(
+        &mut *conn,
+        parent.task_id,
+        parent.id,
+        child.id,
+        c.relation,
+        Some(c.source_job_id),
+        c.source_plugin,
+        c.name,
+        c.plugin_analyze,
+    )
+    .await?;
+    Ok(revisit.then_some(child.id))
 }
 
 #[cfg(test)]
@@ -669,10 +763,10 @@ mod tests {
             drop_requested: true,
             discarded: 2,
             invalid_report: Some("bad".into()),
-            budget_limited: true,
+            task_dependent: true,
         });
         assert_eq!(a.new_artifacts, vec![1, 2]);
-        assert!(a.had_report && a.drop_requested && a.budget_limited);
+        assert!(a.had_report && a.drop_requested && a.task_dependent);
         assert_eq!(a.discarded, 3);
         assert_eq!(
             a.discard_message().as_deref(),

@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 use malbox_config::OrchestrationConfig;
 use malbox_plugin_core::manifest::{ParameterKind, ParameterScope};
 use serde::{Deserialize, Serialize};
@@ -11,6 +10,7 @@ use tracing::{debug, warn};
 
 use crate::capabilities::{self, Controlled};
 use crate::package::merge_plugins;
+use crate::policy::ArtifactPolicy;
 use crate::routing::{AnalyzerSpec, Declarations, RoutingTable};
 
 /// Whether the submitted sample is detonated: `auto` (the default) when a
@@ -29,21 +29,97 @@ pub enum DetonateMode {
     Never,
 }
 
-/// Which child artifacts may be detonated: `extracted` (the default) allows
-/// children of artifacts that were not themselves detonated, so files a
-/// detonated sample dropped are not detonated again; `none` detonates no
-/// child; `all` detonates every child a profile matches.
+/// What happens to a child artifact an [`ArtifactRule`] matches: `plugin`
+/// (the default) keeps the emitting plugin's choice (analysed when it asked
+/// for analysis, else stored), `analyze` analyses it as a sample of its own
+/// (size, depth and count limits still apply), `store` keeps its blob without
+/// analysing it (a rescan can still analyse it), and `discard` stores no blob:
+/// the artifact is listed as dropped with reason `discarded`.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
-pub enum ChildDetonation {
-    /// Children of artifacts that were not themselves detonated.
+pub enum ArtifactAction {
+    /// Analysed when the emitting plugin asked for analysis, else stored.
     #[default]
-    Extracted,
-    /// No child is detonated.
-    None,
-    /// Every child with a matching profile is detonated.
-    All,
+    Plugin,
+    /// Analysed as a sample of its own.
+    Analyze,
+    /// Stored, not analysed.
+    Store,
+    /// Listed as dropped, blob not stored.
+    Discard,
+}
+
+/// How an analysed child artifact an [`ArtifactRule`] matches may be
+/// detonated: `auto` (the default) when a profile matches its type, unless a
+/// detonated parent or recursion prevention forbids it (files a detonated
+/// sample dropped are not detonated again); `profile` when a profile
+/// matches, even below a detonated parent; `submission` with the
+/// submission's `detonation` settings, before other artifacts, and the
+/// submitted sample itself is then not detonated; `never` not at all.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum ChildDetonate {
+    /// When a profile matches and no detonated parent forbids it.
+    #[default]
+    Auto,
+    /// When a profile matches, even below a detonated parent.
+    Profile,
+    /// With the submission's detonation settings.
+    Submission,
+    /// Never.
+    Never,
+}
+
+/// Which child artifacts an [`ArtifactRule`] applies to. Every field is
+/// optional; a rule matches when every field it sets matches, so an empty
+/// `match` matches every child.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct ArtifactMatch {
+    /// Relations to the parent (`extracted`, `dropped`, `unpacked`,
+    /// `memdump`, `downloaded`, `pcap`, `output`, `telemetry`); matches any of them.
+    pub relation: Vec<String>,
+    /// Names of the plugins that emitted the artifact; matches any of them.
+    pub source: Vec<String>,
+    /// Glob patterns (at most 32, case-insensitive), each matched against
+    /// the artifact's name inside its parent (full path and base name);
+    /// matches when any pattern does.
+    pub name: Vec<String>,
+    /// Regular expression the whole identified artifact type must match,
+    /// for example `executable/windows/.*`.
+    #[serde(rename = "type")]
+    pub artifact_type: Option<String>,
+    /// Matches artifacts at most this deep (the submitted sample is depth 0).
+    pub max_depth: Option<u32>,
+    /// Matches artifacts of at most this many bytes.
+    pub max_size: Option<u64>,
+    /// Matches when the emitting plugin did (`true`) or did not (`false`)
+    /// ask for the artifact to be analysed.
+    pub requested: Option<bool>,
+}
+
+/// One entry of `artifact_rules`: which child artifacts it matches and what
+/// happens to them. When several edges lead to one artifact, analysis
+/// requests only add up and a discard never removes a stored blob.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct ArtifactRule {
+    /// Which child artifacts the rule applies to; empty matches every child.
+    #[serde(rename = "match")]
+    pub matches: ArtifactMatch,
+    /// What happens to a matching artifact. Defaults to `plugin`.
+    pub action: ArtifactAction,
+    /// How a matching analysed artifact may be detonated. Defaults to `auto`;
+    /// only `auto` is allowed with action `store` or `discard`.
+    pub detonate: ChildDetonate,
+    /// Plugins analysing a matching artifact instead of the task's plugin
+    /// selection (at least one); a rescan's explicit plugin list still wins.
+    pub plugins: Option<Vec<String>>,
+    /// Plugins not run on a matching artifact, in addition to the task's
+    /// excluded plugins.
+    pub excluded_plugins: Vec<String>,
 }
 
 /// Data handed to plugins before analysis starts.
@@ -55,8 +131,9 @@ pub struct InitialData {
     pub passwords: Vec<String>,
 }
 
-/// Overrides of how the submitted sample (or the archive members `pick`
-/// selects) is detonated. Other child artifacts use their type-based settings.
+/// Overrides of how the submitted sample, and the artifacts whose artifact
+/// rule has `detonate = submission`, are detonated. Other child artifacts use
+/// their type-based settings.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct DetonationOverrides {
@@ -83,11 +160,6 @@ pub struct DetonationOverrides {
     /// plugins, helper guest plugins, or `malbox.agent` / `malbox.exec` to
     /// choose who creates the sample process. The package's plugins are still added.
     pub plugins: Option<Vec<String>>,
-    /// Glob patterns (at most 32, case-insensitive), each matched against an
-    /// archive member's full path and its base name; only matching members are
-    /// detonated, instead of the submitted file. Cannot be combined with
-    /// `detonate = never` or `detonate_children = none`.
-    pub pick: Vec<String>,
 }
 
 /// Analysis options of a submission. Every field is optional; limits can only
@@ -101,8 +173,9 @@ pub struct DetonationOverrides {
 pub struct SubmissionParams {
     /// Whether the submitted sample is detonated. Defaults to `auto`.
     pub detonate: DetonateMode,
-    /// Which child artifacts may be detonated. Defaults to `extracted`.
-    pub detonate_children: ChildDetonation,
+    /// Ordered rules for child artifacts (at most 64); the first match
+    /// decides. Empty keeps the plugins' own choices.
+    pub artifact_rules: Vec<ArtifactRule>,
     /// Maximum artifact depth below the root; at most, and by default, the
     /// configured `max_depth`.
     pub max_depth: Option<u32>,
@@ -269,7 +342,7 @@ impl SubmissionParams {
             ));
         }
         errors.extend(self.detonation_errors(routing, &settings.create_process));
-        errors.extend(self.pick_errors());
+        errors.extend(self.artifact_rule_errors(routing));
 
         if errors.is_empty() {
             Ok(())
@@ -278,54 +351,71 @@ impl SubmissionParams {
         }
     }
 
-    /// Validation errors of `detonation.pick`, all on `params.detonation.pick`.
-    fn pick_errors(&self) -> Vec<(String, String)> {
-        let pick = &self.detonation.pick;
-        let mut messages = Vec::new();
-        if pick.len() > MAX_PICK_PATTERNS {
-            messages.push(format!("at most {MAX_PICK_PATTERNS} patterns"));
-        }
-        for p in pick {
-            if let Err(e) = pick_glob(p) {
-                messages.push(format!("invalid pattern {p}: {e}"));
+    /// Validation errors of `artifact_rules`: compile errors, unknown
+    /// plugins, and settings that cannot take effect.
+    fn artifact_rule_errors(&self, routing: &RoutingTable) -> Vec<(String, String)> {
+        let mut errors = ArtifactPolicy::compile(&self.artifact_rules)
+            .err()
+            .unwrap_or_default();
+        let runs = |n: &str| routing.analyzer(n).is_some() || routing.is_guest_plugin(n);
+        for (i, rule) in self.artifact_rules.iter().enumerate() {
+            let field = |suffix: &str| format!("params.artifact_rules.{i}.{suffix}");
+            for n in &rule.matches.source {
+                let known = runs(n)
+                    || routing.plugin_parameters(n).is_some()
+                    || n == crate::runner::DETONATION_REPORT_PLUGIN;
+                if !known {
+                    errors.push((field("match.source"), format!("unknown plugin {n}")));
+                }
+            }
+            if rule.plugins.as_ref().is_some_and(Vec::is_empty) {
+                errors.push((field("plugins"), "must name at least one plugin".into()));
+            }
+            for (suffix, names) in [
+                ("plugins", rule.plugins.as_deref().unwrap_or_default()),
+                ("excluded_plugins", rule.excluded_plugins.as_slice()),
+            ] {
+                for n in names.iter().filter(|n| !runs(n)) {
+                    errors.push((field(suffix), format!("unknown plugin {n}")));
+                }
+            }
+            let analysed = !matches!(rule.action, ArtifactAction::Store | ArtifactAction::Discard);
+            if !analysed && rule.detonate != ChildDetonate::Auto {
+                errors.push((
+                    field("detonate"),
+                    "only applies to analysed artifacts".into(),
+                ));
+            }
+            if !analysed && (rule.plugins.is_some() || !rule.excluded_plugins.is_empty()) {
+                errors.push((
+                    field("plugins"),
+                    "only applies to analysed artifacts".into(),
+                ));
+            }
+            if self.detonate == DetonateMode::Never
+                && matches!(
+                    rule.detonate,
+                    ChildDetonate::Profile | ChildDetonate::Submission
+                )
+            {
+                errors.push((
+                    field("detonate"),
+                    "cannot be combined with detonate = never".into(),
+                ));
             }
         }
-        if !pick.is_empty() && self.detonate == DetonateMode::Never {
-            messages.push("cannot be combined with detonate = never".to_string());
-        }
-        if !pick.is_empty() && self.detonate_children == ChildDetonation::None {
-            messages.push("cannot be combined with detonate_children = none".to_string());
-        }
-        messages
-            .into_iter()
-            .map(|m| ("params.detonation.pick".to_string(), m))
-            .collect()
+        errors
     }
 
-    /// The compiled `detonation.pick` patterns; `None` when no pattern is set.
-    /// Invalid patterns (already rejected at submission) are skipped.
-    pub(crate) fn pick_set(&self) -> Option<GlobSet> {
-        if self.detonation.pick.is_empty() {
-            return None;
-        }
-        let mut builder = GlobSetBuilder::new();
-        for p in &self.detonation.pick {
-            match pick_glob(p) {
-                Ok(glob) => {
-                    builder.add(glob);
-                }
-                Err(e) => warn!(pattern = %p, error = %e, "skipping invalid pick pattern"),
-            }
-        }
-        builder
-            .build()
-            .inspect_err(|e| warn!(error = %e, "invalid pick set"))
-            .ok()
+    /// The compiled `artifact_rules`. Invalid stored rules (impossible for
+    /// rows written by `create_task`) are ignored, like invalid params.
+    pub(crate) fn artifact_policy(&self) -> ArtifactPolicy {
+        ArtifactPolicy::compile(&self.artifact_rules).unwrap_or_else(|errors| {
+            warn!(?errors, "invalid stored artifact rules, ignoring them");
+            ArtifactPolicy::default()
+        })
     }
 }
-
-/// Most `detonation.pick` patterns a submission may carry.
-const MAX_PICK_PATTERNS: usize = 32;
 
 /// Most extra arguments, and most environment variables, a submission may
 /// pass to the sample.
@@ -438,23 +528,6 @@ impl SubmissionParams {
         };
         refusal.map(|message| (field.to_string(), message))
     }
-}
-
-fn pick_glob(pattern: &str) -> Result<Glob, globset::Error> {
-    GlobBuilder::new(pattern)
-        .case_insensitive(true)
-        .literal_separator(false)
-        .build()
-}
-
-/// Whether a member path is selected by `set`: its full path or its base
-/// name matches.
-pub(crate) fn pick_matches(set: &GlobSet, path: &str) -> bool {
-    set.is_match(path)
-        || path
-            .rsplit(['/', '\\'])
-            .next()
-            .is_some_and(|b| set.is_match(b))
 }
 
 /// Every parameter plugin `name` declares: the submission's value for a
@@ -915,84 +988,98 @@ mod tests {
         );
     }
 
-    fn pick_errors(p: &SubmissionParams) -> Vec<(String, String)> {
+    fn rule_errors(rules: Value, detonate: DetonateMode) -> Result<(), Vec<(String, String)>> {
+        let p = SubmissionParams {
+            artifact_rules: serde_json::from_value(rules).expect("rule JSON"),
+            detonate,
+            ..Default::default()
+        };
         p.validate(&OrchestrationConfig::default(), &routing())
-            .unwrap_err()
+    }
+
+    fn error(field: &str, message: &str) -> (String, String) {
+        (field.to_string(), message.to_string())
     }
 
     #[test]
-    fn invalid_pick_pattern_rejected() {
-        let mut p = SubmissionParams::default();
-        p.detonation.pick = vec!["[".into()];
-        let errors = pick_errors(&p);
-        assert_eq!(errors.len(), 1);
-        assert_eq!(errors[0].0, "params.detonation.pick");
-    }
-
-    #[test]
-    fn pick_with_detonate_never_rejected() {
-        let mut p = SubmissionParams {
-            detonate: DetonateMode::Never,
-            ..Default::default()
-        };
-        p.detonation.pick = vec!["*.exe".into()];
+    fn unknown_rule_source_rejected() {
         assert_eq!(
-            pick_errors(&p),
-            vec![(
-                "params.detonation.pick".to_string(),
-                "cannot be combined with detonate = never".to_string()
-            )]
+            rule_errors(
+                serde_json::json!([{"match": {"source": ["zip", "nope"]}}]),
+                DetonateMode::Auto
+            ),
+            Err(vec![error(
+                "params.artifact_rules.0.match.source",
+                "unknown plugin nope"
+            )])
         );
     }
 
     #[test]
-    fn pick_with_detonate_children_none_rejected() {
-        let mut p = SubmissionParams {
-            detonate_children: ChildDetonation::None,
-            ..Default::default()
-        };
-        p.detonation.pick = vec!["*.exe".into()];
+    fn root_relation_rejected() {
         assert_eq!(
-            pick_errors(&p),
-            vec![(
-                "params.detonation.pick".to_string(),
-                "cannot be combined with detonate_children = none".to_string()
-            )]
+            rule_errors(
+                serde_json::json!([{"match": {"relation": ["root"]}}]),
+                DetonateMode::Auto
+            ),
+            Err(vec![error(
+                "params.artifact_rules.0.match.relation",
+                "unknown relation root"
+            )])
         );
     }
 
     #[test]
-    fn pick_matches_full_path_or_base_name() {
-        let mut p = SubmissionParams::default();
-        p.detonation.pick = vec!["b.exe".into(), "sub/c.*".into()];
-        let set = p.pick_set().unwrap();
-        assert!(pick_matches(&set, "sub/B.EXE"));
-        assert!(pick_matches(&set, "b.exe"));
-        assert!(pick_matches(&set, "sub/c.dll"));
-        assert!(!pick_matches(&set, "c.dll"));
-        assert!(!pick_matches(&set, "sub/ab.exe"));
-    }
-
-    #[test]
-    fn too_many_pick_patterns_rejected() {
-        let mut p = SubmissionParams::default();
-        p.detonation.pick = (0..33).map(|i| format!("{i}.exe")).collect();
+    fn detonating_a_stored_artifact_rejected() {
         assert_eq!(
-            pick_errors(&p),
-            vec![(
-                "params.detonation.pick".to_string(),
-                "at most 32 patterns".to_string()
-            )]
+            rule_errors(
+                serde_json::json!([{"action": "store", "detonate": "submission"}]),
+                DetonateMode::Auto
+            ),
+            Err(vec![error(
+                "params.artifact_rules.0.detonate",
+                "only applies to analysed artifacts"
+            )])
         );
     }
 
     #[test]
-    fn pick_set_matches_case_insensitively_across_dirs() {
-        let mut p = SubmissionParams::default();
-        assert!(p.pick_set().is_none());
-        p.detonation.pick = vec!["*.exe".into()];
-        let set = p.pick_set().unwrap();
-        assert!(set.is_match("dir/SETUP.EXE"));
-        assert!(!set.is_match("lib.dll"));
+    fn submission_rule_with_detonate_never_rejected() {
+        assert_eq!(
+            rule_errors(
+                serde_json::json!([{"match": {"name": ["*.exe"]}, "detonate": "submission"}]),
+                DetonateMode::Never
+            ),
+            Err(vec![error(
+                "params.artifact_rules.0.detonate",
+                "cannot be combined with detonate = never"
+            )])
+        );
+    }
+
+    #[test]
+    fn empty_rule_plugin_list_rejected() {
+        assert_eq!(
+            rule_errors(serde_json::json!([{"plugins": []}]), DetonateMode::Auto),
+            Err(vec![error(
+                "params.artifact_rules.0.plugins",
+                "must name at least one plugin"
+            )])
+        );
+    }
+
+    #[test]
+    fn valid_rules_accepted() {
+        rule_errors(
+            serde_json::json!([
+                {"match": {"name": ["*.png"]}, "action": "discard"},
+                {"match": {"relation": ["memdump"], "type": "executable/.*", "max_depth": 2},
+                 "action": "analyze", "plugins": ["zip"]},
+                {"match": {"source": ["malbox.detonation"]}, "detonate": "profile"},
+                {"match": {}, "detonate": "never"},
+            ]),
+            DetonateMode::Auto,
+        )
+        .expect("valid rules");
     }
 }

@@ -32,11 +32,11 @@ use malbox_plugin_manager::manager::handle::{OutputFormat, PluginOutput, TaskPro
 use malbox_scheduler::fetch::FetchError;
 use malbox_scheduler::routing::anchored;
 use malbox_scheduler::{
-    AcquireResult, AnalyzerSpec, CacheUse, ChildDetonation, DescendantPolicy, DetonationJobRequest,
-    DetonationProfile, DetonationRun, DetonationRunner, GuestLogCapture, HostJobRequest,
-    HostJobRunner, JobRunError, Lease, LiveEvent, NewSubmission, OrchestratorCore,
-    OrchestratorHandle, PluginOutputs, RoutingTable, SubmissionParams, create_task,
-    start_with_runners,
+    AcquireResult, AnalyzerSpec, ArtifactAction, ArtifactMatch, ArtifactRule, CacheUse,
+    ChildDetonate, DescendantPolicy, DetonationJobRequest, DetonationProfile, DetonationRun,
+    DetonationRunner, GuestLogCapture, HostJobRequest, HostJobRunner, JobRunError, Lease,
+    LiveEvent, NewSubmission, OrchestratorCore, OrchestratorHandle, PluginOutputs, RoutingTable,
+    SubmissionParams, create_task, start_with_runners,
 };
 use malbox_utils::{BlobStore, hashing};
 use serde_json::json;
@@ -1443,10 +1443,13 @@ async fn dropped_files_not_redetonated() {
     );
     let run = env.start(routing, host, detonation).await;
 
-    for (mode, expected_detonations) in [(ChildDetonation::Extracted, 0), (ChildDetonation::All, 1)]
-    {
+    let profile_rule = ArtifactRule {
+        detonate: ChildDetonate::Profile,
+        ..Default::default()
+    };
+    for (mode, expected_detonations) in [(vec![], 0), (vec![profile_rule], 1)] {
         let params = SubmissionParams {
-            detonate_children: mode,
+            artifact_rules: mode.clone(),
             ..Default::default()
         };
         let task_id = env.submit(&run, b"MZ root", "r.exe", params).await;
@@ -1705,8 +1708,23 @@ async fn pick_detonates_only_selected_members() {
         vec![profile("dyn", "executable/.*")],
     );
     let run = env.start(routing, host, Arc::clone(&detonation)).await;
-    let mut params = SubmissionParams::default();
-    params.detonation.pick = vec!["b.*".into()];
+    let params = SubmissionParams {
+        artifact_rules: vec![
+            ArtifactRule {
+                matches: ArtifactMatch {
+                    name: vec!["b.*".into()],
+                    ..Default::default()
+                },
+                detonate: ChildDetonate::Submission,
+                ..Default::default()
+            },
+            ArtifactRule {
+                detonate: ChildDetonate::Never,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
     let task_id = env.submit(&run, ZIP, "a.zip", params).await;
     let task = env.wait_terminal(task_id).await;
 
@@ -1719,18 +1737,204 @@ async fn pick_detonates_only_selected_members() {
             .all(|j| j.kind == "host")
     );
     assert_eq!(job(&jobs, &arts["b.exe"], "dyn").state, "completed");
-    let a = job(&jobs, &arts["a.exe"], "dyn");
-    assert_eq!(a.state, "skipped");
-    assert_eq!(
-        a.error_message.as_deref(),
-        Some("not selected by params.detonation.pick")
-    );
-    assert!(
-        jobs_on(&jobs, &arts["c.dll"])
-            .iter()
-            .all(|j| j.kind != "detonation")
-    );
+    for name in ["a.exe", "c.dll"] {
+        assert!(
+            jobs_on(&jobs, &arts[name])
+                .iter()
+                .all(|j| j.kind != "detonation"),
+            "{name}"
+        );
+    }
     assert_eq!(detonation.runs(), vec!["b.exe"]);
+    env.finish(run).await;
+}
+
+fn name_rule(pattern: &str, action: ArtifactAction) -> ArtifactRule {
+    ArtifactRule {
+        matches: ArtifactMatch {
+            name: vec![pattern.into()],
+            ..Default::default()
+        },
+        action,
+        ..Default::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn artifact_rules_store_and_discard() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, name, _| {
+        if analyzer == "extractor" && name == "a.zip" {
+            Reply::Outputs(vec![
+                artifact("a.exe", b"MZ a", ArtifactRelation::Extracted),
+                artifact("b.png", b"png bytes", ArtifactRelation::Extracted),
+                artifact("c.txt", b"some text", ArtifactRelation::Extracted),
+            ])
+        } else {
+            Reply::Outputs(vec![])
+        }
+    });
+    let routing = routing(
+        vec![
+            spec("extractor", Stage::Extract, "archive/zip"),
+            spec("scan", Stage::Static, ".*"),
+        ],
+        vec![],
+    );
+    let run = env.start(routing, host, FakeDetonationRunner::none()).await;
+    let params = SubmissionParams {
+        artifact_rules: vec![
+            name_rule("*.png", ArtifactAction::Discard),
+            name_rule("*.txt", ArtifactAction::Store),
+        ],
+        ..Default::default()
+    };
+    let task_id = env.submit(&run, ZIP, "a.zip", params).await;
+    let task = env.wait_terminal(task_id).await;
+
+    assert_eq!(task.status, TaskState::Completed);
+    let arts = env.artifacts(task_id).await;
+    let jobs = env.jobs(task_id).await;
+    assert!(arts["a.exe"].analyze);
+    assert_eq!(arts["a.exe"].artifact_rule, None);
+    let png = &arts["b.png"];
+    assert_eq!(png.state, "dropped");
+    assert_eq!(png.drop_reason.as_deref(), Some("discarded"));
+    assert_eq!(png.storage_path, None);
+    assert_eq!(png.artifact_rule, Some(0));
+    assert!(jobs_on(&jobs, png).is_empty());
+    let txt = &arts["c.txt"];
+    assert_eq!(txt.state, "stored");
+    assert!(!txt.analyze);
+    assert!(txt.storage_path.is_some());
+    assert_eq!(txt.artifact_rule, Some(1));
+    assert!(jobs_on(&jobs, txt).is_empty());
+    assert!(
+        !task.partial,
+        "a discard is the submitter's choice, not a limit"
+    );
+    env.finish(run).await;
+}
+
+/// A cache replay that would give a discarded row its blob counts those
+/// bytes against `max_total_bytes`: over budget, the job runs instead.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cache_replay_attaching_a_blob_respects_the_byte_budget() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    // Different relations: edges with the same parent, child and relation
+    // are one edge, which would leave `carve`'s cached run without children.
+    let host = FakeHostRunner::new(|analyzer, name, _| match (analyzer, name) {
+        ("unzip", "a.zip") => Reply::Outputs(vec![artifact(
+            "x.exe",
+            b"MZ x",
+            ArtifactRelation::Extracted,
+        )]),
+        ("carve", "a.zip") => {
+            Reply::Outputs(vec![artifact("x.exe", b"MZ x", ArtifactRelation::Unpacked)])
+        }
+        _ => Reply::Outputs(vec![]),
+    });
+    let routing = routing(
+        vec![
+            spec("unzip", Stage::Extract, "archive/zip"),
+            spec("carve", Stage::Static, "archive/zip"),
+        ],
+        vec![],
+    );
+    let run = env
+        .start(routing, Arc::clone(&host), FakeDetonationRunner::none())
+        .await;
+    let first = env
+        .submit(&run, ZIP, "a.zip", SubmissionParams::default())
+        .await;
+    assert_eq!(env.wait_terminal(first).await.status, TaskState::Completed);
+
+    // `unzip`'s x.exe is discarded; the budget only fits the root.
+    let params = SubmissionParams {
+        artifact_rules: vec![ArtifactRule {
+            matches: ArtifactMatch {
+                source: vec!["unzip".into()],
+                ..Default::default()
+            },
+            action: ArtifactAction::Discard,
+            ..Default::default()
+        }],
+        max_total_bytes: Some(u64::try_from(ZIP.len()).unwrap()),
+        ..Default::default()
+    };
+    let second = env.submit(&run, ZIP, "a.zip", params).await;
+    assert_eq!(env.wait_terminal(second).await.status, TaskState::Completed);
+
+    let arts = env.artifacts(second).await;
+    let x = &arts["x.exe"];
+    assert_eq!(x.storage_path, None, "no blob beyond the budget");
+    assert_eq!(x.drop_reason.as_deref(), Some("discarded"));
+    let jobs = env.jobs(second).await;
+    assert_eq!(job(&jobs, &arts["root"], "carve").state, "completed");
+    assert_eq!(
+        host.calls("carve", "a.zip"),
+        2,
+        "the replay fell back to a run"
+    );
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn artifact_rule_forces_analysis_with_its_plugins() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, name, _| {
+        if analyzer == "extractor" && name == "a.zip" {
+            Reply::Outputs(vec![artifact(
+                "m.bin",
+                b"memory dump",
+                ArtifactRelation::Memdump,
+            )])
+        } else {
+            Reply::Outputs(vec![])
+        }
+    });
+    let routing = routing(
+        vec![
+            spec("extractor", Stage::Extract, "archive/zip"),
+            spec("yara", Stage::Static, ".*"),
+            spec("pe", Stage::Static, ".*"),
+        ],
+        vec![],
+    );
+    let run = env.start(routing, host, FakeDetonationRunner::none()).await;
+    let params = SubmissionParams {
+        artifact_rules: vec![ArtifactRule {
+            matches: ArtifactMatch {
+                relation: vec!["memdump".into()],
+                ..Default::default()
+            },
+            action: ArtifactAction::Analyze,
+            plugins: Some(vec!["yara".into()]),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let task_id = env.submit(&run, ZIP, "a.zip", params).await;
+    let task = env.wait_terminal(task_id).await;
+
+    assert_eq!(task.status, TaskState::Completed);
+    let arts = env.artifacts(task_id).await;
+    let jobs = env.jobs(task_id).await;
+    let dump = &arts["m.bin"];
+    assert!(dump.analyze);
+    assert_eq!(dump.artifact_rule, Some(0));
+    let analyzers: Vec<&str> = jobs_on(&jobs, dump)
+        .iter()
+        .filter(|j| j.kind == "host")
+        .map(|j| j.analyzer.as_str())
+        .collect();
+    assert_eq!(analyzers, ["yara"]);
     env.finish(run).await;
 }
 

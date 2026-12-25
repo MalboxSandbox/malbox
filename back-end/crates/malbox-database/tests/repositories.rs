@@ -83,6 +83,7 @@ async fn insert_task_with_root(
         priority: 1,
         analyze_requested: false,
         dynamic_recursion_bypass: false,
+        artifact_rule: None,
         identification: Some(&ROOT_TRACE),
     };
     let (root, created) = artifacts::insert_or_get_artifact(&mut tx, &root_new)
@@ -125,7 +126,7 @@ async fn insert_dropped_child(
     )
     .await
     .expect("insert child");
-    artifacts::set_analyze_requested(&mut *conn, child.id, true)
+    artifacts::set_analyze_requested(&mut *conn, child.id, true, None)
         .await
         .expect("set analyze requested");
     artifacts::set_artifact_admission_dropped(&mut *conn, child.id, "max_depth")
@@ -199,6 +200,7 @@ async fn check_job_edge(
         Some(job_id),
         Some("extractor"),
         Some("b.exe"),
+        false,
     )
     .await
     .expect("insert edge");
@@ -385,6 +387,88 @@ async fn finalize_and_check(pool: &PgPool, task_id: i32, root_id: i64, sample_id
         .await
         .expect("reported task count");
     assert_eq!(reported, 1, "one terminal task reported");
+}
+
+/// Several edges into one artifact: the first analysis request records its
+/// rule, and only a row kept without its blob gets one attached.
+#[tokio::test]
+async fn artifact_rule_and_blob_follow_the_first_edge() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let pool = db.pool.clone();
+    let sample_id = seed_sample(&pool, "aa").await;
+    let empty = serde_json::json!({});
+    let (_, _, root_new) = insert_task_with_root(&pool, sample_id, &empty).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let child = |sha256, storage_path, state, drop_reason, artifact_rule| NewArtifact {
+        sha256,
+        storage_path,
+        analyze: false,
+        sample_id: None,
+        depth: 1,
+        state,
+        drop_reason,
+        artifact_rule,
+        ..root_new.clone()
+    };
+    let fetch = |id| {
+        let pool = pool.clone();
+        async move { artifacts::fetch_artifact(&pool, id).await.unwrap().unwrap() }
+    };
+
+    // Stored by rule 1, then analysis requested by rule 2, then by rule 5.
+    let (kept, _) = artifacts::insert_or_get_artifact(
+        &mut conn,
+        &child("bb", Some("samples/bb"), "stored", None, Some(1)),
+    )
+    .await
+    .unwrap();
+    artifacts::set_analyze_requested(&mut *conn, kept.id, false, Some(2))
+        .await
+        .unwrap();
+    artifacts::set_analyze_requested(&mut *conn, kept.id, false, Some(5))
+        .await
+        .unwrap();
+    let kept = fetch(kept.id).await;
+    assert!(kept.analyze_requested);
+    assert_eq!(kept.artifact_rule, Some(2), "the first request decides");
+
+    // A stored blob is never replaced.
+    assert!(
+        !artifacts::attach_artifact_blob(&mut *conn, kept.id, "samples/other")
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        fetch(kept.id).await.storage_path.as_deref(),
+        Some("samples/bb")
+    );
+
+    // A discarded row gets the blob of a later edge, once.
+    let (discarded, _) = artifacts::insert_or_get_artifact(
+        &mut conn,
+        &child("cc", None, "dropped", Some("discarded"), Some(0)),
+    )
+    .await
+    .unwrap();
+    assert!(
+        artifacts::attach_artifact_blob(&mut *conn, discarded.id, "samples/cc")
+            .await
+            .unwrap()
+    );
+    let attached = fetch(discarded.id).await;
+    assert_eq!(attached.state, "stored");
+    assert_eq!(attached.drop_reason, None);
+    assert_eq!(attached.storage_path.as_deref(), Some("samples/cc"));
+    assert!(
+        !artifacts::attach_artifact_blob(&mut *conn, discarded.id, "samples/cc")
+            .await
+            .unwrap()
+    );
+
+    drop(conn);
+    db.drop().await;
 }
 
 #[tokio::test]

@@ -112,6 +112,7 @@ mod tests {
             promoted_task_id: None,
             dynamic_recursion_bypass: false,
             analyze_requested: false,
+            artifact_rule: None,
             created_on: OffsetDateTime::UNIX_EPOCH,
             identification: None,
         }

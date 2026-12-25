@@ -379,6 +379,7 @@ mod tests {
             source_plugin: None,
             name: Some(format!("n{child}")),
             created_on: OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(secs),
+            plugin_analyze: false,
         }
     }
 

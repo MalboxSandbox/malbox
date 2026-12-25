@@ -93,6 +93,7 @@ mod tests {
             promoted_task_id: None,
             dynamic_recursion_bypass: false,
             analyze_requested: false,
+            artifact_rule: None,
             created_on: OffsetDateTime::UNIX_EPOCH,
             identification: None,
         }
@@ -108,6 +109,7 @@ mod tests {
             source_plugin: None,
             name: Some(name.into()),
             created_on: OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(secs),
+            plugin_analyze: false,
         }
     }
 

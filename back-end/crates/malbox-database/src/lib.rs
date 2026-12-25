@@ -3,6 +3,7 @@
 
 use malbox_config::core::{DATABASE_NAME, DatabaseConfig};
 pub use sqlx::Error;
+pub use sqlx::PgConnection;
 pub use sqlx::PgPool;
 pub use sqlx::error::DatabaseError;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
