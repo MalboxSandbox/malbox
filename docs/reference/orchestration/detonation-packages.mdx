@@ -28,7 +28,7 @@ The table shows the default mapping. An explicit package choice takes precedence
 | Linux | `python` | `python3 <file>` | `code/python` |
 | Linux | `open` | `xdg-open <file>` | Everything else |
 
-To call another DLL export, set `params.detonation.package_params` to `{"function": "Run"}`. Use `params.detonation.package` to select a package explicitly. These overrides apply to the submitted sample and any [picked archive members](/reference/orchestration/detonation#picking-archive-members); other descendants use their own type-based selection. See [Submission parameters](/reference/orchestration/submission-parameters).
+To call another DLL export, set `params.detonation.package_params` to `{"function": "Run"}`. Use `params.detonation.package` to select a package explicitly. These overrides apply to the submitted sample and any artifact whose [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) says `detonate = "submission"` ([picked archive members](/reference/orchestration/detonation#picking-archive-members)); other descendants use their own type-based selection. See [Submission parameters](/reference/orchestration/submission-parameters).
 
 ## Package files
 
@@ -53,7 +53,7 @@ Package selection uses the leased machine's platform, then follows this order:
 
 An explicit choice does not need to match `accepts`. A package without `accepts` can only be chosen explicitly.
 
-Submission launch overrides apply to the submitted sample and any members selected with [`pick`](/reference/orchestration/detonation#picking-archive-members). Other child artifacts use their own type-based package selection.
+Submission launch overrides apply to the submitted sample and any [picked members](/reference/orchestration/detonation#picking-archive-members), whose artifact rule says `detonate = "submission"`. Other child artifacts use their own type-based package selection.
 
 An unknown package, invalid parameter value, or template rendering error prevents launch. Guest plugins still run and their results are retained. The [detonation lifecycle report](/reference/orchestration/detonation#launch-results-and-failures) records the failure.
 

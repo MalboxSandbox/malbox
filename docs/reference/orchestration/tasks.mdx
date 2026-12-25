@@ -28,7 +28,7 @@ A task finishes when no jobs remain queued or running. A completed task can incl
 | `visibility` | `private` or `instance`; see [Task visibility](#task-visibility). |
 | `error_count` | Number of failed jobs, excluding task connectors. |
 | `artifact_count` | Number of analysed artifacts. |
-| `partial` | True when an artifact was canceled or dropped, or a detonation was skipped for budget. |
+| `partial` | True when an artifact was canceled or dropped by a limit, or a detonation was skipped for budget. Artifacts an [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) discarded do not count. |
 
 The task verdict is the most severe classification reported on any artifact in the tree. The verdict records which artifact it came from.
 

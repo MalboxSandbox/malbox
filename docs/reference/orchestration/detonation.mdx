@@ -87,20 +87,29 @@ Opening an archive in the guest runs nothing. When a submission chooses an archi
 - An extracted archive passes the detonation on to its own members in the same way.
 - The archive's own detonation job is `skipped` with the message `archive members are detonated instead`.
 
-The archive is detonated itself when no extracted file takes over, for example when no installed plugin extracts it, or its password is unknown. An archive detonated through a [detonation profile](/reference/orchestration/settings#detonation-profiles) matching its type is detonated as usual. To choose which members run, use `pick`.
+The archive is detonated itself when no extracted file takes over, for example when no installed plugin extracts it, or its password is unknown. An archive detonated through a [detonation profile](/reference/orchestration/settings#detonation-profiles) matching its type is detonated as usual. To choose which members run, [pick them](#picking-archive-members).
 
 ## Picking archive members
 
-Use `params.detonation.pick` to select files within an archive for detonation instead of the archive itself. It accepts glob patterns such as `*.exe` or `bin/loader.dll`. Matching is case-insensitive and checks both the member's full path within the archive and its file name.
+To run files within an archive instead of the archive itself, give them an [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) with `detonate = "submission"`, usually matching their `name` with glob patterns such as `*.exe` or `bin/loader.dll`. Name matching is case-insensitive and checks both the member's full path within the archive and its file name. To run nothing else, end the list with a catch-all rule that never detonates:
 
-With `pick` set:
+```json
+{
+  "artifact_rules": [
+    { "match": { "name": ["*.exe"] }, "detonate": "submission" },
+    { "match": {}, "detonate": "never" }
+  ]
+}
+```
 
-- The submitted archive itself is not detonated.
-- Each matching member receives a detonation job, with priority over other candidates in the [detonation budget](#detonation-budget). [Recursion prevention](#recursion-prevention) does not block picked members. If a picked member has neither a matching detonation profile nor an explicit machine, its job fails because no machine can serve it.
-- The submission's detonation settings apply to the picked members: its explicit machine, `timeout` and `plugins`, and its `detonation.profile`, `package`, `package_params`, `args`, `cwd`, `env` and `plugins`.
-- Other child artifacts are not detonated. Their detonation jobs are `skipped` with the message `not selected by params.detonation.pick`.
+`malbox task submit --pick '*.exe'` and **Only run files matching** in the web UI add these two rules. When some rule has `detonate = "submission"`:
 
-You can specify up to 32 patterns. `pick` cannot be combined with `detonate = "never"` or `detonate_children = "none"`. If no members are extracted from the submitted file, nothing is detonated and the daemon logs a warning.
+- The submitted sample itself is not detonated, and archives do not pass their detonation on to their members.
+- Each artifact whose rule says `submission` receives a detonation job, with priority over other candidates in the [detonation budget](#detonation-budget). [Recursion prevention](#recursion-prevention) does not block it. If it has neither a matching detonation profile nor an explicit machine, its job fails because no machine can serve it.
+- The submission's detonation settings apply to it: its explicit machine, `timeout` and `plugins`, and its `detonation.profile`, `package`, `package_params`, `args`, `cwd`, `env` and `plugins`.
+- Other child artifacts follow their own rule.
+
+A `submission` rule cannot be combined with `detonate = "never"`. If no artifact matches it, nothing is detonated and the daemon logs a warning.
 
 ## Detonation budget
 
@@ -120,6 +129,6 @@ Files produced during detonation can themselves become candidates for detonation
 
 At the plugin level, a host plugin can list categories in [`recursion_prevention`](/reference/plugins/manifest#routing). Descendants of an artifact processed by that plugin do not receive jobs from the listed categories. The category `dynamic` refers to detonation. To ignore these lists for a submission, set `params.ignore_recursion_prevention`.
 
-At the submission level, `params.detonate_children` controls which child artifacts are eligible. By default, `extracted` prevents children of a detonated artifact, including files it dropped, from being detonated again. Files extracted from an artifact that was not detonated remain eligible. A plugin can override this restriction for an artifact with `allow_dynamic_recursion`.
+At the submission level, the `detonate` value of an artifact's [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) controls whether it is eligible. By default (`auto`, also for artifacts no rule matches), children of a detonated artifact, including files it dropped, are not detonated again. Files extracted from an artifact that was not detonated remain eligible. A plugin can override this restriction for an artifact with `allow_dynamic_recursion`.
 
-Set `detonate_children` to `none` to disable detonation for all child artifacts, or `all` to allow any child artifact to be considered. See [Submission parameters](/reference/orchestration/submission-parameters#detonate_children) for the accepted values.
+`profile` lets a matching artifact be detonated even below a detonated parent. `never` disables detonation for it, and for its descendants unless their own rule says `profile`.

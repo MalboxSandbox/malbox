@@ -22,7 +22,7 @@ Every field is optional.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `detonate` | `auto` \| `always` \| `never` | `auto` | Whether the submitted sample is detonated. See [Detonation](/reference/orchestration/detonation). |
-| `detonate_children` | `extracted` \| `none` \| `all` | `extracted` | Which child artifacts may be detonated. See [`detonate_children`](#detonate_children). |
+| `artifact_rules` | `object[]` | `[]` | Ordered rules deciding what happens to child artifacts. See [Artifact rules](#artifact-rules). |
 | `max_depth`, `max_artifacts`, `max_detonations`, `max_total_bytes`, `max_artifact_time_secs` | `integer` | config value | Lower a [per-task limit](/reference/orchestration/settings#per-task-limits). Values above the configured limit are rejected. |
 | `deadline_secs` | `integer` | `task_deadline_secs` | Task deadline. Cannot exceed `task_deadline_secs`. |
 | `deep_scan` | `bool` | `false` | Passed to plugins, which may run slower, more thorough analysis. |
@@ -36,7 +36,7 @@ Every field is optional.
 
 ### Detonation settings
 
-The `detonation` object selects the launch environment and overrides the [sample launch](/orchestration/detonation). These settings apply to the submitted sample, or to archive members explicitly selected with `pick`. Other child artifacts use their own type-based detonation settings.
+The `detonation` object selects the launch environment and overrides the [sample launch](/orchestration/detonation). These settings apply to the submitted sample, and to artifacts whose [artifact rule](#artifact-rules) says `detonate = "submission"`. Other child artifacts use their own type-based detonation settings.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -47,17 +47,60 @@ The `detonation` object selects the launch environment and overrides the [sample
 | `detonation.cwd` | `string` | package value | Replace the package's working directory. Relative to the directory containing the sample; must not be absolute or contain `..`. Without a package value, the sample's directory is used. |
 | `detonation.env` | `object` | `{}` | Add up to 64 environment variables. Submission values override matching package values. |
 | `detonation.plugins` | `string[]` | profile value | Host plugins taking part in the detonation, replacing the profile's `plugins`. May name a helper guest plugin, `malbox.agent`, or `malbox.exec` to choose the [process creator](/reference/orchestration/detonators). The package's `plugins` are still added. |
-| `detonation.pick` | `string[]` | `[]` | Select archive members instead of the submitted file, using up to 32 glob patterns. See [Picking archive members](/reference/orchestration/detonation#picking-archive-members). |
 
 If no listed plugin creates the process, `[orchestration] create_process` applies. See [setting scope](/orchestration/detonation-configuration#apply-settings-at-the-right-scope).
 
-### `detonate_children`
+### Artifact rules
 
-| Value | Behaviour |
-|-------|-----------|
-| `extracted` (default) | Children of a detonated artifact (for example, files it dropped) are not detonated again. Files extracted from an artifact that was not detonated can be detonated. A plugin can override this for one artifact with `allow_dynamic_recursion`. |
-| `none` | No child artifact is detonated. |
-| `all` | Any child artifact can be detonated. |
+`artifact_rules` is an ordered list of at most 64 rules. For every child artifact a plugin emits (extracts, drops, unpacks, outputs), the first rule whose `match` holds decides what happens to it. Artifacts no rule matches follow the emitting plugin's choice. Every field is optional:
+
+```json
+{
+  "match": {
+    "relation": ["extracted"],
+    "source": ["host-archive-extractor"],
+    "name": ["*.exe"],
+    "type": "executable/windows/.*",
+    "max_depth": 3,
+    "max_size": 10485760,
+    "requested": true
+  },
+  "action": "analyze",
+  "detonate": "auto",
+  "plugins": ["yara"],
+  "excluded_plugins": ["pe"]
+}
+```
+
+A rule matches when every `match` field it sets holds; `"match": {}` matches every artifact.
+
+| Match field | Holds when |
+|-------------|------------|
+| `relation` | The artifact's [relation](/reference/results/artifacts#relations) is in the list. `root` is not accepted. |
+| `source` | The plugin that emitted it is in the list. |
+| `name` | One of up to 32 glob patterns matches its name in the parent, as a full path or file name, case-insensitively. |
+| `type` | The regular expression matches its whole artifact type. |
+| `max_depth` | Its depth is at most this value (the submitted sample is depth 0). |
+| `max_size` | Its size is at most this many bytes. |
+| `requested` | The emitting plugin did (`true`) or did not (`false`) ask for it to be analysed. |
+
+| `action` | What happens |
+|----------|--------------|
+| `plugin` (default) | Analysed if the emitting plugin asked for it, otherwise stored. |
+| `analyze` | Analysed as a sample of its own. Size, depth and count limits still apply. |
+| `store` | Content stored, not analysed. A rescan can still analyse it. |
+| `discard` | Content not stored. The artifact is listed as `dropped` with `drop_reason` `discarded`. |
+
+| `detonate` | Behaviour |
+|------------|-----------|
+| `auto` (default) | Detonated when a detonation profile matches, unless a detonated parent or [recursion prevention](/reference/orchestration/detonation#recursion-prevention) forbids it. |
+| `profile` | Detonated when a detonation profile matches, even below a detonated parent. |
+| `submission` | Detonated with the submission's [detonation settings](#detonation-settings), before other artifacts; the submitted sample itself is then not detonated. See [Picking archive members](/reference/orchestration/detonation#picking-archive-members). |
+| `never` | Not detonated, nor are its descendants unless their own rule says `profile`. |
+
+`plugins` replaces the task's plugin selection for a matching artifact, and `excluded_plugins` adds to the task's excluded plugins. A rescan's plugin list still wins. `detonate`, `plugins` and `excluded_plugins` only apply to analysed artifacts.
+
+When several parents lead to the same artifact, an analysis request is never withdrawn, and a `discard` never deletes content another parent stored. The artifact's `artifact_rule` field holds the index of the rule that decided it.
 
 ## Validation
 
@@ -68,7 +111,13 @@ For launch settings:
 - Every name in `params.detonation.plugins`, together with the named package's `plugins`, must be an installed host plugin, a helper guest plugin, `malbox.agent`, or `malbox.exec`. Otherwise `params.detonation.plugins` reports, for example, `unknown plugin 'x'`, `'x' is a guest plugin; list it in guest_plugins`, `several plugins run the detonation: a, b`, or `several plugins create the sample process: a, b`.
 - When you name a package, parameter names and types are checked against that package. Without an explicit package, undeclared parameters are ignored and declared parameters are checked when the launch is resolved.
 - The process creator must provide the package's required [capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities).
-- `detonation.pick` cannot be combined with `detonate = "never"` or `detonate_children = "none"`.
+
+For artifact rules, errors are reported per rule, for example on `params.artifact_rules.0.match.relation` (`unknown relation root`) or `params.artifact_rules.1.detonate`:
+
+- `match.source` names an installed plugin, `plugins` and `excluded_plugins` an installed host or guest plugin.
+- `match.name` globs and the `match.type` regular expression must compile.
+- `detonate` other than `auto`, `plugins` and `excluded_plugins` are refused with action `store` or `discard`.
+- `detonate = "profile"` or `"submission"` cannot be combined with `detonate = "never"`.
 
 See [Detonation package validation](/reference/orchestration/detonation-packages#validation) for file validation and [package selection](/reference/orchestration/detonation-packages#how-a-package-is-chosen) for failures that can occur after submission.
 
@@ -76,7 +125,10 @@ See [Detonation package validation](/reference/orchestration/detonation-packages
 
 ```json
 {
-  "detonate_children": "all",
+  "artifact_rules": [
+    { "match": { "name": ["*.png"] }, "action": "discard" },
+    { "match": {}, "detonate": "profile" }
+  ],
   "max_detonations": 2,
   "deep_scan": true,
   "plugin_params": { "host-archive-extractor": { "passwords": ["infected"] } },
