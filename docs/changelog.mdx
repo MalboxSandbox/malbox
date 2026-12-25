@@ -91,6 +91,7 @@ keywords: ["changelog", "releases", "authentication", "RBAC"]
 
 ## Bug fixes
 
+- **The container provider lists machines while a Podman container stops.** Podman reports a container as `stopped` between stopping and cleanup, a state the Docker API client did not know, so listing machines failed while any managed container was in it. That container is now listed as stopped. This also affected `malbox-container-tools`, whose startup sweep lists its containers.
 - **Provisioning snapshots keep the step's changes.** After a provisioning step, Malbox gave the VM 5 seconds to shut down before forcing it off. A Windows guest takes about 30 seconds, so the snapshot could miss recent changes, such as a guest plugin's firewall rule, and detonations on it failed with `Guest plugin ... not reachable`. Malbox now waits up to 3 minutes. Re-provision snapshots created before this fix.
 - **Missing verdicts** are shown as no verdict instead of a zero score.
 - **Archives submitted to a machine run their contents.** An archive submitted with a machine, platform, snapshot or detonation profile was opened in the guest, and the programs extracted from it were never detonated. The extracted files now run on that machine instead, and the archive only when nothing extracted from it can. See [Submitted archives](/reference/orchestration/detonation#submitted-archives).
