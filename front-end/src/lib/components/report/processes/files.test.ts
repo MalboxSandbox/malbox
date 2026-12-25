@@ -23,8 +23,25 @@ it('matches files to the process or destination they are about', () => {
 		dump: null,
 		capture: null,
 		binary: { result_name: 'svchost.exe' },
-		written: [{ name: 'lsass_680.dmp', link: { artifact_id: 1 } }]
+		written: [{ path: 'lsass_680.dmp', name: 'lsass_680.dmp', link: { artifact_id: 1 } }]
 	});
 	expect(files('2264')).toEqual({ dump: null, capture: null, binary: null, written: [] });
 	expect(files('203.0.113.42:443').capture?.result_name).toBe('capture.pcap');
+});
+
+it('lists written files by name, without the folders around them', () => {
+	const node = {
+		...graph.nodes[0],
+		files: [
+			'C:\\Users\\a',
+			'C:\\Users\\a\\x',
+			'C:\\users\\a\\x\\one.dll',
+			'C:\\Users\\a\\two.cfg',
+			'D:\\'
+		]
+	};
+	expect(processFiles(node, []).written.map((f) => [f.name, f.path])).toEqual([
+		['one.dll', 'C:\\users\\a\\x\\one.dll'],
+		['two.cfg', 'C:\\Users\\a\\two.cfg']
+	]);
 });

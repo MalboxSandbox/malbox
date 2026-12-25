@@ -1,4 +1,5 @@
 import type { ArtifactLink } from '#lib/api/types.ts';
+import { fileName } from '#lib/artifacts/view.ts';
 import type { ProcessNode } from '#lib/report/processes.ts';
 import { resolveArtifact } from '../artifact.ts';
 
@@ -11,7 +12,7 @@ export interface ProcessFiles {
 	/** The program itself, when the plugin kept it. */
 	binary: ArtifactLink | null;
 	/** What it wrote; `link` is null for a file the plugin did not keep. */
-	written: { name: string; link: ArtifactLink | null }[];
+	written: { path: string; name: string; link: ArtifactLink | null }[];
 }
 
 const DUMP = /\.(dmp|mdmp|dump|core)$/i;
@@ -19,6 +20,16 @@ const CAPTURE = /\.(pcap|pcapng|cap)$/i;
 
 function names(artifact: ArtifactLink, pid: string): boolean {
 	return artifact.result_name.split(/\D+/).includes(pid);
+}
+
+/** Monitors report the folders a process opened too: those that hold another entry are left out. */
+function withoutFolders(paths: string[]): string[] {
+	const folders = new Set<string>();
+	for (const path of paths) {
+		for (const { index } of path.matchAll(/[\\/]/g))
+			folders.add(path.slice(0, index).toLowerCase());
+	}
+	return paths.filter((path) => !/[\\/]$/.test(path) && !folders.has(path.toLowerCase()));
 }
 
 /**
@@ -41,6 +52,10 @@ export function processFiles(node: ProcessNode, artifacts: ArtifactLink[]): Proc
 				: (artifacts.find((a) => DUMP.test(a.result_name) && names(a, pid)) ?? null),
 		capture: node.kind === 'net' && captures.length === 1 ? captures[0] : null,
 		binary: binaries.length === 1 ? binaries[0] : null,
-		written: node.files.map((name) => ({ name, link: resolveArtifact(name, artifacts) }))
+		written: withoutFolders(node.files).map((path) => ({
+			path,
+			name: fileName(path),
+			link: resolveArtifact(path, artifacts)
+		}))
 	};
 }

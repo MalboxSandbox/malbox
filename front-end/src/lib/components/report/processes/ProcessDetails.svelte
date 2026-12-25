@@ -330,13 +330,13 @@
 
 	{#if files.written.length > 0 && !stack}
 		{#snippet written()}
-			{#each files.written as f (f.name)}
+			{#each files.written as f (f.path)}
 				<div class={ROW}>
 					<span
 						class="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-[var(--color-bg-card)] text-[var(--color-text-secondary)]"
 						><StrokeIcon path={UI_ICONS.file} width={1.75} /></span
 					>
-					<span class="min-w-0 flex-1 truncate" title={f.name}>{f.name}</span>
+					<span class="min-w-0 flex-1 truncate" title={f.path}>{f.name}</span>
 					{#if f.link}
 						<span class="shrink-0 tabular-nums {QUIET}">{formatBytes(f.link.size_bytes)}</span>
 						<a
