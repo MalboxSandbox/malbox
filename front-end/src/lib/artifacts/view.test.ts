@@ -19,6 +19,7 @@ function artifact(
 		mime: 'text/plain',
 		state: 'done',
 		drop_reason: null,
+		artifact_rule: null,
 		priority: 1,
 		canceled_by: null,
 		promoted_task_id: null,

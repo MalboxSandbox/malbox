@@ -108,6 +108,8 @@ export interface TaskArtifact {
 	mime: string;
 	state: ArtifactState;
 	drop_reason: string | null;
+	/** Index of the `params.artifact_rules` entry that decided the artifact. */
+	artifact_rule: number | null;
 	priority: number;
 	canceled_by: string | null;
 	promoted_task_id: number | null;

@@ -43,6 +43,8 @@ export interface ArtifactView {
 	/** Null when only a plugin link is known (the file is stored). */
 	state: ArtifactState | null;
 	dropReason: string | null;
+	/** Index of the artifact rule that decided the file; null when none did. */
+	artifactRule: number | null;
 	verdict: { classification: Classification; score: number | null } | null;
 	/** True when the file is analysed as a sample of its own. */
 	analyze: boolean;
@@ -118,6 +120,7 @@ export function fromTaskArtifact(a: TaskArtifact, parent?: ParentEdge): Artifact
 		parentName: parent?.name ?? null,
 		state: a.state,
 		dropReason: a.drop_reason,
+		artifactRule: a.artifact_rule,
 		verdict: a.verdict ?? null,
 		analyze: a.analyze,
 		format: a.mime === 'application/json' ? 'json' : 'bytes',
@@ -143,6 +146,7 @@ export function fromArtifactLink(l: ArtifactLink, producedBy: string | null = nu
 		parentName: null,
 		state: null,
 		dropReason: null,
+		artifactRule: null,
 		verdict: null,
 		analyze: l.analyze,
 		format: l.format,

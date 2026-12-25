@@ -238,7 +238,9 @@
 							>Not analysed</span
 						>
 						<span class="text-xs text-[var(--color-text-secondary)]"
-							>{v.dropReason ?? 'Skipped by the file filter.'}</span
+							>{v.dropReason === 'discarded' && v.artifactRule !== null
+								? `Discarded by artifact rule ${v.artifactRule + 1}`
+								: (v.dropReason ?? 'Skipped by the file filter.')}</span
 						>
 					</div>
 				{:else}
@@ -248,8 +250,12 @@
 						>
 						<span class="text-xs text-[var(--color-text-secondary)]"
 							>{v.analyze
-								? 'Analysed as a sample of its own'
-								: 'Kept as evidence; not run as a sample.'}</span
+								? v.artifactRule !== null
+									? `Analysed as a sample of its own (artifact rule ${v.artifactRule + 1})`
+									: 'Analysed as a sample of its own'
+								: v.artifactRule !== null
+									? `Kept by artifact rule ${v.artifactRule + 1}; not run as a sample.`
+									: 'Kept as evidence; not run as a sample.'}</span
 						>
 					</div>
 				{/if}
