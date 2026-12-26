@@ -591,6 +591,7 @@ mod tests {
         RoutingTable::new(
             vec![AnalyzerSpec {
                 name: "zip".into(),
+                version: "1.0.0".into(),
                 fingerprint: "fp-1".into(),
                 stage: Stage::Extract,
                 category: "extract".into(),

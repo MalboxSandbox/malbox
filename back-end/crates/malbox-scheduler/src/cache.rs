@@ -113,6 +113,7 @@ mod tests {
 
         AnalyzerSpec {
             name: "zip".into(),
+            version: "1.0.0".into(),
             fingerprint: "fp".into(),
             stage: Stage::Extract,
             category: "extract".into(),

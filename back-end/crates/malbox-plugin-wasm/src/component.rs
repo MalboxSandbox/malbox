@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 
 use malbox_plugin_core::job_config;
 use malbox_plugin_core::manifest::ConnectorConfig;
-use malbox_plugin_core::{DEFER_RESULT_NAME, REPORT_RESULT_NAME, SAMPLE_RESULT_NAME};
+use malbox_plugin_core::{
+    ANSWERS_RESULT_NAME, DEFER_RESULT_NAME, REPORT_RESULT_NAME, SAMPLE_RESULT_NAME,
+};
 use wasmtime::{Engine, Store, Trap, UpdateDeadline};
 
 use crate::bindings::PluginPre;
@@ -270,7 +272,6 @@ fn event_record(req: &RunRequest, connector: &ConnectorConfig) -> (Context, Even
     let event = match connector {
         ConnectorConfig::Artifact { .. } => Event::Artifact(artifact_record(req)),
         ConnectorConfig::Indicator { .. } => Event::Indicators(IndicatorBatch {
-            artifact: artifact_record(req),
             indicators: config_or(req, job_config::INDICATORS, "[]"),
         }),
         ConnectorConfig::Task {} => Event::Task(CompletedTask {
@@ -294,14 +295,34 @@ fn connector_outcome(outcome: types::Outcome) -> Outcome {
 /// The run's outputs for a successful `outcome` of a plugin (`connector`
 /// is `None`) or of a connector. The report counts against the same limits
 /// as the outputs emitted during the run; a deferral discards those (the
-/// job runs again). A fetch connector outputs its sample or nothing.
+/// job runs again). A fetch connector outputs its sample or nothing; an
+/// indicator connector outputs only its answers.
 fn outputs(
     mut run: RunState,
     outcome: Outcome,
     connector: Option<&ConnectorConfig>,
 ) -> Result<Vec<Output>, RunError> {
     let fetch = matches!(connector, Some(ConnectorConfig::Fetch { .. }));
+    if matches!(connector, Some(ConnectorConfig::Indicator { .. })) {
+        let Outcome::Answers(json) = outcome else {
+            return Err(RunError::Violation(
+                "an indicator connector returns answers".to_owned(),
+            ));
+        };
+        let data = run.secrets.redact_bytes(json.into_bytes());
+        run.admit(data.len())
+            .map_err(|reason| RunError::Violation(format!("answers rejected: {reason}")))?;
+        return Ok(vec![Output {
+            name: ANSWERS_RESULT_NAME.to_owned(),
+            data,
+            json: true,
+            artifact: None,
+        }]);
+    }
     match outcome {
+        Outcome::Answers(_) => Err(RunError::Violation(
+            "answers are valid for an indicator connector only".to_owned(),
+        )),
         Outcome::Sample(data) => {
             if !fetch {
                 return Err(RunError::Violation(

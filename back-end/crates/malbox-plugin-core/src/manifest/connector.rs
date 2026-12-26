@@ -21,6 +21,13 @@ pub enum ConnectorConfig {
     Indicator {
         /// Indicator kinds the connector looks up, e.g. `network.domain`.
         kinds: Vec<String>,
+        /// Seconds a found answer stays fresh; 0 looks it up again at every task.
+        #[serde(default = "default_ttl_secs")]
+        ttl_secs: u32,
+        /// Seconds a not-found or failed answer stays fresh; 0 looks it up
+        /// again at every task.
+        #[serde(default = "default_ttl_missing_secs")]
+        ttl_missing_secs: u32,
     },
     /// Runs once per completed task.
     // An empty struct variant, not a unit variant: a unit variant of an
@@ -32,6 +39,14 @@ pub enum ConnectorConfig {
         #[serde(default)]
         priority: i32,
     },
+}
+
+fn default_ttl_secs() -> u32 {
+    86_400
+}
+
+fn default_ttl_missing_secs() -> u32 {
+    21_600
 }
 
 impl ConnectorConfig {

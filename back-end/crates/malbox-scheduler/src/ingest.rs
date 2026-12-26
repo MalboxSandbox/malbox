@@ -17,7 +17,9 @@ use malbox_plugin_core::manifest::Stage;
 use malbox_plugin_core::report::{
     Classification, Confidence, MIN_SUPPORTED_SCHEMA_VERSION, Report, SCHEMA_VERSION,
 };
-use malbox_plugin_core::{DROP_RESULT_NAME, REPORT_RESULT_NAME, SHARED_RESULT_NAME};
+use malbox_plugin_core::{
+    ANSWERS_RESULT_NAME, DROP_RESULT_NAME, REPORT_RESULT_NAME, SHARED_RESULT_NAME,
+};
 use malbox_plugin_manager::manager::handle::{OutputFormat, PluginOutput};
 use malbox_utils::hashing;
 use serde_json::{Map, Value};
@@ -87,7 +89,7 @@ impl IngestSummary {
     }
 }
 
-fn sdk_classification(c: Classification) -> DbClassification {
+pub(crate) fn sdk_classification(c: Classification) -> DbClassification {
     match c {
         Classification::Clean => DbClassification::Clean,
         Classification::Unknown => DbClassification::Unknown,
@@ -117,6 +119,11 @@ fn is_control(o: &PluginOutput, name: &str) -> bool {
 
 pub(crate) fn is_report(o: &PluginOutput) -> bool {
     is_control(o, REPORT_RESULT_NAME)
+}
+
+/// The answers of an indicator connector.
+pub(crate) fn is_answers(o: &PluginOutput) -> bool {
+    is_control(o, ANSWERS_RESULT_NAME)
 }
 
 fn is_artifact(o: &PluginOutput) -> bool {
@@ -449,8 +456,10 @@ async fn ingest_report(
         .unwrap_or_default();
     let indicators = serde_json::to_value(&report.indicators).unwrap_or_default();
     let ttps = serde_json::to_value(&report.ttps).unwrap_or_default();
-    plugin_reports::upsert_plugin_report(
-        &core.db,
+    // The report and its sightings commit together.
+    let mut tx = core.db.begin().await?;
+    let stored_report = plugin_reports::upsert_plugin_report(
+        &mut *tx,
         &InsertPluginReport {
             task_id: ctx.task.id,
             artifact_id: ctx.artifact.id,
@@ -477,6 +486,16 @@ async fn ingest_report(
         },
     )
     .await?;
+    crate::enrichment::record_sightings(
+        &mut tx,
+        stored_report.id,
+        ctx.task.id,
+        ctx.artifact.sample_id,
+        &report.indicators,
+        time::OffsetDateTime::now_utc(),
+    )
+    .await?;
+    tx.commit().await?;
     summary.had_report = true;
     Ok(())
 }

@@ -91,6 +91,24 @@ pub struct JobProgress {
     pub message: String,
 }
 
+/// An indicator seen in a task got a worse verdict after the task's analysis.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+pub struct IndicatorChanged {
+    /// A task the indicator was seen in.
+    pub task_id: i32,
+    /// Indicator id.
+    pub indicator_id: i64,
+    /// Indicator kind wire name, e.g. `network.domain`.
+    pub indicator_kind: String,
+    /// Indicator value.
+    pub value: String,
+    /// Previous verdict: `clean`, `unknown`, `suspicious` or `malicious`;
+    /// `null` when it had none.
+    pub from: Option<String>,
+    /// New verdict: `suspicious` or `malicious`.
+    pub to: String,
+}
+
 /// One live event. Serialized with its kind in a `kind` field.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -104,16 +122,20 @@ pub enum LiveEvent {
     Job(JobChanged),
     /// A running job reported progress.
     Progress(JobProgress),
+    /// An indicator seen in a task got a worse verdict.
+    Indicator(IndicatorChanged),
 }
 
 impl LiveEvent {
-    /// The event kind, as serialized in `kind`: `task`, `artifact`, `job` or `progress`.
+    /// The event kind, as serialized in `kind`: `task`, `artifact`, `job`,
+    /// `progress` or `indicator`.
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Task(_) => "task",
             Self::Artifact(_) => "artifact",
             Self::Job(_) => "job",
             Self::Progress(_) => "progress",
+            Self::Indicator(_) => "indicator",
         }
     }
 
@@ -124,6 +146,7 @@ impl LiveEvent {
             Self::Artifact(e) => e.task_id,
             Self::Job(e) => e.task_id,
             Self::Progress(e) => e.task_id,
+            Self::Indicator(e) => e.task_id,
         }
     }
 
@@ -642,5 +665,32 @@ mod tests {
         );
         assert_eq!(LiveEvent::Progress(update(3, 0.5)).kind(), "progress");
         assert!(!job_event(1, "ready").is_task_level());
+    }
+
+    #[test]
+    fn indicator_events_name_the_kind_apart_from_the_tag() {
+        let event = LiveEvent::Indicator(IndicatorChanged {
+            task_id: 4,
+            indicator_id: 9,
+            indicator_kind: "network.domain".into(),
+            value: "evil.example".into(),
+            from: Some("clean".into()),
+            to: "malicious".into(),
+        });
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            serde_json::json!({
+                "kind": "indicator",
+                "task_id": 4,
+                "indicator_id": 9,
+                "indicator_kind": "network.domain",
+                "value": "evil.example",
+                "from": "clean",
+                "to": "malicious",
+            })
+        );
+        assert_eq!(event.kind(), "indicator");
+        assert_eq!(event.task_id(), 4);
+        assert!(!event.is_task_level());
     }
 }

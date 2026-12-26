@@ -891,7 +891,7 @@ impl TaskActor {
             }
         }
         if report.is_some() {
-            plugin_reports::copy_plugin_report(&mut tx, source.id, art.id, job.id, self.task.id)
+            crate::enrichment::replay_report(&mut tx, source.id, &art, job.id, self.task.id)
                 .await?;
         }
         let mut replayed = Vec::new();

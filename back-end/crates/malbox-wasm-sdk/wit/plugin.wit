@@ -92,9 +92,9 @@ interface connector-types {
   use types.{artifact, deferral};
 
   record context {
-    /// 0 for `fetch`.
+    /// 0 for `fetch` and for indicator lookups outside a task.
     task-id: s32,
-    /// 0 for `fetch`.
+    /// 0 for `fetch` and for indicator lookups outside a task.
     job-id: s64,
     /// JSON object: manifest parameters overlaid with the submission's.
     params: string,
@@ -103,9 +103,8 @@ interface connector-types {
   }
 
   record indicator-batch {
-    artifact: artifact,
-    /// JSON array of the artifact's own report indicators whose kind is in
-    /// `[connector] kinds`; never empty.
+    /// JSON array of report indicators to look up: canonical values, kinds
+    /// among `[connector] kinds`; never empty.
     indicators: string,
   }
 
@@ -130,6 +129,8 @@ interface connector-types {
     deferred(deferral),
     /// The sample's bytes; valid for `fetch` only.
     sample(list<u8>),
+    /// `indicators` event only: JSON `malbox_plugin_core::report::Answers`.
+    answers(string),
   }
 }
 

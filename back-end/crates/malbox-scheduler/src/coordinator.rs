@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use arc_swap::ArcSwap;
 use malbox_database::repositories::tasks::TaskState;
-use malbox_database::repositories::{jobs, result_cache, tasks};
+use malbox_database::repositories::{indicators, jobs, result_cache, tasks};
 use malbox_plugin_transport::messages::events::Event;
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
@@ -82,7 +82,16 @@ pub(crate) async fn launch(
             machine_available,
         )),
         tokio::spawn(Arc::clone(&live).run_flusher(shared.token.clone())),
+        tokio::spawn(executor::enrichment::run(
+            Arc::clone(&shared),
+            Arc::clone(&host),
+        )),
+        tokio::spawn(crate::enrichment::backfill::run_backfill(
+            core.db.clone(),
+            shared.token.clone(),
+        )),
     ];
+    let enrichment = Arc::clone(shared.executors.enrichment_notify());
     let mut coordinator = Coordinator {
         shared,
         actors: HashMap::new(),
@@ -100,6 +109,7 @@ pub(crate) async fn launch(
             core,
             live,
             host,
+            enrichment,
         },
         join,
     ))
@@ -124,6 +134,13 @@ impl Coordinator {
                 _ = purge.tick() => {
                     if let Err(e) = result_cache::purge_expired(&self.shared.core.db).await {
                         warn!(error = %e, "failed to purge result cache");
+                    }
+                    let retention = self.shared.core.settings.indicator_retention_days;
+                    if retention != 0 {
+                        match indicators::sweep_indicators(&self.shared.core.db, retention).await {
+                            Ok(deleted) => debug!(deleted, "swept unreferenced indicators"),
+                            Err(e) => warn!(error = %e, "failed to sweep indicators"),
+                        }
                     }
                 }
                 Some(res) = self.actor_tasks.join_next() => {

@@ -151,6 +151,19 @@ pub trait HostJobRunner: Send + Sync {
     ) -> Result<Option<Vec<u8>>, JobRunError> {
         Ok(None)
     }
+
+    /// Run indicator connector `spec` outside a task; `config` carries
+    /// `INDICATORS` and `PARAMS`.
+    async fn enrich(
+        &self,
+        _spec: &AnalyzerSpec,
+        _config: HashMap<String, String>,
+        _cancel: CancellationToken,
+    ) -> Result<Vec<PluginOutput>, JobRunError> {
+        Err(JobRunError::Nonrecoverable(
+            "this runner does not run indicator lookups".into(),
+        ))
+    }
 }
 
 /// Everything a detonation runner needs to run one detonation job.
@@ -513,6 +526,33 @@ impl HostJobRunner for PluginManagerHostRunner {
             .into_iter()
             .find(|o| !o.log && o.result_name == SAMPLE_RESULT_NAME && o.artifact.is_none())
             .map(|o| o.data))
+    }
+
+    async fn enrich(
+        &self,
+        spec: &AnalyzerSpec,
+        config: HashMap<String, String>,
+        cancel: CancellationToken,
+    ) -> Result<Vec<PluginOutput>, JobRunError> {
+        // A lookup outside a task has no task and no sample.
+        let handle = acquire_plugin(&self.manager, &PluginId::new(&spec.name), 0, &cancel).await?;
+        let check = check_declarations(
+            &spec.name,
+            Some(&spec.parameters),
+            &handle.entry().manifest.parameters,
+        );
+        let handle = release_unless(handle, check, PluginHandle::release).await?;
+        execute_plugin(
+            &self.manager,
+            handle,
+            0,
+            "",
+            config,
+            spec.timeout,
+            TaskObservers::default(),
+            &cancel,
+        )
+        .await
     }
 }
 

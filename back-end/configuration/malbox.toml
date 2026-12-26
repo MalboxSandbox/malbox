@@ -224,6 +224,7 @@ uri = "qemu:///system"
 # detonation_decision_window_secs = 60
 # cache_ttl_secs = 604800
 # empty_result_cache_ttl_secs = 86400
+# indicator_retention_days = 180       # unreferenced indicators kept this long; 0 = forever
 # create_process = "malbox.agent"   # malbox.agent | malbox.exec; used when no listed plugin creates the process
 # packages_dir = "/etc/malbox/packages"    # your detonation packages: <dir>/<platform>/<name>.toml
 

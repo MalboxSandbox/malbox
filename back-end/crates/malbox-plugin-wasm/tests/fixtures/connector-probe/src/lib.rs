@@ -1,7 +1,7 @@
 //! A connector answering every trigger, for the host tests.
 
-use malbox_wasm_sdk::connector::{Connector, Context, Enrichment, Hash, Outcome};
-use malbox_wasm_sdk::report::{Classification, Indicator, TaskSummary};
+use malbox_wasm_sdk::connector::{Connector, Context, Hash, Outcome};
+use malbox_wasm_sdk::report::{Classification, Enrichment, Indicator, TaskSummary};
 use malbox_wasm_sdk::{Artifact, Failure};
 
 struct Probe;
@@ -24,11 +24,7 @@ impl Connector for Probe {
             .into())
     }
 
-    fn indicator(
-        _ctx: &Context,
-        _artifact: &Artifact,
-        indicator: &Indicator,
-    ) -> Result<Option<Enrichment>, Failure> {
+    fn indicator(_ctx: &Context, indicator: &Indicator) -> Result<Option<Enrichment>, Failure> {
         if indicator.value == "unknown.example" {
             return Ok(None);
         }

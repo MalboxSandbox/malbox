@@ -1,4 +1,4 @@
-plugin_api = 3.5
+plugin_api = 3.6
 malbox-plugin-transport/src/env.rs: pub const PLUGIN_ID : & str = "MALBOX_PLUGIN_ID" ;
 malbox-plugin-transport/src/env.rs: pub const PLUGIN_DIR : & str = "MALBOX_PLUGIN_DIR" ;
 malbox-plugin-transport/src/env.rs: pub const LOG_FILTER : & str = "MALBOX_LOG_FILTER" ;
@@ -55,9 +55,11 @@ malbox-plugin-core/src/lib.rs: pub const SHARED_RESULT_NAME : & str = "malbox.sh
 malbox-plugin-core/src/lib.rs: pub const DROP_RESULT_NAME : & str = "malbox.drop" ;
 malbox-plugin-core/src/lib.rs: pub const DEFER_RESULT_NAME : & str = "malbox.defer" ;
 malbox-plugin-core/src/lib.rs: pub const SAMPLE_RESULT_NAME : & str = "malbox.sample" ;
+malbox-plugin-core/src/lib.rs: pub const ANSWERS_RESULT_NAME : & str = "malbox.answers" ;
 malbox-plugin-core/src/lib.rs: pub const MAX_SESSION_EVENT_BYTES : usize = 65_536 ;
 malbox-plugin-core/src/api.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq , PartialOrd , Ord , Hash)] pub struct ApiVersion { pub major : u16 , pub minor : u16 , }
 malbox-plugin-core/src/api.rs: # [derive (Debug , Clone , PartialEq , Eq , thiserror :: Error)] # [error ("invalid plugin API version '{0}': expected MAJOR.MINOR, e.g. \"1.0\"")] pub struct ParseApiVersionError (String) ;
+malbox-plugin-core/src/api.rs: pub const CONNECTOR_API_MIN_SUPPORTED : ApiVersion = ApiVersion :: new (3 , 6) ;
 malbox-plugin-core/src/api.rs: const _ : () = assert ! (PLUGIN_API_MIN_SUPPORTED . major == PLUGIN_API . major && PLUGIN_API . minor . checked_sub (PLUGIN_API_MIN_SUPPORTED . minor) . is_some () , "PLUGIN_API_MIN_SUPPORTED must share PLUGIN_API's major and not be newer") ;
 malbox-plugin-core/src/api.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq)] pub struct IncompatibleApi { pub plugin : ApiVersion , }
 malbox-plugin-core/src/api.rs::info_record: pub const SECTION_NAME : & str = ".malbox" ;
@@ -131,7 +133,7 @@ malbox-plugin-core/src/manifest/runtime.rs: const DEFAULT_AUTO_COLLECT_MAX_FILE_
 malbox-plugin-core/src/manifest/capabilities.rs: pub const DEFAULT_WASM_MEMORY_MB : u32 = 256 ;
 malbox-plugin-core/src/manifest/capabilities.rs: # [derive (Debug , Clone , Default , PartialEq , Eq , Deserialize)] # [serde (deny_unknown_fields , default)] pub struct Capabilities { pub sample : bool , pub egress : Vec < String > , pub secrets : Vec < String > , pub rate : Vec < String > , pub memory_mb : Option < u32 > , }
 malbox-plugin-core/src/manifest/capabilities.rs: # [derive (Debug , Clone , Copy , PartialEq , Eq)] pub struct RateLimit { pub count : u32 , pub window_secs : u32 , }
-malbox-plugin-core/src/manifest/connector.rs: # [derive (Debug , Clone , PartialEq , Eq , Deserialize)] # [serde (tag = "trigger" , rename_all = "lowercase" , deny_unknown_fields)] pub enum ConnectorConfig { Artifact { # [serde (default)] max_depth : Option < u32 > , } , Indicator { kinds : Vec < String > , } , Task { } , Fetch { # [serde (default)] priority : i32 , } , }
+malbox-plugin-core/src/manifest/connector.rs: # [derive (Debug , Clone , PartialEq , Eq , Deserialize)] # [serde (tag = "trigger" , rename_all = "lowercase" , deny_unknown_fields)] pub enum ConnectorConfig { Artifact { # [serde (default)] max_depth : Option < u32 > , } , Indicator { kinds : Vec < String > , # [serde (default = "default_ttl_secs")] ttl_secs : u32 , # [serde (default = "default_ttl_missing_secs")] ttl_missing_secs : u32 , } , Task { } , Fetch { # [serde (default)] priority : i32 , } , }
 malbox-plugin-core/src/report/mod.rs: pub const SCHEMA_VERSION : u32 = 3 ;
 malbox-plugin-core/src/report/mod.rs: pub const MIN_SUPPORTED_SCHEMA_VERSION : u32 = 2 ;
 malbox-plugin-core/src/report/mod.rs: # [derive (Debug , Clone , Serialize , Deserialize)] pub struct Report { pub schema_version : u32 , pub plugin : PluginInfo , # [serde (skip_serializing_if = "Option::is_none")] pub verdict : Option < Verdict > , # [serde (default , skip_serializing_if = "Vec::is_empty")] pub indicators : Vec < Indicator > , # [serde (default , skip_serializing_if = "Vec::is_empty")] pub ttps : Vec < Ttp > , # [serde (default , skip_serializing_if = "Vec::is_empty")] pub artifacts : Vec < ArtifactRef > , # [serde (skip_serializing_if = "Option::is_none")] pub summary : Option < String > , # [serde (default , skip_serializing_if = "Vec::is_empty")] pub sections : Vec < Section > , # [serde (default , skip_serializing_if = "Vec::is_empty")] pub sources : Vec < ReportSource > , # [serde (default , skip_serializing_if = "Vec::is_empty")] pub views : Vec < ReportView > , # [serde (skip_serializing_if = "Option::is_none")] pub raw : Option < serde_json :: Value > , }
@@ -162,6 +164,11 @@ malbox-plugin-core/src/report/indicator_kind.rs: const CUSTOM_PREFIX : & str = "
 malbox-plugin-core/src/report/indicator_kind.rs: # [non_exhaustive] # [derive (Debug , Clone , PartialEq , Eq , Hash , PartialOrd , Ord)] pub enum IndicatorKind { HashMd5 , HashSha1 , HashSha256 , HashSha512 , HashSsdeep , HashTlsh , NetworkIpv4 , NetworkIpv6 , NetworkDomain , NetworkUrl , NetworkEmail , NetworkPort , NetworkUserAgent , NetworkJa3 , HostMutex , HostRegistryKey , HostFilePath , HostProcessName , HostCommandLine , HostServiceName , HostPipeName , FileName , FilePeImphash , FilePePdbPath , FilePeExport , FilePeImport , FileCertThumbprint , FileCertSubject , FileString , DetectionYaraRule , DetectionAvLabel , DetectionSignature , AttributionFamily , AttributionActor , AttributionCampaign , CryptoWallet , Custom (CustomKind) , }
 malbox-plugin-core/src/report/indicator_kind.rs: # [derive (Debug , Clone , PartialEq , Eq , Hash , PartialOrd , Ord)] pub struct CustomKind (String) ;
 malbox-plugin-core/src/report/indicator_kind.rs: # [non_exhaustive] # [derive (Debug , thiserror :: Error)] pub enum IndicatorKindError { # [error ("unknown indicator kind `{0}`; use a typed kind or `custom.<name>`")] Unknown (String) , # [error ("invalid custom indicator name `{0}`: use lowercase letters, digits, `_` and `.`, at most 64 bytes")] InvalidCustomName (String) , }
+malbox-plugin-core/src/report/enrichment.rs: # [derive (Debug , Clone , Default , PartialEq , Eq , Serialize , Deserialize)] pub struct Enrichment { # [serde (default , skip_serializing_if = "Option::is_none")] pub classification : Option < Classification > , # [serde (default , skip_serializing_if = "Option::is_none" , deserialize_with = "clamped_score")] pub score : Option < u8 > , # [serde (default , skip_serializing_if = "Option::is_none")] pub summary : Option < String > , # [serde (default , skip_serializing_if = "Vec::is_empty")] pub labels : Vec < String > , # [serde (default , skip_serializing_if = "Vec::is_empty")] pub fields : Vec < (String , String) > , # [serde (default , skip_serializing_if = "Vec::is_empty")] pub related : Vec < Indicator > , # [serde (default , skip_serializing_if = "Vec::is_empty")] pub ttps : Vec < Ttp > , }
+malbox-plugin-core/src/report/enrichment.rs: # [derive (Debug , Clone , PartialEq , Eq , Serialize , Deserialize)] pub struct Answers { pub answers : Vec < IndicatorAnswer > , # [serde (default , skip_serializing_if = "Option::is_none")] pub retry : Option < AnswerRetry > , }
+malbox-plugin-core/src/report/enrichment.rs: # [derive (Debug , Clone , PartialEq , Eq , Serialize , Deserialize)] pub struct IndicatorAnswer { pub indicator : Indicator , # [serde (flatten)] pub answer : Answer , }
+malbox-plugin-core/src/report/enrichment.rs: # [derive (Debug , Clone , PartialEq , Eq , Serialize , Deserialize)] # [serde (tag = "status" , rename_all = "snake_case")] pub enum Answer { Found { enrichment : Enrichment , } , NotFound , Failed { error : String , } , }
+malbox-plugin-core/src/report/enrichment.rs: # [derive (Debug , Clone , PartialEq , Eq , Serialize , Deserialize)] pub struct AnswerRetry { pub after_secs : u32 , pub reason : String , }
 malbox-plugin-sdk-cpp/src/error.rs: pub unsafe extern "C" fn malbox_last_error (out_message : * mut * const c_char) -> i32
 malbox-plugin-sdk-cpp/src/error.rs: pub unsafe extern "C" fn malbox_set_last_error (message : * const c_char)
 malbox-plugin-sdk-cpp/src/ffi_callbacks.rs: pub (crate) type OnStartFn = unsafe extern "C" fn (* mut c_void , * const * const c_char , * const * const c_char , usize) -> i32 ;
@@ -508,7 +515,6 @@ wit: params: string,
 wit: state: option<string>,
 wit: }
 wit: record indicator-batch {
-wit: artifact: artifact,
 wit: indicators: string,
 wit: }
 wit: record completed-task {
@@ -526,6 +532,7 @@ wit: report(string),
 wit: nothing,
 wit: deferred(deferral),
 wit: sample(list<u8>),
+wit: answers(string),
 wit: }
 wit: }
 wit: world connector {

@@ -295,6 +295,7 @@ fn surface() -> String {
             "src/manifest/connector.rs",
             "src/report/mod.rs",
             "src/report/indicator_kind.rs",
+            "src/report/enrichment.rs",
         ],
         Structs::Include,
         &mut out,

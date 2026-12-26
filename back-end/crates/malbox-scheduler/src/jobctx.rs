@@ -9,7 +9,7 @@ use malbox_database::repositories::plugin_reports::{self, DbClassification, Plug
 use malbox_database::repositories::tasks::Task;
 use malbox_plugin_core::job_config::{self, AncestryEntry};
 use malbox_plugin_core::manifest::{ConnectorConfig, Stage};
-use malbox_plugin_core::report::{Classification, TaskSummary};
+use malbox_plugin_core::report::{Classification, Indicator, TaskSummary};
 use serde_json::Value;
 
 use crate::OrchestratorCore;
@@ -21,7 +21,7 @@ use crate::routing::AnalyzerSpec;
 use crate::submission::task_params;
 
 /// Most indicators handed to one job.
-const MAX_INDICATORS: usize = 1000;
+pub(crate) const MAX_INDICATORS: usize = 1000;
 
 /// Earliest incoming edge of `id` that is not a self-loop.
 pub(crate) fn earliest_parent_edge(edges: &[ArtifactEdge], id: i64) -> Option<&ArtifactEdge> {
@@ -236,7 +236,7 @@ pub(crate) async fn build_job_config_with(
 
     if let Some(AnalyzerSpec {
         stage,
-        connector: Some(ConnectorConfig::Indicator { kinds }),
+        connector: Some(ConnectorConfig::Indicator { kinds, .. }),
         ..
     }) = spec
     {
@@ -251,7 +251,7 @@ pub(crate) async fn build_job_config_with(
         let indicators = matching_indicators(reports.map(|r| r.indicators), kinds);
         config.insert(
             job_config::INDICATORS.to_string(),
-            Value::Array(indicators).to_string(),
+            serde_json::to_string(&indicators).unwrap_or_else(|_| "[]".to_owned()),
         );
     }
 
@@ -336,8 +336,9 @@ pub(crate) fn report_stage(report: &PluginReport, stages: &HashMap<i64, Stage>) 
 }
 
 /// The indicators among the JSON arrays `reports` whose `kind` is one of
-/// `kinds`, deduplicated by kind and value, at most [`MAX_INDICATORS`].
-fn matching_indicators(reports: impl Iterator<Item = Value>, kinds: &[String]) -> Vec<Value> {
+/// `kinds`, as bare kind and canonical value, without empty values,
+/// deduplicated (first wins), at most [`MAX_INDICATORS`].
+fn matching_indicators(reports: impl Iterator<Item = Value>, kinds: &[String]) -> Vec<Indicator> {
     let mut seen = HashSet::new();
     let mut matching = Vec::new();
     for item in reports
@@ -347,16 +348,17 @@ fn matching_indicators(reports: impl Iterator<Item = Value>, kinds: &[String]) -
         })
         .flatten()
     {
-        let (Some(kind), Some(value)) = (
-            item.get("kind").and_then(Value::as_str),
-            item.get("value").and_then(Value::as_str),
-        ) else {
+        let Ok(indicator) = serde_json::from_value::<Indicator>(item) else {
             continue;
         };
-        if !kinds.iter().any(|k| k == kind) || !seen.insert((kind.to_owned(), value.to_owned())) {
+        if !kinds.iter().any(|k| k == indicator.kind.as_str()) {
             continue;
         }
-        matching.push(item);
+        let value = indicator.kind.canonical_value(&indicator.value);
+        if value.is_empty() || !seen.insert((indicator.kind.clone(), value.clone())) {
+            continue;
+        }
+        matching.push(Indicator::new(indicator.kind, value));
         if matching.len() >= MAX_INDICATORS {
             break;
         }

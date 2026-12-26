@@ -40,6 +40,9 @@ pub const DEFER_RESULT_NAME: &str = "malbox.defer";
 /// Reserved `result_name` of the sample bytes a fetch connector returns.
 pub const SAMPLE_RESULT_NAME: &str = "malbox.sample";
 
+/// The answers of an indicator connector (JSON `report::Answers`).
+pub const ANSWERS_RESULT_NAME: &str = "malbox.answers";
+
 /// Largest session event a plugin may publish, counting the JSON-encoded
 /// payload bytes plus the event kind bytes. The daemon drops larger events.
 pub const MAX_SESSION_EVENT_BYTES: usize = 65_536;

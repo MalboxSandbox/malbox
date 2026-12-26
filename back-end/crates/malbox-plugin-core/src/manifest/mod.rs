@@ -27,7 +27,7 @@ pub use runtime::{
     ResolvedRuntimeConfig, RuntimeConfig, StashConfig,
 };
 
-use crate::api::{ApiVersion, check_compatible};
+use crate::api::{ApiVersion, CONNECTOR_API_MIN_SUPPORTED, check_compatible};
 use crate::data::{DatasetConfig, parse_egress};
 
 use serde::{Deserialize, Serialize};
@@ -819,7 +819,7 @@ fn validate_connector(manifest: &PluginManifest) -> Result<(), ManifestError> {
     let routing = manifest.routing();
     match connector {
         ConnectorConfig::Artifact { .. } => {}
-        ConnectorConfig::Indicator { kinds } => {
+        ConnectorConfig::Indicator { kinds, .. } => {
             if kinds.is_empty() {
                 return Err(invalid(
                     "[connector] kinds must list at least one indicator kind",
@@ -841,6 +841,22 @@ fn validate_connector(manifest: &PluginManifest) -> Result<(), ManifestError> {
                 return Err(invalid(
                     "[routing] uses_indicators cannot be combined with an indicator connector",
                 ));
+            }
+            // Its answers are stored per indicator and shared by every task
+            // and user: nothing of one task may shape them.
+            if manifest.capabilities.sample {
+                return Err(invalid(
+                    "an indicator connector has no sample: remove [capabilities] sample",
+                ));
+            }
+            if let Some((name, _)) = manifest
+                .parameters
+                .iter()
+                .find(|(_, p)| p.scope == ParameterScope::Task)
+            {
+                return Err(invalid(format!(
+                    "an indicator connector's answers are shared by every task: set scope = \"admin\" on parameter '{name}'"
+                )));
             }
         }
         ConnectorConfig::Task {} | ConnectorConfig::Fetch { .. } => {
@@ -1011,7 +1027,30 @@ pub fn parse_manifest(path: &Path) -> Result<PluginManifest, ManifestError> {
     {
         check_compatible(api)?;
     }
-    parse_manifest_str(&contents)
+    let manifest = parse_manifest_str(&contents)?;
+    check_connector_api(&manifest)?;
+    Ok(manifest)
+}
+
+/// Reject a connector targeting a plugin API older than
+/// [`CONNECTOR_API_MIN_SUPPORTED`]. [`parse_manifest`] runs it; callers of
+/// [`parse_manifest_unchecked`] that enforce the plugin API must too.
+///
+/// # Errors
+///
+/// Returns [`ManifestError::Invalid`] for such a connector.
+pub fn check_connector_api(manifest: &PluginManifest) -> Result<(), ManifestError> {
+    if manifest.connector.is_some()
+        && manifest
+            .plugin
+            .api
+            .is_some_and(|a| a < CONNECTOR_API_MIN_SUPPORTED)
+    {
+        return Err(ManifestError::Invalid(format!(
+            "a connector must target plugin API {CONNECTOR_API_MIN_SUPPORTED} or newer: rebuild it against the current malbox-wasm-sdk and set [plugin] api = \"{CONNECTOR_API_MIN_SUPPORTED}\""
+        )));
+    }
+    Ok(())
 }
 
 /// Parse a `plugin.toml` file without judging its declared `[plugin] api`.

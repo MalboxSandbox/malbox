@@ -2,6 +2,7 @@
 //! outputs and report the outcome to the task's actor.
 
 pub(crate) mod detonation;
+pub(crate) mod enrichment;
 pub(crate) mod host;
 
 use std::sync::Arc;
@@ -36,24 +37,30 @@ const MAX_WAIT_SECS: u64 = 86_400;
 /// Wake-ups for the executor loops.
 #[derive(Default)]
 pub(crate) struct Executors {
-    host_notify: Arc<Notify>,
-    detonation_notify: Arc<Notify>,
+    host: Arc<Notify>,
+    detonation: Arc<Notify>,
+    enrichment: Arc<Notify>,
 }
 
 impl Executors {
     pub(crate) fn notify(&self, kind: JobKindPlan) {
         match kind {
-            JobKindPlan::Host => self.host_notify.notify_one(),
-            JobKindPlan::Detonation => self.detonation_notify.notify_one(),
+            JobKindPlan::Host => self.host.notify_one(),
+            JobKindPlan::Detonation => self.detonation.notify_one(),
         }
     }
 
     pub(crate) fn host_notify(&self) -> &Arc<Notify> {
-        &self.host_notify
+        &self.host
     }
 
     pub(crate) fn detonation_notify(&self) -> &Arc<Notify> {
-        &self.detonation_notify
+        &self.detonation
+    }
+
+    /// Wakes the indicator lookup worker when a lookup is queued.
+    pub(crate) fn enrichment_notify(&self) -> &Arc<Notify> {
+        &self.enrichment
     }
 }
 
@@ -360,15 +367,26 @@ pub(crate) async fn defer(shared: &Shared, job: &Job, state: &str, after_secs: u
         .send(Command::JobRetrying(job.task_id, job.id));
 }
 
+/// How long to wait when a plugin asks to be retried after `after`: at
+/// least the configured backoff (a plugin asking for 0 gets it), within
+/// 1..=[`MAX_WAIT_SECS`].
+pub(crate) fn retry_wait(
+    after: std::time::Duration,
+    retry_backoff_secs: u64,
+) -> std::time::Duration {
+    after
+        .max(std::time::Duration::from_secs(retry_backoff_secs))
+        .clamp(
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(MAX_WAIT_SECS),
+        )
+}
+
 async fn handle_error(shared: &Shared, job: &Job, e: JobRunError) -> Result<Option<JobOutcome>> {
     if let JobRunError::RetryAfter { after, message } = &e {
         // Waiting is not failing: no attempt is consumed. The artifact and
         // task deadlines bound the total wait.
-        let backoff = std::time::Duration::from_secs(shared.core.settings.retry_backoff_secs);
-        let wait = (*after).max(backoff).clamp(
-            std::time::Duration::from_secs(1),
-            std::time::Duration::from_secs(MAX_WAIT_SECS),
-        );
+        let wait = retry_wait(*after, shared.core.settings.retry_backoff_secs);
         let not_before = secs_from_now(wait.as_secs());
         jobs::schedule_wait(&shared.core.db, job.id, message, not_before).await?;
         let class = ErrorClass::Recoverable.as_str();

@@ -63,6 +63,9 @@ pub struct OrchestrationConfig {
     pub cache_ttl_secs: u64,
     /// Lifetime of cached empty analysis results, in seconds.
     pub empty_result_cache_ttl_secs: u64,
+    /// Days an indicator no task, lookup or relation refers to is kept; 0
+    /// keeps them forever.
+    pub indicator_retention_days: u32,
     /// Rules mapping artifact types to detonation environments.
     pub detonation_profiles: Vec<DetonationProfileConfig>,
     /// Who creates the sample process when no plugin listed for the
@@ -96,6 +99,7 @@ impl Default for OrchestrationConfig {
             detonation_decision_window_secs: 60,
             cache_ttl_secs: 604_800,
             empty_result_cache_ttl_secs: 86_400,
+            indicator_retention_days: 180,
             detonation_profiles: Vec::new(),
             create_process: "malbox.agent".to_string(),
             packages_dir: default_packages_dir(),

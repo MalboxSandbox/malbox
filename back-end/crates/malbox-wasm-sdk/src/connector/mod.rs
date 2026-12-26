@@ -27,7 +27,7 @@
 //! | `[connector] trigger` | Method | Called |
 //! |---|---|---|
 //! | `artifact` | [`Connector::artifact`] | per artifact `[routing]` selects |
-//! | `indicator` | [`Connector::indicator`] | per matching indicator of an artifact; the answers become one report |
+//! | `indicator` | [`Connector::indicator`] | per indicator without a fresh stored answer, at task time or on a manual lookup; each answer is stored per indicator |
 //! | `task` | [`Connector::task`] | once per completed task |
 //! | `fetch` | [`Connector::fetch`] | when a sample is submitted by hash |
 
@@ -54,11 +54,10 @@ pub mod bindings {
 }
 
 pub mod cache;
-mod enrichment;
 
-pub use enrichment::Enrichment;
-
-use crate::report::TaskSummary;
+use crate::report::{
+    Answer, AnswerRetry, Answers, Enrichment, Indicator, IndicatorAnswer, TaskSummary,
+};
 use crate::{Artifact, Failure, report};
 
 use serde::Serialize;
@@ -69,9 +68,10 @@ use bindings::malbox::plugin::connector_types as wire;
 /// What a run knows besides its event.
 #[derive(Debug, Clone)]
 pub struct Context {
-    /// Task the job belongs to; 0 for `fetch`.
+    /// Task the job belongs to; 0 for `fetch` and for indicator lookups
+    /// outside a task.
     pub task_id: i32,
-    /// The job; 0 for `fetch`.
+    /// The job; 0 for `fetch` and for indicator lookups outside a task.
     pub job_id: i64,
     params: String,
     state: Option<String>,
@@ -194,10 +194,6 @@ impl Hash {
 /// trigger`; the others are never called. Export it with
 /// [`crate::export_connector!`].
 pub trait Connector {
-    /// Seconds an [`indicator`](Self::indicator) answer (found or not) is
-    /// cached in the plugin's key/value store; 0 disables the cache.
-    const INDICATOR_CACHE_SECS: u32 = 0;
-
     /// `artifact` trigger: look up one artifact.
     ///
     /// # Errors
@@ -209,21 +205,17 @@ pub trait Connector {
         Err(unhandled("artifact"))
     }
 
-    /// `indicator` trigger: look up one indicator of `artifact`. `None`
-    /// when the service does not know it. Every answer of a job is merged
-    /// into one report.
+    /// `indicator` trigger: look up one indicator. `None` when the service
+    /// does not know it. The host stores every answer per indicator and
+    /// builds the task's report from the stored answers.
     ///
     /// # Errors
     ///
-    /// As [`artifact`](Self::artifact). The job ends at the first failure;
-    /// answers already given are served from the cache on its retry when
-    /// [`INDICATOR_CACHE_SECS`](Self::INDICATOR_CACHE_SECS) is set.
-    fn indicator(
-        ctx: &Context,
-        artifact: &Artifact,
-        indicator: &report::Indicator,
-    ) -> Result<Option<Enrichment>, Failure> {
-        let _ = (ctx, artifact, indicator);
+    /// [`Failure::Transient`] stops the batch: the answers already given
+    /// are kept and the rest are asked again later. [`Failure::Failed`]
+    /// records a failed answer for this indicator only.
+    fn indicator(ctx: &Context, indicator: &Indicator) -> Result<Option<Enrichment>, Failure> {
+        let _ = (ctx, indicator);
         Err(unhandled("indicator"))
     }
 
@@ -280,7 +272,7 @@ pub fn dispatch<C: Connector>(
     };
     let outcome = match event {
         wire::Event::Artifact(artifact) => C::artifact(&ctx, &artifact)?,
-        wire::Event::Indicators(batch) => indicators::<C>(&ctx, &batch)?,
+        wire::Event::Indicators(batch) => return indicators::<C>(&ctx, &batch),
         wire::Event::Task(task) => {
             let summary: TaskSummary = serde_json::from_str(&task.summary)
                 .map_err(|e| Failure::Failed(format!("invalid task summary: {e}")))?;
@@ -307,29 +299,46 @@ pub fn dispatch<C: Connector>(
     })
 }
 
-/// The `indicator` trigger: each indicator looked up (through the cache),
-/// the answers merged into one report.
+/// The `indicator` trigger: each indicator looked up, every answer returned.
 fn indicators<C: Connector>(
     ctx: &Context,
     batch: &wire::IndicatorBatch,
-) -> Result<Outcome, Failure> {
-    let indicators: Vec<report::Indicator> = serde_json::from_str(&batch.indicators)
+) -> Result<wire::Outcome, Failure> {
+    let indicators: Vec<Indicator> = serde_json::from_str(&batch.indicators)
         .map_err(|e| Failure::Failed(format!("invalid indicators: {e}")))?;
-    let mut found = Vec::new();
-    for indicator in &indicators {
-        let key = format!("indicator:{}:{}", indicator.kind, indicator.value);
-        let answer = cache::cached(&key, C::INDICATOR_CACHE_SECS, || {
-            C::indicator(ctx, &batch.artifact, indicator)
-        })?;
-        if let Some(enrichment) = answer {
-            found.push((indicator.clone(), enrichment));
-        }
+    let answers = answer_all(&indicators, |indicator| C::indicator(ctx, indicator));
+    let json = serde_json::to_string(&answers)
+        .map_err(|e| Failure::Failed(format!("serializing answers: {e}")))?;
+    Ok(wire::Outcome::Answers(json))
+}
+
+/// Ask `ask` about each indicator in order, stopping at the first transient
+/// failure with a retry request.
+fn answer_all(
+    indicators: &[Indicator],
+    mut ask: impl FnMut(&Indicator) -> Result<Option<Enrichment>, Failure>,
+) -> Answers {
+    let mut answers = Vec::with_capacity(indicators.len());
+    let mut retry = None;
+    for indicator in indicators {
+        let answer = match ask(indicator) {
+            Ok(Some(enrichment)) => Answer::Found { enrichment },
+            Ok(None) => Answer::NotFound,
+            Err(Failure::Failed(error)) => Answer::Failed { error },
+            Err(Failure::Transient(r)) => {
+                retry = Some(AnswerRetry {
+                    after_secs: r.after_secs,
+                    reason: r.reason,
+                });
+                break;
+            }
+        };
+        answers.push(IndicatorAnswer {
+            indicator: indicator.clone(),
+            answer,
+        });
     }
-    Ok(if found.is_empty() {
-        Outcome::Nothing
-    } else {
-        enrichment::merge(ctx.report(), &found, indicators.len()).into()
-    })
+    Answers { answers, retry }
 }
 
 /// Export `$ty`, a [`Connector`](crate::connector::Connector) type (a path works too), as the
@@ -364,7 +373,45 @@ macro_rules! export_connector {
 
 #[cfg(test)]
 mod tests {
-    use super::{Hash, HashKind};
+    use super::{Hash, HashKind, answer_all};
+    use crate::report::{Answer, Classification, Enrichment, Indicator, IndicatorKind};
+    use crate::{Failure, Retry};
+
+    #[test]
+    fn answers_each_indicator_until_a_transient_failure() {
+        let indicators: Vec<Indicator> = ["found", "missing", "broken", "limited", "never"]
+            .into_iter()
+            .map(|v| Indicator::new(IndicatorKind::NetworkDomain, v))
+            .collect();
+        let mut asked = Vec::new();
+        let answers = answer_all(&indicators, |indicator| {
+            asked.push(indicator.value.clone());
+            match indicator.value.as_str() {
+                "found" => Ok(Some(
+                    Enrichment::new().verdict(Classification::Malicious, Some(80)),
+                )),
+                "missing" => Ok(None),
+                "broken" => Err(Failure::Failed("bad reply".into())),
+                _ => Err(Failure::Transient(Retry {
+                    after_secs: 30,
+                    reason: "rate limited".into(),
+                })),
+            }
+        });
+        assert_eq!(asked, ["found", "missing", "broken", "limited"]);
+        assert_eq!(answers.answers.len(), 3);
+        assert!(matches!(answers.answers[0].answer, Answer::Found { .. }));
+        assert_eq!(answers.answers[1].answer, Answer::NotFound);
+        assert_eq!(
+            answers.answers[2].answer,
+            Answer::Failed {
+                error: "bad reply".into()
+            }
+        );
+        let retry = answers.retry.unwrap();
+        assert_eq!(retry.after_secs, 30);
+        assert_eq!(retry.reason, "rate limited");
+    }
 
     #[test]
     fn hash_kind_follows_length() {

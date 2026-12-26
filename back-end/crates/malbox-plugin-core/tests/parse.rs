@@ -842,7 +842,24 @@ fn parses_one_connector_per_trigger() {
     assert_eq!(
         m.connector,
         Some(ConnectorConfig::Indicator {
-            kinds: vec!["network.domain".into(), "custom.ticket".into()]
+            kinds: vec!["network.domain".into(), "custom.ticket".into()],
+            ttl_secs: 86_400,
+            ttl_missing_secs: 21_600,
+        })
+    );
+
+    let m = connector_manifest(
+        STATIC_STAGE,
+        "stage = \"review\"",
+        "trigger = \"indicator\"\nkinds = [\"network.domain\"]\nttl_secs = 60\nttl_missing_secs = 0",
+    )
+    .unwrap();
+    assert_eq!(
+        m.connector,
+        Some(ConnectorConfig::Indicator {
+            kinds: vec!["network.domain".into()],
+            ttl_secs: 60,
+            ttl_missing_secs: 0,
         })
     );
 
@@ -928,6 +945,35 @@ fn rejects_bad_connector_manifests() {
         ),
         "a fetch connector has no sample: remove [capabilities] sample",
     );
+    // Shared answers: nothing of one task may reach an indicator connector.
+    let review = WASM_MANIFEST.replace(STATIC_STAGE, "stage = \"review\"");
+    let indicator_in = |head: &str, extra: &str| {
+        parse_str(
+            &format!(
+                "\n[connector]\ntrigger = \"indicator\"\nkinds = [\"network.domain\"]\n{extra}"
+            ),
+            head,
+        )
+    };
+    let indicator_with = |extra: &str| indicator_in(&review, extra);
+    assert_invalid(
+        indicator_in(
+            &review.replace("rate = [\"30/min\"]", "rate = [\"30/min\"]\nsample = true"),
+            "",
+        ),
+        "an indicator connector has no sample: remove [capabilities] sample",
+    );
+    assert_invalid(
+        indicator_with("\n[parameters.feed]\ntype = \"string\"\ndefault = \"x\"\n"),
+        "an indicator connector's answers are shared by every task: set scope = \"admin\" on parameter 'feed'",
+    );
+    assert!(
+        indicator_with(
+            "\n[parameters.feed]\ntype = \"string\"\ndefault = \"x\"\nscope = \"admin\"\n"
+        )
+        .is_ok(),
+        "admin parameters are the operator's, the same for every task"
+    );
 
     // Keys of another trigger, an unknown trigger and a missing one do not parse.
     for connector in [
@@ -946,6 +992,38 @@ fn rejects_bad_connector_manifests() {
             "{connector}"
         );
     }
+}
+
+#[test]
+fn connectors_must_target_the_connector_api_floor() {
+    let connector = "\n[connector]\ntrigger = \"artifact\"\n";
+    let f = write_toml(&format!(
+        "{}{connector}",
+        WASM_MANIFEST.replace("api = \"3.0\"", "api = \"3.5\"")
+    ));
+    let err = parse_manifest(f.path()).unwrap_err();
+    assert!(
+        matches!(&err, ManifestError::Invalid(msg)
+            if msg.starts_with("a connector must target plugin API 3.6 or newer")),
+        "got {err:?}"
+    );
+
+    let f = write_toml(&format!(
+        "{}{connector}",
+        WASM_MANIFEST.replace("api = \"3.0\"", "api = \"3.6\"")
+    ));
+    parse_manifest(f.path()).unwrap();
+
+    let f = write_toml(WASM_MANIFEST);
+    assert_eq!(
+        parse_manifest(f.path())
+            .unwrap()
+            .plugin
+            .api
+            .unwrap()
+            .to_string(),
+        "3.0"
+    );
 }
 
 #[test]

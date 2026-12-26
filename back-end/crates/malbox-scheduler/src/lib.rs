@@ -32,6 +32,7 @@ mod capabilities;
 mod companions;
 mod config;
 mod coordinator;
+mod enrichment;
 mod error;
 mod executor;
 /// Fetching samples by hash from the fetch connectors.
@@ -56,8 +57,10 @@ mod verdict;
 
 pub use error::{Result, SchedulerError};
 pub use live::{
-    ArtifactChanged, JobChanged, JobProgress, LiveEvent, ProgressReporter, TaskChanged,
+    ArtifactChanged, IndicatorChanged, JobChanged, JobProgress, LiveEvent, ProgressReporter,
+    TaskChanged,
 };
+pub use malbox_database::repositories::indicators::LookupMode;
 pub use params::*;
 pub use plan::DetonationRequest;
 pub use routing::{AnalyzerSpec, DetonationProfile, RoutingTable};
@@ -183,6 +186,28 @@ pub struct OrchestratorHandle {
     live: Arc<LiveEvents>,
     /// Runs fetch connectors.
     host: Arc<dyn HostJobRunner>,
+    /// Wakes the indicator lookup worker.
+    enrichment: Arc<tokio::sync::Notify>,
+}
+
+/// Why indicator lookups could not be queued.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum EnrichmentError {
+    /// No indicator connector looks up the kind.
+    #[error("no indicator connector looks up {0}")]
+    NoConnector(String),
+    /// A requested connector does not look up the kind.
+    #[error("{connector} does not look up {kind}")]
+    UnsupportedConnector {
+        /// The requested connector.
+        connector: String,
+        /// The indicator kind.
+        kind: String,
+    },
+    /// Queueing failed.
+    #[error("{0}")]
+    Database(String),
 }
 
 impl std::fmt::Debug for OrchestratorHandle {
@@ -219,6 +244,66 @@ impl OrchestratorHandle {
     /// Shared stores, database and settings used by the orchestrator.
     pub fn core(&self) -> &OrchestratorCore {
         &self.core
+    }
+
+    /// The indicator connectors that look up `kind`, by name; only those in
+    /// `only` when given.
+    ///
+    /// # Errors
+    ///
+    /// [`EnrichmentError::NoConnector`] when none looks `kind` up;
+    /// [`EnrichmentError::UnsupportedConnector`] for a name in `only` that
+    /// does not.
+    pub fn indicator_connectors(
+        &self,
+        kind: &str,
+        only: Option<&[String]>,
+    ) -> Result<Vec<String>, EnrichmentError> {
+        let routing = self.routing.load();
+        let all: Vec<String> = routing
+            .indicator_connectors(kind)
+            .into_iter()
+            .map(|s| s.name.clone())
+            .collect();
+        if all.is_empty() {
+            return Err(EnrichmentError::NoConnector(kind.to_owned()));
+        }
+        let Some(only) = only else {
+            return Ok(all);
+        };
+        if let Some(missing) = only.iter().find(|name| !all.contains(name)) {
+            return Err(EnrichmentError::UnsupportedConnector {
+                connector: missing.clone(),
+                kind: kind.to_owned(),
+            });
+        }
+        Ok(all.into_iter().filter(|name| only.contains(name)).collect())
+    }
+
+    /// Queue lookups of indicator `indicator_id` by `connectors`;
+    /// [`LookupMode::Force`] asks even when the stored answer is fresh.
+    ///
+    /// # Errors
+    ///
+    /// [`EnrichmentError::Database`] when queueing fails.
+    pub async fn enqueue_enrichment(
+        &self,
+        indicator_id: i64,
+        connectors: &[String],
+        mode: LookupMode,
+        requested_by: Option<uuid::Uuid>,
+    ) -> Result<(), EnrichmentError> {
+        malbox_database::repositories::indicators::enqueue_enrichment(
+            &self.core.db,
+            indicator_id,
+            connectors,
+            mode,
+            requested_by,
+        )
+        .await
+        .map_err(|e| EnrichmentError::Database(e.to_string()))?;
+        self.enrichment.notify_one();
+        Ok(())
     }
 
     /// Subscribe to live task, artifact, job and progress events. Events are

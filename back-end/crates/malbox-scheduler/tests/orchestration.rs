@@ -253,6 +253,28 @@ impl HostJobRunner for FakeHostRunner {
             None => Ok(None),
         }
     }
+
+    async fn enrich(
+        &self,
+        spec: &AnalyzerSpec,
+        config: HashMap<String, String>,
+        _cancel: CancellationToken,
+    ) -> Result<Vec<PluginOutput>, JobRunError> {
+        self.configs.lock().unwrap().push(config);
+        let n = {
+            let mut calls = self.calls.lock().unwrap();
+            let c = calls
+                .entry((spec.name.clone(), "lookup".to_owned()))
+                .or_default();
+            *c += 1;
+            *c - 1
+        };
+        match (self.script)(&spec.name, "lookup", n) {
+            Reply::Outputs(o) => Ok(o),
+            Reply::Fail(e) => Err(e),
+            Reply::Block | Reply::Progress(_) => Ok(vec![]),
+        }
+    }
 }
 
 type DetonationScript = dyn Fn(&str) -> Vec<PluginOutputs> + Send + Sync;
@@ -464,6 +486,7 @@ fn log_output(name: &str, data: &[u8], format: OutputFormat) -> PluginOutput {
 fn spec(name: &str, stage: Stage, accepts: &str) -> AnalyzerSpec {
     AnalyzerSpec {
         name: name.into(),
+        version: "1.0.0".into(),
         fingerprint: "fp-1".into(),
         stage,
         category: stage.as_str().into(),
@@ -2078,6 +2101,11 @@ async fn detonation_stages_archive_siblings() {
 /// `ioc` (static) and the indicator connector `intel` (review) reading
 /// `network.domain` indicators.
 fn intel_routing() -> RoutingTable {
+    intel_routing_with(86_400)
+}
+
+/// [`intel_routing`] with `intel`'s answers fresh for `ttl_secs`.
+fn intel_routing_with(ttl_secs: u32) -> RoutingTable {
     routing(
         vec![
             spec("ioc", Stage::Static, ".*"),
@@ -2086,12 +2114,61 @@ fn intel_routing() -> RoutingTable {
             AnalyzerSpec {
                 connector: Some(ConnectorConfig::Indicator {
                     kinds: vec!["network.domain".into()],
+                    ttl_secs,
+                    ttl_missing_secs: ttl_secs,
                 }),
                 ..spec("intel", Stage::Review, ".*")
             },
         ],
         vec![],
     )
+}
+
+/// The answers output of an indicator connector: `answers` as
+/// `(domain, classification)` found answers, and a retry when `retry_secs`.
+fn answers(found: &[(&str, &str)], retry_secs: Option<u32>) -> PluginOutput {
+    let answers: Vec<_> = found
+        .iter()
+        .map(|(value, classification)| {
+            json!({
+                "indicator": {"kind": "network.domain", "value": value},
+                "status": "found",
+                "enrichment": {"classification": classification, "score": 90},
+            })
+        })
+        .collect();
+    let mut body = json!({ "answers": answers });
+    if let Some(after_secs) = retry_secs {
+        body["retry"] = json!({"after_secs": after_secs, "reason": "rate limited"});
+    }
+    PluginOutput {
+        result_name: malbox_plugin_core::ANSWERS_RESULT_NAME.into(),
+        data: serde_json::to_vec(&body).unwrap(),
+        format: OutputFormat::Json,
+        artifact: None,
+        log: false,
+    }
+}
+
+/// The `intel` report of task `task_id`.
+async fn intel_report(env: &Env, task_id: i32) -> plugin_reports::PluginReport {
+    plugin_reports::fetch_plugin_reports_for_task(env.pool(), task_id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.plugin_name == "intel")
+        .expect("an intel report")
+}
+
+/// The `INDICATORS` of every run that had them, in call order.
+fn indicator_batches(host: &FakeHostRunner) -> Vec<serde_json::Value> {
+    host.configs
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c.get(job_config::INDICATORS))
+        .map(|json| serde_json::from_str(json).unwrap())
+        .collect()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2109,6 +2186,7 @@ async fn indicator_connector_gets_its_artifacts_matching_indicators() {
             ],
         )]),
         "late" => Reply::Outputs(vec![ioc_report("late", &[("network.domain", "b.example")])]),
+        "intel" => Reply::Outputs(vec![answers(&[("a.example", "malicious")], None)]),
         _ => Reply::Outputs(vec![]),
     });
     let run = env
@@ -2124,20 +2202,391 @@ async fn indicator_connector_gets_its_artifacts_matching_indicators() {
     let task = env.wait_terminal(task_id).await;
     assert_eq!(task.status, TaskState::Completed);
 
-    let configs = host.configs.lock().unwrap().clone();
-    let intel = configs
-        .iter()
-        .find(|c| c.contains_key(job_config::INDICATORS))
-        .expect("intel ran with indicators");
-    let indicators: serde_json::Value =
-        serde_json::from_str(&intel[job_config::INDICATORS]).unwrap();
     assert_eq!(
-        indicators,
-        json!([{"kind": "network.domain", "value": "a.example"}])
+        indicator_batches(&host),
+        [json!([{"kind": "network.domain", "value": "a.example"}])]
     );
     let jobs = env.jobs(task_id).await;
     let root = &env.artifacts(task_id).await["root"];
     assert_eq!(job(&jobs, root, "intel").state, "completed");
+    assert_eq!(
+        intel_report(&env, task_id).await.classification,
+        Some(DbClassification::Malicious)
+    );
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn indicator_answers_are_reused_across_tasks() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, _, n| match analyzer {
+        "ioc" if n == 0 => {
+            Reply::Outputs(vec![ioc_report("ioc", &[("network.domain", "A.Example.")])])
+        }
+        "ioc" => Reply::Outputs(vec![ioc_report("ioc", &[("network.domain", "a.example")])]),
+        "intel" => Reply::Outputs(vec![answers(&[("a.example", "malicious")], None)]),
+        _ => Reply::Outputs(vec![]),
+    });
+    let run = env
+        .start(
+            intel_routing(),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let mut tasks = Vec::new();
+    for data in [b"one".as_slice(), b"two".as_slice()] {
+        let task_id = env
+            .submit(&run, data, "a.txt", SubmissionParams::default())
+            .await;
+        assert_eq!(
+            env.wait_terminal(task_id).await.status,
+            TaskState::Completed
+        );
+        tasks.push(task_id);
+    }
+    assert_eq!(host.calls("intel", "a.txt"), 1);
+    for task_id in tasks {
+        assert_eq!(
+            intel_report(&env, task_id).await.classification,
+            Some(DbClassification::Malicious)
+        );
+    }
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stale_answers_are_looked_up_again() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, _, _| match analyzer {
+        "ioc" => Reply::Outputs(vec![ioc_report("ioc", &[("network.domain", "a.example")])]),
+        "intel" => Reply::Outputs(vec![answers(&[("a.example", "malicious")], None)]),
+        _ => Reply::Outputs(vec![]),
+    });
+    let run = env
+        .start(
+            intel_routing_with(0),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    for data in [b"one".as_slice(), b"two".as_slice()] {
+        let task_id = env
+            .submit(&run, data, "a.txt", SubmissionParams::default())
+            .await;
+        assert_eq!(
+            env.wait_terminal(task_id).await.status,
+            TaskState::Completed
+        );
+    }
+    assert_eq!(host.calls("intel", "a.txt"), 2);
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn retried_lookup_asks_only_unanswered_indicators() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    // Answers are stale at once: only the job's own progress keeps the
+    // retry from asking about `a.example` again.
+    let host = FakeHostRunner::new(|analyzer, _, n| match analyzer {
+        "ioc" => Reply::Outputs(vec![ioc_report(
+            "ioc",
+            &[
+                ("network.domain", "a.example"),
+                ("network.domain", "b.example"),
+            ],
+        )]),
+        "intel" if n == 0 => Reply::Outputs(vec![answers(&[("a.example", "suspicious")], Some(1))]),
+        "intel" => Reply::Outputs(vec![answers(&[("b.example", "malicious")], None)]),
+        _ => Reply::Outputs(vec![]),
+    });
+    let run = env
+        .start(
+            intel_routing_with(0),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let task_id = env
+        .submit(&run, b"text", "a.txt", SubmissionParams::default())
+        .await;
+    assert_eq!(
+        env.wait_terminal(task_id).await.status,
+        TaskState::Completed
+    );
+
+    assert_eq!(
+        indicator_batches(&host),
+        [
+            json!([
+                {"kind": "network.domain", "value": "a.example"},
+                {"kind": "network.domain", "value": "b.example"},
+            ]),
+            json!([{"kind": "network.domain", "value": "b.example"}]),
+        ]
+    );
+    let report = intel_report(&env, task_id).await;
+    assert_eq!(report.summary.as_deref(), Some("2 of 2 indicators known"));
+    assert_eq!(report.classification, Some(DbClassification::Malicious));
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unanswered_indicators_fail_and_relations_stay_out_of_the_report() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, _, _| match analyzer {
+        "ioc" => Reply::Outputs(vec![ioc_report(
+            "ioc",
+            &[
+                ("network.domain", "a.example"),
+                ("network.domain", "b.example"),
+            ],
+        )]),
+        // Answers `a.example` only, relating it to `c.example`.
+        "intel" => Reply::Outputs(vec![PluginOutput {
+            result_name: malbox_plugin_core::ANSWERS_RESULT_NAME.into(),
+            data: serde_json::to_vec(&json!({"answers": [{
+                "indicator": {"kind": "network.domain", "value": "a.example"},
+                "status": "found",
+                "enrichment": {
+                    "classification": "malicious",
+                    "score": 250,
+                    "related": [{"kind": "network.domain", "value": "c.example"}],
+                },
+            }]}))
+            .unwrap(),
+            format: OutputFormat::Json,
+            artifact: None,
+            log: false,
+        }]),
+        _ => Reply::Outputs(vec![]),
+    });
+    let run = env
+        .start(
+            intel_routing(),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let task_id = env
+        .submit(&run, b"text", "a.txt", SubmissionParams::default())
+        .await;
+    assert_eq!(
+        env.wait_terminal(task_id).await.status,
+        TaskState::Completed
+    );
+
+    let stored: Vec<(String, String, Option<i16>, Option<String>)> = sqlx::query_as(
+        "select i.value, e.answer::text, e.score, e.error from indicator_enrichments e \
+         join indicators i on i.id = e.indicator_id order by i.value",
+    )
+    .fetch_all(env.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        stored,
+        [
+            ("a.example".into(), "found".into(), Some(100), None),
+            (
+                "b.example".into(),
+                "failed".into(),
+                None,
+                Some("no answer".into())
+            ),
+        ],
+        "a score over 100 is read as 100; an unanswered indicator fails"
+    );
+    let report = intel_report(&env, task_id).await;
+    assert_eq!(report.indicators, json!([]));
+    let sighted: Vec<String> = sqlx::query_scalar(
+        "select distinct i.value from indicator_sightings s join indicators i \
+         on i.id = s.indicator_id where s.task_id = $1 order by 1",
+    )
+    .bind(task_id)
+    .fetch_all(env.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        sighted,
+        ["a.example", "b.example"],
+        "c.example is only related"
+    );
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cache_replay_records_sightings_from_the_copied_report() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|_, _, _| {
+        Reply::Outputs(vec![ioc_report("ioc", &[("network.domain", "a.example")])])
+    });
+    let run = env
+        .start(
+            routing(vec![spec("ioc", Stage::Static, ".*")], vec![]),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let first = env
+        .submit(&run, b"text", "a.txt", SubmissionParams::default())
+        .await;
+    assert_eq!(env.wait_terminal(first).await.status, TaskState::Completed);
+    // As for a report stored before sightings existed, not backfilled yet.
+    sqlx::query("delete from indicator_sightings")
+        .execute(env.pool())
+        .await
+        .unwrap();
+
+    let second = env
+        .submit(&run, b"text", "a.txt", SubmissionParams::default())
+        .await;
+    assert_eq!(env.wait_terminal(second).await.status, TaskState::Completed);
+    let jobs = env.jobs(second).await;
+    let root = &env.artifacts(second).await["root"];
+    assert_eq!(job(&jobs, root, "ioc").state, "cached");
+    let sighted: i64 =
+        sqlx::query_scalar("select count(*) from indicator_sightings where task_id = $1")
+            .bind(second)
+            .fetch_one(env.pool())
+            .await
+            .unwrap();
+    assert_eq!(sighted, 1);
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn manual_lookup_asked_to_retry_now_waits() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, _, _| match analyzer {
+        "intel" => Reply::Fail(JobRunError::RetryAfter {
+            after: Duration::ZERO,
+            message: "busy".into(),
+        }),
+        _ => Reply::Outputs(vec![]),
+    });
+    let run = env
+        .start(
+            intel_routing(),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let indicator_id: i64 = sqlx::query_scalar(
+        "insert into indicators (kind, value) values ('network.domain', 'a.example') returning id",
+    )
+    .fetch_one(env.pool())
+    .await
+    .unwrap();
+    run.handle
+        .enqueue_enrichment(
+            indicator_id,
+            &["intel".to_owned()],
+            malbox_scheduler::LookupMode::Force,
+            None,
+        )
+        .await
+        .unwrap();
+    for _ in 0..100 {
+        if host.calls("intel", "lookup") > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        host.calls("intel", "lookup"),
+        1,
+        "a retry of 0 s waits for the backoff, at least 1 s"
+    );
+    let attempts: i16 = sqlx::query_scalar("select attempts from indicator_enrichment_queue")
+        .fetch_one(env.pool())
+        .await
+        .unwrap();
+    assert_eq!(attempts, 0, "waiting is not failing");
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn manual_lookup_runs_outside_tasks_and_notifies_earlier_tasks() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, name, _| match (analyzer, name) {
+        ("ioc", _) => Reply::Outputs(vec![ioc_report("ioc", &[("network.domain", "a.example")])]),
+        ("intel", "lookup") => Reply::Outputs(vec![answers(&[("a.example", "malicious")], None)]),
+        ("intel", _) => Reply::Outputs(vec![answers(&[("a.example", "clean")], None)]),
+        _ => Reply::Outputs(vec![]),
+    });
+    let run = env
+        .start(
+            intel_routing(),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let task_id = env
+        .submit(&run, b"text", "a.txt", SubmissionParams::default())
+        .await;
+    assert_eq!(
+        env.wait_terminal(task_id).await.status,
+        TaskState::Completed
+    );
+
+    let indicator_id: i64 = sqlx::query_scalar(
+        "select id from indicators where kind = 'network.domain' and value = 'a.example'",
+    )
+    .fetch_one(env.pool())
+    .await
+    .unwrap();
+    let mut rx = run.handle.subscribe();
+    run.handle
+        .enqueue_enrichment(
+            indicator_id,
+            &["intel".to_owned()],
+            malbox_scheduler::LookupMode::Force,
+            None,
+        )
+        .await
+        .unwrap();
+    let event = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let LiveEvent::Indicator(e) = rx.recv().await.unwrap() {
+                return e;
+            }
+        }
+    })
+    .await
+    .expect("an indicator event within 10 s");
+    assert_eq!(event.task_id, task_id);
+    assert_eq!(event.indicator_id, indicator_id);
+    assert_eq!(event.from.as_deref(), Some("clean"));
+    assert_eq!(event.to, "malicious");
+    assert_eq!(host.calls("intel", "lookup"), 1);
+
+    let mut queued = 1;
+    for _ in 0..50 {
+        queued = sqlx::query_scalar::<_, i64>("select count(*) from indicator_enrichment_queue")
+            .fetch_one(env.pool())
+            .await
+            .unwrap();
+        if queued == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(queued, 0);
     env.finish(run).await;
 }
 

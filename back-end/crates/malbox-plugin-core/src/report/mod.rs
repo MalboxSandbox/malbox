@@ -38,11 +38,13 @@ macro_rules! enum_with_all {
 }
 
 pub mod builder;
+mod enrichment;
 mod indicator_kind;
 #[cfg(feature = "report-reader")]
 mod reader;
 
 pub use builder::{ReportBuilder, SectionBuilder};
+pub use enrichment::{Answer, AnswerRetry, Answers, Enrichment, IndicatorAnswer};
 pub use indicator_kind::{CustomKind, IndicatorKind, IndicatorKindError};
 #[cfg(feature = "report-reader")]
 pub use reader::{ReportError, ReportReader};

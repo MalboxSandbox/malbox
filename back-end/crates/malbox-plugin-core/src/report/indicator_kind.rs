@@ -179,6 +179,69 @@ impl IndicatorKind {
         }
     }
 
+    /// Whether values of this kind compare case-insensitively (hashes,
+    /// domains, addresses, family names).
+    #[must_use]
+    pub fn folds_case(&self) -> bool {
+        matches!(
+            self,
+            Self::HashMd5
+                | Self::HashSha1
+                | Self::HashSha256
+                | Self::HashSha512
+                | Self::HashTlsh
+                | Self::NetworkIpv6
+                | Self::NetworkDomain
+                | Self::NetworkEmail
+                | Self::NetworkJa3
+                | Self::FilePeImphash
+                | Self::FileCertThumbprint
+                | Self::AttributionFamily
+        )
+    }
+
+    /// The canonical form of `value` for this kind, so equal indicators
+    /// compare equal: trimmed, IP addresses in their standard notation,
+    /// domains lowercased without a trailing `.`, URL schemes and authorities
+    /// lowercased, case-folding kinds lowercased. Other kinds are only trimmed.
+    #[must_use]
+    pub fn canonical_value(&self, value: &str) -> String {
+        let value = value.trim();
+        match self {
+            Self::NetworkIpv4 | Self::NetworkIpv6 => {
+                if let Ok(ip) = value.parse::<std::net::IpAddr>() {
+                    return ip.to_string();
+                }
+            }
+            Self::NetworkDomain => {
+                return value.to_lowercase().trim_end_matches('.').to_owned();
+            }
+            Self::NetworkUrl => {
+                // A `://` after the first `/`, `?` or `#` is in the path,
+                // query or fragment: the URL has no scheme.
+                let Some(scheme_end) = value
+                    .find("://")
+                    .filter(|&end| !value[..end].contains(['/', '?', '#']))
+                else {
+                    return value.to_owned();
+                };
+                let authority_start = scheme_end + 3;
+                let authority_end = value[authority_start..]
+                    .find(['/', '?', '#'])
+                    .map_or(value.len(), |i| authority_start + i);
+                let mut out = value[..authority_end].to_lowercase();
+                out.push_str(&value[authority_end..]);
+                return out;
+            }
+            _ => {}
+        }
+        if self.folds_case() {
+            value.to_lowercase()
+        } else {
+            value.to_owned()
+        }
+    }
+
     /// Build a custom kind, validating `name`
     /// (`^[a-z0-9_]+(\.[a-z0-9_]+)*$`, at most 64 bytes).
     ///
@@ -339,6 +402,64 @@ mod tests {
             assert_eq!(&serde_json::from_str::<IndicatorKind>(&json).unwrap(), k);
             assert_eq!(&k.as_str().parse::<IndicatorKind>().unwrap(), k);
         }
+    }
+
+    #[test]
+    fn canonical_values() {
+        assert_eq!(
+            IndicatorKind::NetworkDomain.canonical_value(" Evil.Example. "),
+            "evil.example"
+        );
+        assert_eq!(
+            IndicatorKind::NetworkIpv6.canonical_value("2001:DB8:0:0::1"),
+            "2001:db8::1"
+        );
+        assert_eq!(
+            IndicatorKind::NetworkIpv4.canonical_value(" 192.0.2.1 "),
+            "192.0.2.1"
+        );
+        assert_eq!(
+            IndicatorKind::NetworkIpv6.canonical_value("NOT-AN-IP"),
+            "not-an-ip"
+        );
+        assert_eq!(
+            IndicatorKind::NetworkUrl.canonical_value("HTTP://Evil.Example/Path?A"),
+            "http://evil.example/Path?A"
+        );
+        assert_eq!(
+            IndicatorKind::NetworkUrl.canonical_value("HTTP://Evil.Example?Q#F"),
+            "http://evil.example?Q#F"
+        );
+        assert_eq!(
+            IndicatorKind::NetworkUrl.canonical_value("Evil.Example/Path"),
+            "Evil.Example/Path"
+        );
+        assert_eq!(
+            IndicatorKind::NetworkUrl.canonical_value("A/B?u=HTTP://X"),
+            "A/B?u=HTTP://X",
+            "a `://` in the query is not a scheme"
+        );
+        assert_eq!(
+            IndicatorKind::NetworkDomain.canonical_value("Example.."),
+            "example"
+        );
+        for (kind, value) in [
+            (IndicatorKind::NetworkDomain, "a.example.."),
+            (IndicatorKind::NetworkUrl, "HTTP://A.Example/P?q=https://B"),
+            (IndicatorKind::NetworkUrl, "a/b?u=HTTP://X"),
+            (IndicatorKind::NetworkIpv6, "2001:DB8::1"),
+            (IndicatorKind::HashSha256, " ABC "),
+        ] {
+            let once = kind.canonical_value(value);
+            assert_eq!(kind.canonical_value(&once), once, "{kind} {value:?}");
+        }
+        assert_eq!(
+            IndicatorKind::HashSha256.canonical_value("ABCDEF"),
+            "abcdef"
+        );
+        assert_eq!(IndicatorKind::HostMutex.canonical_value(" Mtx "), "Mtx");
+        let custom = IndicatorKind::custom("x").unwrap();
+        assert_eq!(custom.canonical_value("AbC"), "AbC");
     }
 
     #[test]

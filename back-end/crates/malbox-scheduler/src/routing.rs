@@ -27,6 +27,8 @@ pub type Declarations = BTreeMap<String, ParameterConfig>;
 pub struct AnalyzerSpec {
     /// Plugin name; also the job's `analyzer`.
     pub name: String,
+    /// Plugin version, `[plugin] version`.
+    pub version: String,
     /// Plugin fingerprint (version, pinned image, pinned datasets), part of
     /// the result-cache key.
     pub fingerprint: String,
@@ -320,6 +322,7 @@ impl RoutingTable {
                         monitored_keys: routing.monitored_keys.clone(),
                         parameters: manifest.parameters.clone(),
                         connector: manifest.connector.clone(),
+                        version: manifest.plugin.version.clone(),
                         name,
                     });
                 }
@@ -446,6 +449,18 @@ impl RoutingTable {
     /// Final-stage plugins and task connectors, in name order.
     pub fn final_analyzers(&self) -> impl Iterator<Item = &AnalyzerSpec> {
         self.analyzers.values().filter(|a| a.once_per_task())
+    }
+
+    /// Indicator connectors looking up `kind`, by name.
+    pub fn indicator_connectors(&self, kind: &str) -> Vec<&AnalyzerSpec> {
+        // `analyzers` is a name-ordered map.
+        self.analyzers
+            .values()
+            .filter(|a| {
+                matches!(&a.connector, Some(ConnectorConfig::Indicator { kinds, .. })
+                    if kinds.iter().any(|k| k == kind))
+            })
+            .collect()
     }
 
     /// Fetch connectors, highest priority first, then by name.

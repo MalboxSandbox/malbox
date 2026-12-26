@@ -163,7 +163,11 @@ async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
                 Arc::new(TaskReports::new(Arc::clone(&shared.core), task.clone()))
             }),
         };
-        runner.run(req, token).await
+        if matches!(spec.connector, Some(ConnectorConfig::Indicator { .. })) {
+            crate::enrichment::task_lookup(shared, runner, req, token).await
+        } else {
+            runner.run(req, token).await
+        }
     };
     if shared.token.is_cancelled() {
         // Shutdown: leave the job running; startup recovery re-queues it.

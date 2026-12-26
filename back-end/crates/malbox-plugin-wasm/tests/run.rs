@@ -209,7 +209,7 @@ async fn connector_gets_the_artifact() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn connector_indicators_merge_into_one_report() {
+async fn connector_indicators_answer_each_indicator() {
     if !enabled() {
         return;
     }
@@ -217,6 +217,8 @@ async fn connector_indicators_merge_into_one_report() {
     let connector = env
         .load_connector(ConnectorConfig::Indicator {
             kinds: vec!["network.domain".to_owned()],
+            ttl_secs: 86_400,
+            ttl_missing_secs: 21_600,
         })
         .await;
     let indicators = json!([
@@ -227,19 +229,27 @@ async fn connector_indicators_merge_into_one_report() {
         .run(env.connector_request(&[(job_config::INDICATORS, indicators.to_string())]))
         .await
         .unwrap();
-    let report = report(&outputs);
-    assert_eq!(report.summary.as_deref(), Some("1 of 2 indicators known"));
-    let verdict = report.verdict.expect("a verdict");
+    let [output] = outputs.as_slice() else {
+        panic!("expected one output, got {outputs:?}");
+    };
+    assert_eq!(output.name, malbox_plugin_core::ANSWERS_RESULT_NAME);
+    let answers: malbox_plugin_core::report::Answers =
+        serde_json::from_slice(&output.data).expect("valid answers");
+    assert_eq!(answers.retry, None);
+    let [evil, unknown] = answers.answers.as_slice() else {
+        panic!("expected two answers, got {answers:?}");
+    };
+    assert_eq!(evil.indicator.value, "evil.example");
+    let malbox_plugin_core::report::Answer::Found { enrichment } = &evil.answer else {
+        panic!("expected found, got {:?}", evil.answer);
+    };
     assert_eq!(
-        verdict.classification,
-        malbox_plugin_core::report::Classification::Malicious
+        enrichment.classification,
+        Some(malbox_plugin_core::report::Classification::Malicious)
     );
-    assert_eq!(
-        verdict.confidence,
-        Some(malbox_plugin_core::report::Confidence::Low)
-    );
-    assert_eq!(report.sections.len(), 1);
-    assert_eq!(report.sections[0].topic.as_deref(), Some("intel"));
+    assert_eq!(enrichment.score, Some(80));
+    assert_eq!(unknown.indicator.value, "unknown.example");
+    assert_eq!(unknown.answer, malbox_plugin_core::report::Answer::NotFound);
 }
 
 /// One report, id 3, whose summary is `upstream`.
