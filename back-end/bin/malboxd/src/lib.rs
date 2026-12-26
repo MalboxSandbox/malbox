@@ -2,7 +2,7 @@
 //! scheduler and the HTTP API together and runs them until shutdown.
 
 use malbox_config::Config;
-use malbox_database::repositories::plugin_store;
+use malbox_database::repositories::{indicators, plugin_store};
 use malbox_database::{PgPool, init_database};
 use malbox_file_identification::{Identifier, Reload, SourcesWatcher};
 use malbox_guest::pki::GuestPki;
@@ -572,10 +572,12 @@ fn start_plugin_reload(
             deferred = manager.reconcile().await;
             if changed {
                 let after = registry.snapshot();
-                purge_uninstalled(&db, &before, &after, &diff.removed).await;
+                // Routing first: an indicator connector's answer writers that
+                // get past the purge must find it uninstalled.
                 if let Err(e) = orchestrator.reload_routing(&after) {
                     warn!(error = %e, "Plugin routing not updated; keeping the previous routing table");
                 }
+                purge_uninstalled(&db, &before, &after, &diff.removed).await;
             }
         }
     })
@@ -640,6 +642,14 @@ async fn purge_uninstalled(
             Ok(()) => info!(plugin = %id, "Deleted the stored data of an uninstalled plugin"),
             Err(e) => {
                 warn!(plugin = %id, error = %e, "Stored data of an uninstalled plugin not deleted");
+            }
+        }
+        match indicators::purge_connector(db, id.as_str()).await {
+            Ok(()) => {
+                info!(plugin = %id, "Deleted the indicator enrichments of an uninstalled plugin");
+            }
+            Err(e) => {
+                warn!(plugin = %id, error = %e, "Indicator enrichments of an uninstalled plugin not deleted");
             }
         }
     }
