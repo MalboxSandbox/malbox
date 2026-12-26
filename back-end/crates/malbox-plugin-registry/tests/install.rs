@@ -350,6 +350,59 @@ async fn ignore_api_installs_incompatible_plugin() {
 }
 
 #[tokio::test]
+async fn enforced_install_rejects_a_connector_below_its_api_floor() {
+    let tmp = TempDir::new().unwrap();
+    let plugins_dir = installed_plugins_dir(&tmp).await;
+    let connector = |api: &str| {
+        let dir = tmp.path().join(format!("intel-{api}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("plugin.toml"),
+            format!(
+                "[plugin]\nname = \"wasm-intel\"\nversion = \"0.1.0\"\ntype = \"host\"\n\
+                 api = \"{api}\"\ncomponent = \"plugin.wasm\"\n\
+                 [runtime]\nstate = \"persistent\"\nexecution = \"sequential\"\n\
+                 [routing]\nstage = \"review\"\n\
+                 [connector]\ntrigger = \"indicator\"\nkinds = [\"network.domain\"]\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(dir.join("plugin.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
+        dir
+    };
+    let checks = StageChecks {
+        api_check: ApiCheck::Enforce,
+        ..StageChecks::default()
+    };
+
+    let err = install_from_local(
+        &connector("3.5"),
+        "wasm-intel",
+        &plugins_dir,
+        &checks,
+        &NullObserver,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, RegistryError::Manifest(_)), "{err}");
+    assert!(
+        err.to_string()
+            .contains("a connector must target plugin API 3.6"),
+        "{err}"
+    );
+
+    install_from_local(
+        &connector("3.6"),
+        "wasm-intel",
+        &plugins_dir,
+        &checks,
+        &NullObserver,
+    )
+    .await
+    .expect("a 3.6 connector installs");
+}
+
+#[tokio::test]
 async fn release_version_must_match_manifest() {
     let tmp = TempDir::new().unwrap();
     let plugins_dir = installed_plugins_dir(&tmp).await;

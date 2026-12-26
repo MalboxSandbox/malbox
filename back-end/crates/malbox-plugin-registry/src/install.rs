@@ -1058,6 +1058,8 @@ pub(crate) fn verify_staged_plugin(dir: &Path, checks: &StageChecks) -> Result<V
                 version: plugin.version.clone(),
                 source,
             })?;
+            // Discovery rejects a connector below its own API floor.
+            malbox_plugin_core::manifest::check_connector_api(&manifest)?;
             Some(resolved)
         }
         (ApiCheck::Ignore, resolved) => resolved.ok(),

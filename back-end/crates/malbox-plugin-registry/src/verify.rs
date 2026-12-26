@@ -149,9 +149,15 @@ fn check_api(manifest: &PluginManifest, dir: &Path, report: &mut VerifyReport) {
         Ok(resolved) => {
             report.api = Some(resolved.api);
             report.api_source = Some(resolved.source);
-            match check_compatible(resolved.api) {
+            // Discovery also rejects a connector below its own API floor.
+            match check_compatible(resolved.api)
+                .map_err(|e| e.to_string())
+                .and_then(|()| {
+                    malbox_plugin_core::manifest::check_connector_api(manifest)
+                        .map_err(|e| e.to_string())
+                }) {
                 Ok(()) => report.compatible = true,
-                Err(e) => report.problems.push(e.to_string()),
+                Err(e) => report.problems.push(e),
             }
         }
         Err(e) => report.problems.push(e.to_string()),
