@@ -56,7 +56,13 @@ impl Role {
         let own: &[Permission] = match self {
             Role::Viewer => return PermissionSet::from_iter([TaskRead]),
             Role::Submitter => return PermissionSet::from_iter([TaskRead, TaskCreate]),
-            Role::Analyst => &[TaskControl, ArtifactDownload, RecipeWrite, LogRead],
+            Role::Analyst => &[
+                TaskControl,
+                ArtifactDownload,
+                RecipeWrite,
+                LogRead,
+                IndicatorLookup,
+            ],
             Role::Operator => &[
                 RecipeManage,
                 TransformManage,
@@ -143,7 +149,8 @@ mod tests {
                 TaskControl,
                 ArtifactDownload,
                 RecipeWrite,
-                LogRead
+                LogRead,
+                IndicatorLookup
             ])
         );
         assert_eq!(
@@ -155,6 +162,7 @@ mod tests {
                 ArtifactDownload,
                 RecipeWrite,
                 LogRead,
+                IndicatorLookup,
                 RecipeManage,
                 TransformManage,
                 IdentifyManage,

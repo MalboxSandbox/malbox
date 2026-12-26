@@ -20,7 +20,8 @@ use std::str::FromStr;
     `user:manage`: administer user accounts and registration requests. \
     `audit:read`: read the audit log. \
     `plugin:manage`: install, update and remove plugins, which can build and run code on the daemon host. \
-    `log:read`: read the logs of a task's jobs.")]
+    `log:read`: read the logs of a task's jobs. \
+    `indicator:lookup`: look up indicators with the indicator connectors and refresh their enrichment; sends indicator values to third-party services.")]
 #[non_exhaustive]
 pub enum Permission {
     /// List and read tasks, samples, reports and search results.
@@ -68,11 +69,15 @@ pub enum Permission {
     /// Read the logs of a task's jobs.
     #[schema(rename = "log:read")]
     LogRead,
+    /// Look up indicators with the indicator connectors and refresh their
+    /// enrichment; sends indicator values to third-party services.
+    #[schema(rename = "indicator:lookup")]
+    IndicatorLookup,
 }
 
 impl Permission {
     /// Every permission, in declaration order.
-    pub const ALL: [Permission; 15] = [
+    pub const ALL: [Permission; 16] = [
         Permission::TaskRead,
         Permission::TaskCreate,
         Permission::TaskControl,
@@ -88,6 +93,7 @@ impl Permission {
         Permission::AuditRead,
         Permission::PluginManage,
         Permission::LogRead,
+        Permission::IndicatorLookup,
     ];
 
     /// The wire string of the permission, e.g. `task:read`.
@@ -108,6 +114,7 @@ impl Permission {
             Permission::AuditRead => "audit:read",
             Permission::PluginManage => "plugin:manage",
             Permission::LogRead => "log:read",
+            Permission::IndicatorLookup => "indicator:lookup",
         }
     }
 
