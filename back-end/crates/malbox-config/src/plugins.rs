@@ -154,6 +154,12 @@ pub struct PluginOverride {
     /// Values of the plugin's `scope = "admin"` parameters, replacing their
     /// manifest defaults. Checked against the manifest when it is scanned.
     pub parameters: BTreeMap<String, toml::Value>,
+    /// Seconds a found answer of an indicator connector stays fresh,
+    /// replacing its `[connector] ttl_secs`.
+    pub enrichment_ttl_secs: Option<u32>,
+    /// Seconds a not-found or failed answer of an indicator connector stays
+    /// fresh, replacing its `[connector] ttl_missing_secs`.
+    pub enrichment_ttl_missing_secs: Option<u32>,
 }
 
 fn default_directory() -> PathBuf {

@@ -18,8 +18,8 @@ use malbox_plugin_core::data::parse_egress;
 use malbox_plugin_core::jobs::{DESCRIBE_FLAG, PluginJob, PluginJobs};
 use malbox_plugin_core::manifest::binary::{parse_plugin_manifest, resolve_plugin_api};
 use malbox_plugin_core::manifest::{
-    ExecutionContextConfig, PINS_FILE, ParameterScope, Pins, PluginManifest, PluginStateConfig,
-    PluginTypeConfig,
+    ConnectorConfig, ExecutionContextConfig, PINS_FILE, ParameterScope, Pins, PluginManifest,
+    PluginStateConfig, PluginTypeConfig,
 };
 use malbox_plugin_transport::env::{DATA_DIR_NAME, PLUGIN_DIR};
 use malbox_plugin_wasm::Grants;
@@ -107,10 +107,12 @@ impl Scanner {
         })?;
         let plugins = &self.settings.plugins;
         let overrides = plugins.overrides.get(&manifest.plugin.name);
-        apply_admin_parameters(&mut manifest, overrides).map_err(|reason| ScanError::Invalid {
-            plugin: manifest.plugin.name.clone(),
-            reason,
-        })?;
+        apply_admin_parameters(&mut manifest, overrides)
+            .and_then(|()| apply_enrichment_ttls(&mut manifest, overrides))
+            .map_err(|reason| ScanError::Invalid {
+                plugin: manifest.plugin.name.clone(),
+                reason,
+            })?;
         let manifest = manifest;
         let name = &manifest.plugin.name;
         let invalid = |reason: String| ScanError::Invalid {
@@ -328,6 +330,38 @@ fn apply_admin_parameters(
             return Err(format!("{field}.{key}: type does not match declaration"));
         }
         param.default = value.clone();
+    }
+    Ok(())
+}
+
+/// Replace an indicator connector's answer freshness with the operator's
+/// `enrichment_ttl_secs` / `enrichment_ttl_missing_secs`.
+fn apply_enrichment_ttls(
+    manifest: &mut PluginManifest,
+    overrides: Option<&PluginOverride>,
+) -> Result<(), String> {
+    let Some(o) = overrides else {
+        return Ok(());
+    };
+    if o.enrichment_ttl_secs.is_none() && o.enrichment_ttl_missing_secs.is_none() {
+        return Ok(());
+    }
+    let Some(ConnectorConfig::Indicator {
+        ttl_secs,
+        ttl_missing_secs,
+        ..
+    }) = &mut manifest.connector
+    else {
+        return Err(
+            "enrichment_ttl_secs and enrichment_ttl_missing_secs only apply to indicator connectors"
+                .to_owned(),
+        );
+    };
+    if let Some(secs) = o.enrichment_ttl_secs {
+        *ttl_secs = secs;
+    }
+    if let Some(secs) = o.enrichment_ttl_missing_secs {
+        *ttl_missing_secs = secs;
     }
     Ok(())
 }
@@ -1449,7 +1483,10 @@ rate = ["30/min"]
         let dir = wasm_plugin_dir(tmp.path(), &COMPONENT_HEADER);
         std::fs::write(
             dir.join("plugin.toml"),
-            format!("{WASM_MANIFEST}\n[connector]\ntrigger = \"fetch\"\npriority = 5\n"),
+            format!(
+                "{}\n[connector]\ntrigger = \"fetch\"\npriority = 5\n",
+                WASM_MANIFEST.replace("api = \"3.0\"", "api = \"3.6\"")
+            ),
         )
         .unwrap();
         let Launch::Wasm(grants) = scanner().scan_one(&dir).unwrap().launch else {
@@ -1481,6 +1518,66 @@ rate = ["30/min"]
         };
         assert!(grants.egress.is_empty());
         assert_eq!(grants.memory_mb, 64, "the request is capped");
+    }
+
+    #[test]
+    fn enrichment_ttl_overrides_apply_to_indicator_connectors() {
+        let tmp = TempDir::new().unwrap();
+        let dir = wasm_plugin_dir(tmp.path(), &COMPONENT_HEADER);
+        std::fs::write(
+            dir.join("plugin.toml"),
+            format!(
+                "{}\n[connector]\ntrigger = \"indicator\"\nkinds = [\"network.domain\"]\n",
+                WASM_MANIFEST
+                    .replace("api = \"3.0\"", "api = \"3.6\"")
+                    .replace("stage = \"static\"", "stage = \"review\"")
+            ),
+        )
+        .unwrap();
+        let scanner = scanner_with(|s| {
+            set_override(
+                s,
+                "wasm-malwarebazaar",
+                PluginOverride {
+                    enrichment_ttl_secs: Some(60),
+                    ..PluginOverride::default()
+                },
+            );
+        });
+        let Launch::Wasm(grants) = scanner.scan_one(&dir).unwrap().launch else {
+            panic!("expected a wasm launch");
+        };
+        assert_eq!(
+            grants.connector,
+            Some(ConnectorConfig::Indicator {
+                kinds: vec!["network.domain".into()],
+                ttl_secs: 60,
+                ttl_missing_secs: 21_600,
+            })
+        );
+    }
+
+    #[test]
+    fn enrichment_ttl_overrides_reject_other_plugins() {
+        let tmp = TempDir::new().unwrap();
+        let dir = wasm_plugin_dir(tmp.path(), &COMPONENT_HEADER);
+        let scanner = scanner_with(|s| {
+            set_override(
+                s,
+                "wasm-malwarebazaar",
+                PluginOverride {
+                    enrichment_ttl_missing_secs: Some(0),
+                    ..PluginOverride::default()
+                },
+            );
+        });
+        match scanner.scan_one(&dir) {
+            Err(ScanError::Invalid { reason, .. }) => assert_eq!(
+                reason,
+                "enrichment_ttl_secs and enrichment_ttl_missing_secs only apply to indicator connectors"
+            ),
+            other => panic!("expected Invalid, got {other:?}"),
+        }
     }
 
     #[test]
