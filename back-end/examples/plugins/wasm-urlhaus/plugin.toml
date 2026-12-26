@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Looks the domains, addresses and URLs other plugins found up on URLhaus"
 authors = ["Malbox Team"]
 type = "host"
-api = "3.0"
+api = "3.6"
 component = "wasm_urlhaus.wasm"
 
 [runtime]
@@ -22,6 +22,7 @@ stage = "review"
 [connector]
 trigger = "indicator"
 kinds = ["network.domain", "network.ipv4", "network.url"]
+ttl_missing_secs = 21600
 
 [capabilities]
 egress = ["urlhaus-api.abuse.ch:443"]

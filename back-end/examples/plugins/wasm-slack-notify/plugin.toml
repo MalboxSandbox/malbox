@@ -10,7 +10,7 @@ version = "0.1.0"
 description = "Posts finished tasks with a suspicious or malicious verdict to Slack"
 authors = ["Malbox Team"]
 type = "host"
-api = "3.2"
+api = "3.6"
 component = "wasm_slack_notify.wasm"
 
 [runtime]

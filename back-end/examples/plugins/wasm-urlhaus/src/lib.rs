@@ -1,15 +1,17 @@
 //! Example indicator connector: looks domains, IPv4 addresses and URLs up on
 //! URLhaus.
 //!
-//! The SDK calls [`Connector::indicator`] once per matching indicator of an
-//! artifact and merges the answers into one report. Answers, known or not,
-//! are cached for six hours, so an indicator seen in many tasks costs one
-//! request. The API key is filled in by the host (`{secret.auth_key}`).
+//! The SDK calls [`Connector::indicator`] once per indicator the host has no
+//! fresh answer for. The host stores every answer per indicator and builds
+//! each task's report from the stored answers, so an indicator seen in many
+//! tasks costs one request while its answer is fresh; `[connector] ttl_secs`
+//! and `ttl_missing_secs` set how long that is. The API key is filled in by
+//! the host (`{secret.auth_key}`).
 
-use malbox_wasm_sdk::connector::{Connector, Context, Enrichment};
+use malbox_wasm_sdk::Failure;
+use malbox_wasm_sdk::connector::{Connector, Context};
 use malbox_wasm_sdk::http::Request;
-use malbox_wasm_sdk::report::{Classification, Indicator, IndicatorKind};
-use malbox_wasm_sdk::{Artifact, Failure};
+use malbox_wasm_sdk::report::{Classification, Enrichment, Indicator, IndicatorKind};
 use serde::Deserialize;
 
 const API: &str = "https://urlhaus-api.abuse.ch/v1";
@@ -56,13 +58,7 @@ struct Payload {
 struct UrlHaus;
 
 impl Connector for UrlHaus {
-    const INDICATOR_CACHE_SECS: u32 = 6 * 3600;
-
-    fn indicator(
-        _ctx: &Context,
-        _artifact: &Artifact,
-        indicator: &Indicator,
-    ) -> Result<Option<Enrichment>, Failure> {
+    fn indicator(_ctx: &Context, indicator: &Indicator) -> Result<Option<Enrichment>, Failure> {
         let (endpoint, field) = match indicator.kind {
             IndicatorKind::NetworkUrl => ("url", "url"),
             _ => ("host", "host"),
