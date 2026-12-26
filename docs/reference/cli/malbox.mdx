@@ -444,7 +444,7 @@ malbox connector test <DIR> [options]
 | `--secrets-dir` | `path` | No | `[plugins.wasm] secrets_dir`, else `<config_dir>/secrets` | Secrets, read as `<DIR>/<plugin>/<name>` |
 | `--timeout` | `integer` | No | `[routing] timeout`, else `60` | Seconds one run may take |
 
-It prints the report as JSON, `ok: nothing to report`, `deferred: run again in <n>s with --state '<state>'`, or `ok: sample of <n> bytes, sha256 <hex>`, after a line per emitted artifact. With `--format json` it prints one object with `outcome` (`report`, `nothing`, `deferred` or `sample`). A failed run exits non-zero with `transient: ...`, `failed: ...`, `timed out after <n>s`, or `violation: ...`.
+It prints the report as JSON, `ok: nothing to report`, `deferred: run again in <n>s with --state '<state>'`, `ok: sample of <n> bytes, sha256 <hex>`, or an indicator connector's answers as JSON, after a line per emitted artifact. `--indicator` values are passed with canonical values, as the daemon sends them. With `--format json` it prints one object with `outcome` (`report`, `nothing`, `deferred`, `sample` or `answers`); an `answers` outcome carries them in `answers`. A failed run exits non-zero with `transient: ...`, `failed: ...`, `timed out after <n>s`, or `violation: ...`.
 
 ## completion
 
