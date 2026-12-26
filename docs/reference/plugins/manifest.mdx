@@ -389,7 +389,7 @@ memory_mb = 256
 
 ## `[connector]`
 
-[WASM plugins](/host-plugins/wasm#capabilities) only. Makes the plugin a [connector](/plugin-guides/creating-a-connector) with one trigger; its component implements the `connector` world instead of `plugin`.
+[WASM plugins](/host-plugins/wasm#capabilities) only. Makes the plugin a [connector](/plugin-guides/creating-a-connector) with one trigger; its component implements the `connector` world instead of `plugin`. A connector must set `[plugin] api` to `"3.6"` or newer when it sets it.
 
 ```toml
 [connector]
@@ -400,7 +400,7 @@ kinds = ["network.domain", "network.url"]
 | `trigger` | Other keys | Runs |
 |-----------|------------|------|
 | `"artifact"` | `max_depth` (integer, optional): skip artifacts deeper than this; `0` is the submitted sample | Per artifact, as `[routing]` selects. |
-| `"indicator"` | `kinds` (string[], required): [indicator kinds](/reference/plugins/results#indicator-kinds) to look up | Per artifact that has indicators of these kinds in reports of earlier stages; reports of its own stage are not read, since they may not be done yet. `[routing] stage` must be `"post"` or `"review"`, and `uses_indicators` cannot be set. A job without matching indicators is skipped. |
+| `"indicator"` | `kinds` (string[], required): [indicator kinds](/reference/plugins/results#indicator-kinds) to look up. `ttl_secs` (integer, default `86400`): how long a found answer stays fresh. `ttl_missing_secs` (integer, default `21600`): how long a not-found or failed answer stays fresh. `0` asks again at every task. | Per artifact that has indicators of these kinds in reports of earlier stages; reports of its own stage are not read, since they may not be done yet. Only indicators without a [fresh stored answer](/plugin-guides/creating-a-connector#stored-answers) are asked about. `[routing] stage` must be `"post"` or `"review"`, and `uses_indicators` cannot be set. The answers are shared by every task, so `[capabilities] sample` cannot be set and every parameter needs `scope = "admin"`. A job without matching indicators is skipped. Also runs outside tasks for manual lookups. |
 | `"task"` | none | Once per task that completed, after every other job, on the root artifact. `[routing]` may only set `timeout`. The report's verdict is dropped, and a failure neither fails the task nor counts in its error count. |
 | `"fetch"` | `priority` (integer, default `0`): higher is asked first | When a task is submitted by hash and the sample is unknown. `[routing]` may only set `timeout`; `[capabilities] sample` cannot be set. |
 

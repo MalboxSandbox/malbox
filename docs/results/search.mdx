@@ -20,13 +20,14 @@ Reindexing requires `search:admin`. See [Accounts and access](/reference/configu
 
 ## Indexes
 
-There are three indexes. Each query runs against one of them.
+There are four indexes. Each query runs against one of them.
 
 | Index | One entry per | Typical use |
 |-------|---------------|-------------|
 | `samples` | Submitted sample or [analysed artifact](/results/artifacts#analysis-and-supporting-outputs), one entry per SHA256 | "Which malicious files are Windows executables?" |
 | `tasks` | Submitted [task](/orchestration/overview#planning-and-execution) | "Which of my tasks tagged `urgent` failed?" |
 | `results` | [Plugin report](/reference/plugins/results#reports) on one artifact | "Which plugin reports mention this mutex?" |
+| `indicators` | [Indicator](/reference/plugins/results#indicator) seen in a task you can see, with what the [indicator connectors](/plugin-guides/creating-a-connector#stored-answers) answered about it | "Which domains does a connector now call malicious?" |
 
 Results are sorted newest first.
 
@@ -139,6 +140,7 @@ A bare term (or phrase, or wildcard) without a field is searched in these fields
 | `samples` | `sha256`, `sha1`, `md5`, `sha512`, and every indicator value (with `task:all`; otherwise only the hashes) |
 | `tasks` | `target`, `tag`, `owner`, `sha256` |
 | `results` | `summary`, `label`, and every indicator value |
+| `indicators` | `value`, `label` |
 
 Indicator values are compared both as typed and lowercased, so `Evil.Example` finds a domain stored as `evil.example`. Regular expressions, ranges, and fuzzy terms need a field.
 
@@ -206,6 +208,23 @@ A query may be at most 4096 bytes, contain at most 256 predicates, and nest at m
 | `created` | date | | When the report was stored |
 | [indicator kinds](#indicator-fields) | keyword, multi | ✓ | Indicator values in the report |
 
+### `indicators`
+
+An indicator is in the index once a report of a task you can see contains it. Sighting counts and verdicts are instance-wide.
+
+| Field | Type | Facet | Description |
+|-------|------|-------|-------------|
+| `id` | integer | | Indicator ID |
+| `kind` | keyword | ✓ | [Indicator kind](/reference/plugins/results#indicator-kinds), such as `network.domain` |
+| `value` | keyword | | Canonical value: domains lowercased without a trailing dot, addresses in standard notation, hashes lowercased |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | Worst classification the indicator connectors gave |
+| `score` | integer | | Highest score the indicator connectors gave |
+| `label` | keyword, multi | | Labels of the stored answers |
+| `connector` | keyword, multi | | Indicator connectors that know the indicator |
+| `sightings` | integer | | Reports that contain it |
+| `first_seen`, `last_seen` | date | | First and latest sighting |
+| `created` | date | | When the indicator was first stored |
+
 ### Indicator fields
 
 The `samples` and `results` indexes have one field per [indicator kind](/reference/plugins/results#indicator), named after the kind: `network.domain:evil.example`, `hash.sha256:<hash>`, `host.mutex:Global\\abc`.
@@ -218,7 +237,7 @@ Plugin-specific `custom.<name>` kinds are searchable as fields too (`custom.my_t
 
 ## HTTP API
 
-All endpoints are under the daemon's API address (by default `http://127.0.0.1:8080`). `{index}` is `samples`, `tasks`, or `results`; any other value returns 404.
+All endpoints are under the daemon's API address (by default `http://127.0.0.1:8080`). `{index}` is `samples`, `tasks`, `results`, or `indicators`; any other value returns 404.
 
 | Method | Path | Description |
 |--------|------|-------------|

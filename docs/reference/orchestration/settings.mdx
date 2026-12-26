@@ -38,6 +38,7 @@ max_concurrent_vm_boots = 2
 detonation_decision_window_secs = 60
 cache_ttl_secs = 604800
 empty_result_cache_ttl_secs = 86400
+indicator_retention_days = 180
 create_process = "malbox.agent"
 packages_dir = "/etc/malbox/packages"
 ```
@@ -91,6 +92,12 @@ Before detonating a file extracted from an archive, Malbox copies the other file
 |-------|------|---------|-------------|
 | `cache_ttl_secs` | `integer` | `604800` (7 days) | How long a cached host-job result stays valid. |
 | `empty_result_cache_ttl_secs` | `integer` | `86400` (1 day) | How long a cached result with no report and no artifacts stays valid. |
+
+### Indicators
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `indicator_retention_days` | `integer` | `180` | Days an indicator no task, lookup or relation refers to is kept, with its stored enrichments. `0` keeps them forever. |
 
 ### Sample launch
 
