@@ -42,7 +42,7 @@ Each file goes through these stages in order. The artifact's `identification` tr
 3. **Mapping table**: your `[[mapping]]` rows, then the stock rows; the first matching row wins.
 4. **Refiners**: PE header check for MS-DOS executables, ZIP members (JAR, APK, IPA, OOXML), OLE root CLSID and Office encryption, PDF encryption and portfolios, JSON and CSV for plain text, and `uri/<scheme>` for AssemblyLine URI files.
 5. **YARA**: the stock rules (AssemblyLine's `custom.yara`) and `rules/*.yar`.
-6. **Magika**: for files at least 200 bytes long that are still `unknown` or `text/plain`. A label for a format with a fixed leading signature is ignored when the file does not start with it, along with its MIME type in the next step: `cab` needs `MSCF`, and the same applies to `sevenzip`, `rar`, `gzip`, `bzip`, `bzip3`, `xz`, `zst`, `lz`, `lz4`, `unixcompress`, `ar`, `deb`, `rpm`, `msi` and `wim`. The trace records `rejected: the <label> signature is missing`.
+6. **Magika**: for files at least 200 bytes long that are still `unknown` or `text/plain`. Malbox ignores a label for a format with a fixed leading signature, along with its MIME type in the next step, when the file does not start with that signature. For example, `cab` needs `MSCF`. The same applies to `sevenzip`, `rar`, `gzip`, `bzip`, `bzip3`, `xz`, `zst`, `lz`, `lz4`, `unixcompress`, `ar`, `deb`, `rpm`, `msi` and `wim`. The trace records `rejected: the <label> signature is missing`.
 7. **Untrusted MIME types**: for files still `unknown` or `text/plain`, a type for libmagic's MIME type, then Magika's.
 
 ## `identify.toml`
