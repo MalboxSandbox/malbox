@@ -182,7 +182,7 @@ pub struct InsertPluginReport<'a> {
 ///
 /// Returns [`PluginReportError::InsertFailed`] when the upsert fails.
 pub async fn upsert_plugin_report(
-    pool: &PgPool,
+    executor: impl sqlx::PgExecutor<'_>,
     params: &InsertPluginReport<'_>,
 ) -> Result<PluginReport> {
     let sql = format!(
@@ -210,7 +210,7 @@ pub async fn upsert_plugin_report(
         .bind(params.summary)
         .bind(params.section_count)
         .bind(params.artifact_count)
-        .fetch_one(pool)
+        .fetch_one(executor)
         .await
         .map_err(|e| {
             PluginReportError::InsertFailed {
@@ -224,6 +224,8 @@ pub async fn upsert_plugin_report(
 
 /// Copy the report produced by `from_job_id` onto another artifact/job/task
 /// (cache replay). Returns `None` when the source job produced no report.
+/// The caller records the copy's sightings from its `indicators`: the
+/// source's may not be backfilled yet.
 ///
 /// # Errors
 ///
@@ -245,21 +247,20 @@ pub async fn copy_plugin_report(
          on conflict (artifact_id, plugin_name) do update set {UPSERT_SET} \
          returning {REPORT_COLUMNS}"
     );
-    sqlx::query_as::<_, PluginReport>(AssertSqlSafe(sql))
+    let copy_failed = |source| PluginReportError::CopyFailed {
+        from_job_id,
+        to_task_id,
+        source,
+    };
+    let report = sqlx::query_as::<_, PluginReport>(AssertSqlSafe(sql))
         .bind(from_job_id)
         .bind(to_artifact_id)
         .bind(to_job_id)
         .bind(to_task_id)
-        .fetch_optional(conn)
+        .fetch_optional(&mut *conn)
         .await
-        .map_err(|source| {
-            PluginReportError::CopyFailed {
-                from_job_id,
-                to_task_id,
-                source,
-            }
-            .into()
-        })
+        .map_err(copy_failed)?;
+    Ok(report)
 }
 
 /// Every report of a task, ordered by artifact then plugin.

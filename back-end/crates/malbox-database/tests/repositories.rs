@@ -6,6 +6,7 @@ mod common;
 use common::TestDb;
 use malbox_database::Viewer;
 use malbox_database::repositories::artifacts::{NewArtifact, TaskArtifact};
+use malbox_database::repositories::indicators::{self, AnswerOutcome, LookupMode, StoredAnswer};
 use malbox_database::repositories::jobs::Job;
 use malbox_database::repositories::plugin_reports::{self, DbClassification, InsertPluginReport};
 use malbox_database::repositories::tasks::{
@@ -498,5 +499,640 @@ async fn task_artifact_job_lifecycle() {
     finalize_and_check(&pool, task.id, root.id, sample_id).await;
 
     drop(conn);
+    db.drop().await;
+}
+
+// ----- indicators -----------------------------------------------------------------
+
+mod indicator_fixtures {
+    use sqlx::PgPool;
+    use uuid::Uuid;
+
+    /// A user named `name`.
+    pub(super) async fn user(pool: &PgPool, name: &str) -> Uuid {
+        sqlx::query_scalar("insert into users (username) values ($1) returning id")
+            .bind(name)
+            .fetch_one(pool)
+            .await
+            .expect("insert user")
+    }
+
+    /// A task (private to `owner`, or unowned and instance-visible) with a
+    /// root artifact and one report. Returns `(task id, report id)`.
+    pub(super) async fn report(pool: &PgPool, sha: &str, owner: Option<Uuid>) -> (i32, i32) {
+        let sample: i32 = sqlx::query_scalar(
+            "insert into samples (file_size, file_type, md5, crc32, sha1, sha256, sha512, ssdeep) \
+             values (3, 'data', $1, $1, $1, $1, $1, '') returning id",
+        )
+        .bind(sha)
+        .fetch_one(pool)
+        .await
+        .expect("insert sample");
+        let task: i32 = sqlx::query_scalar(
+            "insert into tasks (target, max_depth, max_artifacts, max_detonations, \
+                                max_total_bytes, created_on, deadline, sample_id, owner_id, visibility) \
+             values ('t', 1, 1, 1, 1, now(), now(), $1, $2, \
+                     (case when $2 is null then 'instance' else 'private' end)::task_visibility) \
+             returning id",
+        )
+        .bind(sample)
+        .bind(owner)
+        .fetch_one(pool)
+        .await
+        .expect("insert task");
+        let artifact: i64 = sqlx::query_scalar(
+            "insert into task_artifacts (task_id, sha256, size_bytes, storage_path, \"analyze\", \
+                                         sample_id, depth, artifact_type, mime, state, priority) \
+             values ($1, $2, 3, 'samples/x', true, $3, 0, 'data', 'application/octet-stream', \
+                     'done', 1) returning id",
+        )
+        .bind(task)
+        .bind(sha)
+        .bind(i64::from(sample))
+        .fetch_one(pool)
+        .await
+        .expect("insert artifact");
+        let report: i32 = sqlx::query_scalar(
+            "insert into plugin_reports (task_id, artifact_id, report_path, plugin_name, plugin_version) \
+             values ($1, $2, 'r.json', 'ioc', '1.0') returning id",
+        )
+        .bind(task)
+        .bind(artifact)
+        .fetch_one(pool)
+        .await
+        .expect("insert report");
+        (task, report)
+    }
+}
+
+/// The id of `value` (a `network.domain`), created when missing.
+async fn domain(pool: &PgPool, value: &str) -> i64 {
+    let mut conn = pool.acquire().await.expect("acquire");
+    indicators::ensure_indicators(&mut conn, &[("network.domain", value)])
+        .await
+        .expect("ensure indicator")[0]
+}
+
+type Verdicts = Vec<(i64, Option<DbClassification>, Option<i16>)>;
+
+/// Store `answer` the way the scheduler does: in a transaction, with its
+/// indicator locked, then recompute its verdict.
+async fn store(pool: &PgPool, answer: &StoredAnswer<'_>) -> Verdicts {
+    let mut tx = pool.begin().await.expect("begin");
+    let mut locked = indicators::lock_indicators(&mut tx, &[answer.indicator_id])
+        .await
+        .expect("lock");
+    locked.store_answer(answer).await.expect("store answer");
+    let verdicts = locked.recompute_verdicts().await.expect("recompute");
+    tx.commit().await.expect("commit");
+    verdicts
+}
+
+async fn answer(pool: &PgPool, indicator_id: i64, outcome: AnswerOutcome<'_>) -> Verdicts {
+    store(
+        pool,
+        &StoredAnswer {
+            indicator_id,
+            connector: "intel",
+            connector_version: "1.0.0",
+            outcome,
+            ttl_secs: 3600,
+            ttl_missing_secs: 600,
+        },
+    )
+    .await
+}
+
+fn found(n: i64) -> serde_json::Value {
+    serde_json::json!({"classification": "malicious", "summary": format!("v{n}")})
+}
+
+async fn history_len(pool: &PgPool, indicator_id: i64) -> i64 {
+    sqlx::query_scalar("select count(*) from indicator_enrichment_history where indicator_id = $1")
+        .bind(indicator_id)
+        .fetch_one(pool)
+        .await
+        .expect("count history")
+}
+
+#[tokio::test]
+async fn indicator_history_records_changes_only_and_is_pruned() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let pool = db.pool.clone();
+    let id = domain(&pool, "a.example").await;
+    assert_eq!(
+        domain(&pool, "a.example").await,
+        id,
+        "ensure reuses the row"
+    );
+
+    let same = found(0);
+    for _ in 0..3 {
+        answer(
+            &pool,
+            id,
+            AnswerOutcome::Found {
+                enrichment: &same,
+                classification: Some(DbClassification::Malicious),
+                score: Some(80),
+                related: &[],
+            },
+        )
+        .await;
+    }
+    assert_eq!(
+        history_len(&pool, id).await,
+        1,
+        "an unchanged answer adds no history"
+    );
+
+    for n in 1..=55 {
+        let changed = found(n);
+        answer(
+            &pool,
+            id,
+            AnswerOutcome::Found {
+                enrichment: &changed,
+                classification: Some(DbClassification::Malicious),
+                score: Some(80),
+                related: &[],
+            },
+        )
+        .await;
+    }
+    assert_eq!(history_len(&pool, id).await, indicators::HISTORY_LIMIT);
+    let newest: serde_json::Value = sqlx::query_scalar(
+        "select enrichment from indicator_enrichment_history where indicator_id = $1 \
+         order by id desc limit 1",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(newest, found(55));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn indicator_failure_keeps_the_found_answer() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let pool = db.pool.clone();
+    let id = domain(&pool, "a.example").await;
+    let enrichment = found(1);
+    answer(
+        &pool,
+        id,
+        AnswerOutcome::Found {
+            enrichment: &enrichment,
+            classification: Some(DbClassification::Malicious),
+            score: Some(80),
+            related: &[],
+        },
+    )
+    .await;
+    let before = indicators::fetch_enrichments(&pool, "intel", &[id])
+        .await
+        .unwrap();
+    let verdicts = answer(&pool, id, AnswerOutcome::Failed { error: "timeout" }).await;
+    let after = indicators::fetch_enrichments(&pool, "intel", &[id])
+        .await
+        .unwrap();
+    let (before, after) = (&before[0], &after[0]);
+    assert_eq!(after.answer, "found");
+    assert_eq!(after.enrichment, Some(enrichment));
+    assert_eq!(after.fetched_on, before.fetched_on);
+    assert_eq!(after.error.as_deref(), Some("timeout"));
+    assert_eq!(history_len(&pool, id).await, 1);
+
+    assert_eq!(
+        verdicts,
+        [(id, Some(DbClassification::Malicious), Some(80))]
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn indicator_sweep_keeps_referenced_indicators() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let pool = db.pool.clone();
+    let orphan = domain(&pool, "orphan.example").await;
+    let sighted = domain(&pool, "sighted.example").await;
+    let looked_up = domain(&pool, "looked.example").await;
+    let related = domain(&pool, "related.example").await;
+    let fresh = domain(&pool, "fresh.example").await;
+
+    let (task, report) = indicator_fixtures::report(&pool, "s1", None).await;
+    let mut conn = pool.acquire().await.unwrap();
+    indicators::replace_report_sightings(
+        &mut conn,
+        report,
+        task,
+        None,
+        &[sighted],
+        OffsetDateTime::now_utc(),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let user = indicator_fixtures::user(&pool, "alice").await;
+    indicators::add_lookup(&pool, looked_up, user)
+        .await
+        .unwrap();
+    let enrichment = found(1);
+    store(
+        &pool,
+        &StoredAnswer {
+            indicator_id: sighted,
+            connector: "intel",
+            connector_version: "1.0.0",
+            outcome: AnswerOutcome::Found {
+                enrichment: &enrichment,
+                classification: None,
+                score: None,
+                related: &[(related, Some("resolves to"))],
+            },
+            ttl_secs: 60,
+            ttl_missing_secs: 60,
+        },
+    )
+    .await;
+    sqlx::query("update indicators set created_on = now() - interval '2 days' where id <> $1")
+        .bind(fresh)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert_eq!(indicators::sweep_indicators(&pool, 1).await.unwrap(), 1);
+    let left: Vec<i64> = sqlx::query_scalar("select id from indicators order by id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    let mut expected = vec![sighted, looked_up, related, fresh];
+    expected.sort_unstable();
+    assert_eq!(left, expected);
+    assert!(!left.contains(&orphan));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn indicator_access_follows_sightings_and_lookups() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let pool = db.pool.clone();
+    let alice = indicator_fixtures::user(&pool, "alice").await;
+    let bob = indicator_fixtures::user(&pool, "bob").await;
+    let id = domain(&pool, "secret.example").await;
+    let (task, report) = indicator_fixtures::report(&pool, "s1", Some(alice)).await;
+    let mut conn = pool.acquire().await.unwrap();
+    indicators::replace_report_sightings(
+        &mut conn,
+        report,
+        task,
+        None,
+        &[id],
+        OffsetDateTime::now_utc(),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let before = found(1);
+    answer(
+        &pool,
+        id,
+        AnswerOutcome::Found {
+            enrichment: &before,
+            classification: Some(DbClassification::Malicious),
+            score: Some(90),
+            related: &[],
+        },
+    )
+    .await;
+    sqlx::query("update indicator_enrichments set fetched_on = now() - interval '1 hour'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let as_alice = Viewer::User(alice);
+    let as_bob = Viewer::User(bob);
+    let alice_access = indicators::fetch_indicator_access(&pool, &as_alice, Some(alice), id)
+        .await
+        .unwrap()
+        .expect("alice sees her task's indicator");
+    assert_eq!(alice_access.since, None);
+    assert_eq!(
+        indicators::fetch_indicator_access(&pool, &as_bob, Some(bob), id)
+            .await
+            .unwrap(),
+        None,
+        "bob sees no task with it"
+    );
+
+    indicators::add_lookup(&pool, id, bob).await.unwrap();
+    let bob_access = indicators::fetch_indicator_access(&pool, &as_bob, Some(bob), id)
+        .await
+        .unwrap()
+        .expect("bob looked it up");
+    assert!(bob_access.since.is_some() && bob_access.looked_up);
+    let detail = indicators::fetch_indicator_detail(&pool, &as_bob, id, &bob_access)
+        .await
+        .unwrap();
+    assert!(
+        detail.enrichments.is_empty(),
+        "the answer predates bob's lookup"
+    );
+    assert_eq!(detail.classification, None);
+    assert_eq!(detail.sighting_count, 0);
+
+    store(
+        &pool,
+        &StoredAnswer {
+            indicator_id: id,
+            connector: "other",
+            connector_version: "1.0.0",
+            outcome: AnswerOutcome::Found {
+                enrichment: &found(2),
+                classification: Some(DbClassification::Suspicious),
+                score: Some(40),
+                related: &[],
+            },
+            ttl_secs: 60,
+            ttl_missing_secs: 60,
+        },
+    )
+    .await;
+    let detail = indicators::fetch_indicator_detail(&pool, &as_bob, id, &bob_access)
+        .await
+        .unwrap();
+    let connectors: Vec<&str> = detail
+        .enrichments
+        .iter()
+        .map(|e| e.connector.as_str())
+        .collect();
+    assert_eq!(connectors, ["other"]);
+    assert_eq!(detail.classification, Some(DbClassification::Suspicious));
+
+    let alice_detail = indicators::fetch_indicator_detail(&pool, &as_alice, id, &alice_access)
+        .await
+        .unwrap();
+    assert_eq!(alice_detail.enrichments.len(), 2);
+    assert_eq!(alice_detail.sighting_count, 1);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn indicator_queue_settles_only_its_own_claim() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let pool = db.pool.clone();
+    let id = domain(&pool, "a.example").await;
+    let intel = ["intel".to_owned()];
+    indicators::enqueue_enrichment(&pool, id, &intel, LookupMode::IfStale, None)
+        .await
+        .expect("enqueue");
+    let claimed = indicators::claim_enrichment_batch(&pool, 10, 900)
+        .await
+        .expect("claim");
+    assert_eq!(claimed.len(), 1);
+    assert!(!claimed[0].force);
+
+    // A refresh arrives while the claimed lookup runs.
+    indicators::enqueue_enrichment(&pool, id, &intel, LookupMode::Force, None)
+        .await
+        .expect("enqueue again");
+    indicators::delete_queued(&pool, &[claimed[0].claim()])
+        .await
+        .expect("delete");
+    let again = indicators::claim_enrichment_batch(&pool, 10, 900)
+        .await
+        .expect("claim again");
+    assert_eq!(again.len(), 1, "the refresh survives the earlier claim");
+    assert!(again[0].force);
+
+    indicators::delete_queued(&pool, &[again[0].claim()])
+        .await
+        .expect("delete");
+    let left: i64 = sqlx::query_scalar("select count(*) from indicator_enrichment_queue")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(left, 0);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn indicator_sweep_skips_an_indicator_being_referenced() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let pool = db.pool.clone();
+    let id = domain(&pool, "old.example").await;
+    sqlx::query("update indicators set created_on = now() - interval '2 days'")
+        .execute(&pool)
+        .await
+        .expect("age");
+    let user = indicator_fixtures::user(&pool, "alice").await;
+
+    // A lookup of the old, unreferenced indicator is under way.
+    let mut tx = pool.begin().await.expect("begin");
+    let ids = indicators::ensure_indicators(&mut tx, &[("network.domain", "old.example")])
+        .await
+        .expect("ensure");
+    assert_eq!(ids, [id]);
+    assert_eq!(
+        indicators::sweep_indicators(&pool, 1).await.expect("sweep"),
+        0,
+        "a locked indicator is skipped"
+    );
+    indicators::add_lookup(&mut *tx, id, user)
+        .await
+        .expect("lookup");
+    tx.commit().await.expect("commit");
+    assert_eq!(
+        indicators::sweep_indicators(&pool, 1).await.expect("sweep"),
+        0
+    );
+    let lookups: i64 = sqlx::query_scalar("select count(*) from indicator_lookups")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(lookups, 1);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn indicator_purge_waits_for_the_connector_writers() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let pool = db.pool.clone();
+    let id = domain(&pool, "a.example").await;
+    answer(
+        &pool,
+        id,
+        AnswerOutcome::Found {
+            enrichment: &found(1),
+            classification: Some(DbClassification::Malicious),
+            score: Some(80),
+            related: &[],
+        },
+    )
+    .await;
+
+    let mut writer = pool.begin().await.expect("begin");
+    indicators::hold_connector(&mut writer, "intel")
+        .await
+        .expect("hold");
+    let purge = tokio::spawn({
+        let pool = pool.clone();
+        async move { indicators::purge_connector(&pool, "intel").await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!purge.is_finished(), "the purge waits for the writer");
+    writer.commit().await.expect("commit");
+    purge.await.expect("join").expect("purge");
+
+    let (answers, verdict): (i64, Option<DbClassification>) = sqlx::query_as(
+        "select (select count(*) from indicator_enrichments), \
+                (select classification from indicators where id = $1)",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .expect("state");
+    assert_eq!(answers, 0);
+    assert_eq!(verdict, None, "the purged answer no longer counts");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn indicator_values_beyond_the_btree_limit_are_stored() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let pool = db.pool.clone();
+    let long = "a".repeat(10_000);
+    let first = domain(&pool, &long).await;
+    assert_eq!(domain(&pool, &long).await, first);
+    let mut conn = pool.acquire().await.expect("acquire");
+    let ids = indicators::ensure_indicators(
+        &mut conn,
+        &[
+            ("network.domain", "b.example"),
+            ("network.domain", &long),
+            ("network.domain", "b.example"),
+        ],
+    )
+    .await
+    .expect("ensure");
+    assert_eq!(ids[1], first);
+    assert_eq!(ids[0], ids[2], "ids come back in input order");
+    drop(conn);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn indicator_drift_compares_with_the_report_on_the_same_artifact() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let pool = db.pool.clone();
+    // Artifact A: `ioc` saw x.example, `intel` answered at t1. Artifact B:
+    // `intel` reported at t3. x.example turned malicious at t2.
+    let (task, ioc_a) = indicator_fixtures::report(&pool, "s1", None).await;
+    let artifact_a: i64 =
+        sqlx::query_scalar("select artifact_id from plugin_reports where id = $1")
+            .bind(ioc_a)
+            .fetch_one(&pool)
+            .await
+            .expect("artifact a");
+    let artifact_b: i64 = sqlx::query_scalar(
+        "insert into task_artifacts (task_id, sha256, size_bytes, storage_path, \"analyze\", \
+                                     sample_id, depth, artifact_type, mime, state, priority) \
+         select $1, 's2', 3, 'samples/y', true, sample_id, 1, 'data', \
+                'application/octet-stream', 'done', 1 \
+         from task_artifacts where id = $2 \
+         returning id",
+    )
+    .bind(task)
+    .bind(artifact_a)
+    .fetch_one(&pool)
+    .await
+    .expect("artifact b");
+    for (artifact, hours_ago) in [(artifact_a, 3), (artifact_b, 1)] {
+        sqlx::query(
+            "insert into plugin_reports (task_id, artifact_id, report_path, plugin_name, \
+                                         plugin_version, created_on) \
+             values ($1, $2, 'r.json', 'intel', '1.0', now() - make_interval(hours => $3))",
+        )
+        .bind(task)
+        .bind(artifact)
+        .bind(hours_ago)
+        .execute(&pool)
+        .await
+        .expect("intel report");
+    }
+    let x = domain(&pool, "x.example").await;
+    let mut conn = pool.acquire().await.expect("acquire");
+    indicators::replace_report_sightings(
+        &mut conn,
+        ioc_a,
+        task,
+        None,
+        &[x],
+        OffsetDateTime::now_utc(),
+    )
+    .await
+    .expect("sightings");
+    drop(conn);
+    for (classification, hours_ago) in [("clean", 4), ("malicious", 2)] {
+        sqlx::query(
+            "insert into indicator_enrichment_history (indicator_id, connector, connector_version, \
+                 answer, classification, fetched_on) \
+             values ($1, 'intel', '1.0', 'found', $2::classification, \
+                     now() - make_interval(hours => $3))",
+        )
+        .bind(x)
+        .bind(classification)
+        .bind(hours_ago)
+        .execute(&pool)
+        .await
+        .expect("history");
+    }
+    sqlx::query(
+        "insert into indicator_enrichments (indicator_id, connector, connector_version, answer, \
+             classification, fetched_on, refresh_after) \
+         values ($1, 'intel', '1.0', 'found', 'malicious', now() - interval '2 hours', now())",
+    )
+    .bind(x)
+    .execute(&pool)
+    .await
+    .expect("answer");
+
+    let rows = indicators::fetch_task_indicator_drift(&pool, task)
+        .await
+        .expect("drift");
+    assert_eq!(rows.len(), 1);
+    let changes: Vec<_> = rows[0]
+        .changes
+        .iter()
+        .map(|c| (c.connector.as_str(), c.analysis, c.live))
+        .collect();
+    assert_eq!(
+        changes,
+        [(
+            "intel",
+            Some(DbClassification::Clean),
+            Some(DbClassification::Malicious)
+        )],
+        "the baseline is intel's report on artifact A, not the later one on B"
+    );
     db.drop().await;
 }

@@ -388,6 +388,26 @@ pub async fn schedule_wait(
     Ok(())
 }
 
+/// Set the continuation of running job `id`, kept by [`schedule_wait`] for
+/// its next run and cleared by a rerun.
+///
+/// # Errors
+///
+/// Returns [`JobError::UpdateFailed`] when the update fails.
+pub async fn set_continuation(
+    conn: impl PgExecutor<'_>,
+    id: i64,
+    continuation: &str,
+) -> Result<()> {
+    sqlx::query("update jobs set continuation = $2 where id = $1")
+        .bind(id)
+        .bind(continuation)
+        .execute(conn)
+        .await
+        .map_err(|e| update_err(format_args!("job {id}"), e))?;
+    Ok(())
+}
+
 /// Finish a job by reusing the cached result of `from_job_id`.
 ///
 /// # Errors

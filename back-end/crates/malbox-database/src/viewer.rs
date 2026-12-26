@@ -55,6 +55,28 @@ impl Viewer {
         }
     }
 
+    /// Pushes a boolean SQL expression that is true when some task visible to this
+    /// viewer has a sighting of the indicator whose id is the SQL expression
+    /// `indicator_id`.
+    ///
+    /// `indicator_id` is spliced into the SQL text: pass a compile-time fragment from
+    /// the call site, never user input.
+    pub fn push_indicator_predicate(&self, qb: &mut QueryBuilder<Postgres>, indicator_id: &str) {
+        match self {
+            Self::All => {
+                qb.push("TRUE");
+            }
+            Self::User(_) => {
+                qb.push(format_args!(
+                    "EXISTS (SELECT 1 FROM indicator_sightings vs JOIN tasks vt ON vt.id = vs.task_id \
+                     WHERE vs.indicator_id = {indicator_id} AND "
+                ));
+                self.push_task_predicate(qb, "vt");
+                qb.push(")");
+            }
+        }
+    }
+
     /// Audience tokens a search document must carry one of to be visible, matching
     /// the SQL function `task_acl`. `None` means every document is visible.
     #[must_use]
@@ -82,10 +104,17 @@ mod tests {
         qb.into_string()
     }
 
+    fn indicator_sql(viewer: &Viewer) -> String {
+        let mut qb: QueryBuilder<Postgres> = QueryBuilder::new("");
+        viewer.push_indicator_predicate(&mut qb, "i.id");
+        qb.into_string()
+    }
+
     #[test]
     fn all_sees_everything() {
         assert_eq!(task_sql(&Viewer::All), "TRUE");
         assert_eq!(sample_sql(&Viewer::All), "TRUE");
+        assert_eq!(indicator_sql(&Viewer::All), "TRUE");
         assert_eq!(Viewer::All.audience(), None);
     }
 
@@ -100,6 +129,11 @@ mod tests {
             sample_sql(&viewer),
             "EXISTS (SELECT 1 FROM task_artifacts va JOIN tasks vt ON vt.id = va.task_id \
              WHERE va.sample_id = s.id AND (vt.visibility = 'instance' OR vt.owner_id = $1))"
+        );
+        assert_eq!(
+            indicator_sql(&viewer),
+            "EXISTS (SELECT 1 FROM indicator_sightings vs JOIN tasks vt ON vt.id = vs.task_id \
+             WHERE vs.indicator_id = i.id AND (vt.visibility = 'instance' OR vt.owner_id = $1))"
         );
     }
 

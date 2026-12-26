@@ -42,6 +42,9 @@ pub enum DatabaseError {
     /// A WASM plugin store operation failed.
     #[error("{0}")]
     PluginStore(#[from] PluginStoreError),
+    /// An indicator repository operation failed.
+    #[error("{0}")]
+    Indicator(#[from] IndicatorError),
     /// Database has an applied migration whose checksum differs from this build's.
     #[error(
         "database schema was created by an incompatible malbox version (migration {version} \
@@ -391,6 +394,10 @@ crud_error!(
 crud_error!(
     PluginStoreError,
     "Failures of operations on the `plugin_kv` and `plugin_rate_windows` tables."
+);
+crud_error!(
+    IndicatorError,
+    "Failures of operations on `indicators` and the tables about them."
 );
 
 /// Failures of operations on the `plugin_reports` table.
