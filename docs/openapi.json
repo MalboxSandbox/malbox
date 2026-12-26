@@ -3856,6 +3856,92 @@
         ]
       }
     },
+    "/v1/tasks/{id}/indicators": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Get a task's indicators",
+        "description": "Returns each distinct indicator the task's reports contain, by kind and\nvalue, with its live verdict, and for each indicator connector that ran\nin the task whether its classification changed since the analysis. The\ntask's reports stay as they were at analysis time.\n\nYou need to see the task: it is yours, its visibility is `instance`, or\nyou hold `task:all`.",
+        "operationId": "get_task_indicators",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Task id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The task's indicators.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskIndicatorsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The task id is not an integer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `task:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No task with this id is visible to you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "task:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "task:read"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/samples": {
       "get": {
         "tags": [
@@ -4262,13 +4348,13 @@
           "events"
         ],
         "summary": "Stream task events",
-        "description": "Opens a [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html)\nstream of live changes to the tasks you can see. With `task_id`, the\nstream carries every event of that task, which must be visible to you\nwhen you connect. Without it, it carries the status changes of all tasks\nvisible to you, plus identification reloads.\n\nDelivery:\n\n- Events are sent after the change is saved, so a request made in\n  response to an event sees the new state.\n- Events are not replayed. When you connect, when you receive `resync`,\n  and when you reconnect after the connection dropped, fetch the current\n  state (for example `GET /v1/tasks/{id}/tree`) and apply events from there.\n- `resync` means the stream fell more than 1024 events behind and\n  dropped some.\n- Progress events are limited to four per second per job and plugin. The\n  latest update is still delivered, and a plugin's final `1.0` is sent at\n  once. Values outside `0.0` to `1.0` are clamped, non-numeric values are\n  dropped, messages are cut to 512 bytes, and progress reported after a job\n  stops running is discarded.\n- Idle streams carry a keep-alive comment every 15 seconds.\n- A stream ends after 15 minutes, and when the daemon shuts down.\n  Reconnect to continue: the new connection is authenticated, and task\n  visibility checked, again. `EventSource` clients reconnect on their own.",
+        "description": "Opens a [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html)\nstream of live changes to the tasks you can see. With `task_id`, the\nstream carries every event of that task, which must be visible to you\nwhen you connect. Without it, it carries the status changes of all tasks\nvisible to you, the indicators of those tasks whose verdict got worse,\nplus identification reloads.\n\nDelivery:\n\n- Events are sent after the change is saved, so a request made in\n  response to an event sees the new state.\n- Events are not replayed. When you connect, when you receive `resync`,\n  and when you reconnect after the connection dropped, fetch the current\n  state (for example `GET /v1/tasks/{id}/tree`) and apply events from there.\n- `resync` means the stream fell more than 1024 events behind and\n  dropped some.\n- Progress events are limited to four per second per job and plugin. The\n  latest update is still delivered, and a plugin's final `1.0` is sent at\n  once. Values outside `0.0` to `1.0` are clamped, non-numeric values are\n  dropped, messages are cut to 512 bytes, and progress reported after a job\n  stops running is discarded.\n- Idle streams carry a keep-alive comment every 15 seconds.\n- A stream ends after 15 minutes, and when the daemon shuts down.\n  Reconnect to continue: the new connection is authenticated, and task\n  visibility checked, again. `EventSource` clients reconnect on their own.",
         "operationId": "stream_events",
         "parameters": [
           {
             "name": "task_id",
             "in": "query",
-            "description": "Stream every event of this task: `task`, `artifact`, `job`, `progress`\nand `resync`. Without it, the stream carries `task` events of every\ntask you can see, `identify` events, and `resync`.",
+            "description": "Stream every event of this task: `task`, `artifact`, `job`, `progress`,\n`indicator` and `resync`. Without it, the stream carries `task` and\n`indicator` events of every task you can see, `identify` events, and\n`resync`.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -4820,6 +4906,680 @@
           },
           "503": {
             "description": "The search backend is unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "task:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "task:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/indicators": {
+      "get": {
+        "tags": [
+          "indicators"
+        ],
+        "summary": "List indicators",
+        "description": "Returns the indicators seen in tasks you can see, and those you looked\nup, newest first. For an indicator you only looked up, the verdict covers\nthe answers fetched since your lookup.",
+        "operationId": "list_indicators",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only indicators of this kind, such as `network.domain`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "value",
+            "in": "query",
+            "description": "Only the indicator with this value; needs `kind`. Compared after the\nkind's canonicalization (domains lowercased without a trailing dot,\naddresses in standard notation).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "verdict",
+            "in": "query",
+            "description": "Only indicators with this verdict: `clean`, `unknown`, `suspicious`\nor `malicious`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mine",
+            "in": "query",
+            "description": "Only the indicators you looked up.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Cursor: only indicators with a lower id, from `next_cursor`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200. Defaults to 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of indicators.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndicatorPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `task:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`value` without `kind`, an unknown kind or verdict, or a `limit` out of range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "task:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "task:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/indicators/{id}": {
+      "get": {
+        "tags": [
+          "indicators"
+        ],
+        "summary": "Get an indicator",
+        "description": "Returns an indicator seen in a task you can see, or one you looked up,\nwith each indicator connector's stored answer.",
+        "operationId": "get_indicator",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Indicator id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The indicator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndicatorDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `task:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No indicator with this id is visible to you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "task:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "task:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/indicators/{id}/sightings": {
+      "get": {
+        "tags": [
+          "indicators"
+        ],
+        "summary": "List an indicator's sightings",
+        "description": "Returns the reports, in tasks you can see, that contain the indicator,\nnewest first.",
+        "operationId": "get_indicator_sightings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Indicator id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Cursor: only sightings in reports with a lower id, from `next_cursor`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200. Defaults to 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of sightings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SightingPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `task:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No indicator with this id is visible to you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`limit` out of range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "task:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "task:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/indicators/{id}/history": {
+      "get": {
+        "tags": [
+          "indicators"
+        ],
+        "summary": "Get an indicator's answer history",
+        "description": "Returns how the connectors' answers about the indicator changed, newest\nfirst. When you only looked the indicator up, the answers fetched since\nyour lookup.",
+        "operationId": "get_indicator_history",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Indicator id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "connector",
+            "in": "query",
+            "description": "Only the answers of this connector.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Entries returned, 1 to 200. Defaults to 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The history, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EnrichmentHistoryEntry"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `task:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No indicator with this id is visible to you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`limit` out of range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "task:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "task:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/indicators/lookup": {
+      "post": {
+        "tags": [
+          "indicators"
+        ],
+        "summary": "Look up an indicator",
+        "description": "Queues a lookup of the indicator by the indicator connectors, outside any\ntask, and records that you looked it up so you can open it. A fresh\nstored answer is reused when you can see a task that contains the\nindicator; otherwise the connectors are asked again. Sends the value to\nthe services the connectors call. Poll `GET /v1/indicators/{id}` until\n`pending` is empty.\n\nLookups and refreshes are limited to 30 a minute per user. Indicator ids\nare assigned in creation order: an id lower than those of indicators you\ncreated shows that the indicator was stored earlier, possibly from a task\nyou cannot see.",
+        "operationId": "lookup_indicator",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The lookups are queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LookupResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `indicator:lookup`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An unknown kind, an empty or too long value, no connector for the kind, an empty `connectors`, or a connector that does not look it up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Over 30 lookups and refreshes in the last minute; retry after `Retry-After` seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "indicator:lookup"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "indicator:lookup"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/indicators/{id}/refresh": {
+      "post": {
+        "tags": [
+          "indicators"
+        ],
+        "summary": "Refresh an indicator",
+        "description": "Queues the indicator connectors to look the indicator up again, even\nwhen their stored answers are fresh. Sends the value to the services the\nconnectors call. Lookups and refreshes are limited to 30 a minute per\nuser.",
+        "operationId": "refresh_indicator",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Indicator id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The lookups are queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LookupResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `indicator:lookup`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No indicator with this id is visible to you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No connector for the indicator's kind, an empty `connectors`, or a connector that does not look it up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Over 30 lookups and refreshes in the last minute; retry after `Retry-After` seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "indicator:lookup"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "indicator:lookup"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/indicators/{id}/lookup": {
+      "delete": {
+        "tags": [
+          "indicators"
+        ],
+        "summary": "Forget your lookup of an indicator",
+        "description": "Removes the indicator from the ones you looked up. You keep seeing it\nwhile it appears in a task you can see.",
+        "operationId": "forget_indicator_lookup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Indicator id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The lookup is forgotten."
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `task:read`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "You did not look this indicator up.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8893,7 +9653,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Plugins analysing a matching artifact instead of the task's plugin\nselection; a rescan's explicit plugin list still wins.",
+            "description": "Plugins analysing a matching artifact instead of the task's plugin\nselection (at least one); a rescan's explicit plugin list still wins.",
             "default": null
           },
           "excluded_plugins": {
@@ -9714,6 +10474,91 @@
         },
         "additionalProperties": false
       },
+      "EnrichmentChange": {
+        "type": "object",
+        "description": "A connector whose classification of an indicator changed since the\ntask's analysis.",
+        "required": [
+          "connector",
+          "fetched_on"
+        ],
+        "properties": {
+          "connector": {
+            "type": "string",
+            "description": "The indicator connector, one that ran in the task."
+          },
+          "analysis_verdict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its classification when the task was analysed."
+          },
+          "live_verdict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its classification now."
+          },
+          "fetched_on": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the live answer was fetched (RFC 3339)."
+          }
+        }
+      },
+      "EnrichmentHistoryEntry": {
+        "type": "object",
+        "description": "An earlier answer of a connector: a new entry is kept each time its\nanswer changes, at most 50 per connector.",
+        "required": [
+          "connector",
+          "connector_version",
+          "answer",
+          "labels",
+          "fetched_on"
+        ],
+        "properties": {
+          "connector": {
+            "type": "string"
+          },
+          "connector_version": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string",
+            "description": "`found` or `not_found`."
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fetched_on": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "description": "Body of every error response except a `422` that names fields.",
@@ -9965,6 +10810,10 @@
           {
             "$ref": "#/components/schemas/ResultHit",
             "description": "From the results index."
+          },
+          {
+            "$ref": "#/components/schemas/IndicatorHit",
+            "description": "From the indicators index."
           }
         ],
         "description": "One search hit; its shape depends on the index searched."
@@ -10220,6 +11069,356 @@
           }
         }
       },
+      "IndicatorChanged": {
+        "type": "object",
+        "description": "An indicator seen in a task got a worse verdict after the task's analysis.",
+        "required": [
+          "task_id",
+          "indicator_id",
+          "indicator_kind",
+          "value",
+          "to"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A task the indicator was seen in."
+          },
+          "indicator_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Indicator id."
+          },
+          "indicator_kind": {
+            "type": "string",
+            "description": "Indicator kind wire name, e.g. `network.domain`."
+          },
+          "value": {
+            "type": "string",
+            "description": "Indicator value."
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Previous verdict: `clean`, `unknown`, `suspicious` or `malicious`;\n`null` when it had none."
+          },
+          "to": {
+            "type": "string",
+            "description": "New verdict: `suspicious` or `malicious`."
+          }
+        }
+      },
+      "IndicatorDetail": {
+        "type": "object",
+        "description": "An indicator, with what the indicator connectors answered about it.",
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "sighting_count",
+          "task_count",
+          "looked_up",
+          "enrichments",
+          "related",
+          "pending"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "Dotted indicator kind."
+          },
+          "value": {
+            "type": "string",
+            "description": "Canonical value."
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Worst classification of the found answers below."
+          },
+          "score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Highest score of the found answers below."
+          },
+          "sighting_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Reports in tasks you can see that contain the indicator."
+          },
+          "task_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tasks you can see that contain the indicator."
+          },
+          "first_seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "looked_up": {
+            "type": "boolean",
+            "description": "Whether you looked it up."
+          },
+          "enrichments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IndicatorEnrichment"
+            },
+            "description": "One stored answer per connector. When you only looked the indicator\nup, those fetched since your lookup."
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedIndicator"
+            },
+            "description": "Indicators those answers relate it to. Never looked up automatically."
+          },
+          "pending": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Connectors with a queued lookup."
+          }
+        }
+      },
+      "IndicatorEnrichment": {
+        "type": "object",
+        "description": "What one indicator connector answered about an indicator.",
+        "required": [
+          "connector",
+          "connector_version",
+          "answer",
+          "labels",
+          "fields",
+          "ttps",
+          "fetched_on",
+          "refresh_after",
+          "stale"
+        ],
+        "properties": {
+          "connector": {
+            "type": "string",
+            "description": "The indicator connector."
+          },
+          "connector_version": {
+            "type": "string",
+            "description": "Its version when it answered."
+          },
+          "answer": {
+            "type": "string",
+            "description": "`found`, `not_found` or `failed`."
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its classification: `clean`, `unknown`, `suspicious` or `malicious`."
+          },
+          "score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Its score."
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One line on what it knows."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Labels (families, tags)."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IndicatorField"
+            },
+            "description": "Key/values it reported, in order."
+          },
+          "ttps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportTtp"
+            },
+            "description": "Techniques it associates with the indicator."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last failure; `null` after a successful answer."
+          },
+          "fetched_on": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the answer was fetched (RFC 3339)."
+          },
+          "refresh_after": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the answer goes stale (RFC 3339)."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "Whether it is stale: the next task or refresh asks again."
+          }
+        }
+      },
+      "IndicatorField": {
+        "type": "object",
+        "description": "A key/value an indicator connector reported.",
+        "required": [
+          "key",
+          "value"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "IndicatorHit": {
+        "type": "object",
+        "description": "An indicator in search results.",
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "labels",
+          "connectors",
+          "sightings",
+          "created"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Indicator id."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Dotted indicator kind, such as `network.domain`."
+          },
+          "value": {
+            "type": "string",
+            "description": "Canonical indicator value."
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Worst classification of the stored found answers: `clean`,\n`unknown`, `suspicious` or `malicious`."
+          },
+          "score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Highest score of the stored found answers."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Labels of the stored answers."
+          },
+          "connectors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Indicator connectors with a found answer, by name."
+          },
+          "sightings": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Number of reports it was seen in. Instance-wide."
+          },
+          "first_seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "First sighting (RFC 3339), or `null`."
+          },
+          "last_seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Latest sighting (RFC 3339), or `null`."
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the indicator was first stored (RFC 3339)."
+          }
+        }
+      },
+      "IndicatorPage": {
+        "type": "object",
+        "description": "A page of indicators, newest first.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IndicatorSummary"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`before` of the next page; `null` on the last page."
+          }
+        }
+      },
       "IndicatorRef": {
         "type": "object",
         "description": "One indicator of a result hit, as the plugin reported it (not normalized).",
@@ -10235,6 +11434,113 @@
           "value": {
             "type": "string",
             "description": "Indicator value."
+          }
+        }
+      },
+      "IndicatorSighting": {
+        "type": "object",
+        "description": "A report that contains the indicator.",
+        "required": [
+          "report_id",
+          "task_id",
+          "plugin_name",
+          "artifact_sha256",
+          "seen_on"
+        ],
+        "properties": {
+          "report_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "task_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "plugin_name": {
+            "type": "string",
+            "description": "The plugin whose report contains it."
+          },
+          "artifact_sha256": {
+            "type": "string",
+            "description": "SHA-256 of the report's artifact."
+          },
+          "sample_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Sample of the report's artifact."
+          },
+          "seen_on": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "IndicatorSummary": {
+        "type": "object",
+        "description": "An indicator in a list.",
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "sighting_count",
+          "looked_up"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Indicator id."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Dotted indicator kind, such as `network.domain`."
+          },
+          "value": {
+            "type": "string",
+            "description": "Canonical value."
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Worst classification of the stored found answers you may see:\n`clean`, `unknown`, `suspicious` or `malicious`."
+          },
+          "score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Highest score of those answers."
+          },
+          "sighting_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Reports in tasks you can see that contain the indicator."
+          },
+          "first_seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "First sighting in a task you can see (RFC 3339)."
+          },
+          "last_seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Latest sighting in a task you can see (RFC 3339)."
+          },
+          "looked_up": {
+            "type": "boolean",
+            "description": "Whether you looked it up."
           }
         }
       },
@@ -10545,6 +11851,56 @@
             "type": "string",
             "format": "password",
             "description": "Your password."
+          }
+        }
+      },
+      "LookupRequest": {
+        "type": "object",
+        "description": "An indicator to look up.",
+        "required": [
+          "kind",
+          "value"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Dotted indicator kind, such as `network.domain`."
+          },
+          "value": {
+            "type": "string",
+            "description": "The value; canonicalized for the kind."
+          },
+          "connectors": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Connectors to ask, at least one; every indicator connector looking up\nthe kind when omitted."
+          }
+        },
+        "additionalProperties": false
+      },
+      "LookupResponse": {
+        "type": "object",
+        "description": "Lookups queued.",
+        "required": [
+          "indicator_id",
+          "queued"
+        ],
+        "properties": {
+          "indicator_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "queued": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The connectors asked, by name."
           }
         }
       },
@@ -11237,7 +12593,7 @@
       },
       "Permission": {
         "type": "string",
-        "description": "A permission name. `task:read`: list and read tasks, samples, reports, search and the event stream. `task:create`: submit samples and change the visibility of your own tasks. `task:control`: cancel, rescan and reprioritize tasks you own. `task:all`: see and change every task regardless of owner and visibility. `artifact:download`: download artifact content. `search:admin`: administer the search index. `recipe:write`: create recipes and change your own. `recipe:manage`: read, change and delete every recipe. `transform:manage`: create, change and delete transforms. `identify:manage`: change identification sources and run test identifications. `machine:manage`: manage images, machines and snapshots. `user:manage`: administer user accounts and registration requests. `audit:read`: read the audit log. `plugin:manage`: install, update and remove plugins, which can build and run code on the daemon host. `log:read`: read the logs of a task's jobs.",
+        "description": "A permission name. `task:read`: list and read tasks, samples, reports, search and the event stream. `task:create`: submit samples and change the visibility of your own tasks. `task:control`: cancel, rescan and reprioritize tasks you own. `task:all`: see and change every task regardless of owner and visibility. `artifact:download`: download artifact content. `search:admin`: administer the search index. `recipe:write`: create recipes and change your own. `recipe:manage`: read, change and delete every recipe. `transform:manage`: create, change and delete transforms. `identify:manage`: change identification sources and run test identifications. `machine:manage`: manage images, machines and snapshots. `user:manage`: administer user accounts and registration requests. `audit:read`: read the audit log. `plugin:manage`: install, update and remove plugins, which can build and run code on the daemon host. `log:read`: read the logs of a task's jobs. `indicator:lookup`: look up indicators with the indicator connectors and refresh their enrichment; sends indicator values to third-party services.",
         "enum": [
           "task:read",
           "task:create",
@@ -11253,7 +12609,8 @@
           "user:manage",
           "audit:read",
           "plugin:manage",
-          "log:read"
+          "log:read",
+          "indicator:lookup"
         ]
       },
       "PluginInfo": {
@@ -12083,6 +13440,23 @@
         },
         "additionalProperties": false
       },
+      "RefreshRequest": {
+        "type": "object",
+        "description": "Connectors to ask again.",
+        "properties": {
+          "connectors": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Connectors to ask, at least one; every indicator connector looking up\nthe kind when omitted."
+          }
+        },
+        "additionalProperties": false
+      },
       "RegisterImageRequest": {
         "type": "object",
         "description": "An image file to register.",
@@ -12261,6 +13635,42 @@
             "type": "integer",
             "format": "int64",
             "description": "Position in the index update queue the rebuild is complete at, or `0`\nwhen nothing was queued."
+          }
+        }
+      },
+      "RelatedIndicator": {
+        "type": "object",
+        "description": "An indicator a connector relates to this one.",
+        "required": [
+          "kind",
+          "value",
+          "connector"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "context": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the connector said about the relation."
+          },
+          "connector": {
+            "type": "string",
+            "description": "The connector that related them."
+          },
+          "indicator_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its id, when you may open it; `null` otherwise."
           }
         }
       },
@@ -12958,11 +14368,12 @@
       },
       "SearchIndex": {
         "type": "string",
-        "description": "A searchable index: `samples` (one entry per unique SHA-256, with\naggregated verdicts and indicators), `tasks` (one entry per task) or\n`results` (one entry per plugin report).",
+        "description": "A searchable index: `samples` (one entry per unique SHA-256, with\naggregated verdicts and indicators), `tasks` (one entry per task),\n`results` (one entry per plugin report) or `indicators` (one entry per\nindicator, with its stored enrichment).",
         "enum": [
           "samples",
           "tasks",
-          "results"
+          "results",
+          "indicators"
         ]
       },
       "SearchPage": {
@@ -13170,6 +14581,48 @@
           },
           {
             "type": "object",
+            "title": "indicator",
+            "description": "An indicator seen in a visible task got a worse verdict (global scope and that task's scope).",
+            "required": [
+              "event",
+              "data"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "enum": [
+                  "indicator"
+                ]
+              },
+              "data": {
+                "type": "string",
+                "contentMediaType": "application/json",
+                "contentSchema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/IndicatorChanged"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "kind"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "indicator"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
             "title": "identify",
             "description": "Identification sources were applied, or a reload of them failed. Only on streams without `task_id`.",
             "required": [
@@ -13279,6 +14732,29 @@
           "current": {
             "type": "boolean",
             "description": "Whether this is the session that made the current request."
+          }
+        }
+      },
+      "SightingPage": {
+        "type": "object",
+        "description": "A page of sightings, newest report first.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IndicatorSighting"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "`before` of the next page; `null` on the last page."
           }
         }
       },
@@ -14221,6 +15697,73 @@
             "type": "integer",
             "format": "int32",
             "description": "Number of analysed artifacts."
+          }
+        }
+      },
+      "TaskIndicator": {
+        "type": "object",
+        "description": "An indicator seen in the task, with its live verdict.",
+        "required": [
+          "indicator_id",
+          "kind",
+          "value",
+          "changes"
+        ],
+        "properties": {
+          "indicator_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "Dotted indicator kind."
+          },
+          "value": {
+            "type": "string",
+            "description": "Canonical value."
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Live verdict over every stored answer: `clean`, `unknown`,\n`suspicious` or `malicious`."
+          },
+          "score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Live score."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnrichmentChange"
+            },
+            "description": "The task's indicator connectors whose classification changed since."
+          }
+        }
+      },
+      "TaskIndicatorsResponse": {
+        "type": "object",
+        "description": "The indicators of a task.",
+        "required": [
+          "indicators",
+          "total"
+        ],
+        "properties": {
+          "indicators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskIndicator"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -15211,6 +16754,10 @@
     {
       "name": "search",
       "description": "Search, facets and histograms over analysis results."
+    },
+    {
+      "name": "indicators",
+      "description": "Indicators of compromise, what the indicator connectors answered about them, where they were seen, and manual lookups."
     },
     {
       "name": "machines",

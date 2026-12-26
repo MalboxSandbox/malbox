@@ -14,7 +14,9 @@ use malbox_auth::Permission;
 use malbox_database::repositories::tasks::is_task_visible;
 use malbox_database::{PgPool, Viewer};
 use malbox_file_identification::IdentifyEvent;
-use malbox_scheduler::{ArtifactChanged, JobChanged, JobProgress, LiveEvent, TaskChanged};
+use malbox_scheduler::{
+    ArtifactChanged, IndicatorChanged, JobChanged, JobProgress, LiveEvent, TaskChanged,
+};
 use serde::Deserialize;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::time::Instant;
@@ -58,9 +60,10 @@ pub(crate) fn routes() -> Routes {
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 struct EventsQuery {
-    /// Stream every event of this task: `task`, `artifact`, `job`, `progress`
-    /// and `resync`. Without it, the stream carries `task` events of every
-    /// task you can see, `identify` events, and `resync`.
+    /// Stream every event of this task: `task`, `artifact`, `job`, `progress`,
+    /// `indicator` and `resync`. Without it, the stream carries `task` and
+    /// `indicator` events of every task you can see, `identify` events, and
+    /// `resync`.
     task_id: Option<i32>,
 }
 
@@ -71,7 +74,7 @@ struct ServerEvent;
 
 /// `(event name, data schema name, when it is sent)` of every event carrying a
 /// payload type; the data repeats the name in a `kind` property.
-const PAYLOAD_EVENTS: [(&str, &str, &str); 5] = [
+const PAYLOAD_EVENTS: [(&str, &str, &str); 6] = [
     (
         "task",
         "TaskChanged",
@@ -91,6 +94,12 @@ const PAYLOAD_EVENTS: [(&str, &str, &str); 5] = [
         "progress",
         "JobProgress",
         "A running job's plugin reported progress.",
+    ),
+    (
+        "indicator",
+        "IndicatorChanged",
+        "An indicator seen in a visible task got a worse verdict (global scope and that \
+         task's scope).",
     ),
     (
         "identify",
@@ -167,6 +176,10 @@ impl ToSchema for ServerEvent {
             ),
             (JobChanged::name().into_owned(), JobChanged::schema()),
             (JobProgress::name().into_owned(), JobProgress::schema()),
+            (
+                IndicatorChanged::name().into_owned(),
+                IndicatorChanged::schema(),
+            ),
             (IdentifyEvent::name().into_owned(), IdentifyEvent::schema()),
         ]);
     }
@@ -177,7 +190,7 @@ impl ToSchema for ServerEvent {
 enum Scope {
     /// Every event of one task.
     Task(i32),
-    /// Task-level events of all tasks, plus identification events.
+    /// Task-level and indicator events of all tasks, plus identification events.
     Global,
 }
 
@@ -185,7 +198,7 @@ impl Scope {
     fn matches(self, event: &LiveEvent) -> bool {
         match self {
             Self::Task(id) => event.task_id() == id,
-            Self::Global => event.is_task_level(),
+            Self::Global => event.is_task_level() || matches!(event, LiveEvent::Indicator(_)),
         }
     }
 }
@@ -262,7 +275,8 @@ impl Audience {
 /// stream of live changes to the tasks you can see. With `task_id`, the
 /// stream carries every event of that task, which must be visible to you
 /// when you connect. Without it, it carries the status changes of all tasks
-/// visible to you, plus identification reloads.
+/// visible to you, the indicators of those tasks whose verdict got worse,
+/// plus identification reloads.
 ///
 /// Delivery:
 ///
@@ -475,12 +489,26 @@ mod tests {
         assert!(!scope.matches(&job(2)));
     }
 
+    fn indicator(task_id: i32) -> LiveEvent {
+        LiveEvent::Indicator(IndicatorChanged {
+            task_id,
+            indicator_id: 5,
+            indicator_kind: "network.domain".into(),
+            value: "evil.example".into(),
+            from: None,
+            to: "malicious".into(),
+        })
+    }
+
     #[test]
-    fn global_scope_carries_only_task_events() {
+    fn global_scope_carries_task_and_indicator_events() {
         assert!(Scope::Global.matches(&task(1)));
         assert!(Scope::Global.matches(&task(2)));
+        assert!(Scope::Global.matches(&indicator(1)));
         assert!(!Scope::Global.matches(&job(1)));
         assert!(!Scope::Global.matches(&progress(1)));
+        assert!(Scope::Task(1).matches(&indicator(1)));
+        assert!(!Scope::Task(2).matches(&indicator(1)));
     }
 
     fn identify_event(generation: u64) -> IdentifyEvent {
@@ -672,6 +700,13 @@ mod tests {
         tx.send(task(private)).unwrap();
         tx.send(task(shared)).unwrap();
         assert_eq!(stream.next().await, Some(Outgoing::Live(task(shared))));
+        tx.send(indicator(private)).unwrap();
+        tx.send(indicator(shared)).unwrap();
+        assert_eq!(
+            stream.next().await,
+            Some(Outgoing::Live(indicator(shared))),
+            "indicator events follow the visibility of their task"
+        );
 
         drop(stream);
         db.drop().await;

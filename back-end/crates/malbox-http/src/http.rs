@@ -35,6 +35,7 @@ mod error;
 mod events;
 mod identify;
 mod images;
+mod indicators;
 mod machines;
 mod marketplace;
 mod openapi;
@@ -71,6 +72,8 @@ struct AppState {
     auth: AuthState,
     /// Install, update and remove operations of the plugin marketplace.
     ops: Arc<marketplace::ops::Ops>,
+    /// Per-user limit of indicator lookups and refreshes.
+    lookups: Arc<indicators::LookupThrottle>,
 }
 
 /// Run the HTTP API server until `shutdown_token` is cancelled.
@@ -114,6 +117,7 @@ pub async fn serve(
         shutdown: shutdown_token.clone(),
         identifier,
         ops: Arc::default(),
+        lookups: Arc::default(),
     };
 
     let http_conf = &shared_state.config.http;
@@ -321,6 +325,7 @@ fn api_router(max_upload_size: usize) -> Routes {
         .merge(transforms::update::routes())
         .merge(transforms::delete::routes())
         .merge(search::routes())
+        .merge(indicators::routes())
         .merge(events::routes())
         .merge(identify::routes(max_upload_size))
 }

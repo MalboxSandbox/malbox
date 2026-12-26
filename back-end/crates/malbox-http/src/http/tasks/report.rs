@@ -5,10 +5,12 @@ use axum::{
 use malbox_auth::Permission;
 use malbox_database::repositories::{
     artifacts::{TaskArtifact, fetch_artifact, fetch_root_artifact},
+    indicators::fetch_task_indicator_drift,
     plugin_reports::{fetch_plugin_reports_for_artifact, fetch_plugin_reports_for_task},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use time::OffsetDateTime;
 
 use super::super::AppState;
 use super::access::ReadableTask;
@@ -31,6 +33,107 @@ pub(crate) fn routes() -> Routes {
             read,
             get_plugin_report,
         )
+        .get("/v1/tasks/{id}/indicators", read, get_task_indicators)
+}
+
+/// A connector whose classification of an indicator changed since the
+/// task's analysis.
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = EnrichmentChange)]
+pub(crate) struct EnrichmentChangeDto {
+    /// The indicator connector, one that ran in the task.
+    connector: String,
+    /// Its classification when the task was analysed.
+    analysis_verdict: Option<String>,
+    /// Its classification now.
+    live_verdict: Option<String>,
+    /// When the live answer was fetched (RFC 3339).
+    #[serde(with = "time::serde::rfc3339")]
+    fetched_on: OffsetDateTime,
+}
+
+/// An indicator seen in the task, with its live verdict.
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = TaskIndicator)]
+pub(crate) struct TaskIndicatorDto {
+    indicator_id: i64,
+    /// Dotted indicator kind.
+    kind: String,
+    /// Canonical value.
+    value: String,
+    /// Live verdict over every stored answer: `clean`, `unknown`,
+    /// `suspicious` or `malicious`.
+    verdict: Option<String>,
+    /// Live score.
+    score: Option<i16>,
+    /// The task's indicator connectors whose classification changed since.
+    changes: Vec<EnrichmentChangeDto>,
+}
+
+/// The indicators of a task.
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct TaskIndicatorsResponse {
+    indicators: Vec<TaskIndicatorDto>,
+    total: u32,
+}
+
+/// Get a task's indicators
+///
+/// Returns each distinct indicator the task's reports contain, by kind and
+/// value, with its live verdict, and for each indicator connector that ran
+/// in the task whether its classification changed since the analysis. The
+/// task's reports stay as they were at analysis time.
+///
+/// You need to see the task: it is yours, its visibility is `instance`, or
+/// you hold `task:all`.
+#[utoipa::path(
+    get,
+    path = "/v1/tasks/{id}/indicators",
+    tag = "reports",
+    operation_id = "get_task_indicators",
+    params(("id" = i32, Path, description = "Task id.")),
+    responses(
+        (status = 200, description = "The task's indicators.", body = TaskIndicatorsResponse),
+        (status = 400, description = "The task id is not an integer.",
+            body = crate::http::openapi::ErrorBody),
+        (status = 404, description = "No task with this id is visible to you.",
+            body = crate::http::openapi::ErrorBody),
+    )
+)]
+pub(crate) async fn get_task_indicators(
+    ReadableTask(task): ReadableTask,
+    State(state): State<AppState>,
+) -> Result<Json<TaskIndicatorsResponse>> {
+    let rows = fetch_task_indicator_drift(&state.pool, task.id)
+        .await
+        .map_err(|e| Error::Internal(e.to_string()))?;
+    let label = |c: Option<malbox_database::repositories::plugin_reports::DbClassification>| {
+        c.map(|c| c.label().to_owned())
+    };
+    let indicators: Vec<TaskIndicatorDto> = rows
+        .into_iter()
+        .map(|r| TaskIndicatorDto {
+            indicator_id: r.indicator_id,
+            kind: r.kind,
+            value: r.value,
+            verdict: label(r.classification),
+            score: r.score,
+            changes: r
+                .changes
+                .into_iter()
+                .map(|c| EnrichmentChangeDto {
+                    connector: c.connector,
+                    analysis_verdict: label(c.analysis),
+                    live_verdict: label(c.live),
+                    fetched_on: c.fetched_on,
+                })
+                .collect(),
+        })
+        .collect();
+    Ok(Json(TaskIndicatorsResponse {
+        total: u32::try_from(indicators.len()).unwrap_or(u32::MAX),
+        indicators,
+    }))
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]

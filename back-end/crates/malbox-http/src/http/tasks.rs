@@ -27,6 +27,7 @@ pub(crate) mod report;
     logs::get_job_log_content,
     report::get_task_report,
     report::get_plugin_report,
+    report::get_task_indicators,
 ))]
 pub(crate) struct ApiDoc;
 
