@@ -11,9 +11,10 @@ use crate::types::OutputFormat;
 use clap::Parser;
 use malbox_config::storage::PathConfig;
 use malbox_plugin_core::manifest::{ConnectorConfig, PluginManifest, parse_manifest};
-use malbox_plugin_core::report::{IndicatorKind, Report, TaskSummary};
+use malbox_plugin_core::report::{Answers, Indicator, IndicatorKind, Report, TaskSummary};
 use malbox_plugin_core::{
-    DEFER_RESULT_NAME, DROP_RESULT_NAME, REPORT_RESULT_NAME, SAMPLE_RESULT_NAME, job_config,
+    ANSWERS_RESULT_NAME, DEFER_RESULT_NAME, DROP_RESULT_NAME, REPORT_RESULT_NAME,
+    SAMPLE_RESULT_NAME, job_config,
 };
 use malbox_plugin_wasm::{
     Component, Grants, MemoryStore, Output, OutputLimits, RunError, RunRequest, Runtime,
@@ -91,6 +92,7 @@ enum Outcome {
     Nothing,
     Deferred { state: String, after_secs: u64 },
     Sample(Vec<u8>),
+    Answers(Answers),
 }
 
 /// An artifact the connector emitted.
@@ -249,7 +251,7 @@ impl TestCommand {
             ConnectorConfig::Indicator { .. } => {
                 config.insert(
                     job_config::INDICATORS.to_owned(),
-                    Value::Array(self.indicators()?).to_string(),
+                    serde_json::to_string(&self.indicators()?)?,
                 );
             }
             ConnectorConfig::Task {} => {
@@ -296,17 +298,19 @@ impl TestCommand {
         Ok(params)
     }
 
-    /// `--indicator` values as report indicators.
-    fn indicators(&self) -> Result<Vec<Value>> {
+    /// `--indicator` values as report indicators with canonical values, as
+    /// the daemon sends them.
+    fn indicators(&self) -> Result<Vec<Indicator>> {
         self.indicators
             .iter()
             .map(|entry| {
                 let (kind, value) = entry.split_once('=').ok_or_else(|| {
                     CliError::InvalidArgument(format!("--indicator {entry}: expected KIND=VALUE"))
                 })?;
-                IndicatorKind::from_str(kind)
+                let kind = IndicatorKind::from_str(kind)
                     .map_err(|e| CliError::InvalidArgument(format!("--indicator {entry}: {e}")))?;
-                Ok(json!({"kind": kind, "value": value}))
+                let value = kind.canonical_value(value);
+                Ok(Indicator::new(kind, value))
             })
             .collect()
     }
@@ -377,6 +381,11 @@ fn collect(outputs: Vec<Output>) -> Result<Run> {
                 };
             }
             SAMPLE_RESULT_NAME => run.outcome = Outcome::Sample(output.data),
+            ANSWERS_RESULT_NAME => {
+                let answers = serde_json::from_slice(&output.data)
+                    .map_err(|e| CliError::CommandFailed(format!("invalid answers: {e}")))?;
+                run.outcome = Outcome::Answers(answers);
+            }
             DROP_RESULT_NAME => run.drop = true,
             _ => {}
         }
@@ -410,6 +419,7 @@ fn print_run(run: &Run) -> Result<()> {
                 sha256(data)
             );
         }
+        Outcome::Answers(answers) => println!("{}", serde_json::to_string_pretty(answers)?),
     }
     Ok(())
 }
@@ -424,6 +434,7 @@ fn run_json(run: &Run) -> Value {
         Outcome::Sample(data) => {
             json!({"outcome": "sample", "size": data.len(), "sha256": sha256(data)})
         }
+        Outcome::Answers(answers) => json!({"outcome": "answers", "answers": answers}),
     };
     out["artifacts"] = run
         .artifacts
