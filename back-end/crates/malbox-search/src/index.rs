@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::SearchError;
 
 /// A searchable index: `samples` (one entry per unique SHA-256, with
-/// aggregated verdicts and indicators), `tasks` (one entry per task) or
-/// `results` (one entry per plugin report).
+/// aggregated verdicts and indicators), `tasks` (one entry per task),
+/// `results` (one entry per plugin report) or `indicators` (one entry per
+/// indicator, with its stored enrichment).
 #[non_exhaustive]
 #[derive(
     Debug,
@@ -32,11 +33,13 @@ pub enum SearchIndex {
     Tasks,
     /// Individual plugin reports.
     Results,
+    /// Indicators of compromise with their stored enrichment.
+    Indicators,
 }
 
 impl SearchIndex {
     /// Every index.
-    pub const ALL: [SearchIndex; 3] = [Self::Samples, Self::Tasks, Self::Results];
+    pub const ALL: [SearchIndex; 4] = [Self::Samples, Self::Tasks, Self::Results, Self::Indicators];
 
     /// URL / index-name form.
     pub fn as_str(self) -> &'static str {
@@ -44,6 +47,7 @@ impl SearchIndex {
             Self::Samples => "samples",
             Self::Tasks => "tasks",
             Self::Results => "results",
+            Self::Indicators => "indicators",
         }
     }
 }

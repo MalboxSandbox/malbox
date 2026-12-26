@@ -49,6 +49,14 @@ pub(crate) fn index_sql(index: SearchIndex) -> IndexSql {
             created: "pr.created_on",
             indicator_col: Some("report_id"),
         },
+        SearchIndex::Indicators => IndexSql {
+            from: "indicators i LEFT JOIN LATERAL (SELECT count(*)::bigint AS n, \
+                   min(ss.seen_on) AS first, max(ss.seen_on) AS last FROM indicator_sightings ss \
+                   WHERE ss.indicator_id = i.id) st ON true",
+            owner: "i.id",
+            created: "i.created_on",
+            indicator_col: None,
+        },
     }
 }
 
@@ -136,6 +144,26 @@ pub(crate) fn pg_field(index: SearchIndex, field: &FieldDef) -> Result<PgField, 
             from_where: "FROM jsonb_array_elements(pr.ttps) AS e(t) WHERE true",
             value: TTP_VALUE,
         },
+        (SearchIndex::Indicators, "id") => Scalar("i.id"),
+        (SearchIndex::Indicators, "kind") => Scalar("i.kind"),
+        (SearchIndex::Indicators, "value") => Scalar("i.value"),
+        (SearchIndex::Indicators, "verdict") => Scalar("i.classification::text"),
+        (SearchIndex::Indicators, "score") => Scalar("i.score::bigint"),
+        (SearchIndex::Indicators, "label") => Correlated {
+            from_where: "FROM indicator_enrichments e CROSS JOIN LATERAL \
+                jsonb_array_elements_text(coalesce(e.enrichment->'labels', '[]'::jsonb)) AS l(v) \
+                WHERE e.indicator_id = i.id",
+            value: "l.v",
+        },
+        (SearchIndex::Indicators, "connector") => Correlated {
+            from_where: "FROM indicator_enrichments e WHERE e.indicator_id = i.id \
+                AND e.answer = 'found'",
+            value: "e.connector",
+        },
+        (SearchIndex::Indicators, "sightings") => Scalar("st.n"),
+        (SearchIndex::Indicators, "first_seen") => Scalar("st.first"),
+        (SearchIndex::Indicators, "last_seen") => Scalar("st.last"),
+        (SearchIndex::Indicators, "created") => Scalar("i.created_on"),
         (index, name) => {
             return Err(SearchError::invalid_query(format!(
                 "field `{name}` is not searchable on index {index}"
@@ -444,6 +472,9 @@ pub(crate) fn push_query(
                 qb.push(")");
             }
             SearchIndex::Samples => viewer.push_sample_predicate(qb, "s.id"),
+            // Lookup-only indicators are not searchable; sighting counts are
+            // instance-wide, like a sample's task count.
+            SearchIndex::Indicators => viewer.push_indicator_predicate(qb, "i.id"),
         },
     }
     Ok(())

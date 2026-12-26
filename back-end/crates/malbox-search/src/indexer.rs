@@ -17,7 +17,7 @@ use crate::index::SearchIndex;
 /// Version of the derived index shape. Bump whenever the `OpenSearch`
 /// mappings, the document shape, or the `search_indicators` contents change;
 /// the daemon then requests a full reindex at startup.
-pub const MAPPING_VERSION: i32 = 4;
+pub const MAPPING_VERSION: i32 = 5;
 
 /// Outbox rows drained per batch by the indexer loop.
 const BATCH_SIZE: i64 = 500;
@@ -64,6 +64,7 @@ pub async fn request_reindex(
         for stmt in [
             "INSERT INTO search_outbox (entity, entity_id, op) SELECT 'sample', id, 'upsert' FROM samples",
             "INSERT INTO search_outbox (entity, entity_id, op) SELECT 'task', id, 'upsert' FROM tasks",
+            "INSERT INTO search_outbox (entity, entity_id, op) SELECT 'indicator', id, 'upsert' FROM indicators",
         ] {
             sqlx::query(stmt).execute(&mut *tx).await?;
         }
@@ -92,6 +93,7 @@ fn entity_index(entity: &str) -> Option<SearchIndex> {
         "sample" => Some(SearchIndex::Samples),
         "task" => Some(SearchIndex::Tasks),
         "result" => Some(SearchIndex::Results),
+        "indicator" => Some(SearchIndex::Indicators),
         _ => None,
     }
 }

@@ -1266,3 +1266,90 @@ async fn out_of_order_commit_is_indexed() {
 
     db.drop().await;
 }
+
+/// An indicator sighted in `report` of `task`, with a found malicious answer.
+async fn insert_malicious_indicator(pool: &PgPool, value: &str, task: i64, report: i64) -> i64 {
+    let id: i64 = sqlx::query_scalar(
+        "insert into indicators (kind, value, classification, score) \
+         values ('network.domain', $1, 'malicious', 90) returning id",
+    )
+    .bind(value)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into indicator_sightings (indicator_id, report_id, task_id, seen_on) \
+         values ($1, $2::integer, $3::integer, now())",
+    )
+    .bind(id)
+    .bind(report)
+    .bind(task)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into indicator_enrichments (indicator_id, connector, connector_version, answer, \
+             enrichment, classification, score, fetched_on, refresh_after) \
+         values ($1, 'intel', '1.0.0', 'found', '{\"labels\": [\"c2\"]}', 'malicious', 90, now(), now())",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+#[tokio::test]
+#[ignore = "needs MALBOX_TEST_DATABASE_URL; run with --ignored"]
+async fn postgres_indicators_follow_task_visibility() {
+    let db = TestDb::create().await;
+    let pool = db.pool.clone();
+    let fx = seed(&pool).await;
+    let public = insert_malicious_indicator(&pool, "public.example", fx.task_b, fx.report_b).await;
+    let secret = insert_malicious_indicator(&pool, "secret.example", fx.task_a, fx.report_a).await;
+    let (_backend, svc) = postgres_service(&pool);
+
+    let as_b = Viewer::User(fx.user_b);
+    let as_a = Viewer::User(fx.user_a);
+    assert_eq!(
+        search_ids_as(&svc, &as_b, SearchIndex::Indicators, "verdict:malicious").await,
+        [public]
+    );
+    assert_eq!(
+        search_ids_as(&svc, &as_a, SearchIndex::Indicators, "verdict:malicious").await,
+        [secret, public]
+    );
+    assert_eq!(
+        search_ids_as(
+            &svc,
+            &as_b,
+            SearchIndex::Indicators,
+            "connector:intel AND label:c2"
+        )
+        .await,
+        [public]
+    );
+    assert_eq!(
+        search_ids_as(&svc, &as_b, SearchIndex::Indicators, "\"secret.example\"").await,
+        Vec::<i64>::new()
+    );
+    let page = svc
+        .search(
+            &as_b,
+            SearchIndex::Indicators,
+            "public.example",
+            None,
+            Some(10),
+        )
+        .await
+        .unwrap();
+    let [malbox_search::hits::Hit::Indicator(hit)] = page.items.as_slice() else {
+        panic!("expected one indicator hit, got {:?}", page.items);
+    };
+    assert_eq!(hit.value, "public.example");
+    assert_eq!(hit.verdict.as_deref(), Some("malicious"));
+    assert_eq!(hit.labels, ["c2"]);
+    assert_eq!(hit.connectors, ["intel"]);
+    assert_eq!(hit.sightings, 1);
+    db.drop().await;
+}

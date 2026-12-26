@@ -129,6 +129,37 @@ pub struct ResultHit {
     pub indicators: Vec<IndicatorRef>,
 }
 
+/// An indicator in search results.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct IndicatorHit {
+    /// Indicator id.
+    pub id: i64,
+    /// Dotted indicator kind, such as `network.domain`.
+    pub kind: String,
+    /// Canonical indicator value.
+    pub value: String,
+    /// Worst classification of the stored found answers: `clean`,
+    /// `unknown`, `suspicious` or `malicious`.
+    pub verdict: Option<String>,
+    /// Highest score of the stored found answers.
+    pub score: Option<i16>,
+    /// Labels of the stored answers.
+    pub labels: Vec<String>,
+    /// Indicator connectors with a found answer, by name.
+    pub connectors: Vec<String>,
+    /// Number of reports it was seen in. Instance-wide.
+    pub sightings: i64,
+    /// First sighting (RFC 3339), or `null`.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub first_seen: Option<OffsetDateTime>,
+    /// Latest sighting (RFC 3339), or `null`.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub last_seen: Option<OffsetDateTime>,
+    /// When the indicator was first stored (RFC 3339).
+    #[serde(with = "time::serde::rfc3339")]
+    pub created: OffsetDateTime,
+}
+
 /// One search hit; its shape depends on the index searched.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -140,6 +171,8 @@ pub enum Hit {
     Task(TaskHit),
     /// From the results index.
     Result(ResultHit),
+    /// From the indicators index.
+    Indicator(IndicatorHit),
 }
 
 impl Hit {
@@ -149,6 +182,7 @@ impl Hit {
             Self::Sample(h) => h.id,
             Self::Task(h) => h.id,
             Self::Result(h) => h.id,
+            Self::Indicator(h) => h.id,
         }
     }
 }

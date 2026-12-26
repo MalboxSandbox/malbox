@@ -210,12 +210,29 @@ static RESULT_FIELDS: [FieldDef; 15] = [
     FieldDef::new("created", Date),
 ];
 
+// `label` and `connector` come from correlated subqueries in PostgreSQL,
+// which cannot be faceted there.
+static INDICATOR_FIELDS: [FieldDef; 11] = [
+    FieldDef::new("id", Integer),
+    FieldDef::new("kind", Keyword).facet(),
+    FieldDef::new("value", Keyword),
+    FieldDef::new("verdict", Enum(VERDICTS)).facet(),
+    FieldDef::new("score", Integer),
+    FieldDef::multi("label", "labels", Keyword),
+    FieldDef::multi("connector", "connectors", Keyword),
+    FieldDef::new("sightings", Integer),
+    FieldDef::new("first_seen", Date),
+    FieldDef::new("last_seen", Date),
+    FieldDef::new("created", Date),
+];
+
 /// The fixed (non-indicator) fields of `index`.
 pub fn static_fields(index: SearchIndex) -> &'static [FieldDef] {
     match index {
         SearchIndex::Samples => &SAMPLE_FIELDS,
         SearchIndex::Tasks => &TASK_FIELDS,
         SearchIndex::Results => &RESULT_FIELDS,
+        SearchIndex::Indicators => &INDICATOR_FIELDS,
     }
 }
 
@@ -226,16 +243,10 @@ pub fn has_indicators(index: SearchIndex) -> bool {
 
 /// Normalization of values of indicator `kind`.
 pub fn indicator_normalize(kind: &IndicatorKind) -> Normalize {
-    use IndicatorKind::{
-        AttributionFamily, FileCertThumbprint, FilePeImphash, HashMd5, HashSha1, HashSha256,
-        HashSha512, HashTlsh, NetworkDomain, NetworkEmail, NetworkIpv6, NetworkJa3,
-    };
-    match kind {
-        HashMd5 | HashSha1 | HashSha256 | HashSha512 | HashTlsh | NetworkIpv6 | NetworkDomain
-        | NetworkEmail | NetworkJa3 | FilePeImphash | FileCertThumbprint | AttributionFamily => {
-            Lowercase
-        }
-        _ => Normalize::AsIs,
+    if kind.folds_case() {
+        Lowercase
+    } else {
+        Normalize::AsIs
     }
 }
 
@@ -315,6 +326,7 @@ pub fn default_fields(index: SearchIndex, viewer: &Viewer) -> &'static [&'static
         SearchIndex::Samples => &SAMPLE_DEFAULTS[..SAMPLE_DEFAULTS.len() - 1],
         SearchIndex::Tasks => &["target", "tag", "owner", "sha256"],
         SearchIndex::Results => &["summary", "label", ANY_INDICATOR],
+        SearchIndex::Indicators => &["value", "label"],
     }
 }
 

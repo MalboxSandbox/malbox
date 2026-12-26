@@ -10,7 +10,7 @@ use tracing::debug;
 
 use crate::error::SearchError;
 use crate::fields::{ACL, custom_indicator_term, indicator_normalize, indicator_os_path};
-use crate::hits::{IndicatorRef, ResultHit, SampleHit, TaskHit};
+use crate::hits::{IndicatorHit, IndicatorRef, ResultHit, SampleHit, TaskHit};
 use crate::index::SearchIndex;
 
 /// The throwaway-database harness of the integration tests, shared with the
@@ -202,6 +202,49 @@ pub(crate) async fn render_result_hits(
         .collect())
 }
 
+/// Hydrate indicator hits for `ids`, in that order.
+pub(crate) async fn render_indicator_hits(
+    conn: &mut PgConnection,
+    ids: &[i64],
+) -> Result<Vec<IndicatorHit>, SearchError> {
+    let rows = sqlx::query(
+        "SELECT i.id, i.kind, i.value, i.classification::text AS verdict, i.score, \
+                array(SELECT DISTINCT l.v FROM indicator_enrichments e CROSS JOIN LATERAL \
+                      jsonb_array_elements_text(coalesce(e.enrichment->'labels', '[]'::jsonb)) AS l(v) \
+                      WHERE e.indicator_id = i.id ORDER BY 1) AS labels, \
+                array(SELECT e.connector FROM indicator_enrichments e \
+                      WHERE e.indicator_id = i.id AND e.answer = 'found' ORDER BY 1) AS connectors, \
+                st.n AS sightings, st.first AS first_seen, st.last AS last_seen, \
+                i.created_on AS created \
+         FROM indicators i \
+         CROSS JOIN LATERAL (SELECT count(*)::bigint AS n, min(ss.seen_on) AS first, \
+                max(ss.seen_on) AS last FROM indicator_sightings ss \
+                WHERE ss.indicator_id = i.id) st \
+         WHERE i.id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut hits = HashMap::with_capacity(rows.len());
+    for r in rows {
+        let hit = IndicatorHit {
+            id: r.try_get("id")?,
+            kind: r.try_get("kind")?,
+            value: r.try_get("value")?,
+            verdict: r.try_get("verdict")?,
+            score: r.try_get("score")?,
+            labels: r.try_get("labels")?,
+            connectors: r.try_get("connectors")?,
+            sightings: r.try_get("sightings")?,
+            first_seen: r.try_get("first_seen")?,
+            last_seen: r.try_get("last_seen")?,
+            created: r.try_get("created")?,
+        };
+        hits.insert(hit.id, hit);
+    }
+    Ok(in_order(ids, hits))
+}
+
 /// Normalized, deduplicated indicator values per kind, plus all values.
 #[derive(Debug, Default)]
 pub(crate) struct FlatIndicators {
@@ -287,6 +330,12 @@ async fn acl_by_id(
              CROSS JOIN LATERAL unnest(task_acl(t.visibility, t.owner_id)) a \
              WHERE ta.sample_id = ANY($1) GROUP BY ta.sample_id"
         }
+        SearchIndex::Indicators => {
+            "SELECT s.indicator_id, array_agg(DISTINCT a) FROM indicator_sightings s \
+             JOIN tasks t ON t.id = s.task_id \
+             CROSS JOIN LATERAL unnest(task_acl(t.visibility, t.owner_id)) a \
+             WHERE s.indicator_id = ANY($1) GROUP BY s.indicator_id"
+        }
     };
     let rows: Vec<(i64, Vec<String>)> = sqlx::query_as(sql).bind(ids).fetch_all(conn).await?;
     Ok(rows.into_iter().collect())
@@ -319,6 +368,11 @@ pub(crate) async fn render_docs(
                 flat.write_into(&mut doc);
                 Ok((hit.id, doc))
             })
+            .collect::<Result<_, SearchError>>()?,
+        SearchIndex::Indicators => render_indicator_hits(conn, ids)
+            .await?
+            .iter()
+            .map(|h| Ok((h.id, to_object(h)?)))
             .collect::<Result<_, SearchError>>()?,
     };
     let mut acl = acl_by_id(conn, index, ids).await?;

@@ -235,6 +235,7 @@ fn parse_hit(index: SearchIndex, source: Value) -> Result<Hit, SearchError> {
         SearchIndex::Samples => serde_json::from_value(source).map(Hit::Sample),
         SearchIndex::Tasks => serde_json::from_value(source).map(Hit::Task),
         SearchIndex::Results => serde_json::from_value(source).map(Hit::Result),
+        SearchIndex::Indicators => serde_json::from_value(source).map(Hit::Indicator),
     };
     parsed.map_err(|e| SearchError::Internal(format!("unreadable {index} document: {e}")))
 }
@@ -297,6 +298,21 @@ const RESULT_HIT_FIELDS: &[&str] = &[
     "indicators",
 ];
 
+/// `_source` fields of a [`crate::hits::IndicatorHit`].
+const INDICATOR_HIT_FIELDS: &[&str] = &[
+    "id",
+    "kind",
+    "value",
+    "verdict",
+    "score",
+    "labels",
+    "connectors",
+    "sightings",
+    "first_seen",
+    "last_seen",
+    "created",
+];
+
 /// The `_source` fields [`parse_hit`] reads for `index`: search hits fetch
 /// only these, not the (large) indicator fields kept for matching.
 fn hit_source_fields(index: SearchIndex) -> &'static [&'static str] {
@@ -304,6 +320,7 @@ fn hit_source_fields(index: SearchIndex) -> &'static [&'static str] {
         SearchIndex::Samples => SAMPLE_HIT_FIELDS,
         SearchIndex::Tasks => TASK_HIT_FIELDS,
         SearchIndex::Results => RESULT_HIT_FIELDS,
+        SearchIndex::Indicators => INDICATOR_HIT_FIELDS,
     }
 }
 

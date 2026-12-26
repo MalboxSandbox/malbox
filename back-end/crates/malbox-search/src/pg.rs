@@ -15,7 +15,9 @@ use crate::backend::{
     BackendDetails, Batch, FacetRequest, HistogramRequest, SearchBackend, SearchRequest,
 };
 use crate::cursor::Cursor;
-use crate::docs::{render_result_hits, render_sample_hits, render_task_hits};
+use crate::docs::{
+    render_indicator_hits, render_result_hits, render_sample_hits, render_task_hits,
+};
 use crate::error::SearchError;
 use crate::fields::lowercase_kinds;
 use crate::hits::{FacetBucket, FacetResult, Histogram, HistogramBucket, Hit, SearchPage, Total};
@@ -227,6 +229,11 @@ impl SearchBackend for PostgresBackend {
                 .await?
                 .into_iter()
                 .map(Hit::Result)
+                .collect(),
+            SearchIndex::Indicators => render_indicator_hits(&mut conn, &ids)
+                .await?
+                .into_iter()
+                .map(Hit::Indicator)
                 .collect(),
         };
         Ok(SearchPage {
