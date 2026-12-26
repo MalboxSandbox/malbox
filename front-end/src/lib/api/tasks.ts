@@ -13,6 +13,7 @@ import type {
 	RescanSampleRequest,
 	ReportOptions,
 	TaskVisibility,
+	TaskIndicatorsResponse,
 	JobLog
 } from './types';
 
@@ -27,7 +28,7 @@ export interface ListTasksParams {
 	limit?: number;
 }
 
-function buildQueryString(params: Record<string, string | number | undefined>): string {
+export function buildQueryString(params: Record<string, string | number | undefined>): string {
 	const entries = Object.entries(params).filter(
 		(entry): entry is [string, string | number] => entry[1] !== undefined
 	);
@@ -83,6 +84,15 @@ export async function getPluginReport(
 		fetchFn,
 		`/v1/tasks/${taskId}/report/plugins/${encodeURIComponent(pluginName)}${qs}`
 	);
+}
+
+// Each distinct indicator of the task's reports with its live verdict and the
+// connectors whose classification changed since the analysis.
+export async function getTaskIndicators(
+	fetchFn: FetchLike,
+	id: number
+): Promise<TaskIndicatorsResponse> {
+	return requestJson<TaskIndicatorsResponse>(fetchFn, `/v1/tasks/${id}/indicators`);
 }
 
 export async function getTaskTree(fetchFn: FetchLike, id: number): Promise<TaskTree> {

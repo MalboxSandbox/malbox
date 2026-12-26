@@ -228,12 +228,27 @@ export interface IdentifyLiveEvent {
 	error: string | null;
 }
 
+/**
+ * An indicator seen in a task got a worse verdict after the task's analysis
+ * (global scope and that task's scope).
+ */
+export interface IndicatorLiveEvent {
+	kind: 'indicator';
+	task_id: number;
+	indicator_id: number;
+	indicator_kind: string;
+	value: string;
+	from: Classification | null;
+	to: Classification;
+}
+
 export type LiveEvent =
 	| TaskLiveEvent
 	| ArtifactLiveEvent
 	| JobLiveEvent
 	| ProgressLiveEvent
-	| IdentifyLiveEvent;
+	| IdentifyLiveEvent
+	| IndicatorLiveEvent;
 export type LiveEventKind = LiveEvent['kind'];
 
 // --- Submission parameters (mirrors malbox_scheduler::SubmissionParams)
@@ -684,8 +699,140 @@ export interface SinglePluginReport {
 	artifacts: ArtifactLink[];
 }
 
-export interface IndicatorsResponse {
-	indicators: Indicator[];
+// --- Indicators (GET /v1/indicators*, GET /v1/tasks/{id}/indicators)
+
+/** An indicator in a list. Times are RFC 3339. */
+export interface IndicatorSummary {
+	id: number;
+	/** Dotted indicator kind, such as `network.domain`. */
+	kind: string;
+	/** Canonical value. */
+	value: string;
+	verdict: Classification | null;
+	score: number | null;
+	/** Reports in tasks you can see that contain the indicator. */
+	sighting_count: number;
+	first_seen: string | null;
+	last_seen: string | null;
+	/** Whether you looked it up. */
+	looked_up: boolean;
+}
+
+/** A page of indicators, newest first. */
+export interface IndicatorPage {
+	items: IndicatorSummary[];
+	/** `before` of the next page; `null` on the last page. */
+	next_cursor: number | null;
+}
+
+export type IndicatorAnswer = 'found' | 'not_found' | 'failed';
+
+/** What one indicator connector answered about an indicator. */
+export interface IndicatorEnrichment {
+	connector: string;
+	connector_version: string;
+	answer: IndicatorAnswer;
+	verdict: Classification | null;
+	score: number | null;
+	summary: string | null;
+	labels: string[];
+	fields: { key: string; value: string }[];
+	ttps: Ttp[];
+	/** The last failure; `null` after a successful answer. */
+	error: string | null;
+	fetched_on: string;
+	refresh_after: string;
+	/** The next task or refresh asks again. */
+	stale: boolean;
+}
+
+/** An indicator a connector relates to another one. */
+export interface RelatedIndicator {
+	kind: string;
+	value: string;
+	context: string | null;
+	connector: string;
+	/** Its id, when you may open it. */
+	indicator_id: number | null;
+}
+
+/** An indicator with each connector's stored answer. */
+export interface IndicatorDetail extends IndicatorSummary {
+	/** Tasks you can see that contain the indicator. */
+	task_count: number;
+	enrichments: IndicatorEnrichment[];
+	related: RelatedIndicator[];
+	/** Connectors with a queued lookup. */
+	pending: string[];
+}
+
+/** A report that contains the indicator. */
+export interface IndicatorSighting {
+	report_id: number;
+	task_id: number;
+	plugin_name: string;
+	artifact_sha256: string;
+	sample_id: number | null;
+	seen_on: string;
+}
+
+/** A page of sightings, newest report first. */
+export interface SightingPage {
+	items: IndicatorSighting[];
+	next_cursor: number | null;
+}
+
+/** An earlier answer of a connector. */
+export interface EnrichmentHistoryEntry {
+	connector: string;
+	connector_version: string;
+	answer: Exclude<IndicatorAnswer, 'failed'>;
+	verdict: Classification | null;
+	score: number | null;
+	summary: string | null;
+	labels: string[];
+	fetched_on: string;
+}
+
+export interface LookupRequest {
+	kind: string;
+	value: string;
+	/** Connectors to ask; every one looking up the kind when omitted. */
+	connectors?: string[];
+}
+
+export interface RefreshRequest {
+	connectors?: string[];
+}
+
+/** Lookups queued. */
+export interface LookupResponse {
+	indicator_id: number;
+	/** The connectors asked. */
+	queued: string[];
+}
+
+/** A connector whose classification changed since the task's analysis. */
+export interface EnrichmentChange {
+	connector: string;
+	analysis_verdict: Classification | null;
+	live_verdict: Classification | null;
+	fetched_on: string;
+}
+
+/** An indicator seen in a task, with its live verdict. */
+export interface TaskIndicator {
+	indicator_id: number;
+	kind: string;
+	/** Canonical value. */
+	value: string;
+	verdict: Classification | null;
+	score: number | null;
+	changes: EnrichmentChange[];
+}
+
+export interface TaskIndicatorsResponse {
+	indicators: TaskIndicator[];
 	total: number;
 }
 

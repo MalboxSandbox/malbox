@@ -9,7 +9,12 @@ import {
 	refreshOnEvents,
 	type EventSourceLike
 } from './events';
-import type { IdentifyLiveEvent, JobLiveEvent, ProgressLiveEvent } from './types';
+import type {
+	IdentifyLiveEvent,
+	IndicatorLiveEvent,
+	JobLiveEvent,
+	ProgressLiveEvent
+} from './types';
 
 /** In-memory EventSource: tests fire events by name. */
 class FakeSource implements EventSourceLike {
@@ -193,6 +198,23 @@ describe('EventHub', () => {
 		const event: IdentifyLiveEvent = { kind: 'identify', generation: 4, ok: true, error: null };
 		sources[0].fire('identify', event);
 		expect(onIdentify).toHaveBeenCalledWith(event);
+	});
+
+	it('delivers indicator events to handlers', () => {
+		const { hub, sources } = setup();
+		const onIndicator = vi.fn();
+		hub.subscribe({}, { indicator: onIndicator });
+		const event: IndicatorLiveEvent = {
+			kind: 'indicator',
+			task_id: 3,
+			indicator_id: 9,
+			indicator_kind: 'network.domain',
+			value: 'a.example',
+			from: 'clean',
+			to: 'malicious'
+		};
+		sources[0].fire('indicator', event);
+		expect(onIndicator).toHaveBeenCalledWith(event);
 	});
 
 	it('reconnects a source the browser gave up on and resyncs', () => {

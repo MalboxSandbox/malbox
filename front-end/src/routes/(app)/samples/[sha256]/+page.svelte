@@ -16,6 +16,7 @@
 		cancelTask,
 		getPluginReport,
 		getTask,
+		getTaskIndicators,
 		getTaskReport,
 		rescanSample,
 		setTaskVisibility
@@ -79,7 +80,13 @@
 		withFindingTopics,
 		type TopicFindings
 	} from '#lib/report/findings/panels.ts';
-	import type { Classification, PluginType, TaskReport, TaskVisibility } from '#lib/api/types.ts';
+	import type {
+		Classification,
+		PluginType,
+		TaskIndicator,
+		TaskReport,
+		TaskVisibility
+	} from '#lib/api/types.ts';
 	import type { PageData } from './$types';
 
 	interface Props {
@@ -122,6 +129,28 @@
 		if (runTaskId === null || (!runOpen && !runFeed.active)) return;
 		return runFeed.watch(runTaskId);
 	});
+
+	// The run's indicators with their live verdict, for the Indicators tab.
+	let taskIndicators = $state<TaskIndicator[]>([]);
+	$effect(() => {
+		const id = runTaskId;
+		taskIndicators = [];
+		if (id === null) return;
+		// A status change (finished, or reopened by a rescan) refetches.
+		void runStatus;
+		let stale = false;
+		getTaskIndicators(fetch, id)
+			.then((r) => {
+				if (!stale) taskIndicators = r.indicators;
+			})
+			.catch(() => {});
+		return () => {
+			stale = true;
+		};
+	});
+	const liveIndicators = $derived(
+		new Map(taskIndicators.map((i) => [`${i.kind}\u001f${i.value}`, i]))
+	);
 
 	// ---- the report model ----
 	// The run's run data: collector bundles and network captures its
@@ -998,6 +1027,7 @@
 			{ttps}
 			indicatorSources={sources.indicators}
 			ttpSources={sources.ttps}
+			live={liveIndicators}
 		/>
 	{:else}
 		<DetailsTab

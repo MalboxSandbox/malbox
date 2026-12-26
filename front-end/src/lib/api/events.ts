@@ -1,6 +1,7 @@
 import type {
 	ArtifactLiveEvent,
 	IdentifyLiveEvent,
+	IndicatorLiveEvent,
 	JobLiveEvent,
 	JobState,
 	LiveEvent,
@@ -11,7 +12,7 @@ import type {
 
 /**
  * Which events to receive: every event of one task (`taskId`), or only
- * task-level and identification events (no `taskId`).
+ * task-level, identification and indicator events (no `taskId`).
  */
 export interface EventScope {
 	taskId?: number;
@@ -24,6 +25,8 @@ export interface EventHandlers {
 	progress?: (e: ProgressLiveEvent) => void;
 	/** Identification sources changed (global scope only). */
 	identify?: (e: IdentifyLiveEvent) => void;
+	/** An indicator seen in a task got a worse verdict after the task's analysis. */
+	indicator?: (e: IndicatorLiveEvent) => void;
 	/**
 	 * Events may have been missed (the connection dropped and came back, or
 	 * the server sent `resync`): refetch everything shown.
@@ -40,7 +43,14 @@ export interface EventSourceLike {
 
 export type EventSourceFactory = (url: string) => EventSourceLike;
 
-const KINDS: readonly LiveEventKind[] = ['task', 'artifact', 'job', 'progress', 'identify'];
+const KINDS: readonly LiveEventKind[] = [
+	'task',
+	'artifact',
+	'job',
+	'progress',
+	'identify',
+	'indicator'
+];
 /** `EventSource.CLOSED`: the browser gave up and will not reconnect. */
 const CLOSED = 2;
 /** Delay before reconnecting a source the browser gave up on. */

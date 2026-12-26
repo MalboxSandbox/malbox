@@ -8,22 +8,47 @@ import {
 } from '#lib/api/search.ts';
 import { clause, indicatorQuery, isPivotKind } from '#lib/search/query.ts';
 import { sampleNames } from '#lib/search/names.ts';
-import { relatedIndicators } from '#lib/search/relations.ts';
-import type { FacetResponse, ResultHit, SampleHit, SearchPage } from '#lib/api/types.ts';
+import { relatedIndicators, TTP_KIND } from '#lib/search/relations.ts';
+import { getIndicator, listIndicators } from '#lib/api/indicators.ts';
+import type {
+	FacetResponse,
+	IndicatorDetail,
+	IndicatorPage,
+	ResultHit,
+	SampleHit,
+	SearchPage
+} from '#lib/api/types.ts';
 import type { PageLoad } from './$types';
 
 /** Findings read to build the relations; counts cover only these. */
 export const _RELATION_RESULTS = 100;
 
-export const load: PageLoad = async ({ fetch, params }) => {
+/** The stored indicator (with its connectors' answers), or `null` when none is visible. */
+async function loadEntity(
+	fetchFn: typeof fetch,
+	kind: string,
+	value: string
+): Promise<IndicatorDetail | null> {
+	if (kind === TTP_KIND) return null;
+	const page = await listIndicators(fetchFn, { kind, value, limit: 1 }).catch(
+		(): IndicatorPage => ({ items: [], next_cursor: null })
+	);
+	const found = page.items[0];
+	if (!found) return null;
+	return getIndicator(fetchFn, found.id).catch(() => null);
+}
+
+export const load: PageLoad = async ({ fetch, params, depends }) => {
+	depends('malbox:indicator');
 	const kind = params.kind;
 	const value = params.value;
 	if (!isPivotKind(kind) || !value) error(404, 'Unknown indicator');
 
 	const qResults = indicatorQuery(kind, value, 'results');
-	const [capabilities, results] = await Promise.all([
+	const [capabilities, results, entity] = await Promise.all([
 		getSearchCapabilities(fetch),
-		search<ResultHit>(fetch, 'results', { q: qResults, limit: _RELATION_RESULTS })
+		search<ResultHit>(fetch, 'results', { q: qResults, limit: _RELATION_RESULTS }),
+		loadEntity(fetch, kind, value)
 	]);
 
 	// Viewers who do not see every task cannot search report content on
@@ -71,6 +96,7 @@ export const load: PageLoad = async ({ fetch, params }) => {
 		histogram,
 		results,
 		names,
+		entity,
 		relations: relatedIndicators(results.items, { kind, value })
 	};
 };

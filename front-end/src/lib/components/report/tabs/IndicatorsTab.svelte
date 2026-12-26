@@ -1,10 +1,11 @@
 <script lang="ts">
-	import type { Indicator, Ttp } from '#lib/api/types.ts';
+	import type { Indicator, TaskIndicator, Ttp } from '#lib/api/types.ts';
 	import { kindCategory, kindLabel, type IndicatorCategory } from '#lib/indicators/kinds.ts';
 	import { contextmenu } from '#lib/actions/contextmenu.ts';
 	import CopyButton from '#lib/components/ui/CopyButton.svelte';
 	import ReportSection from '../ReportSection.svelte';
 	import SourceChip from '../SourceChip.svelte';
+	import VerdictPill from '../VerdictPill.svelte';
 
 	/** Every indicator and technique of the run, with the plugin that reported it. */
 	interface Props {
@@ -12,8 +13,10 @@
 		ttps: Ttp[];
 		indicatorSources: Map<string, string>;
 		ttpSources: Map<string, string>;
+		/** The run's stored indicators by `kind\u001fcanonical value`, with their live verdict. */
+		live?: Map<string, TaskIndicator>;
 	}
-	let { indicators, ttps, indicatorSources, ttpSources }: Props = $props();
+	let { indicators, ttps, indicatorSources, ttpSources, live }: Props = $props();
 
 	const CATEGORIES: { key: IndicatorCategory; label: string }[] = [
 		{ key: 'network', label: 'Network' },
@@ -24,6 +27,21 @@
 		{ key: 'attribution', label: 'Attribution' },
 		{ key: 'other', label: 'Other' }
 	];
+	// Report values are raw; stored ones are canonical. Case folding covers the
+	// common difference; other forms (such as IPv6 compression) show no intel.
+	function liveOf(ind: Indicator): TaskIndicator | undefined {
+		if (!live) return undefined;
+		const value = ind.value.trim();
+		return (
+			live.get(`${ind.kind}\u001f${value.toLowerCase()}`) ?? live.get(`${ind.kind}\u001f${value}`)
+		);
+	}
+
+	function changesTitle(t: TaskIndicator): string {
+		return t.changes
+			.map((c) => `${c.connector}: ${c.analysis_verdict ?? 'none'} → ${c.live_verdict ?? 'none'}`)
+			.join('\n');
+	}
 
 	let filter = $state<IndicatorCategory | 'all'>('all');
 	const groups = $derived(
@@ -74,6 +92,7 @@
 						>
 							<th class="py-2 pr-4 font-medium">Value</th>
 							<th class="py-2 pr-4 font-medium">Kind</th>
+							<th class="py-2 pr-4 font-medium">Intel</th>
 							<th class="py-2 pr-4 font-medium">Context</th>
 							<th class="py-2 font-medium">Reported by</th>
 						</tr>
@@ -82,7 +101,7 @@
 						<tbody>
 							<tr>
 								<td
-									colspan="4"
+									colspan="5"
 									class="pb-1.5 pt-5 text-[13px] font-semibold text-[var(--color-text-primary)]"
 								>
 									{g.label}
@@ -92,6 +111,7 @@
 								</td>
 							</tr>
 							{#each g.items as ind, i (ind.kind + ':' + ind.value + ':' + i)}
+								{@const intel = liveOf(ind)}
 								<tr class="border-b border-[var(--color-border)]/35">
 									<td class="py-2.5 pr-4">
 										<span class="flex items-center gap-1.5">
@@ -108,6 +128,19 @@
 											class="inline-flex h-5 items-center rounded-md bg-[var(--color-bg-card)] px-1.5 text-xs font-medium text-[var(--color-text-secondary)]"
 											>{kindLabel(ind.kind)}</span
 										>
+									</td>
+									<td class="whitespace-nowrap py-2.5 pr-4">
+										{#if intel}
+											<span class="flex items-center gap-1.5">
+												<VerdictPill classification={intel.verdict} score={intel.score} />
+												{#if intel.changes.length > 0}
+													<span
+														class="inline-flex h-5 items-center rounded-md bg-amber-500/15 px-1.5 text-xs font-medium text-amber-200"
+														title={changesTitle(intel)}>changed</span
+													>
+												{/if}
+											</span>
+										{/if}
 									</td>
 									<td class="py-2.5 pr-4 text-[var(--color-text-secondary)]">{ind.context ?? ''}</td
 									>
