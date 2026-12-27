@@ -17,6 +17,8 @@
 	import VerdictPill from '#lib/components/search/VerdictPill.svelte';
 	import ActivityBars from '#lib/components/search/ActivityBars.svelte';
 	import ReportSection from '#lib/components/report/ReportSection.svelte';
+	import IndicatorGraph from '#lib/components/indicators/graph/IndicatorGraph.svelte';
+	import { indicatorGraph } from '#lib/indicators/graph/model.ts';
 	import type { EnrichmentHistoryEntry } from '#lib/api/types.ts';
 	import type { PageData } from './$types';
 
@@ -26,7 +28,7 @@
 
 	let { data }: Props = $props();
 
-	type Tab = 'relations' | 'samples' | 'findings';
+	type Tab = 'relations' | 'graph' | 'samples' | 'findings';
 	let tab = $state<Tab>('relations');
 
 	$effect(() => {
@@ -103,7 +105,8 @@
 	]);
 
 	const tabs = $derived([
-		{ id: 'relations' as const, label: 'Relations', count: relationCount },
+		{ id: 'relations' as const, label: 'Relations', count: relationCount as number | null },
+		...(data.kind === TTP_KIND ? [] : [{ id: 'graph' as const, label: 'Graph', count: null }]),
 		{ id: 'samples' as const, label: 'Samples', count: sampleTotal },
 		{ id: 'findings' as const, label: 'Findings', count: data.results.total.value }
 	]);
@@ -116,6 +119,23 @@
 
 	// ---- stored intelligence (indicator connectors' answers) ----
 	const entity = $derived(data.entity);
+
+	// The graph: samples by how they reported it, its name's family, connectors, and what came along.
+	const graph = $derived(
+		indicatorGraph({
+			kind: data.kind,
+			value: data.value,
+			verdict: data.entity?.verdict ?? worst,
+			score: data.entity?.score ?? null,
+			samples: data.samples.items,
+			sampleTotal,
+			findings: data.results.items,
+			names: data.names,
+			seenWith: data.relations,
+			unit: data.relationUnit,
+			related: data.entity?.related ?? []
+		})
+	);
 	const headerVerdict = $derived(entity?.verdict ?? worst);
 	const intelKind = $derived(data.kind !== TTP_KIND);
 	const canLookup = $derived(intelKind && auth.can('indicator:lookup'));
@@ -477,9 +497,9 @@
 							? 'bg-[var(--color-bg-card)] text-[var(--color-text-primary)]'
 							: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
 					>
-						{t.label}<span class="text-xs tabular-nums text-[var(--color-text-secondary)]"
-							>{t.count}</span
-						>
+						{t.label}{#if t.count !== null}<span
+								class="text-xs tabular-nums text-[var(--color-text-secondary)]">{t.count}</span
+							>{/if}
 					</button>
 				{/each}
 			</nav>
@@ -560,6 +580,8 @@
 					{/each}
 				</div>
 			{/if}
+		{:else if tab === 'graph'}
+			<IndicatorGraph {graph} />
 		{:else if tab === 'samples'}
 			{#if data.samples.items.length === 0}
 				<p class="px-2 py-8 text-center text-[13px] text-[var(--color-text-secondary)]">
