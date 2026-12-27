@@ -45,6 +45,7 @@
 	import PluginFilter from '#lib/components/report/PluginFilter.svelte';
 	import { TaskTreeFeed } from '#lib/artifacts/feed.svelte.ts';
 	import { fileName, taskArtifactViews, type ArtifactView } from '#lib/artifacts/view.ts';
+	import { placements } from '#lib/artifacts/browse.ts';
 	import { fileIcon, fileTint } from '#lib/report/fileIcons.ts';
 	import { newestFirst } from '#lib/report/runs.ts';
 	import { REPORT_TABS, TAB_ICONS, isSectionTab, parseTab, viewIcon } from '#lib/report/tabs.ts';
@@ -372,6 +373,15 @@
 		return `${tabHref(at)}&process=${encodeURIComponent(process)}#section-${anchor}`;
 	}
 	const artifactHref = (id: number) => tabHref('artifacts', id);
+	/** What one file's own report found, for the Artifacts tab's rows and details. */
+	function loadArtifactHighlights(artifactId: number) {
+		const taskId = runTaskId;
+		if (taskId === null) return Promise.resolve(null);
+		return getTaskReport(fetch, taskId, { artifactId }).then((r) => ({
+			ttps: r.aggregate.ttps,
+			indicators: r.aggregate.indicators
+		}));
+	}
 
 	// ---- which plugins the open tab shows (`?show=`, cleared by tabHref) ----
 	const shown = $derived(parseShown(page.url.searchParams.get('show')));
@@ -631,12 +641,13 @@
 			if (list) list.push(v);
 			else byParent.set(parent, [v]);
 		}
+		const names = placements(artifactViews);
 		const subs: ReportNavSub[] = [];
 		const add = (parent: number | null, depth: number) => {
 			(byParent.get(parent) ?? []).forEach((v, i) => {
 				subs.push({
 					id: `art-${v.id}`,
-					label: truncateMiddle(v.name, SIDEBAR_NAME_MAX),
+					label: truncateMiddle(names.get(v.id)?.name ?? v.name, SIDEBAR_NAME_MAX),
 					href: artifactHref(v.id),
 					icon: fileIcon(v),
 					iconTone: fileTint(v.group),
@@ -1018,6 +1029,7 @@
 			progress={(id) => runFeed.artifactProgress(id)}
 			{artifactHref}
 			listHref={tabHref('artifacts')}
+			loadHighlights={loadArtifactHighlights}
 			reportHref={(v) => (v.analyze && v.sha256 ? `/samples/${v.sha256}` : null)}
 			pluginName={(name) => labels.get(name) ?? name}
 			downloadAllHref={null}

@@ -1,16 +1,32 @@
 <script lang="ts">
-	import { formatBytes, truncateMiddle } from '#lib/api/format.ts';
-	import type { ArtifactGroup, ArtifactView } from '#lib/artifacts/view.ts';
-	import CopyButton from '#lib/components/ui/CopyButton.svelte';
-	import FileIcon from '../FileIcon.svelte';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+	import { formatBytes } from '#lib/api/format.ts';
+	import {
+		KINDS,
+		SORTS,
+		compare,
+		haystack,
+		highlight,
+		kindOf,
+		placements,
+		summaryLine,
+		type ArtifactHighlights,
+		type ArtifactKind,
+		type ArtifactSort
+	} from '#lib/artifacts/browse.ts';
+	import type { ArtifactView } from '#lib/artifacts/view.ts';
+	import { ICONS } from '#lib/report/findings/icons.ts';
+	import StrokeIcon from '../processes/StrokeIcon.svelte';
+	import FindBar from '../FindBar.svelte';
+	import TabHeader from '../TabHeader.svelte';
 	import VerdictPill from '../VerdictPill.svelte';
-	import SourceChip from '../SourceChip.svelte';
-	import ScoreCircle from '../ScoreCircle.svelte';
-	import ArtifactInlinePreview from '../artifacts/ArtifactInlinePreview.svelte';
+	import ArtifactDetails from '../artifacts/ArtifactDetails.svelte';
+	import KindTile from '../artifacts/KindTile.svelte';
 
 	/**
-	 * The run's files. With none selected, every file grouped by kind; with one
-	 * selected (from the list or the sidebar), that file's page.
+	 * The run's files, grouped by kind with the telling ones first, to find,
+	 * sort and preview. The picked file (from the list or the sidebar) shows
+	 * beside the list.
 	 */
 	interface Props {
 		views: ArtifactView[];
@@ -26,6 +42,8 @@
 		reportHref: (v: ArtifactView) => string | null;
 		/** Readable name of the plugin that made a file. */
 		pluginName: (name: string) => string;
+		/** What a file's own report found; null when it has no report. */
+		loadHighlights?: (id: number) => Promise<ArtifactHighlights | null>;
 		downloadAllHref: string | null;
 	}
 	let {
@@ -39,265 +57,691 @@
 		listHref,
 		reportHref,
 		pluginName,
+		loadHighlights,
 		downloadAllHref
 	}: Props = $props();
 
-	const GROUPS: { key: ArtifactGroup; label: string; hint: string }[] = [
-		{ key: 'file', label: 'Dropped and extracted', hint: 'Analysed as samples when possible' },
-		{ key: 'capture', label: 'Captures', hint: 'Memory dumps and network captures' },
-		{ key: 'output', label: 'Outputs', hint: 'Screenshots and decoded data' }
-	];
-	const groups = $derived(
-		GROUPS.map((g) => ({ ...g, rows: views.filter((v) => v.group === g.key) })).filter(
-			(g) => g.rows.length > 0
-		)
+	const GRID =
+		'M4 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM15 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM15 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z';
+	const LIST = 'M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13';
+	const NAV = {
+		'data-sveltekit-replacestate': '',
+		'data-sveltekit-reset': 'false'
+	};
+	/** Rows and thumbnails shown in a group before "Show more", when nothing narrows the list. */
+	const ROWS_SHOWN: Partial<Record<ArtifactKind, number>> = { packed: 4 };
+	const ROWS_DEFAULT = 8;
+	const THUMBS_SHOWN = 12;
+	/** Files whose reports are read for the line under their name. */
+	const READ_KINDS = new Set<ArtifactKind>(['exe', 'code', 'document']);
+	const READ_MAX = 24;
+
+	let query = $state('');
+	let kind = $state<ArtifactKind | ''>('');
+	let sort = $state<ArtifactSort>('notable');
+	let view = $state<'list' | 'grid'>('list');
+	const more = new SvelteSet<string>();
+	const highlights = new SvelteMap<number, ArtifactHighlights>();
+	const dims = new SvelteMap<number, string>();
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
+	const asked = new Set<number>();
+
+	const place = $derived(placements(views));
+	const kinds = $derived(new Map(views.map((v) => [v.id, kindOf(v)])));
+	const nameOf = (v: ArtifactView) => place.get(v.id)?.name ?? v.name;
+	const q = $derived(query.trim().toLowerCase());
+	const matched = $derived(
+		q ? views.filter((v) => haystack(v, place.get(v.id)).includes(q)) : views
+	);
+	const shown = $derived(kind ? matched.filter((v) => kinds.get(v.id) === kind) : matched);
+	const narrowed = $derived(q !== '' || kind !== '');
+
+	const chips = $derived(
+		KINDS.map((k) => ({
+			...k,
+			count: matched.filter((v) => kinds.get(v.id) === k.id).length
+		})).filter((k) => views.some((v) => kinds.get(v.id) === k.id))
 	);
 
-	const ORIGIN: Record<string, string> = {
-		dropped: 'Dropped',
-		extracted: 'Extracted',
-		unpacked: 'Unpacked',
-		downloaded: 'Downloaded',
-		memdump: 'Memory dump',
-		pcap: 'Network capture',
-		output: 'Plugin output'
-	};
-	function origin(v: ArtifactView): string {
-		const how = (v.relation && ORIGIN[v.relation]) || 'Stored';
-		return v.parentName && v.relation !== 'pcap' && v.relation !== 'output'
-			? `${how} from ${v.parentName}`
-			: how;
+	interface Folder {
+		key: string;
+		label: string;
+		files: ArtifactView[];
 	}
+	interface Group {
+		kind: ArtifactKind;
+		label: string;
+		files: ArtifactView[];
+		folders: Folder[];
+	}
+	const groups = $derived.by<Group[]>(() => {
+		const order = compare(sort, nameOf, (id) => highlights.get(id));
+		const out: Group[] = [];
+		for (const k of KINDS) {
+			const files = shown.filter((v) => kinds.get(v.id) === k.id).sort(order);
+			if (!files.length) continue;
+			const folders: Folder[] = [];
+			if (k.id === 'image') {
+				// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local computation variable
+				const byFolder = new Map<string, ArtifactView[]>();
+				for (const v of files) {
+					const f = place.get(v.id)?.folder ?? '';
+					byFolder.set(f, [...(byFolder.get(f) ?? []), v]);
+				}
+				const many = byFolder.size > 1;
+				for (const [key, list] of [...byFolder].sort(
+					(a, b) => (a[0] === '' ? 1 : 0) - (b[0] === '' ? 1 : 0) || b[1].length - a[1].length
+				)) {
+					folders.push({ key, label: many ? key || 'Other images' : '', files: list });
+				}
+			}
+			out.push({ kind: k.id, label: k.label, files, folders });
+		}
+		return out;
+	});
+
+	/** The images of the picked image's folder, for previous and next. */
+	const siblings = $derived.by(() => {
+		if (!selected || kinds.get(selected.id) !== 'image') return null;
+		const folder = groups
+			.find((g) => g.kind === 'image')
+			?.folders.find((f) => f.files.some((v) => v.id === selected.id));
+		const list = folder?.files ?? [selected];
+		if (list.length < 2) return null;
+		const at = list.findIndex((v) => v.id === selected.id);
+		const name = place.get(selected.id)?.folder.split('.').pop();
+		return {
+			prev: artifactHref(list[(at - 1 + list.length) % list.length].id),
+			next: artifactHref(list[(at + 1) % list.length].id),
+			position: `${at + 1} of ${list.length}${name ? ` in ${name}` : ''}`
+		};
+	});
+
+	// Read the reports of the files worth a summary line, and of the picked one.
+	$effect(() => {
+		if (!loadHighlights) return;
+		const want = views
+			.filter((v) => READ_KINDS.has(kinds.get(v.id)!) && v.analyze)
+			.slice(0, READ_MAX);
+		if (selected) want.push(selected);
+		for (const v of want) {
+			if (asked.has(v.id) || !v.analyze || v.state !== 'done') continue;
+			asked.add(v.id);
+			loadHighlights(v.id)
+				.then((h) => {
+					if (h) highlights.set(v.id, h);
+				})
+				.catch(() => asked.delete(v.id));
+		}
+	});
 
 	function status(v: ArtifactView): string | null {
-		if (v.verdict) return null;
+		if (v.verdict?.classification) return null;
 		if (v.state === 'dropped') return 'Not analysed';
 		if (v.state === 'running') {
 			const p = progress(v.id);
 			return p !== null ? `Analysing ${Math.round(p * 100)}%` : 'Analysing';
 		}
 		if (v.state === 'pending') return 'Queued';
-		return 'Stored';
+		return null;
+	}
+
+	function limit(key: string, list: ArtifactView[], cap: number): ArtifactView[] {
+		return narrowed || more.has(key) ? list : list.slice(0, cap);
+	}
+	function toggle(key: string) {
+		if (more.has(key)) more.delete(key);
+		else more.add(key);
+	}
+	const hrefOf = (v: ArtifactView) => (selected?.id === v.id ? listHref : artifactHref(v.id));
+	const extOf = (name: string) => {
+		const dot = name.lastIndexOf('.');
+		return dot > 0 && name.length - dot <= 6 ? name.slice(dot + 1).toUpperCase() : '';
+	};
+	function measured(v: ArtifactView, e: Event) {
+		const img = e.currentTarget as HTMLImageElement;
+		if (img.naturalWidth) dims.set(v.id, `${img.naturalWidth} × ${img.naturalHeight}`);
 	}
 </script>
 
-<div class="flex flex-col gap-1">
-	<div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-		<h2 class="text-lg font-semibold leading-7 text-[var(--color-text-primary)]">Artifacts</h2>
-		{#if downloadAllHref && views.length > 0}
-			<a
-				href={downloadAllHref}
-				class="ml-auto inline-flex h-8 items-center gap-1.5 self-center rounded-lg border border-[var(--color-border)] px-3 text-[13px] font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-tertiary)]"
-			>
-				Download all
-			</a>
-		{/if}
+{#snippet name(v: ArtifactView)}
+	{@const [a, m, b] = highlight(nameOf(v), query)}
+	<span class="nm" title={v.path}
+		>{a}{#if m}<mark>{m}</mark>{/if}{b}</span
+	>
+{/snippet}
+
+{#snippet more_button(key: string, total: number, cap: number)}
+	{#if !narrowed && total > cap}
+		<button type="button" class="more" onclick={() => toggle(key)}
+			>{more.has(key) ? 'Show fewer' : `Show ${total - cap} more`}</button
+		>
+	{/if}
+{/snippet}
+
+{#snippet thumb(v: ArtifactView)}
+	{@const [a, m, b] = highlight(nameOf(v), query)}
+	<a
+		href={hrefOf(v)}
+		class="th"
+		class:on={selected?.id === v.id}
+		title={v.path}
+		aria-current={selected?.id === v.id ? 'true' : undefined}
+		{...NAV}
+	>
+		<span class="pic">
+			{#if v.url}
+				<img src={v.url} alt="" loading="lazy" decoding="async" onload={(e) => measured(v, e)} />
+			{:else}
+				<KindTile kind="image" size={24} />
+			{/if}
+		</span>
+		<span class="cap"
+			>{a}{#if m}<mark>{m}</mark>{/if}{b}</span
+		>
+	</a>
+{/snippet}
+
+{#snippet downloadAll()}
+	<a
+		href={downloadAllHref}
+		class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-tertiary)]"
+	>
+		<StrokeIcon path={ICONS.download} size={13} />Download all
+	</a>
+{/snippet}
+
+{#snippet viewToggle()}
+	<div class="segs" role="group" aria-label="View">
+		<button
+			type="button"
+			class="seg"
+			class:on={view === 'list'}
+			aria-pressed={view === 'list'}
+			aria-label="List"
+			title="List"
+			onclick={() => (view = 'list')}><StrokeIcon path={LIST} size={15} /></button
+		>
+		<button
+			type="button"
+			class="seg"
+			class:on={view === 'grid'}
+			aria-pressed={view === 'grid'}
+			aria-label="Grid"
+			title="Grid"
+			onclick={() => (view = 'grid')}><StrokeIcon path={GRID} size={15} /></button
+		>
 	</div>
+{/snippet}
+
+<div class="flex flex-col gap-1">
+	<TabHeader
+		title="Artifacts"
+		actions={downloadAllHref && views.length > 0 ? downloadAll : undefined}
+	/>
 
 	{#if error}
 		<p class="pt-4 text-sm text-red-300">{error}</p>
 	{:else if loading}
 		<p class="pt-4 text-sm text-[var(--color-text-secondary)]">Loading artifacts…</p>
-	{:else if !selected}
-		{#if views.length === 0}
-			<p class="pt-4 text-sm text-[var(--color-text-secondary)]">
-				{runOpen
-					? 'No files yet. Extracted files, captures and plugin outputs appear here as they land.'
-					: 'No files were extracted, dropped or produced in this run.'}
-			</p>
-		{/if}
-		{#each groups as g (g.key)}
-			<div class="flex items-baseline gap-2 border-b border-[var(--color-border)]/60 pb-2 pt-5">
-				<span class="text-xs font-semibold text-[var(--color-text-primary)]">{g.label}</span>
-				<span class="text-xs text-[var(--color-text-secondary)]">{g.rows.length}</span>
-				<span class="ml-auto text-xs text-[var(--color-text-secondary)]">{g.hint}</span>
-			</div>
-			<div class="report-list flex flex-col border-b border-[var(--color-border)]/35">
-				{#each g.rows as v (v.id)}
-					{@const st = status(v)}
-					<a
-						href={artifactHref(v.id)}
-						class="grid min-h-14 grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 py-2 transition-colors hover:bg-[var(--color-bg-tertiary)] md:grid-cols-[32px_minmax(0,1fr)_64px_150px_112px]
-							{v.state === 'dropped' ? 'opacity-70' : ''}"
-					>
-						<FileIcon file={v} />
-						<span class="flex min-w-0 flex-col gap-0.5">
-							<span
-								class="truncate text-[13px] font-medium text-[var(--color-text-primary)]"
-								title={v.name}>{truncateMiddle(v.name)}</span
-							>
-							<span class="truncate text-xs text-[var(--color-text-secondary)]"
-								>{v.type ? `${v.type} · ` : ''}{origin(v)}</span
-							>
-						</span>
-						<span
-							class="hidden text-right text-xs tabular-nums text-[var(--color-text-secondary)] md:block"
-							>{formatBytes(v.sizeBytes)}</span
-						>
-						<span class="hidden min-w-0 md:block">
-							{#if v.producedBy}<SourceChip
-									variant="inline"
-									source={pluginName(v.producedBy)}
-								/>{/if}
-						</span>
-						<span class="flex min-w-0">
-							{#if st}
-								<span class="text-xs text-[var(--color-text-secondary)]">{st}</span>
-							{:else}
-								<VerdictPill
-									classification={v.verdict?.classification ?? null}
-									score={v.verdict?.score ?? null}
-								/>
-							{/if}
-						</span>
-					</a>
-				{/each}
-			</div>
-		{/each}
+	{:else if views.length === 0}
+		<p class="pt-4 text-sm text-[var(--color-text-secondary)]">
+			{runOpen
+				? 'No files yet. Extracted files, captures and plugin outputs appear here as they land.'
+				: 'No files were extracted, dropped or produced in this run.'}
+		</p>
 	{:else}
-		{@const v = selected}
-		{@const report = reportHref(v)}
-		<a
-			href={listHref}
-			class="mt-4 inline-flex items-center gap-1.5 self-start text-[13px] font-medium text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)]"
-		>
-			<svg
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="size-3.5"
-				aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5" /></svg
-			>
-			All artifacts
-		</a>
-		<div class="flex flex-col gap-7 pt-6">
-			<div class="flex flex-wrap items-center gap-4">
-				<div class="flex min-w-0 items-center gap-3">
-					<FileIcon file={v} size={48} />
-					<div class="min-w-0">
-						<h3 class="break-all text-xl font-semibold text-[var(--color-text-primary)]">
-							{v.name}
-						</h3>
-						<div class="text-xs text-[var(--color-text-secondary)]">
-							{v.type ?? 'Unknown type'} · {formatBytes(v.sizeBytes)}
-						</div>
-						{#if v.identification}
-							<div class="text-xs text-[var(--color-text-secondary)]">
-								Identified by {v.identification.decided_by} · {v.identification.detail}
-							</div>
-						{/if}
-					</div>
-				</div>
-				<div class="ml-auto flex flex-wrap gap-2">
-					{#if v.url && v.state !== 'dropped'}
-						<a
-							href={v.url}
-							download={v.name}
-							class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[13px] font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-tertiary)]"
-							>Download</a
-						>
-					{/if}
-					{#if report}
-						<a
-							href={report}
-							class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[13px] font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-tertiary)]"
-							>Open its report</a
-						>
-					{/if}
-				</div>
-			</div>
+		<div class="artifacts">
+			<FindBar
+				bind:query
+				placeholder="Find by name, type or SHA256"
+				label="Find artifacts"
+				total={matched.length}
+				chips={chips.map((c) => ({ id: c.id, label: c.short, count: c.count }))}
+				bind:chip={kind}
+				sorts={SORTS}
+				bind:sort
+				tools={viewToggle}
+			/>
 
-			<div
-				class="flex flex-wrap items-center gap-x-10 gap-y-4 border-y border-[var(--color-border)]/60 py-4"
-			>
-				{#if v.verdict}
-					<div class="flex items-center gap-3">
-						<ScoreCircle
-							score={v.verdict.score ?? null}
-							classification={v.verdict.classification}
-							size={40}
-							showLabel={false}
-						/>
-						<div class="flex flex-col">
-							<VerdictPill classification={v.verdict.classification} />
-							<span class="mt-1 text-xs text-[var(--color-text-secondary)]"
-								>Analysed as its own sample</span
+			<div class="body" class:split={selected}>
+				<div class="main">
+					{#if shown.length === 0}
+						<div class="none">
+							<span>No files match{q ? ` “${query.trim()}”` : ''}.</span>
+							<button
+								type="button"
+								class="btn"
+								onclick={() => {
+									query = '';
+									kind = '';
+								}}>Clear filters</button
 							>
 						</div>
-					</div>
-				{:else if v.state === 'dropped'}
-					<div class="flex flex-col gap-0.5">
-						<span class="text-[13px] font-semibold text-[var(--color-text-primary)]"
-							>Not analysed</span
-						>
-						<span class="text-xs text-[var(--color-text-secondary)]"
-							>{v.dropReason === 'discarded' && v.artifactRule !== null
-								? `Discarded by artifact rule ${v.artifactRule + 1}`
-								: (v.dropReason ?? 'Skipped by the file filter.')}</span
-						>
-					</div>
-				{:else}
-					<div class="flex flex-col gap-0.5">
-						<span class="text-[13px] font-semibold text-[var(--color-text-primary)]"
-							>{status(v)}</span
-						>
-						<span class="text-xs text-[var(--color-text-secondary)]"
-							>{v.analyze
-								? v.artifactRule !== null
-									? `Analysed as a sample of its own (artifact rule ${v.artifactRule + 1})`
-									: 'Analysed as a sample of its own'
-								: v.artifactRule !== null
-									? `Kept by artifact rule ${v.artifactRule + 1}; not run as a sample.`
-									: 'Kept as evidence; not run as a sample.'}</span
-						>
-					</div>
-				{/if}
-				<div class="flex flex-wrap gap-x-8 gap-y-2 text-[13px]">
-					{#if v.producedBy}
-						<span class="flex flex-col gap-0.5">
-							<span class="text-xs text-[var(--color-text-secondary)]">Produced by</span>
-							<SourceChip variant="inline" source={pluginName(v.producedBy)} />
-						</span>
 					{/if}
-					<span class="flex flex-col gap-0.5">
-						<span class="text-xs text-[var(--color-text-secondary)]">Came from</span>
-						<span class="text-[var(--color-text-primary)]"
-							>{v.parentName ?? 'The submitted sample'}</span
-						>
-					</span>
-				</div>
-			</div>
-
-			<div
-				class="grid gap-8"
-				style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr))"
-			>
-				<div class="flex min-w-0 flex-col gap-2.5">
-					<span class="text-xs font-medium text-[var(--color-text-secondary)]">Preview</span>
-					<ArtifactInlinePreview file={v} />
-				</div>
-				<div class="flex min-w-0 flex-col gap-2.5">
-					<span class="text-xs font-medium text-[var(--color-text-secondary)]">Details</span>
-					<dl class="grid grid-cols-[80px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-[13px] leading-5">
-						<dt class="text-[var(--color-text-secondary)]">Location</dt>
-						<dd class="min-w-0 break-all text-[var(--color-text-primary)]">{v.path}</dd>
-						<dt class="text-[var(--color-text-secondary)]">Size</dt>
-						<dd class="text-[var(--color-text-primary)]">{formatBytes(v.sizeBytes)}</dd>
-						{#if v.sha256}
-							<dt class="text-[var(--color-text-secondary)]">SHA256</dt>
-							<dd class="flex min-w-0 items-center gap-1.5">
-								<span class="min-w-0 break-all font-mono text-xs text-[var(--color-text-primary)]"
-									>{v.sha256}</span
+					{#each groups as g (g.kind)}
+						<div class="gh">{g.label}<span>{g.files.length}</span></div>
+						{#if view === 'grid'}
+							<div class="cards">
+								{#each g.files as v (v.id)}
+									{@const k = kinds.get(v.id)!}
+									<a
+										href={hrefOf(v)}
+										class="card"
+										class:on={selected?.id === v.id}
+										aria-current={selected?.id === v.id ? 'true' : undefined}
+										{...NAV}
+									>
+										<span class="face">
+											{#if k === 'image' && v.url}
+												<img
+													src={v.url}
+													alt=""
+													loading="lazy"
+													decoding="async"
+													onload={(e) => measured(v, e)}
+												/>
+											{:else}
+												<KindTile
+													kind={k}
+													hit={v.verdict?.classification === 'malicious'}
+													size={40}
+												/>
+												<span class="ext">{extOf(nameOf(v))}</span>
+											{/if}
+										</span>
+										<span class="meta">
+											{@render name(v)}
+											<span class="sub"
+												>{formatBytes(v.sizeBytes)}{dims.get(v.id)
+													? ` · ${dims.get(v.id)}`
+													: ''}</span
+											>
+										</span>
+									</a>
+								{/each}
+							</div>
+						{:else if g.kind === 'image'}
+							{#each g.folders as f (f.key)}
+								{#if f.label}
+									<div class="sh"><b>{f.label}</b>{f.files.length}</div>
+								{/if}
+								<div class="thumbs">
+									{#each limit(`img:${f.key}`, f.files, kind === 'image' ? Infinity : THUMBS_SHOWN) as v (v.id)}
+										{@render thumb(v)}
+									{/each}
+								</div>
+								{@render more_button(
+									`img:${f.key}`,
+									f.files.length,
+									kind === 'image' ? Infinity : THUMBS_SHOWN
+								)}
+							{/each}
+						{:else}
+							{@const cap = kind === g.kind ? Infinity : (ROWS_SHOWN[g.kind] ?? ROWS_DEFAULT)}
+							{#each limit(g.kind, g.files, cap) as v (v.id)}
+								{@const st = status(v)}
+								<a
+									href={hrefOf(v)}
+									class="row"
+									class:on={selected?.id === v.id}
+									class:dim={v.state === 'dropped'}
+									aria-current={selected?.id === v.id ? 'true' : undefined}
+									{...NAV}
 								>
-								<CopyButton value={v.sha256} size="sm" />
-							</dd>
+									<KindTile kind={g.kind} hit={v.verdict?.classification === 'malicious'} />
+									<span class="tx">
+										{@render name(v)}
+										<span class="sub">{summaryLine(v, g.kind, highlights.get(v.id))}</span>
+									</span>
+									<span class="state">
+										{#if v.verdict?.classification}
+											<VerdictPill
+												classification={v.verdict.classification}
+												score={v.verdict.score ?? null}
+											/>
+										{:else if st}
+											{st}
+										{/if}
+									</span>
+									<span class="sz">{formatBytes(v.sizeBytes)}</span>
+								</a>
+							{/each}
+							{@render more_button(g.kind, g.files.length, cap)}
 						{/if}
-					</dl>
+					{/each}
 				</div>
+				{#if selected}
+					{@const k = kinds.get(selected.id) ?? kindOf(selected)}
+					<aside aria-label="Details">
+						{#key selected.id}
+							<ArtifactDetails
+								file={selected}
+								kind={k}
+								place={place.get(selected.id) ?? { folder: '', name: selected.name }}
+								highlights={highlights.get(selected.id)}
+								dimensions={dims.get(selected.id) ?? null}
+								status={status(selected)}
+								reportHref={reportHref(selected)}
+								closeHref={listHref}
+								siblings={k === 'image' ? siblings : null}
+								{pluginName}
+							/>
+						{/key}
+					</aside>
+				{/if}
 			</div>
 		</div>
 	{/if}
 </div>
+
+<style>
+	.artifacts {
+		--hair: color-mix(in srgb, var(--color-border) 60%, transparent);
+		container-type: inline-size;
+		margin-top: 12px;
+		font-size: 13px;
+		line-height: 18px;
+		color: var(--color-text-primary);
+	}
+	.artifacts :global(:is(button, a, input):focus-visible) {
+		outline: 2px solid var(--color-accent);
+		outline-offset: 1px;
+	}
+	.segs {
+		display: flex;
+		padding: 2px;
+		border-radius: 8px;
+		background: var(--color-bg-secondary);
+	}
+	.seg {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 30px;
+		height: 28px;
+		border-radius: 6px;
+		color: var(--color-text-secondary);
+	}
+	.seg:hover {
+		color: var(--color-text-primary);
+	}
+	.seg.on {
+		background: var(--color-bg-card);
+		color: var(--color-text-primary);
+	}
+	/* Rows keep their hover inset; the list is pulled out so tiles line up with the toolbar. */
+	.main {
+		min-width: 0;
+		margin: 0 -8px;
+		padding-bottom: 12px;
+	}
+	.none {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 20px 8px 12px;
+		color: var(--color-text-secondary);
+	}
+	.artifacts :global(.btn) {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		height: 32px;
+		padding: 0 12px;
+		border: 1px solid var(--color-border);
+		border-radius: 8px;
+		font-size: 12px;
+		font-weight: 500;
+		white-space: nowrap;
+		color: var(--color-text-primary);
+	}
+	.artifacts :global(.btn:hover) {
+		background: var(--color-bg-secondary);
+	}
+	.artifacts :global(.tool) {
+		display: inline-flex;
+		flex-shrink: 0;
+		align-items: center;
+		justify-content: center;
+		width: 32px;
+		height: 32px;
+		border-radius: 8px;
+		color: var(--color-text-secondary);
+	}
+	.artifacts :global(.tool:hover) {
+		background: var(--color-bg-secondary);
+		color: var(--color-text-primary);
+	}
+	.gh {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+		padding: 14px 8px 6px;
+		font-size: 12px;
+		font-weight: 600;
+	}
+	.gh span,
+	.sh {
+		font-weight: 400;
+		color: var(--color-text-secondary);
+		font-variant-numeric: tabular-nums;
+	}
+	.sh {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+		padding: 8px 8px 6px;
+		font-size: 12px;
+	}
+	.sh b {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-weight: 500;
+		color: var(--color-text-primary);
+	}
+	.row {
+		display: grid;
+		grid-template-columns: 28px minmax(0, 1fr) auto 72px;
+		align-items: center;
+		column-gap: 12px;
+		min-height: 44px;
+		padding: 4px 8px;
+		border-radius: 8px;
+	}
+	.row:hover,
+	.th:hover {
+		background: var(--color-bg-secondary);
+	}
+	.row.on,
+	.th.on {
+		background: var(--color-bg-card);
+	}
+	.row.dim {
+		opacity: 0.7;
+	}
+	.tx {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		min-width: 0;
+	}
+	.nm {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-weight: 500;
+	}
+	mark {
+		border-radius: 3px;
+		background: color-mix(in srgb, var(--color-accent) 28%, transparent);
+		color: inherit;
+	}
+	.sub {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 12px;
+		color: var(--color-text-secondary);
+	}
+	.state {
+		display: flex;
+		font-size: 12px;
+		color: var(--color-text-secondary);
+		white-space: nowrap;
+	}
+	.sz {
+		font-size: 12px;
+		text-align: right;
+		color: var(--color-text-secondary);
+		font-variant-numeric: tabular-nums;
+	}
+	.more {
+		height: 32px;
+		margin: 2px 0 0 4px;
+		padding: 0 8px;
+		border-radius: 8px;
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--color-text-secondary);
+	}
+	.more:hover {
+		background: var(--color-bg-secondary);
+		color: var(--color-text-primary);
+	}
+	.thumbs {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+		gap: 4px;
+		padding: 0 4px;
+	}
+	.th {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		padding: 6px 4px;
+		border-radius: 8px;
+		color: var(--color-text-secondary);
+	}
+	.th:hover,
+	.th.on {
+		color: var(--color-text-primary);
+	}
+	.pic {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 56px;
+		height: 56px;
+		padding: 4px;
+		border-radius: 8px;
+		background: var(--color-bg-secondary);
+	}
+	.th:hover .pic,
+	.th.on .pic {
+		background: var(--color-bg-primary);
+	}
+	.pic img,
+	.face img {
+		max-width: 100%;
+		max-height: 100%;
+		object-fit: contain;
+	}
+	.cap {
+		width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 11px;
+		line-height: 14px;
+		text-align: center;
+	}
+	.cards {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+		gap: 8px;
+		padding: 0 8px;
+	}
+	.card {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		overflow: hidden;
+		border-radius: 10px;
+	}
+	.card:hover {
+		background: var(--color-bg-secondary);
+	}
+	.card.on {
+		background: var(--color-bg-card);
+	}
+	.face {
+		position: relative;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		height: 88px;
+		padding: 12px;
+		border-radius: 10px;
+		background: var(--color-bg-secondary);
+	}
+	.ext {
+		position: absolute;
+		right: 8px;
+		bottom: 6px;
+		font-size: 10px;
+		font-weight: 600;
+		letter-spacing: 0.02em;
+		color: var(--color-text-secondary);
+	}
+	.meta {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		padding: 8px 10px 9px;
+	}
+	.meta .nm {
+		font-size: 12px;
+	}
+	.meta .sub {
+		font-size: 11px;
+	}
+	aside {
+		min-width: 0;
+	}
+	@container (min-width: 820px) {
+		.split {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) 360px;
+		}
+		.split .main {
+			margin-right: 16px;
+		}
+		aside {
+			border-left: 1px solid var(--hair);
+		}
+		aside > :global(*) {
+			position: sticky;
+			top: 0;
+		}
+	}
+	/* Too narrow for both: the picked file takes the list's place. */
+	@container (max-width: 819px) {
+		.split .main {
+			display: none;
+		}
+	}
+	@container (max-width: 640px) {
+		.row {
+			grid-template-columns: 28px minmax(0, 1fr) auto;
+		}
+		.row .sz {
+			display: none;
+		}
+	}
+</style>
