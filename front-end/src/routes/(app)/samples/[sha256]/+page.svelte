@@ -41,6 +41,7 @@
 	import AnalysisTab from '#lib/components/report/tabs/AnalysisTab.svelte';
 	import ArtifactsTab from '#lib/components/report/tabs/ArtifactsTab.svelte';
 	import IndicatorsTab from '#lib/components/report/tabs/IndicatorsTab.svelte';
+	import { sampleGraph } from '#lib/indicators/graph/model.ts';
 	import DetailsTab from '#lib/components/report/tabs/DetailsTab.svelte';
 	import PluginFilter from '#lib/components/report/PluginFilter.svelte';
 	import { TaskTreeFeed } from '#lib/artifacts/feed.svelte.ts';
@@ -298,6 +299,35 @@
 	);
 	const score = $derived(verdict === 'scored' ? (aggregate.score ?? null) : null);
 	const verdictLabel = $derived(verdictStateLabel(verdict, classification));
+
+	// The Indicators tab's graph: each indicator placed by the stage that reported it.
+	const indicatorGraphModel = $derived.by(() => {
+		const liveOf = (kind: string, value: string) =>
+			liveIndicators.get(`${kind}\u001f${value.trim().toLowerCase()}`) ??
+			liveIndicators.get(`${kind}\u001f${value.trim()}`);
+		return sampleGraph({
+			sha256: sample.sha256,
+			name: sampleName,
+			type: null,
+			magic: sample.file_type,
+			size: sample.file_size,
+			verdict: verdict === 'scored' ? classification : null,
+			score,
+			indicators: plugins.flatMap((p) =>
+				(p.report?.indicators ?? []).map((i) => {
+					const known = liveOf(i.kind, i.value);
+					return {
+						kind: i.kind,
+						value: i.value,
+						stage: stages.get(pluginKey(p)) ?? null,
+						context: i.context ?? null,
+						verdict: known?.verdict ?? null,
+						score: known?.score ?? null
+					};
+				})
+			)
+		});
+	});
 	const sampleName = $derived(
 		runTask?.target
 			? fileName(runTask.target)
@@ -1041,6 +1071,7 @@
 			indicatorSources={sources.indicators}
 			ttpSources={sources.ttps}
 			live={liveIndicators}
+			graph={indicatorGraphModel}
 		/>
 	{:else}
 		<DetailsTab
