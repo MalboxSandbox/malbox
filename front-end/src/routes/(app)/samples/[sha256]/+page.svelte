@@ -68,6 +68,9 @@
 		signals,
 		tabContent,
 		tabSources,
+		findingTabSources,
+		producerSources,
+		shownFindings,
 		uniqueTtps,
 		type PluginView,
 		type ReportSectionView,
@@ -384,7 +387,8 @@
 		params.delete('plugin');
 		params.delete('art');
 		params.delete('process');
-		params.delete('show');
+		// The plugin filter stays while moving within its tab.
+		if (id !== tab) params.delete('show');
 		if (id === 'overview') params.delete('tab');
 		else params.set('tab', id);
 		if (art !== null) params.set('art', String(art));
@@ -416,7 +420,32 @@
 	// ---- which plugins the open tab shows (`?show=`, cleared by tabHref) ----
 	const shown = $derived(parseShown(page.url.searchParams.get('show')));
 	const openSources = $derived(
-		isSectionTab(tab) ? tabSources(plugins, contents.get(tab) ?? { topics: [], failed: [] }) : []
+		isSectionTab(tab)
+			? tabSources(plugins, contents.get(tab) ?? { topics: [], failed: [] })
+			: tab === 'artifacts'
+				? producerSources(
+						artifactViews.map((v) => v.producedBy),
+						(name) => labels.get(name) ?? name
+					)
+				: tab === 'indicators'
+					? findingTabSources(plugins)
+					: []
+	);
+	/** The run's files the shown plugins made. */
+	const shownArtifactViews = $derived(
+		shown && tab === 'artifacts'
+			? artifactViews.filter((v) => v.producedBy !== null && shown.has(v.producedBy))
+			: artifactViews
+	);
+	/** The indicators and techniques the shown plugins reported. */
+	const shownIndicators = $derived(
+		shownFindings(aggregate.indicators, ttps, plugins, tab === 'indicators' ? shown : null)
+	);
+	/** Who reported each of them, among the shown plugins. */
+	const shownSources = $derived(
+		tab === 'indicators' && shown
+			? findingSources(plugins.filter((p) => shown.has(pluginKey(p))))
+			: sources
 	);
 	/** The open tab's content with only the shown plugins' results. */
 	const openContent = $derived.by<TabContent>(() => {
@@ -1051,7 +1080,7 @@
 		/>
 	{:else if tab === 'artifacts'}
 		<ArtifactsTab
-			views={artifactViews}
+			views={shownArtifactViews}
 			selected={selectedArtifact}
 			loading={runTaskId !== null && !runFeed.tree && !runFeed.error}
 			error={runTaskId === null ? 'Pick a run to see its files.' : runFeed.error}
@@ -1066,10 +1095,10 @@
 		/>
 	{:else if tab === 'indicators'}
 		<IndicatorsTab
-			indicators={aggregate.indicators}
-			{ttps}
-			indicatorSources={sources.indicators}
-			ttpSources={sources.ttps}
+			indicators={shownIndicators.indicators}
+			ttps={shownIndicators.ttps}
+			indicatorSources={shownSources.indicators}
+			ttpSources={shownSources.ttps}
 			live={liveIndicators}
 			graph={indicatorGraphModel}
 		/>

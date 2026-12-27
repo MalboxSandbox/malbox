@@ -363,6 +363,59 @@ export function sourcesByPlugin(sources: TabSource[]): { plugin: string; sources
 	return out;
 }
 
+/** The reports that gave indicators or techniques, for the Indicators tab's plugin filter. */
+export function findingTabSources(plugins: PluginView[]): TabSource[] {
+	const count = (p: PluginView) =>
+		(p.report?.indicators?.length ?? 0) + (p.report?.ttps?.length ?? 0);
+	return plugins
+		.filter((p) => count(p) > 0)
+		.map((p) => ({
+			key: pluginKey(p),
+			label: pluginLabel(p),
+			plugin: pluginDisplayName(p),
+			input: p.artifactLabel ?? null,
+			sections: count(p)
+		}));
+}
+
+/** The run's indicators and techniques that the `shown` reports gave; all of them for null. */
+export function shownFindings(
+	indicators: Indicator[],
+	ttps: Ttp[],
+	plugins: PluginView[],
+	shown: ReadonlySet<string> | null
+): { indicators: Indicator[]; ttps: Ttp[] } {
+	if (!shown) return { indicators, ttps };
+	const kept = plugins.filter((p) => shown.has(pluginKey(p)));
+	const values = new Set(
+		kept.flatMap((p) => (p.report?.indicators ?? []).map((i) => `${i.kind}\u001f${i.value}`))
+	);
+	const ids = new Set(kept.flatMap((p) => (p.report?.ttps ?? []).map((t) => t.id)));
+	return {
+		indicators: indicators.filter((i) => values.has(`${i.kind}\u001f${i.value}`)),
+		ttps: ttps.filter((t) => ids.has(t.id))
+	};
+}
+
+/**
+ * The plugins that made a run's files, for the Artifacts tab's plugin filter,
+ * keyed by plugin name; `producers` has each file's, null for none.
+ */
+export function producerSources(
+	producers: (string | null)[],
+	name: (plugin: string) => string
+): TabSource[] {
+	const counts = new Map<string, number>();
+	for (const p of producers) if (p) counts.set(p, (counts.get(p) ?? 0) + 1);
+	return [...counts].map(([key, n]) => ({
+		key,
+		label: name(key),
+		plugin: name(key),
+		input: null,
+		sections: n
+	}));
+}
+
 /**
  * The reports a `?show=` filter keeps: null for all of them, which is also
  * what an empty filter means.

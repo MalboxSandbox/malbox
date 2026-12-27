@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PluginReportView, TaskJob, TaskTree } from '#lib/api/types.ts';
+import type { Indicator, PluginReportView, TaskJob, TaskTree, Ttp } from '#lib/api/types.ts';
 import {
 	aiSummary,
 	flattenSections,
@@ -12,8 +12,12 @@ import {
 	sourcesByPlugin,
 	tabContent,
 	tabSources,
+	findingTabSources,
+	shownFindings,
+	producerSources,
 	toggleShown,
-	findingSources
+	findingSources,
+	type PluginView
 } from './model';
 import { groupByTactic, tacticOf } from './tactics';
 
@@ -622,5 +626,49 @@ describe('helpers', () => {
 			{ id: 'T9999', name: 'Unknown' }
 		]);
 		expect(groups.map((g) => g.tactic)).toEqual(['Execution', 'Impact', 'Other']);
+	});
+});
+
+describe('plugin filter on the Artifacts and Indicators tabs', () => {
+	const view = (name: string, indicators: { kind: string; value: string }[], ttps: string[]) =>
+		({
+			plugin_name: name,
+			synthesized: false,
+			artifacts: [],
+			report: {
+				plugin: { id: name, display_name: name.toUpperCase() },
+				indicators,
+				ttps: ttps.map((id) => ({ id, name: id }))
+			}
+		}) as unknown as PluginView;
+	const a = view('a', [{ kind: 'network.domain', value: 'x.example' }], ['T1012']);
+	const b = view('b', [{ kind: 'network.ipv4', value: '10.0.0.1' }], []);
+	const none = view('c', [], []);
+
+	it('lists the reports that gave indicators or techniques, with how many', () => {
+		expect(findingTabSources([a, b, none])).toEqual([
+			{ key: 'a', label: 'A', plugin: 'A', input: null, sections: 2 },
+			{ key: 'b', label: 'B', plugin: 'B', input: null, sections: 1 }
+		]);
+	});
+
+	it('keeps what the shown reports gave', () => {
+		const indicators = [
+			{ kind: 'network.domain', value: 'x.example' },
+			{ kind: 'network.ipv4', value: '10.0.0.1' }
+		] as Indicator[];
+		const ttps = [{ id: 'T1012', name: 'Query Registry' }] as Ttp[];
+		expect(shownFindings(indicators, ttps, [a, b], null)).toEqual({ indicators, ttps });
+		expect(shownFindings(indicators, ttps, [a, b], new Set(['b']))).toEqual({
+			indicators: [indicators[1]],
+			ttps: []
+		});
+	});
+
+	it('counts the files each plugin made', () => {
+		expect(producerSources(['x', null, 'y', 'x'], (n) => n.toUpperCase())).toEqual([
+			{ key: 'x', label: 'X', plugin: 'X', input: null, sections: 2 },
+			{ key: 'y', label: 'Y', plugin: 'Y', input: null, sections: 1 }
+		]);
 	});
 });
