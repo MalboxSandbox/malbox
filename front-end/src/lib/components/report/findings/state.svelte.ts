@@ -1,6 +1,11 @@
 import { getContext, setContext } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import type { FindingSet, FindingSetId, FindingView } from '#lib/report/findings/item.ts';
+import type {
+	FindingItem,
+	FindingSet,
+	FindingSetId,
+	FindingView
+} from '#lib/report/findings/item.ts';
 import type { ListState } from '#lib/report/findings/rows.ts';
 import type { SectionLoader } from '#lib/report/sectionLoader.svelte.ts';
 
@@ -48,10 +53,38 @@ export class FindingState implements ListState {
 /** The finding components of a tab, so that one can open a finding in another. */
 export class FindingLinks {
 	#requested = new SvelteMap<FindingSetId, string>();
+	#shown = new SvelteMap<FindingSetId, FindingItem[]>();
 	readonly loader: () => SectionLoader;
+	/** PIDs of the sample and what it started; empty when unknown. */
+	readonly sample: () => ReadonlySet<string>;
 
-	constructor(loader: () => SectionLoader) {
+	constructor(loader: () => SectionLoader, sample: () => ReadonlySet<string>) {
 		this.loader = loader;
+		this.sample = sample;
+	}
+
+	/** A component on the tab shows `set`; returns how to take it back. */
+	register(set: FindingSet): () => void {
+		this.#shown.set(set.id, set.items);
+		return () => {
+			if (this.#shown.get(set.id) === set.items) this.#shown.delete(set.id);
+		};
+	}
+
+	/**
+	 * The finding of `set` that `key` names, if a component shows it: its id,
+	 * what its row copies, or one word of that (a host, an address).
+	 */
+	find(set: FindingSetId, key: string): FindingItem | undefined {
+		const want = key.toLowerCase();
+		return this.#shown
+			.get(set)
+			?.find(
+				(i) =>
+					i.id.toLowerCase() === want ||
+					i.copy.toLowerCase() === want ||
+					i.copy.toLowerCase().split(' ').includes(want)
+			);
 	}
 
 	/** Asks component `set` to select `item` and come into view. */

@@ -8,6 +8,7 @@
 		type TabContent
 	} from '#lib/report/model.ts';
 	import { buildProcessGraph, processCount } from '#lib/report/processes.ts';
+	import { summary } from '#lib/report/timeline.ts';
 	import type { ProcessViewMode } from '#lib/report/processLayout.ts';
 	import type { SectionLoader } from '#lib/report/sectionLoader.svelte.ts';
 	import { isNeeded, type TopicFindings } from '#lib/report/findings/panels.ts';
@@ -36,7 +37,15 @@
 	}
 	let { content, loader, findings, emptyText, onOpenJobs }: Props = $props();
 
-	setFindingLinks(new FindingLinks(() => loader));
+	const sample = $derived(
+		[...findings.values()].find((f) => f.run)?.run?.sample ?? new Set<string>()
+	);
+	setFindingLinks(
+		new FindingLinks(
+			() => loader,
+			() => sample
+		)
+	);
 
 	/** Loads what a topic's finding component is made of. */
 	function loadTopic(id: string) {
@@ -74,7 +83,12 @@
 <!-- `root` is the top-level section the full content loads with. -->
 {#snippet section(s: ReportSectionView, level: number, root: ReportSectionView)}
 	{@const tree = s.blocks.find(isProcessTree)}
-	{@const count = tree?.nodes.length ? processCount(buildProcessGraph(tree.nodes)) : null}
+	{@const timeline = s.blocks.find((b) => b.type === 'timeline')}
+	{@const count = tree?.nodes.length
+		? processCount(buildProcessGraph(tree.nodes))
+		: timeline?.events.length
+			? summary(timeline.events)
+			: null}
 	{#snippet viewSwitch()}
 		<ViewSwitch
 			value={processViews.get(s.anchor) ?? 'graph'}
@@ -85,7 +99,7 @@
 		id={s.anchor}
 		title={s.title}
 		meta={count}
-		actions={count ? viewSwitch : undefined}
+		actions={tree?.nodes.length ? viewSwitch : undefined}
 		source={level === 1 ? s.source : null}
 		collapsible
 		collapsed={s.collapsed}

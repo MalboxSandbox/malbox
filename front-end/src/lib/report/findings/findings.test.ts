@@ -325,7 +325,7 @@ describe('tabFindings', () => {
 	it('waits for the full section, and gives way to its error', () => {
 		const outline = section({ blocks: [], omitted_blocks: 1 });
 		const { content, found } = find([outline]);
-		expect(found).toEqual({ set: null, loading: true, rest: [] });
+		expect(found).toMatchObject({ set: null, loading: true, rest: [] });
 		const view = content.topics[0].sections[0];
 		expect(isNeeded('filesystem', view)).toBe(true);
 		expect(isNeeded('filesystem', { ...view, collapsed: true })).toBe(false);

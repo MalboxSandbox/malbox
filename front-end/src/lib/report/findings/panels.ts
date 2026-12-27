@@ -35,6 +35,8 @@ export interface TopicFindings {
 	loading: boolean;
 	/** Sections, or the parts of them, that still show as they are; empty while loading. */
 	rest: ReportSectionView[];
+	/** Who did what in the run, which other blocks (the timeline) go by too. */
+	run?: RunInfo;
 }
 
 export interface FindingsInput {
@@ -223,11 +225,11 @@ export function tabFindings(input: FindingsInput): Map<string, TopicFindings> {
 		const set = sets[topic.id] ?? null;
 		const read = topics.get(topic.id);
 		if (!read) {
-			if (set) out.set(topic.id, { set, loading: false, rest: topic.sections });
+			if (set) out.set(topic.id, { set, loading: false, rest: topic.sections, run });
 			continue;
 		}
 		if (read.loading) {
-			out.set(topic.id, { set: null, loading: true, rest: [] });
+			out.set(topic.id, { set: null, loading: true, rest: [], run });
 			continue;
 		}
 		const rest = [...read.other];
@@ -249,7 +251,7 @@ export function tabFindings(input: FindingsInput): Map<string, TopicFindings> {
 		// In the plugin's order again.
 		const rank = new Map(topic.sections.map((s, i) => [s.anchor, i]));
 		rest.sort((a, b) => rank.get(a.anchor)! - rank.get(b.anchor)!);
-		out.set(topic.id, { set, loading: false, rest });
+		out.set(topic.id, { set, loading: false, rest, run });
 	}
 	return out;
 }

@@ -26,6 +26,9 @@
 	const links = getFindingLinks();
 	let root = $state<HTMLElement>();
 
+	// The timeline can open what it lists here.
+	$effect(() => links?.register(set));
+
 	$effect(() => {
 		// More of the report arrived and the open view is gone.
 		if (!set.views.includes(view.view)) view.view = set.views[0];
