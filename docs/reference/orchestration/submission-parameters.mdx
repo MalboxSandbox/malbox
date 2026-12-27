@@ -100,6 +100,17 @@ A rule matches when every `match` field it sets holds; `"match": {}` matches eve
 
 `plugins` replaces the task's plugin selection for a matching artifact, and `excluded_plugins` adds to the task's excluded plugins. A rescan's plugin list still wins. `detonate`, `plugins` and `excluded_plugins` only apply to analysed artifacts.
 
+A rule only narrows what happens to the artifacts it matches; the others still follow their plugin. To analyse only some artifacts, end the list with a rule for everything else:
+
+```json
+[
+  { "match": { "name": ["*.exe", "*.dll"] }, "action": "analyze" },
+  { "match": {}, "action": "store" }
+]
+```
+
+In the web UI, rules are under **Options → Extracted files** and read as *if*, *then*, *otherwise*. **Otherwise** sets that final rule, and **Add rule → Only analyze some files** starts the two rules above. A rule without a condition is left out. When you re-analyse a sample, each rule shows how many files of the open run it matches; rules on **Plugin asked for analysis** show no number, because the API does not report what the plugin asked for.
+
 When several parents lead to the same artifact, an analysis request is never withdrawn, and a `discard` never deletes content another parent stored. The artifact's `artifact_rule` field holds the index of the rule that decided it.
 
 ## Validation
