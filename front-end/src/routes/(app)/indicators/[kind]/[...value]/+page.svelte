@@ -3,7 +3,7 @@
 	import { kindLabel } from '#lib/indicators/kinds.ts';
 	import { indicatorHref, searchHref } from '#lib/search/query.ts';
 	import { shortHash } from '#lib/search/names.ts';
-	import { relativeTime, shortDate } from '#lib/search/time.ts';
+	import { relativeTime, relativeTimeInline, shortDate } from '#lib/search/time.ts';
 	import { openIndicatorMenu } from '#lib/search/menu.ts';
 	import { pivotTrail } from '#lib/search/history.svelte.ts';
 	import { TTP_KIND } from '#lib/search/relations.ts';
@@ -58,6 +58,38 @@
 	const sampleTotal = $derived(data.samples.total.value);
 	const totalPrefix = (t: { relation: string }) => (t.relation === 'gte' ? '≥' : '');
 	const relationCount = $derived(data.relations.reduce((n, g) => n + g.items.length, 0));
+	const unitLabel = (n: number) => `${data.relationUnit}${n === 1 ? '' : 's'}`;
+
+	const seenSummary = $derived.by(() => {
+		if (sampleTotal === 0) return 'Not seen in any sample yet.';
+		let line = `Seen in ${totalPrefix(data.samples.total)}${sampleTotal} ${sampleTotal === 1 ? 'sample' : 'samples'}`;
+		if (verdicts.malicious) line += ` (${verdicts.malicious} malicious)`;
+		const first = firstSeen ? shortDate(firstSeen) : null;
+		const last = lastSeen ? relativeTimeInline(lastSeen) : null;
+		if (first && first === last) line += `, on ${first}`;
+		else {
+			if (first) line += `, first seen ${first}`;
+			if (last) line += `, last seen ${last}`;
+		}
+		return `${line}.`;
+	});
+
+	const relationNote = $derived.by(() => {
+		const parts = [
+			data.relationUnit === 'sample'
+				? 'Other indicators reported in the same samples, by how many of them report each.'
+				: 'Other indicators reported in the same findings you can see, by how many of them report each.'
+		];
+		if (data.relationWindowDays) {
+			parts.push(`Counts cover the last ${data.relationWindowDays} days.`);
+		}
+		if (data.results.total.value > data.results.items.length) {
+			parts.push(
+				`ATT&CK techniques and custom indicators are counted in the ${_RELATION_RESULTS} most recent findings.`
+			);
+		}
+		return parts.join(' ');
+	});
 	const windowDays = $derived(data.histogram?.window_days ?? data.facets?.window_days ?? null);
 	const trail = $derived(pivotTrail.items.length > 1 ? pivotTrail.items : []);
 
@@ -196,16 +228,7 @@
 					{/if}
 				</div>
 				<p class="text-[13px] text-[var(--color-text-secondary)]">
-					{#if sampleTotal === 0}
-						Not seen in any sample yet.
-					{:else}
-						Seen in {totalPrefix(data.samples.total)}{sampleTotal}
-						{sampleTotal === 1 ? 'sample' : 'samples'}{#if verdicts.malicious}, {verdicts.malicious} of
-							them malicious{/if}.{#if firstSeen}
-							First seen {shortDate(firstSeen)}{/if}{#if lastSeen}, last seen {relativeTime(
-								lastSeen
-							).toLowerCase()}{/if}.
-					{/if}
+					{seenSummary}
 				</p>
 			</div>
 			<div class="flex gap-2">
@@ -327,9 +350,7 @@
 								<div
 									class="flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-secondary)]"
 								>
-									<span title={e.fetched_on}
-										>fetched {relativeTime(e.fetched_on).toLowerCase()}</span
-									>
+									<span title={e.fetched_on}>fetched {relativeTimeInline(e.fetched_on)}</span>
 									{#if e.stale}
 										<span
 											class="inline-flex h-5 items-center rounded-md bg-amber-500/15 px-1.5 font-medium text-amber-200"
@@ -486,10 +507,7 @@
 					No other indicators were reported alongside this one.
 				</p>
 			{:else}
-				<p class="px-2 text-xs text-[var(--color-text-secondary)]">
-					Other indicators reported in the same samples.{#if data.results.total.value > data.results.items.length}
-						Counts cover the {_RELATION_RESULTS} most recent findings.{/if}
-				</p>
+				<p class="px-2 text-xs text-[var(--color-text-secondary)]">{relationNote}</p>
 				<div class="grid grid-cols-[repeat(auto-fit,minmax(400px,1fr))] gap-x-10 gap-y-7 pt-2">
 					{#each data.relations as g (g.title)}
 						<section aria-label={g.title} class="flex min-w-0 flex-col gap-1.5">
@@ -505,7 +523,7 @@
 										class="flex h-10 items-center gap-2.5 pl-2 pr-1 text-[13px] transition-colors hover:bg-[var(--color-bg-secondary)]"
 									>
 										<span
-											class="inline-flex h-5 w-16 shrink-0 items-center justify-center truncate rounded-md bg-[var(--color-bg-card)] px-1 text-xs font-medium text-[var(--color-text-secondary)]"
+											class="inline-block h-5 w-[92px] shrink-0 truncate rounded-md bg-[var(--color-bg-card)] px-1.5 text-center text-xs font-medium leading-5 text-[var(--color-text-secondary)]"
 											title={item.kind}>{tagOf(item.kind)}</span
 										>
 										<a
@@ -515,11 +533,7 @@
 										>
 										<span
 											class="w-[84px] shrink-0 text-right text-xs tabular-nums text-[var(--color-text-secondary)]"
-											>{item.samples} {item.samples === 1 ? 'sample' : 'samples'}</span
-										>
-										<span
-											class="w-14 shrink-0 text-right text-xs text-[var(--color-text-secondary)]"
-											>{shortDate(item.first)}</span
+											>{item.count} {unitLabel(item.count)}</span
 										>
 										<button
 											type="button"

@@ -1,13 +1,12 @@
-import type { ResultHit } from '#lib/api/types.ts';
+import type { FacetBucket, ResultHit } from '#lib/api/types.ts';
+import { INDICATOR_CATEGORIES, kindCategory } from '#lib/indicators/kinds.ts';
 
-/** An indicator seen in the same samples as the one being looked at. */
+/** An indicator reported in the same samples as the one being looked at. */
 export interface RelatedIndicator {
 	kind: string;
 	value: string;
-	/** Distinct samples it appears in, among the results read. */
-	samples: number;
-	/** Earliest result timestamp it appears in (ISO). */
-	first: string;
+	/** Samples (or findings, when samples cannot be counted) reporting both. */
+	count: number;
 }
 
 export interface RelationGroup {
@@ -15,63 +14,83 @@ export interface RelationGroup {
 	items: RelatedIndicator[];
 }
 
+/** What relation counts count. */
+export type RelationUnit = 'sample' | 'finding';
+
 /** Pseudo-kind for ATT&CK technique ids, which results carry as `ttps`. */
 export const TTP_KIND = 'ttp';
 
-const GROUPS: { title: string; test: (kind: string) => boolean }[] = [
-	{ title: 'Network', test: (k) => k.startsWith('network.') },
-	{ title: 'Host', test: (k) => k.startsWith('host.') },
-	{ title: 'Files', test: (k) => k.startsWith('file.') || k.startsWith('hash.') },
-	{
-		title: 'Detections',
-		test: (k) => k.startsWith('detection.') || k.startsWith('attribution.') || k === TTP_KIND
-	}
-];
+/** Indicators listed per group. */
+export const RELATIONS_PER_GROUP = 8;
+
+const keyOf = (kind: string, value: string) => `${kind}|${value.toLowerCase()}`;
 
 /**
- * Indicators (and ATT&CK techniques) that share samples with `self`, grouped by
- * topic and ordered by how many samples they share. Built from result hits that
- * matched `self`, so counts cover only the results read.
+ * Indicators (and ATT&CK techniques) reported alongside `self`, grouped like
+ * the report's indicators and ordered by how many samples (or findings) they
+ * share; equal counts take turns between kinds, so one kind with many values
+ * (IP addresses, imports) does not hide the others. Kinds in `facets` take
+ * their counts from there, over every matching sample; the other kinds
+ * (techniques, custom kinds, fields whose facets could
+ * not be read) are counted in `hits`, which carry each finding's first
+ * indicators only.
  */
 export function relatedIndicators(
+	facets: Readonly<Record<string, FacetBucket[]>>,
 	hits: ResultHit[],
 	self: { kind: string; value: string },
-	perGroup = 8
+	unit: RelationUnit,
+	perGroup = RELATIONS_PER_GROUP
 ): RelationGroup[] {
-	const selfKey = `${self.kind}|${self.value.toLowerCase()}`;
-	const seen = new Map<string, { kind: string; value: string; shas: Set<string>; first: string }>();
-	const note = (kind: string, value: string, hit: ResultHit) => {
-		const key = `${kind}|${value.toLowerCase()}`;
-		if (key === selfKey) return;
-		const e = seen.get(key);
-		if (e) {
-			e.shas.add(hit.sha256);
-			if (hit.created < e.first) e.first = hit.created;
-		} else {
-			seen.set(key, { kind, value, shas: new Set([hit.sha256]), first: hit.created });
+	const selfKey = keyOf(self.kind, self.value);
+	const all: RelatedIndicator[] = [];
+	for (const [kind, buckets] of Object.entries(facets)) {
+		for (const b of buckets) {
+			if (keyOf(kind, b.value) !== selfKey) all.push({ kind, value: b.value, count: b.count });
 		}
+	}
+
+	const counted = new Map<string, { kind: string; value: string; in: Set<string | number> }>();
+	const note = (kind: string, value: string, hit: ResultHit) => {
+		const key = keyOf(kind, value);
+		if (key === selfKey) return;
+		const by = unit === 'sample' ? hit.sha256 : hit.id;
+		const e = counted.get(key);
+		if (e) e.in.add(by);
+		else counted.set(key, { kind, value, in: new Set([by]) });
 	};
 	for (const hit of hits) {
-		for (const ind of hit.indicators) note(ind.kind, ind.value, hit);
+		for (const ind of hit.indicators) {
+			if (!Object.hasOwn(facets, ind.kind)) note(ind.kind, ind.value, hit);
+		}
 		for (const t of hit.ttps) note(TTP_KIND, t, hit);
 	}
-	const all = [...seen.values()].map((e) => ({
-		kind: e.kind,
-		value: e.value,
-		samples: e.shas.size,
-		first: e.first
-	}));
+	for (const e of counted.values()) all.push({ kind: e.kind, value: e.value, count: e.in.size });
+
 	const out: RelationGroup[] = [];
-	const other: RelatedIndicator[] = [];
-	const buckets = GROUPS.map((g) => ({ title: g.title, items: [] as RelatedIndicator[] }));
-	for (const item of all) {
-		const i = GROUPS.findIndex((g) => g.test(item.kind));
-		(i >= 0 ? buckets[i].items : other).push(item);
-	}
-	for (const b of [...buckets, { title: 'Other', items: other }]) {
-		if (b.items.length === 0) continue;
-		b.items.sort((a, z) => z.samples - a.samples || a.value.localeCompare(z.value));
-		out.push({ title: b.title, items: b.items.slice(0, perGroup) });
+	for (const c of INDICATOR_CATEGORIES) {
+		const items = all.filter(
+			(i) => (i.kind === TTP_KIND ? 'detection' : kindCategory(i.kind)) === c.key
+		);
+		if (items.length === 0) continue;
+		items.sort(
+			(a, z) => z.count - a.count || a.kind.localeCompare(z.kind) || a.value.localeCompare(z.value)
+		);
+		// `turn`: rank among the items of the same kind and count.
+		const ranked: { item: RelatedIndicator; turn: number }[] = [];
+		for (const item of items) {
+			const prev = ranked.at(-1);
+			const same = prev && prev.item.kind === item.kind && prev.item.count === item.count;
+			ranked.push({ item, turn: same ? prev.turn + 1 : 0 });
+		}
+		ranked.sort(
+			(a, z) =>
+				z.item.count - a.item.count ||
+				a.turn - z.turn ||
+				a.item.kind.localeCompare(z.item.kind) ||
+				a.item.value.localeCompare(z.item.value)
+		);
+		out.push({ title: c.label, items: ranked.slice(0, perGroup).map((r) => r.item) });
 	}
 	return out;
 }

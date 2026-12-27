@@ -2,10 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { relatedIndicators } from './relations';
 import type { ResultHit } from '#lib/api/types.ts';
 
-function hit(sha256: string, created: string, indicators: [string, string][], ttps: string[] = []) {
+function hit(id: number, sha256: string, indicators: [string, string][], ttps: string[] = []) {
 	return {
+		id,
 		sha256,
-		created,
 		ttps,
 		indicators: indicators.map(([kind, value]) => ({ kind, value }))
 	} as unknown as ResultHit;
@@ -14,40 +14,78 @@ function hit(sha256: string, created: string, indicators: [string, string][], tt
 describe('relatedIndicators', () => {
 	const self = { kind: 'network.domain', value: 'cdn-update.net' };
 
-	it('groups co-occurring indicators by topic, counting distinct samples', () => {
+	it('groups like the report: imports apart from files, techniques with detections', () => {
 		const groups = relatedIndicators(
-			[
-				hit('a', '2026-11-29T00:00:00Z', [
-					['network.domain', 'CDN-update.net'],
-					['network.ipv4', '1.2.3.4'],
-					['host.mutex', 'M']
-				]),
-				hit('a', '2026-11-30T00:00:00Z', [['network.ipv4', '1.2.3.4']], ['T1055']),
-				hit('b', '2026-11-22T00:00:00Z', [
-					['network.ipv4', '1.2.3.4'],
-					['network.url', 'http://x'],
-					['crypto.wallet', 'w']
-				])
-			],
-			self
+			{
+				'network.domain': [
+					{ value: 'CDN-update.net', count: 3 },
+					{ value: 'api.ipify.org', count: 2 }
+				],
+				'file.pe.import': [{ value: 'kernel32.dll!LoadLibraryW', count: 3 }],
+				'file.name': [{ value: 'a.exe', count: 1 }],
+				'detection.av_label': [{ value: 'Win.Bulz', count: 1 }]
+			},
+			[hit(1, 'a', [], ['T1055'])],
+			self,
+			'sample'
 		);
-		expect(groups.map((g) => g.title)).toEqual(['Network', 'Host', 'Detections', 'Other']);
-		expect(groups[0].items[0]).toEqual({
-			kind: 'network.ipv4',
-			value: '1.2.3.4',
-			samples: 2,
-			first: '2026-11-22T00:00:00Z'
-		});
-		expect(groups[0].items.map((i) => i.value)).toEqual(['1.2.3.4', 'http://x']);
-		expect(groups[2].items[0]).toMatchObject({ kind: 'ttp', value: 'T1055', samples: 1 });
+		expect(groups.map((g) => [g.title, g.items.map((i) => i.value)])).toEqual([
+			['Network', ['api.ipify.org']],
+			['Files', ['a.exe']],
+			['Imports and exports', ['kernel32.dll!LoadLibraryW']],
+			['Detections', ['Win.Bulz', 'T1055']]
+		]);
 	});
 
-	it('caps each group', () => {
-		const many = hit(
-			'a',
-			'2026-11-29T00:00:00Z',
-			Array.from({ length: 12 }, (_, i) => ['network.ipv4', `10.0.0.${i}`] as [string, string])
+	it('counts kinds without facets in the hits, per sample or per finding', () => {
+		const hits = [
+			hit(
+				1,
+				'a',
+				[
+					['custom.mvid', 'm'],
+					['network.domain', 'skipped.example']
+				],
+				['T1055']
+			),
+			hit(2, 'a', [['custom.mvid', 'm']], ['T1055']),
+			hit(3, 'b', [['custom.mvid', 'm']])
+		];
+		const facets = { 'network.domain': [] };
+		const bySample = relatedIndicators(facets, hits, self, 'sample').flatMap((g) => g.items);
+		expect(bySample).toEqual([
+			{ kind: 'ttp', value: 'T1055', count: 1 },
+			{ kind: 'custom.mvid', value: 'm', count: 2 }
+		]);
+		const byFinding = relatedIndicators(facets, hits, self, 'finding').flatMap((g) => g.items);
+		expect(byFinding.map((i) => i.count)).toEqual([2, 3]);
+	});
+
+	it('orders by count and caps each group', () => {
+		const buckets = Array.from({ length: 12 }, (_, i) => ({ value: `10.0.0.${i}`, count: i }));
+		const [network] = relatedIndicators({ 'network.ipv4': buckets }, [], self, 'sample', 5);
+		expect(network.items.map((i) => i.count)).toEqual([11, 10, 9, 8, 7]);
+	});
+
+	it('takes turns between kinds on equal counts', () => {
+		const one = (...values: string[]) => values.map((value) => ({ value, count: 1 }));
+		const [network] = relatedIndicators(
+			{
+				'network.ipv4': one('1.1.1.1', '2.2.2.2', '3.3.3.3'),
+				'network.domain': one('a.example', 'b.example'),
+				'network.url': [...one('http://u'), { value: 'http://top', count: 2 }]
+			},
+			[],
+			self,
+			'sample',
+			5
 		);
-		expect(relatedIndicators([many], self, 5)[0].items).toHaveLength(5);
+		expect(network.items.map((i) => i.value)).toEqual([
+			'http://top',
+			'a.example',
+			'1.1.1.1',
+			'http://u',
+			'b.example'
+		]);
 	});
 });

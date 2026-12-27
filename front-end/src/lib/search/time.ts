@@ -18,3 +18,9 @@ export function relativeTime(iso: string, now: Date = new Date()): string {
 	if (mins < 24 * 60) return `${Math.floor(mins / 60)}h ago`;
 	return shortDate(iso, now);
 }
+
+/** `relativeTime` for the middle of a sentence: `just now`, `12m ago`, `29 Nov`. */
+export function relativeTimeInline(iso: string, now: Date = new Date()): string {
+	const label = relativeTime(iso, now);
+	return label === 'Just now' ? 'just now' : label;
+}
