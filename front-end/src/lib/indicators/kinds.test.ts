@@ -17,11 +17,18 @@ describe('indicator kinds', () => {
 
 	it('categorizes kinds', () => {
 		expect(kindCategory('host.file_path')).toBe('filesystem');
+		expect(kindCategory('file.name')).toBe('filesystem');
+		expect(kindCategory('file.pe.import')).toBe('symbol');
+		expect(kindCategory('file.pe.export')).toBe('symbol');
+		expect(kindCategory('file.pe.imphash')).toBe('hash');
+		expect(kindCategory('file.cert.subject')).toBe('certificate');
+		expect(kindCategory('host.mutex')).toBe('system');
 		expect(kindCategory('custom.x')).toBe('other');
 	});
 
 	it('labels kinds', () => {
 		expect(kindLabel('file.pe.imphash')).toBe('pe imphash');
 		expect(kindLabel('custom.foo')).toBe('foo');
+		expect(kindLabel('host.registry_key')).toBe('registry key');
 	});
 });

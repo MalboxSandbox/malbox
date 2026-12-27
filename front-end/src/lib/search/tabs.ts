@@ -1,5 +1,5 @@
 import type { SearchFieldInfo, SearchIndex } from '#lib/api/types.ts';
-import { kindLabel } from '#lib/indicators/kinds.ts';
+import { INDICATOR_CATEGORIES, kindCategory, kindLabel } from '#lib/indicators/kinds.ts';
 import { isComparison, type Filter } from './query';
 
 export const INDICES: readonly SearchIndex[] = ['samples', 'tasks', 'results'];
@@ -65,14 +65,11 @@ export const PRELOADED_INDICATORS = [
 ];
 
 /** Indicator kinds grouped by topic for the filter rail. */
-export const INDICATOR_GROUPS: { title: string; test: (kind: string) => boolean }[] = [
-	{ title: 'Network', test: (k) => k.startsWith('network.') },
-	{ title: 'Host', test: (k) => k.startsWith('host.') },
-	{ title: 'Files and hashes', test: (k) => k.startsWith('file.') || k.startsWith('hash.') },
-	{ title: 'Detections', test: (k) => k.startsWith('detection.') },
-	{ title: 'Attribution', test: (k) => k.startsWith('attribution.') },
-	{ title: 'Other', test: () => true }
-];
+export const INDICATOR_GROUPS: { title: string; test: (kind: string) => boolean }[] =
+	INDICATOR_CATEGORIES.map((c) => ({
+		title: c.label,
+		test: (kind) => kindCategory(kind) === c.key
+	}));
 
 /** Regular fields the rail shows with counts: facetable, not indicators, verdict first. */
 export function railFacetFields(fields: SearchFieldInfo[]): string[] {
