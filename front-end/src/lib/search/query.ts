@@ -206,9 +206,12 @@ export function indicatorQuery(
 		.join(' OR ');
 }
 
-/** Whether a kind has an indicator page: an ontology kind or an ATT&CK technique. */
+/** A plugin's own kind: `custom.<name>`, dotted segments of `[a-z0-9_]`. */
+const CUSTOM_KIND = /^custom\.[a-z0-9_]+(\.[a-z0-9_]+)*$/;
+
+/** Whether a kind has an indicator page: an ontology kind, a custom kind or an ATT&CK technique. */
 export function isPivotKind(kind: string): boolean {
-	return kind === 'ttp' || KIND_SET.has(kind);
+	return kind === 'ttp' || KIND_SET.has(kind) || CUSTOM_KIND.test(kind);
 }
 
 /**

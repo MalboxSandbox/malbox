@@ -3,6 +3,7 @@ import {
 	appendClause,
 	buildQuery,
 	clause,
+	isPivotKind,
 	detectHash,
 	detectIndicator,
 	facetQuery,
@@ -187,5 +188,16 @@ describe('indicatorQuery', () => {
 		const hashesOnly = new Set(['md5', 'sha1', 'sha256', 'sha512']);
 		expect(indicatorQuery('hash.md5', 'ab', 'samples', hashesOnly)).toBe('md5:"ab"');
 		expect(indicatorQuery('network.domain', 'x.net', 'samples', hashesOnly)).toBe('');
+	});
+});
+
+describe('isPivotKind', () => {
+	it('accepts ontology, custom and ATT&CK kinds only', () => {
+		expect(isPivotKind('file.pe.import')).toBe(true);
+		expect(isPivotKind('custom.dotnet.mvid')).toBe(true);
+		expect(isPivotKind('ttp')).toBe(true);
+		expect(isPivotKind('custom.')).toBe(false);
+		expect(isPivotKind('custom.Bad')).toBe(false);
+		expect(isPivotKind('file.unknown')).toBe(false);
 	});
 });
