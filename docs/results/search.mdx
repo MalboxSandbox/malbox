@@ -55,7 +55,12 @@ A banner appears while the index is being rebuilt (results may be incomplete) or
 
 ### Indicator pages
 
-Each [indicator](/reference/plugins/results#indicator), such as a domain, IP address, or mutex, has its own page. It shows how many samples and findings contain the indicator, how many of those samples are malicious or suspicious, when it was first and last seen, and the samples seen per day. Its tabs list the samples, the findings, and **Relations**: other indicators reported in the same samples, grouped into network, host, file, and detection indicators.
+Each [indicator](/reference/plugins/results#indicator), such as a domain, IP address, or mutex, has its own page. It shows how many samples and findings contain the indicator, how many of those samples are malicious or suspicious, when it was first and last seen, and the samples seen per day. Its tabs are **Relations**, **Graph**, **Samples**, and **Findings**.
+
+- **Relations** lists other indicators reported in the same samples, grouped like the report's **Indicators** tab, with how many of those samples report each one. Counts come from every sample that reports the indicator, not only the most recent ones. ATT&CK techniques and custom indicators are counted in the 100 most recent findings.
+- **Graph** draws the indicator with the samples that report it, the indicator connectors' answers, and related indicators. Expand a node to show its own links, or open its page.
+
+Custom indicator kinds (`custom.<name>`) have indicator pages too.
 
 To open an indicator page, pick an indicator in the top bar's suggestions, or right-click an indicator on a sample page and choose **Open indicator page**. The same menu's **Search samples with it** opens a sample search for that indicator, such as `network.domain:"evil.example"`.
 
