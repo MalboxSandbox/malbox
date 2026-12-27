@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
 	defaultConfig,
 	emptyRule,
+	inertRules,
 	parseEnv,
 	toArtifactRule,
 	toSubmissionFields,
 	toSubmissionParams,
-	withOnlyMatching,
 	type MachineTarget,
 	type SubmissionConfig
 } from './config.ts';
@@ -115,6 +115,27 @@ describe('toSubmissionParams', () => {
 		});
 	});
 
+	it('leaves out rules without a condition', () => {
+		const open = { ...emptyRule(), action: 'discard' as const };
+		const exe = { ...open, name: ['*.exe'] };
+		expect(toSubmissionParams(config({ artifactRules: [open, exe] }))).toEqual({
+			artifact_rules: [{ match: { name: ['*.exe'] }, action: 'discard' }]
+		});
+		expect(toSubmissionParams(config({ artifactRules: [open] }))).toEqual({});
+	});
+
+	it('sends what happens to files no rule matches as a final catch-all rule', () => {
+		const exe = { ...emptyRule(), name: ['*.exe'] };
+		const otherFiles = { action: 'store' as const, detonate: 'auto' as const };
+		expect(toSubmissionParams(config({ artifactRules: [exe], otherFiles }))).toEqual({
+			artifact_rules: [{ match: { name: ['*.exe'] } }, { match: {}, action: 'store' }]
+		});
+		const neverRun = { action: 'plugin' as const, detonate: 'never' as const };
+		expect(toSubmissionParams(config({ detonate: 'never', otherFiles: neverRun }))).toEqual({
+			detonate: 'never'
+		});
+	});
+
 	it('sends plugin settings, passwords and limits', () => {
 		expect(
 			toSubmissionParams(
@@ -164,6 +185,13 @@ describe('toArtifactRule', () => {
 		expect(toArtifactRule(rule, false)).toEqual({ match, action: 'analyze', plugins: ['yara'] });
 	});
 
+	it('sends several file types as one pattern', () => {
+		const types = ['code/.*', 'document/pdf(/.*)?'];
+		expect(toArtifactRule({ ...emptyRule(), types }, true)).toEqual({
+			match: { type: 'code/.*|document/pdf(/.*)?' }
+		});
+	});
+
 	it('drops what only applies to analysed files from a discard rule', () => {
 		const rule = { ...emptyRule(), action: 'discard' as const, detonate: 'never' as const };
 		expect(toArtifactRule({ ...rule, plugins: ['yara'] }, true)).toEqual({
@@ -173,19 +201,26 @@ describe('toArtifactRule', () => {
 	});
 });
 
-describe('withOnlyMatching', () => {
-	const neverRule = { ...emptyRule(), detonate: 'never' as const };
-	const picked = { ...emptyRule(), name: ['*.exe'], detonate: 'submission' as const };
+describe('inertRules', () => {
+	const exe = { ...emptyRule(), name: ['*.exe'] };
+	const store = { ...emptyRule(), name: ['*.png'], action: 'store' as const };
 
-	it('adds a rule for the globs and one catch-all after it', () => {
-		const discard = { ...emptyRule(), name: ['*.png'], action: 'discard' as const };
-		expect(withOnlyMatching([discard], ['*.exe'])).toEqual([discard, picked, neverRule]);
+	it('flags trailing rules that leave their files to the plugin', () => {
+		expect(inertRules(config({ artifactRules: [exe] }))).toEqual(new Set([0]));
+		expect(inertRules(config({ artifactRules: [store, exe, exe] }))).toEqual(new Set([1, 2]));
+		expect(inertRules(config({ artifactRules: [exe, emptyRule()] }))).toEqual(new Set([0]));
 	});
 
-	it('keeps a single catch-all when one ends the list already', () => {
-		const once = withOnlyMatching([], ['*.exe']);
-		const dll = { ...picked, name: ['*.dll'] };
-		expect(withOnlyMatching(once, ['*.dll'])).toEqual([picked, dll, neverRule]);
+	it('spares a rule that keeps its files from a later rule or from files no rule matches', () => {
+		expect(inertRules(config({ artifactRules: [exe, store] }))).toEqual(new Set());
+		const otherFiles = { action: 'store' as const, detonate: 'auto' as const };
+		expect(inertRules(config({ artifactRules: [exe], otherFiles }))).toEqual(new Set());
+	});
+
+	it('counts detonation only when the sample may run', () => {
+		const run = { ...exe, detonate: 'submission' as const };
+		expect(inertRules(config({ artifactRules: [run] }))).toEqual(new Set());
+		expect(inertRules(config({ detonate: 'never', artifactRules: [run] }))).toEqual(new Set([0]));
 	});
 });
 

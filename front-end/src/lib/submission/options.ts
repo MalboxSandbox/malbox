@@ -4,11 +4,13 @@ import {
 	defaultConfig,
 	emptyRule,
 	matchesEverything,
+	otherFilesRule,
 	parseEnv,
 	type ArtifactRuleConfig,
 	type PluginParamValue,
 	type SubmissionConfig
 } from './config.ts';
+import { describeConditions } from './rules.ts';
 
 export type SectionId = 'environment' | 'plugins' | 'files' | 'analysis' | 'details';
 
@@ -23,6 +25,8 @@ export const SECTIONS: { id: SectionId; label: string }[] = [
 export interface Choice {
 	value: string;
 	label: string;
+	/** A line under the label. */
+	description?: string;
 	group?: string;
 }
 
@@ -426,12 +430,28 @@ export function changes(c: SubmissionConfig): Change[] {
 			text: `${name}: off`,
 			reset: (x) => setPluginEnabled(x, kind, name, true)
 		}));
-	const rules: Change[] = c.artifactRules.map((r, i) => ({
-		id: `rule:${i}`,
-		section: 'files',
-		text: `Artifact rule ${i + 1}: ${describeRule(r)}`,
-		reset: (x) => ({ ...x, artifactRules: x.artifactRules.toSpliced(i, 1) })
-	}));
+	const rules: Change[] = c.artifactRules.flatMap((r, i) =>
+		matchesEverything(r)
+			? []
+			: [
+					{
+						id: `rule:${i}`,
+						section: 'files' as const,
+						text: `Rule ${i + 1}: ${describeRule(r)}`,
+						reset: (x) => ({ ...x, artifactRules: x.artifactRules.toSpliced(i, 1) })
+					}
+				]
+	);
+	const other: Change[] = otherFilesRule(c)
+		? [
+				{
+					id: 'otherFiles',
+					section: 'files',
+					text: `All other files: ${describeEffect({ ...emptyRule(), ...c.otherFiles })}`,
+					reset: (x) => ({ ...x, otherFiles: DEFAULTS.otherFiles })
+				}
+			]
+		: [];
 	const settings: Change[] = Object.entries(c.pluginParams).flatMap(([plugin, params]) =>
 		Object.entries(params).map(([name, value]) => ({
 			id: `${plugin}.${name}`,
@@ -449,6 +469,7 @@ export function changes(c: SubmissionConfig): Change[] {
 		...settings,
 		...own('files'),
 		...rules,
+		...other,
 		...own('analysis'),
 		...own('details')
 	];
@@ -469,33 +490,25 @@ export const PRESETS: Preset[] = [
 		config: {
 			...DEFAULTS,
 			deepScan: true,
-			artifactRules: [{ ...emptyRule(), detonate: 'profile' }]
+			otherFiles: { action: 'plugin', detonate: 'profile' }
 		}
 	}
 ];
 
 const DETONATE_TEXT: Record<ArtifactRuleConfig['detonate'], string> = {
 	auto: '',
-	profile: 'profile',
+	profile: 'run when a profile matches',
 	submission: 'run with submission settings',
-	never: 'never'
+	never: 'never run'
 };
 
-/** A rule in a few words, for example `*.png → discard` or `memdump → analyze with yara`. */
+/** A rule in a few words, for example `*.png → discard` or `Memory dump → analyze with yara`. */
 export function describeRule(r: ArtifactRuleConfig): string {
-	const what = matchesEverything(r)
-		? 'everything'
-		: [
-				r.relation.join(', '),
-				r.source.length > 0 ? `from ${r.source.join(', ')}` : '',
-				r.name.join(', '),
-				r.type.trim() && `type ${r.type.trim()}`,
-				r.maxDepth !== null ? `depth ≤ ${r.maxDepth}` : '',
-				r.maxSize !== null ? `≤ ${r.maxSize} bytes` : '',
-				r.requested === null ? '' : r.requested ? 'plugin asked' : 'plugin did not ask'
-			]
-				.filter(Boolean)
-				.join(' ');
+	return `${describeConditions(r)} → ${describeEffect(r)}`;
+}
+
+/** What a rule does with its files in a few words, for example `analyze with yara`. */
+function describeEffect(r: ArtifactRuleConfig): string {
 	const analysed = analysesMatches(r);
 	const does = [
 		r.action === 'plugin' ? '' : r.action,
@@ -505,7 +518,7 @@ export function describeRule(r: ArtifactRuleConfig): string {
 	]
 		.filter(Boolean)
 		.join(' ');
-	return `${what} → ${does || 'plugin decides'}`;
+	return does || 'plugin decides';
 }
 
 /** The preset the options equal, or null when they are the user's own mix. */

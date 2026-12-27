@@ -132,15 +132,28 @@ describe('changes', () => {
 			action: 'analyze' as const,
 			plugins: ['yara']
 		};
-		const neverRule = { ...emptyRule(), detonate: 'never' as const };
-		const c = { ...defaultConfig(), artifactRules: [discard, dump, neverRule] };
+		const small = { ...emptyRule(), maxSize: 2048, detonate: 'never' as const };
+		const c = { ...defaultConfig(), artifactRules: [discard, dump, small, emptyRule()] };
 		expect(texts(c)).toEqual([
-			'Artifact rule 1: *.png → discard',
-			'Artifact rule 2: memdump → analyze with yara',
-			'Artifact rule 3: everything → never'
+			'Rule 1: *.png → discard',
+			'Rule 2: Memory dump → analyze with yara',
+			'Rule 3: up to 2 KB → never run'
 		]);
 		const second = changes(c).find((x) => x.id === 'rule:1');
-		expect(second?.reset(c).artifactRules).toEqual([discard, neverRule]);
+		expect(second?.reset(c).artifactRules).toEqual([discard, small, emptyRule()]);
+	});
+
+	it('lists what happens to files no rule matches when it changes something', () => {
+		const store = {
+			...defaultConfig(),
+			otherFiles: { action: 'store' as const, detonate: 'auto' as const }
+		};
+		expect(texts(store)).toEqual(['All other files: store']);
+		expect(changes(store)[0].reset(store)).toEqual(defaultConfig());
+		const neverRun = { action: 'plugin' as const, detonate: 'never' as const };
+		expect(texts({ ...defaultConfig(), detonate: 'never', otherFiles: neverRun })).toEqual([
+			'Run the sample: Never'
+		]);
 	});
 
 	it('leaves out settings that have no effect', () => {

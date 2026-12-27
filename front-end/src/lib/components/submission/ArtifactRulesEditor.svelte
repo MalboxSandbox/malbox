@@ -1,293 +1,289 @@
 <script lang="ts">
-	import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from '@lucide/svelte';
-	import type { ArtifactAction, ChildDetonate } from '#lib/api/types.ts';
+	import { tick } from 'svelte';
+	import { GripVerticalIcon, PlusIcon, Trash2Icon } from '@lucide/svelte';
 	import {
-		RULE_RELATIONS,
-		analysesMatches,
-		emptyRule,
-		withOnlyMatching,
+		inertRules,
+		matchesEverything,
 		type ArtifactRuleConfig,
-		type RuleRelation
+		type SubmissionConfig
 	} from '#lib/submission/config.ts';
-	import type { Choice } from '#lib/submission/options.ts';
-	import ListInput from './ListInput.svelte';
-	import SelectMenu from './SelectMenu.svelte';
+	import {
+		CONDITIONS,
+		RULE_STARTS,
+		hasCondition,
+		moveRule,
+		ruleCounts,
+		withRuleStart,
+		type Condition,
+		type FoundFile,
+		type RuleStart
+	} from '#lib/submission/rules.ts';
+	import FieldPopover from './FieldPopover.svelte';
+	import RuleCondition from './RuleCondition.svelte';
+	import RuleEffect from './RuleEffect.svelte';
 
+	/** The rules for extracted files, as `if … then …, otherwise …`. */
 	interface Props {
-		rules: ArtifactRuleConfig[];
+		config: SubmissionConfig;
 		/** Whether the sample may detonate; detonation choices are hidden otherwise. */
 		runs: boolean;
-		/** Plugin names, suggested for the source and plugin fields. */
+		/** Plugin names to choose from. */
 		plugins: string[];
-		onchange: (rules: ArtifactRuleConfig[]) => void;
+		/** What an earlier run found: each rule then says how many of its files it matches. */
+		run?: { id: number; files: FoundFile[] };
+		onchange: (config: SubmissionConfig) => void;
 	}
 
-	let { rules, runs, plugins, onchange }: Props = $props();
+	let { config, runs, plugins, run, onchange }: Props = $props();
 
-	let onlyMatching = $state<string[]>([]);
+	const rules = $derived(config.artifactRules);
+	const inert = $derived(inertRules(config));
+	const counts = $derived(run && rules.length > 0 ? ruleCounts(rules, run.files) : null);
+	const starts = $derived(RULE_STARTS.filter((s) => runs || !s.runs));
 
-	const ACTIONS: { value: ArtifactAction; label: string }[] = [
-		{ value: 'plugin', label: 'Plugin decides' },
-		{ value: 'analyze', label: 'Analyze' },
-		{ value: 'store', label: 'Store' },
-		{ value: 'discard', label: 'Discard' }
-	];
-	const DETONATE: Choice[] = [
-		{ value: 'auto', label: 'Automatic' },
-		{ value: 'profile', label: 'When a profile matches' },
-		{ value: 'submission', label: 'With submission settings' },
-		{ value: 'never', label: 'Never' }
-	];
-	const REQUESTED: Choice[] = [
-		{ value: '', label: 'Any' },
-		{ value: 'true', label: 'Plugin asked' },
-		{ value: 'false', label: 'Plugin did not ask' }
-	];
+	/** The open panel: `<rule>:<condition>`, `<rule>:add`, `<rule>:plugins` or `add`. */
+	let opened = $state<string | null>(null);
+	const panel = (key: string) => ({
+		open: opened === key,
+		// A panel that opened in place of this one stays open.
+		onopenchange: (open: boolean) => {
+			if (open) opened = key;
+			else if (opened === key) opened = null;
+		}
+	});
 
-	const INPUT =
-		'h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] px-3 text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-secondary)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)] max-md:h-11 md:w-75';
-	const ICON_BUTTON =
-		'flex size-8 items-center justify-center rounded-md text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-card)] hover:text-[var(--color-text-primary)] disabled:pointer-events-none disabled:opacity-40';
-	const LABEL = 'text-sm text-[var(--color-text-primary)]';
+	const setRules = (artifactRules: ArtifactRuleConfig[]) => onchange({ ...config, artifactRules });
 
 	function update(i: number, patch: Partial<ArtifactRuleConfig>) {
-		onchange(rules.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+		setRules(rules.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 	}
 
-	function move(i: number, by: number) {
-		const j = i + by;
-		if (j < 0 || j >= rules.length) return;
-		onchange(rules.map((r, k) => (k === i ? rules[j] : k === j ? rules[i] : r)));
+	/** A condition just added has no value yet; it shows while its panel is open. */
+	const conditionsOf = (rule: ArtifactRuleConfig, i: number) =>
+		CONDITIONS.filter((c) => hasCondition(rule, c.id) || opened === `${i}:${c.id}`);
+
+	function addCondition(i: number, condition: Condition) {
+		update(i, condition.start);
+		opened = `${i}:${condition.id}`;
 	}
 
-	function toggleRelation(i: number, relation: RuleRelation) {
-		const current = rules[i].relation;
-		update(i, {
-			relation: current.includes(relation)
-				? current.filter((r) => r !== relation)
-				: RULE_RELATIONS.filter((r) => r === relation || current.includes(r))
-		});
+	function begin(start: RuleStart) {
+		const i = rules.length;
+		onchange(withRuleStart(config, start));
+		opened = `${i}:${start.first ?? 'add'}`;
 	}
 
-	function numberOrNull(e: Event & { currentTarget: HTMLInputElement }): number | null {
-		const n = e.currentTarget.valueAsNumber;
-		return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+	function remove(i: number) {
+		opened = null;
+		setRules(rules.toSpliced(i, 1));
 	}
 
-	function addOnlyMatching() {
-		if (onlyMatching.length === 0) return;
-		onchange(withOnlyMatching(rules, onlyMatching));
-		onlyMatching = [];
+	// ---- reordering ----
+	let list: HTMLElement | undefined = $state();
+	let dragging = $state<number | null>(null);
+
+	const rowOf = (i: number) => list?.querySelector(`[data-rule="${i}"]`)?.getBoundingClientRect();
+
+	function startDrag(e: PointerEvent & { currentTarget: HTMLElement }, i: number) {
+		if (e.button !== 0) return;
+		e.currentTarget.setPointerCapture(e.pointerId);
+		opened = null;
+		dragging = i;
 	}
 
-	const known = (entry: string) => plugins.length === 0 || plugins.includes(entry);
+	function drag(e: PointerEvent) {
+		if (dragging === null) return;
+		const middle = (box: DOMRect) => box.top + box.height / 2;
+		const above = rowOf(dragging - 1);
+		const below = rowOf(dragging + 1);
+		const to =
+			below && e.clientY > middle(below)
+				? dragging + 1
+				: above && e.clientY < middle(above)
+					? dragging - 1
+					: null;
+		if (to === null) return;
+		setRules(moveRule(rules, dragging, to));
+		dragging = to;
+	}
+
+	async function moveByKey(e: KeyboardEvent, i: number) {
+		if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+		e.preventDefault();
+		const to = i + (e.key === 'ArrowUp' ? -1 : 1);
+		if (to < 0 || to >= rules.length) return;
+		setRules(moveRule(rules, i, to));
+		await tick();
+		list?.querySelector<HTMLElement>(`[data-rule="${to}"] [data-grip]`)?.focus();
+	}
+
+	const files = (n: number | null) => (n === null ? '' : n === 1 ? '1 file' : `${n} files`);
+
+	const FOCUS = 'focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]';
+	const ICON_BUTTON =
+		'flex h-8 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-card)] hover:text-[var(--color-text-primary)] max-md:size-11';
+	const MENU_ITEM = `flex w-full items-center justify-between gap-4 rounded-md px-2.5 text-left transition-colors hover:bg-[var(--color-bg-card)] focus-visible:bg-[var(--color-bg-card)] focus-visible:outline-none`;
+	// On a phone the buttons of a line go under its first word.
+	const ROW =
+		'grid grid-cols-[4.25rem_minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 py-2.5 max-md:grid-cols-[minmax(0,1fr)_auto]';
+	const WORD = 'text-sm leading-8 text-[var(--color-text-secondary)] max-md:leading-11';
+	const LINE = 'flex min-w-0 flex-wrap items-center gap-1.5 max-md:col-span-2 max-md:col-start-1';
+	const COUNT = 'text-xs font-medium whitespace-nowrap text-[var(--color-text-secondary)]';
 </script>
 
-<h4 class="mt-5 mb-1 text-xs font-medium text-[var(--color-text-secondary)]">Artifact rules</h4>
-<p class="mb-3 text-xs text-[var(--color-text-secondary)]">
-	Rules are tried top to bottom for every file a plugin extracts, drops or outputs; the first rule
-	whose conditions all hold decides. Files no rule matches follow the plugin's choice.
-</p>
+<h4
+	class="mt-3 flex justify-between gap-4 text-xs font-medium text-[var(--color-text-secondary)] md:pr-16"
+>
+	Rules
+	{#if counts && run}<span class="max-md:pr-24">In run #{run.id}</span>{/if}
+</h4>
 
-{#if runs}
-	<div class="flex min-h-13 items-center gap-2 py-2 max-md:flex-wrap">
-		<div class="min-w-0 flex-1">
-			<div class={LABEL}>Only run files matching</div>
-			<div class="text-xs text-[var(--color-text-secondary)]">
-				Adds a rule running them with the submission's settings, and one running nothing else.
-			</div>
-		</div>
-		<ListInput
-			label="Only run files matching"
-			values={onlyMatching}
-			placeholder="*.exe"
-			commas
-			onchange={(v) => (onlyMatching = v)}
-		/>
-		<button
-			type="button"
-			onclick={addOnlyMatching}
-			disabled={onlyMatching.length === 0}
-			class="h-9 rounded-lg border border-[var(--color-border)] px-3 text-sm text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-card)] disabled:opacity-50"
+<div
+	bind:this={list}
+	class="divide-y divide-[var(--color-border)]/60 border-b border-[var(--color-border)]/60"
+>
+	{#each rules as rule, i (i)}
+		{@const of = `rule ${i + 1}`}
+		{@const unused = CONDITIONS.filter((c) => !hasCondition(rule, c.id))}
+		<section
+			aria-label="Rule {i + 1}"
+			data-rule={i}
+			class="{ROW} {dragging === i ? 'rounded-lg bg-[var(--color-bg-card)]' : ''}"
 		>
-			Add
-		</button>
-	</div>
-{/if}
-
-{#each rules as rule, i (i)}
-	{@const analysed = analysesMatches(rule)}
-	<section
-		aria-label="Artifact rule {i + 1}"
-		class="my-3 space-y-3 rounded-xl border border-[var(--color-border)] p-3"
-	>
-		<div class="flex items-center gap-1">
-			<h5 class="flex-1 text-sm font-semibold text-[var(--color-text-primary)]">Rule {i + 1}</h5>
-			<button
-				type="button"
-				aria-label="Move rule {i + 1} up"
-				class={ICON_BUTTON}
-				disabled={i === 0}
-				onclick={() => move(i, -1)}><ArrowUpIcon class="size-4" /></button
-			>
-			<button
-				type="button"
-				aria-label="Move rule {i + 1} down"
-				class={ICON_BUTTON}
-				disabled={i === rules.length - 1}
-				onclick={() => move(i, 1)}><ArrowDownIcon class="size-4" /></button
-			>
-			<button
-				type="button"
-				aria-label="Remove rule {i + 1}"
-				class={ICON_BUTTON}
-				onclick={() => onchange(rules.toSpliced(i, 1))}><Trash2Icon class="size-4" /></button
-			>
-		</div>
-
-		<div>
-			<div class="{LABEL} mb-1">Relation</div>
-			<div class="flex flex-wrap gap-1" role="group" aria-label="Relation of rule {i + 1}">
-				{#each RULE_RELATIONS as relation (relation)}
-					<button
-						type="button"
-						aria-pressed={rule.relation.includes(relation)}
-						onclick={() => toggleRelation(i, relation)}
-						class="h-7 rounded-md border px-2.5 text-xs transition-colors
-							{rule.relation.includes(relation)
-							? 'border-[var(--color-accent)] bg-[var(--color-tab-active)] text-[var(--color-text-primary)]'
-							: 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
-					>
-						{relation}
-					</button>
-				{/each}
-			</div>
-		</div>
-
-		<div class="grid grid-cols-1 gap-x-4 gap-y-2 md:grid-cols-[auto_1fr] md:items-center">
-			<span class={LABEL}>Name</span>
-			<ListInput
-				label="Name patterns of rule {i + 1}"
-				values={rule.name}
-				placeholder="*.exe"
-				commas
-				onchange={(name) => update(i, { name })}
-			/>
-			<span class={LABEL}>Emitted by</span>
-			<ListInput
-				label="Source plugins of rule {i + 1}"
-				values={rule.source}
-				placeholder="Plugin name"
-				commas
-				onchange={(source) => update(i, { source })}
-			/>
-			<span class={LABEL}>Type</span>
-			<input
-				type="text"
-				aria-label="Type regex of rule {i + 1}"
-				placeholder="executable/windows/.*"
-				value={rule.type}
-				oninput={(e) => update(i, { type: e.currentTarget.value })}
-				class={INPUT}
-			/>
-			<span class={LABEL}>Depth at most</span>
-			<input
-				type="number"
-				min="1"
-				step="1"
-				aria-label="Maximum depth of rule {i + 1}"
-				placeholder="Any"
-				value={rule.maxDepth ?? ''}
-				onchange={(e) => update(i, { maxDepth: numberOrNull(e) })}
-				class={INPUT}
-			/>
-			<span class={LABEL}>Size at most (bytes)</span>
-			<input
-				type="number"
-				min="0"
-				step="1"
-				aria-label="Maximum size of rule {i + 1}"
-				placeholder="Any"
-				value={rule.maxSize ?? ''}
-				onchange={(e) => update(i, { maxSize: numberOrNull(e) })}
-				class={INPUT}
-			/>
-			<span class={LABEL}>Plugin's choice</span>
-			<SelectMenu
-				label="Plugin's choice of rule {i + 1}"
-				choices={REQUESTED}
-				value={rule.requested === null ? '' : String(rule.requested)}
-				dim={rule.requested === null}
-				class="w-full md:w-75"
-				onchange={(v) => update(i, { requested: v === '' ? null : v === 'true' })}
-			/>
-		</div>
-
-		<div class="flex items-center gap-2 max-md:flex-wrap">
-			<span class="{LABEL} flex-1">Then</span>
-			<div
-				role="radiogroup"
-				aria-label="Action of rule {i + 1}"
-				class="flex gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] p-0.5 max-md:w-full"
-			>
-				{#each ACTIONS as a (a.value)}
-					<button
-						type="button"
-						role="radio"
-						aria-checked={rule.action === a.value}
-						onclick={() => update(i, { action: a.value })}
-						class="h-7.5 rounded-md px-3 text-sm whitespace-nowrap transition-colors max-md:h-10 max-md:flex-1 max-md:px-1
-							{rule.action === a.value
-							? 'bg-[var(--color-tab-active)] text-[var(--color-text-primary)]'
-							: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
-					>
-						{a.label}
-					</button>
-				{/each}
-			</div>
-		</div>
-
-		{#if analysed}
-			<div class="grid grid-cols-1 gap-x-4 gap-y-2 md:grid-cols-[auto_1fr] md:items-center">
-				{#if runs}
-					<span class={LABEL}>Run it</span>
-					<SelectMenu
-						label="Detonation of rule {i + 1}"
-						choices={DETONATE}
-						value={rule.detonate}
-						dim={rule.detonate === 'auto'}
-						class="w-full md:w-75"
-						onchange={(v) => update(i, { detonate: v as ChildDetonate })}
+			<span class={WORD}>{i === 0 ? 'If' : 'Else if'}</span>
+			<div class="{LINE} max-md:row-start-2">
+				{#each conditionsOf(rule, i) as condition (condition.id)}
+					<RuleCondition
+						{condition}
+						{rule}
+						{of}
+						{plugins}
+						{...panel(`${i}:${condition.id}`)}
+						onchange={(patch) => update(i, patch)}
 					/>
+				{:else}
+					<span class="text-sm text-[var(--color-text-secondary)]"
+						>No condition yet, so this rule is left out</span
+					>
+				{/each}
+				{#if unused.length > 0}
+					<FieldPopover
+						icon
+						label="Add a condition to {of}"
+						triggerClass={ICON_BUTTON}
+						width="w-70"
+						{...panel(`${i}:add`)}
+					>
+						{#snippet trigger()}<PlusIcon class="size-4" />{/snippet}
+						<div data-first class="p-1">
+							{#each unused as condition (condition.id)}
+								<button
+									type="button"
+									onclick={() => addCondition(i, condition)}
+									class="{MENU_ITEM} min-h-8 max-md:min-h-11"
+								>
+									{condition.label}
+									<span class="text-xs whitespace-nowrap text-[var(--color-text-secondary)]">
+										{condition.example}
+									</span>
+								</button>
+							{/each}
+						</div>
+					</FieldPopover>
 				{/if}
-				<span class={LABEL}>Only these plugins</span>
-				<ListInput
-					label="Plugins of rule {i + 1}"
-					values={rule.plugins ?? []}
-					placeholder="Task's plugins"
-					commas
-					accepts={known}
-					onchange={(v) => update(i, { plugins: v.length > 0 ? v : null })}
-				/>
-				<span class={LABEL}>Skip plugins</span>
-				<ListInput
-					label="Excluded plugins of rule {i + 1}"
-					values={rule.excludedPlugins}
-					placeholder="Plugin name"
-					commas
-					accepts={known}
-					onchange={(excludedPlugins) => update(i, { excludedPlugins })}
+			</div>
+			<div class="flex items-center self-start max-md:col-start-2 max-md:row-start-1">
+				{#if counts && !matchesEverything(rule)}
+					<span class="{COUNT} mr-2">{files(counts.rules[i])}</span>
+				{/if}
+				<button
+					type="button"
+					data-grip
+					aria-label="Move rule {i + 1}"
+					title="Drag, or use the arrow keys, to reorder"
+					onpointerdown={(e) => startDrag(e, i)}
+					onpointermove={drag}
+					onpointerup={() => (dragging = null)}
+					onpointercancel={() => (dragging = null)}
+					onkeydown={(e) => moveByKey(e, i)}
+					class="{ICON_BUTTON} {FOCUS} cursor-grab touch-none active:cursor-grabbing"
+				>
+					<GripVerticalIcon class="size-3.5" />
+				</button>
+				<button
+					type="button"
+					aria-label="Remove rule {i + 1}"
+					title="Remove"
+					onclick={() => remove(i)}
+					class="{ICON_BUTTON} {FOCUS}"
+				>
+					<Trash2Icon class="size-3.5" />
+				</button>
+			</div>
+			<span class="{WORD} max-md:row-start-3">then</span>
+			<div class="{LINE} md:col-span-2 max-md:row-start-4">
+				<RuleEffect
+					effect={rule}
+					{of}
+					{runs}
+					{plugins}
+					{...panel(`${i}:plugins`)}
+					onchange={(patch) => update(i, patch)}
 				/>
 			</div>
+			{#if inert.has(i)}
+				<p class="text-xs text-amber-300 md:col-span-2 md:col-start-2 max-md:col-span-2">
+					Changes nothing: files without a rule are treated the same.
+				</p>
+			{/if}
+		</section>
+	{/each}
+
+	<section aria-label="All other files" class={ROW}>
+		<span class={WORD}>{rules.length > 0 ? 'Otherwise' : 'All files'}</span>
+		<div class="{LINE} max-md:row-start-2">
+			<RuleEffect
+				effect={config.otherFiles}
+				of="all other files"
+				{runs}
+				onchange={({ action, detonate }) =>
+					onchange({
+						...config,
+						otherFiles: {
+							action: action ?? config.otherFiles.action,
+							detonate: detonate ?? config.otherFiles.detonate
+						}
+					})}
+			/>
+		</div>
+		{#if counts}
+			<span
+				class="{COUNT} mr-16 leading-8 max-md:col-start-2 max-md:row-start-1 max-md:mr-24 max-md:leading-11"
+			>
+				{files(counts.other)}
+			</span>
 		{/if}
 	</section>
-{/each}
+</div>
 
-<button
-	type="button"
-	onclick={() => onchange([...rules, emptyRule()])}
-	class="mt-1 flex h-9 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-sm text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-card)]"
+<FieldPopover
+	label="Add a rule"
+	triggerClass="mt-2 -ml-2 inline-flex h-8 items-center gap-1.5 rounded-lg pr-2.5 pl-2 text-sm font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-card)] hover:text-[var(--color-text-primary)] max-md:h-11"
+	width="w-65"
+	{...panel('add')}
 >
-	<PlusIcon class="size-4" />
-	Add rule
-</button>
+	{#snippet trigger()}
+		<PlusIcon class="size-3.5" />
+		Add rule
+	{/snippet}
+	<div data-first class="p-1">
+		{#each starts as start (start.id)}
+			<button type="button" onclick={() => begin(start)} class="{MENU_ITEM} py-1.5">
+				<span>
+					{start.label}
+					<span class="block text-xs text-[var(--color-text-secondary)]">{start.description}</span>
+				</span>
+			</button>
+		{/each}
+	</div>
+</FieldPopover>

@@ -10,9 +10,10 @@
 		TagIcon,
 		XIcon
 	} from '@lucide/svelte';
-	import type { GuestPluginInfo, HostPluginInfo } from '#lib/api/types.ts';
+	import type { GuestPluginInfo, HostPluginInfo, TaskTree } from '#lib/api/types.ts';
 	import { loadCatalog, type SubmissionCatalog } from '#lib/submission/catalog.ts';
 	import { type MachineTarget, type SubmissionConfig } from '#lib/submission/config.ts';
+	import { foundFiles } from '#lib/submission/rules.ts';
 	import {
 		OPTIONS,
 		PRESETS,
@@ -38,6 +39,8 @@
 		config: SubmissionConfig;
 		submitLabel: string;
 		disabled?: boolean;
+		/** The run being repeated: artifact rules say how many of its files they match. */
+		lastRun?: TaskTree | null;
 		/** Called on every edit: closing the dialog keeps the options. */
 		onchange: (config: SubmissionConfig) => void;
 		onsubmit: () => void;
@@ -49,6 +52,7 @@
 		config,
 		submitLabel,
 		disabled = false,
+		lastRun = null,
 		onchange,
 		onsubmit,
 		onclose
@@ -166,6 +170,12 @@
 	const hostRows = $derived(catalog.plugins.host.map((p) => pluginRow('host', p)));
 	const guestsOn = $derived(
 		(config.target?.guestPlugins ?? []).filter((p) => !config.excludedGuest.includes(p)).length
+	);
+	const pluginNames = $derived(
+		[...catalog.plugins.host, ...catalog.plugins.guest].map((p) => p.name)
+	);
+	const lastRunFiles = $derived(
+		lastRun ? { id: lastRun.task_id, files: foundFiles(lastRun) } : undefined
 	);
 	const openPlugin = $derived(
 		section === 'plugins' && !query.trim()
@@ -410,18 +420,20 @@
 					<h3 class="mb-2 text-lg font-semibold">
 						{SECTIONS.find((s) => s.id === section)?.label}
 					</h3>
+					{#if section === 'files'}
+						<ArtifactRulesEditor
+							{config}
+							{runs}
+							plugins={pluginNames}
+							run={lastRunFiles}
+							{onchange}
+						/>
+						<h4 class={HEADING}>Settings</h4>
+					{/if}
 					{#each grouped( options.filter((o) => o.section === section && o.applies(config)), (o) => o.group ?? '' ) as group (group.name)}
 						{#if group.name}<h4 class={HEADING}>{group.name}</h4>{/if}
 						{@render rows(group.options)}
 					{/each}
-					{#if section === 'files'}
-						<ArtifactRulesEditor
-							rules={config.artifactRules}
-							{runs}
-							plugins={[...catalog.plugins.host, ...catalog.plugins.guest].map((p) => p.name)}
-							onchange={(artifactRules) => onchange({ ...config, artifactRules })}
-						/>
-					{/if}
 				{/if}
 			</div>
 		</div>

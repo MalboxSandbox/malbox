@@ -43,8 +43,8 @@ export interface ArtifactRuleConfig {
 	relation: RuleRelation[];
 	source: string[];
 	name: string[];
-	/** Regular expression over the artifact type; '' for any. */
-	type: string;
+	/** Regular expressions over the artifact type; one has to match. */
+	types: string[];
 	maxDepth: number | null;
 	/** Bytes. */
 	maxSize: number | null;
@@ -62,7 +62,7 @@ export function emptyRule(): ArtifactRuleConfig {
 		relation: [],
 		source: [],
 		name: [],
-		type: '',
+		types: [],
 		maxDepth: null,
 		maxSize: null,
 		requested: null,
@@ -78,18 +78,17 @@ export function analysesMatches(r: ArtifactRuleConfig): boolean {
 	return r.action !== 'store' && r.action !== 'discard';
 }
 
-/** Whether a rule matches every artifact. */
+/** Whether a rule has no condition. Such a rule is unfinished and is not sent. */
 export function matchesEverything(r: ArtifactRuleConfig): boolean {
 	return Object.keys(toArtifactMatch(r)).length === 0;
 }
 
 function toArtifactMatch(r: ArtifactRuleConfig): ArtifactMatch {
-	const type = r.type.trim();
 	return {
 		...(r.relation.length > 0 && { relation: r.relation }),
 		...(r.source.length > 0 && { source: r.source }),
 		...(r.name.length > 0 && { name: r.name }),
-		...(type && { type }),
+		...(r.types.length > 0 && { type: r.types.join('|') }),
 		...(r.maxDepth !== null && { max_depth: r.maxDepth }),
 		...(r.maxSize !== null && { max_size: r.maxSize }),
 		...(r.requested !== null && { requested: r.requested })
@@ -112,21 +111,36 @@ export function toArtifactRule(r: ArtifactRuleConfig, runs: boolean): ArtifactRu
 	};
 }
 
+/** What happens to the files a rule matches. */
+export type RuleEffect = Pick<ArtifactRuleConfig, 'action' | 'detonate'>;
+
+/** A sent rule that changes nothing: its files are treated as if no rule matched them. */
+const leavesToPlugin = (r: ArtifactRule) => Object.keys(r).length === 1;
+
 /**
- * `rules` plus a rule running files whose name matches `globs` with the
- * submission's settings, and a final rule running nothing else (unless the
- * last rule already is one).
+ * The final rule `otherFiles` is sent as, matching everything; null when it
+ * leaves those files to the plugin, which is what happens without a rule.
  */
-export function withOnlyMatching(
-	rules: ArtifactRuleConfig[],
-	globs: string[]
-): ArtifactRuleConfig[] {
-	const last = rules.at(-1);
-	const hasCatchAll = last !== undefined && matchesEverything(last) && last.detonate === 'never';
-	const picked: ArtifactRuleConfig = { ...emptyRule(), name: globs, detonate: 'submission' };
-	const rest = hasCatchAll ? rules.slice(0, -1) : rules;
-	const catchAll = hasCatchAll ? last : { ...emptyRule(), detonate: 'never' as const };
-	return [...rest, picked, catchAll];
+export function otherFilesRule(c: SubmissionConfig): ArtifactRule | null {
+	const rule = toArtifactRule({ ...emptyRule(), ...c.otherFiles }, c.detonate !== 'never');
+	return leavesToPlugin(rule) ? null : rule;
+}
+
+/**
+ * Indexes of the rules that change nothing: they leave the files they match
+ * to the plugin, and so would every rule after them and `otherFiles`. Rules
+ * without a condition are not among them.
+ */
+export function inertRules(c: SubmissionConfig): Set<number> {
+	const inert = new Set<number>();
+	if (otherFilesRule(c) !== null) return inert;
+	const runs = c.detonate !== 'never';
+	for (let i = c.artifactRules.length - 1; i >= 0; i--) {
+		if (matchesEverything(c.artifactRules[i])) continue;
+		if (!leavesToPlugin(toArtifactRule(c.artifactRules[i], runs))) break;
+		inert.add(i);
+	}
+	return inert;
 }
 
 /** The options of one submission. Nullable fields are "let the server decide". */
@@ -150,6 +164,8 @@ export interface SubmissionConfig {
 	pluginParams: Record<string, Record<string, PluginParamValue>>;
 	/** Ordered rules for child artifacts; the first match decides. */
 	artifactRules: ArtifactRuleConfig[];
+	/** What happens to child artifacts no rule matches; sent as a final rule matching everything. */
+	otherFiles: RuleEffect;
 	maxDetonations: number | null;
 	passwords: string[];
 	detonateAlone: boolean;
@@ -177,6 +193,7 @@ export function defaultConfig(): SubmissionConfig {
 		excludedGuest: [],
 		pluginParams: {},
 		artifactRules: [],
+		otherFiles: { action: 'plugin', detonate: 'auto' },
 		maxDetonations: null,
 		passwords: [],
 		detonateAlone: false,
@@ -203,6 +220,11 @@ export function toSubmissionParams(c: SubmissionConfig): SubmissionParams {
 	const env = Object.fromEntries(c.env.map(parseEnv).filter((e) => e !== null));
 	const cwd = c.cwd.trim();
 	const fn = c.packageFunction.trim();
+	const other = otherFilesRule(c);
+	const rules = [
+		...c.artifactRules.filter((r) => !matchesEverything(r)).map((r) => toArtifactRule(r, runs)),
+		...(other ? [other] : [])
+	];
 	const detonation: SubmissionParams['detonation'] = runs
 		? {
 				...(c.package && { package: c.package }),
@@ -214,9 +236,7 @@ export function toSubmissionParams(c: SubmissionConfig): SubmissionParams {
 		: {};
 	return {
 		...(c.detonate !== 'auto' && { detonate: c.detonate }),
-		...(c.artifactRules.length > 0 && {
-			artifact_rules: c.artifactRules.map((r) => toArtifactRule(r, runs))
-		}),
+		...(rules.length > 0 && { artifact_rules: rules }),
 		...(runs && c.maxDetonations !== null && { max_detonations: c.maxDetonations }),
 		...(runs && c.detonateAlone && { detonate_alone: true }),
 		...(c.deepScan && { deep_scan: true }),

@@ -8,10 +8,19 @@
 		/** Whether a comma ends an entry, as Enter does. */
 		commas?: boolean;
 		accepts?: (entry: string) => boolean;
+		class?: string;
 		onchange: (values: string[]) => void;
 	}
 
-	let { label, values, placeholder, commas = false, accepts, onchange }: Props = $props();
+	let {
+		label,
+		values,
+		placeholder,
+		commas = false,
+		accepts,
+		class: className = 'w-full md:w-75',
+		onchange
+	}: Props = $props();
 
 	let draft = $state('');
 	let invalid = $state(false);
@@ -38,7 +47,7 @@
 </script>
 
 <div
-	class="flex min-h-9 w-full flex-wrap items-center gap-1 rounded-lg border bg-[var(--color-bg-tertiary)] p-1 transition-colors focus-within:ring-1 max-md:min-h-11 md:w-75
+	class="flex min-h-9 flex-wrap items-center gap-1 rounded-lg border bg-[var(--color-bg-tertiary)] p-1 transition-colors focus-within:ring-1 max-md:min-h-11 {className}
 		{invalid
 		? 'border-[var(--color-error)] focus-within:ring-[var(--color-error)]'
 		: 'border-[var(--color-border)] focus-within:border-[var(--color-accent)] focus-within:ring-[var(--color-accent)]'}"

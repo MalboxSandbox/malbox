@@ -4,6 +4,7 @@
 	import type { SubmissionConfig } from '#lib/submission/config.ts';
 	import type { Option } from '#lib/submission/options.ts';
 	import ListInput from './ListInput.svelte';
+	import Segments from './Segments.svelte';
 	import SelectMenu from './SelectMenu.svelte';
 	import Switch from './Switch.svelte';
 
@@ -55,26 +56,12 @@
 		{#if control}
 			{@render control()}
 		{:else if option.control.kind === 'segments'}
-			<div
-				role="radiogroup"
-				aria-label={option.label}
-				class="flex gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] p-0.5 max-md:w-full"
-			>
-				{#each option.control.choices as c (c.value)}
-					<button
-						type="button"
-						role="radio"
-						aria-checked={value === c.value}
-						onclick={() => set(c.value)}
-						class="h-7.5 rounded-md px-3 text-sm whitespace-nowrap transition-colors max-md:h-10 max-md:flex-1 max-md:px-1
-							{value === c.value
-							? 'bg-[var(--color-tab-active)] text-[var(--color-text-primary)]'
-							: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
-					>
-						{c.label}
-					</button>
-				{/each}
-			</div>
+			<Segments
+				label={option.label}
+				choices={option.control.choices}
+				value={String(value)}
+				onchange={set}
+			/>
 		{:else if option.control.kind === 'select'}
 			<SelectMenu
 				label={option.label}

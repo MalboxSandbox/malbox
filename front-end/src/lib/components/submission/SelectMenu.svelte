@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { createSelect } from '@melt-ui/svelte';
 	import { CheckIcon, ChevronDownIcon } from '@lucide/svelte';
 	import type { Choice } from '#lib/submission/options.ts';
+	import { RULE_TOKEN } from './ruleToken.ts';
 
 	interface Props {
 		label: string;
@@ -11,6 +13,8 @@
 		/** Dims the text while the value is the default. */
 		dim?: boolean;
 		disabled?: boolean;
+		/** As wide as its text, for use within a line. */
+		compact?: boolean;
 		/** Shown when no choice has `value`. */
 		placeholder?: string;
 		class?: string;
@@ -23,8 +27,9 @@
 		onchange,
 		dim = false,
 		disabled = false,
+		compact = false,
 		placeholder = '',
-		class: className = 'w-full md:w-56'
+		class: className = compact ? 'max-w-full' : 'w-full md:w-56'
 	}: Props = $props();
 
 	const {
@@ -35,7 +40,11 @@
 		portal: null,
 		preventScroll: false,
 		forceVisible: true,
-		positioning: { placement: 'bottom-end', strategy: 'fixed', gutter: 4 },
+		positioning: {
+			placement: untrack(() => compact) ? 'bottom-start' : 'bottom-end',
+			strategy: 'fixed',
+			gutter: 4
+		},
 		onSelectedChange: ({ curr, next }) => {
 			if (next && next.value !== value) onchange(next.value);
 			return next ?? curr;
@@ -65,8 +74,10 @@
 		type="button"
 		{disabled}
 		aria-label={label}
-		class="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] pl-3 pr-2.5 text-sm transition-colors hover:border-[var(--color-text-secondary)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] disabled:pointer-events-none disabled:opacity-60 max-md:h-11
-			{dim ? 'text-[var(--color-text-secondary)]' : 'text-[var(--color-text-primary)]'}"
+		class="focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] disabled:pointer-events-none disabled:opacity-60
+			{compact
+			? `${RULE_TOKEN} max-w-full`
+			: `flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] pl-3 pr-2.5 text-sm transition-colors hover:border-[var(--color-text-secondary)] max-md:h-11 ${dim ? 'text-[var(--color-text-secondary)]' : 'text-[var(--color-text-primary)]'}`}"
 	>
 		<span class="truncate">{current?.label ?? placeholder}</span>
 		<ChevronDownIcon class="size-3.5 shrink-0 text-[var(--color-text-secondary)]" />
@@ -75,7 +86,7 @@
 		<div
 			use:menu
 			{...$menu}
-			class="z-10 max-h-72 min-w-56 overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-1 text-sm text-[var(--color-text-primary)] shadow-lg shadow-black/25 focus:outline-none"
+			class="z-10 max-h-72 max-w-80 min-w-56 overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-1 text-sm text-[var(--color-text-primary)] shadow-lg shadow-black/25 focus:outline-none"
 		>
 			{#each groups as group (group.name)}
 				{#if group.name}
@@ -87,9 +98,17 @@
 					<div
 						use:option
 						{...$option({ value: c.value, label: c.label })}
-						class="flex min-h-8 cursor-pointer items-center justify-between gap-4 rounded-md px-2.5 focus:outline-none data-[highlighted]:bg-[var(--color-bg-card)] max-md:min-h-11"
+						class="flex min-h-8 cursor-pointer items-center justify-between gap-4 rounded-md px-2.5 focus:outline-none data-[highlighted]:bg-[var(--color-bg-card)] max-md:min-h-11 {c.description
+							? 'py-1.5'
+							: ''}"
 					>
-						<span>{c.label}</span>
+						<span>
+							{c.label}
+							{#if c.description}
+								<span class="block text-xs text-[var(--color-text-secondary)]">{c.description}</span
+								>
+							{/if}
+						</span>
 						{#if c.value === value}<CheckIcon class="size-3.5 shrink-0" />{/if}
 					</div>
 				{/each}

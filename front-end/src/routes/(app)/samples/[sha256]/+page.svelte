@@ -909,6 +909,7 @@
 				open={rescanOpen}
 				config={rescanConfig}
 				submitLabel="Re-analyze"
+				lastRun={runTree}
 				disabled={rescanning}
 				onchange={(c) => (rescanConfig = c)}
 				onsubmit={handleRescan}
