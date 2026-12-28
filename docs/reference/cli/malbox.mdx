@@ -119,6 +119,37 @@ malbox task submit archive.zip --password infected --param host-archive-extracto
 malbox task submit kit.zip --pick '*.exe'
 ```
 
+#### Ingest samples from MalwareBazaar
+
+The `back-end/scripts/ingest-malwarebazaar.py` script in the Malbox repository selects samples on [MalwareBazaar](https://bazaar.abuse.ch), downloads and unpacks each one, and submits it with `malbox task submit`. It needs Python 3 and an abuse.ch Auth-Key from [auth.abuse.ch](https://auth.abuse.ch/), read from `MALWAREBAZAAR_AUTH_KEY` or a file passed with `--auth-key-file`. Archives that use AES encryption also need 7-Zip (`7z`, `7za` or `7zz`) on the `PATH`.
+
+```bash
+export MALWAREBAZAAR_AUTH_KEY=...
+back-end/scripts/ingest-malwarebazaar.py --tag Mirai --limit 20
+back-end/scripts/ingest-malwarebazaar.py --signature AgentTesla --require-type exe --max-size 5000000 -- --timeout 120 --priority 2
+back-end/scripts/ingest-malwarebazaar.py --recent --dry-run
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--tag`, `--signature`, `--file-type`, `--yara-rule`, `--hash` | - | Select samples by MalwareBazaar tag, malware family, file type, YARA rule name, or MD5, SHA-1 or SHA-256 (each repeatable). Samples matching any selector are candidates, newest first. |
+| `--recent` | `false` | Select the latest 100 MalwareBazaar additions |
+| `--require-tag`, `--require-type` | - | Keep only samples carrying every given tag, or of one of the given file types (repeatable) |
+| `--max-size` | - | Largest sample size in bytes |
+| `--since` | - | Keep only samples first seen on or after this day (`YYYY-MM-DD`, UTC) |
+| `-n`, `--limit` | `10` | Most samples to ingest |
+| `--dry-run` | `false` | List the selected samples without downloading or submitting them |
+| `--task-tag` | - | Extra task tag (repeatable). Every task is tagged `malwarebazaar` and with the sample's signature. |
+| `--copy-tags` | `false` | Also tag tasks with the sample's MalwareBazaar tags |
+| `--auto-platform` | `false` | Submit ELF and shell samples with `--platform linux` and Windows file types with `--platform windows` |
+| `--state` | `~/.local/state/malbox/malwarebazaar-ingested.tsv`, or under `$XDG_STATE_HOME` when set | Ledger of ingested SHA-256s. Later runs skip these samples. |
+| `--force` | `false` | Ingest samples already in the ledger |
+| `--delay` | `2` | Seconds between MalwareBazaar requests |
+| `--max-failures` | `5` | Stop after this many samples fail |
+| `--malbox-bin` | `$MALBOX_BIN` or `malbox` | CLI used to submit |
+
+Arguments after `--` go to `malbox task submit` unchanged, so the [`task submit`](#task-submit) flags and the CLI's [configuration](#configuration) and [environment variables](#environment-variables) apply as for a manual submission. The script checks each unpacked file against its SHA-256 and deletes it once submitted.
+
 ### task list
 
 List all tasks with their status, artifact count, and error count. Partially analysed tasks are marked `(partial)`.
