@@ -716,7 +716,27 @@
   "background": {
     "decoration": "windows"
   },
-  "description": "Documentation website for Malbox, the extensible, open-source solution for automated file sandboxing and analysis written in Rust.",
+  "description": "Documentation for Malbox, the open-source malware sandbox: install it, run automated static and dynamic file analysis, and extend it with plugins.",
+  "seo": {
+    "indexing": "all",
+    "metatags": {
+      "twitter:site": "@malbox_sandbox"
+    },
+    "organization": {
+      "name": "Malbox",
+      "url": "https://malbox.app",
+      "sameAs": [
+        "https://github.com/MalboxSandbox",
+        "https://x.com/malbox_sandbox"
+      ]
+    }
+  },
+  "metadata": {
+    "timestamp": true
+  },
+  "search": {
+    "prompt": "Search the Malbox docs..."
+  },
   "api": {
     "playground": {
       "display": "simple"
