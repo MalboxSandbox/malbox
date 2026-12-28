@@ -131,9 +131,7 @@
 	const COUNT = 'text-xs font-medium whitespace-nowrap text-[var(--color-text-secondary)]';
 </script>
 
-<h4
-	class="mt-3 flex justify-between gap-4 text-xs font-medium text-[var(--color-text-secondary)] md:pr-16"
->
+<h4 class="heading-label mt-3 flex justify-between gap-4 md:pr-16">
 	Rules
 	{#if counts && run}<span class="max-md:pr-24">In run #{run.id}</span>{/if}
 </h4>

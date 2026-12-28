@@ -101,11 +101,11 @@
 	<div class="rounded-2xl bg-[var(--color-bg-secondary)] p-8">
 		<div class="flex items-start justify-between gap-4">
 			<div>
-				<h1 class="text-2xl font-semibold text-[var(--color-text-primary)]">
+				<h1 class="heading-1">
 					{data.machine.name}
 				</h1>
 				{#if data.machine.label}
-					<p class="mt-1 text-sm text-[var(--color-text-secondary)]">{data.machine.label}</p>
+					<p class="page-subtitle">{data.machine.label}</p>
 				{/if}
 			</div>
 			<span
@@ -171,7 +171,7 @@
 
 	<div class="rounded-2xl bg-[var(--color-bg-secondary)] p-8">
 		<div class="flex items-center justify-between">
-			<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">Snapshots</h2>
+			<h2 class="heading-2">Snapshots</h2>
 			<span class="text-xs text-[var(--color-text-secondary)]">{data.snapshots.length} total</span>
 		</div>
 		{#if data.snapshots.length === 0}
@@ -208,7 +208,7 @@
 
 	<div class="rounded-2xl bg-[var(--color-bg-secondary)] p-8">
 		<div class="flex items-center justify-between">
-			<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">Provisioning</h2>
+			<h2 class="heading-2">Provisioning</h2>
 			<button
 				onclick={() => (showProvision = !showProvision)}
 				class="rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:opacity-90"

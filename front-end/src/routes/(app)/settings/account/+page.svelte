@@ -71,11 +71,11 @@
 		<span class="text-[var(--color-text-primary)]">Account</span>
 	</div>
 
-	<h1 class="text-3xl font-semibold text-[var(--color-text-primary)]">Account</h1>
+	<h1 class="heading-1">Account</h1>
 
 	<div class="space-y-4 rounded-2xl bg-[var(--color-bg-secondary)] p-6">
 		<div>
-			<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">
+			<h2 class="heading-2">
 				{data.me.display_name ?? data.me.username}
 			</h2>
 			<p class="text-sm text-[var(--color-text-secondary)]">
@@ -147,7 +147,7 @@
 	</div>
 
 	<div class="space-y-4 rounded-2xl bg-[var(--color-bg-secondary)] p-6">
-		<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">Sessions</h2>
+		<h2 class="heading-2">Sessions</h2>
 		<div class="overflow-hidden rounded-lg border border-[var(--color-border)]">
 			<div
 				class="{GRID} border-b border-[var(--color-border)] bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-secondary)]"

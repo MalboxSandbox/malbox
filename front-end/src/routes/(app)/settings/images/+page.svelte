@@ -90,7 +90,7 @@
 	</div>
 
 	<div class="flex items-center justify-between">
-		<h1 class="text-3xl font-semibold text-[var(--color-text-primary)]">Images</h1>
+		<h1 class="heading-1">Images</h1>
 		<button
 			onclick={() => (showRegister = !showRegister)}
 			class="rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:opacity-90"

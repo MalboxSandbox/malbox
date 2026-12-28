@@ -91,7 +91,7 @@
 	</div>
 
 	<div class="flex items-center justify-between gap-4">
-		<h1 class="text-3xl font-semibold text-[var(--color-text-primary)]">Machines</h1>
+		<h1 class="heading-1">Machines</h1>
 
 		<div class="flex items-center rounded-xl bg-[var(--color-bg-tertiary)] p-1.5">
 			{#each filterTabs as tab (tab.value)}

@@ -33,6 +33,52 @@
 	--font-family-sans: 'Onest', ui-sans-serif, system-ui, sans-serif;
 }
 
+/*
+ * Headings: size follows depth, never the kind of content. h1 20 > h2 17 >
+ * h3 15 > h4 13 (steps of x1.15 up from the 13 px body), all semibold. A
+ * heading is always smaller than the one it sits under; a component takes
+ * its level from where it is placed (see lib/components/ui/heading.ts).
+ * Labels (field names, table headers, small groups) are not a heading
+ * level: 12 px medium secondary, sentence case, at any depth.
+ */
+@utility heading-1 {
+	font-size: 20px;
+	line-height: 28px;
+	font-weight: 600;
+	color: var(--color-text-primary);
+}
+@utility heading-2 {
+	font-size: 17px;
+	line-height: 24px;
+	font-weight: 600;
+	color: var(--color-text-primary);
+}
+@utility heading-3 {
+	font-size: 15px;
+	line-height: 22px;
+	font-weight: 600;
+	color: var(--color-text-primary);
+}
+@utility heading-4 {
+	font-size: 13px;
+	line-height: 20px;
+	font-weight: 600;
+	color: var(--color-text-primary);
+}
+@utility heading-label {
+	font-size: 12px;
+	line-height: 16px;
+	font-weight: 500;
+	color: var(--color-text-secondary);
+}
+/* One line of facts right under a page title: counts, type, state. */
+@utility page-subtitle {
+	margin-top: 4px;
+	font-size: 13px;
+	line-height: 20px;
+	color: var(--color-text-secondary);
+}
+
 /* Report lists and tables: a hairline between rows, none around them. */
 .report-list > * + * {
 	border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);

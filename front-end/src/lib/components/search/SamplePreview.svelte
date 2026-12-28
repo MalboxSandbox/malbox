@@ -99,10 +99,7 @@
 >
 	<div class="flex flex-col gap-2.5">
 		<div class="flex items-start gap-2">
-			<h2
-				class="min-w-0 flex-1 break-all text-base font-semibold text-[var(--color-text-primary)]"
-				title={name}
-			>
+			<h2 class="heading-2 min-w-0 flex-1 break-all" title={name}>
 				{name ? truncateMiddle(name) : shortHash(sha256)}
 			</h2>
 			{#if sample}
@@ -159,7 +156,7 @@
 
 	{#if matched.length > 0}
 		<section class="flex flex-col gap-2">
-			<h3 class="text-[13px] font-semibold text-[var(--color-text-primary)]">Why it matched</h3>
+			<h3 class="heading-3">Why it matched</h3>
 			{#each matched as m (m.field + m.value)}
 				<div class="flex min-w-0 items-center gap-2 text-[13px]">
 					<span class="w-[88px] shrink-0 text-[var(--color-text-secondary)]">{m.field}</span>
@@ -174,7 +171,7 @@
 
 	<section class="flex flex-col gap-1">
 		<div class="mb-1 flex items-baseline justify-between gap-2">
-			<h3 class="text-[13px] font-semibold text-[var(--color-text-primary)]">Indicators</h3>
+			<h3 class="heading-3">Indicators</h3>
 			{#if iocs.length > 0}
 				<span class="text-xs text-[var(--color-text-secondary)]">Click one to pivot</span>
 			{/if}
@@ -223,7 +220,7 @@
 
 	{#if ttps.length > 0}
 		<section class="flex flex-col gap-2">
-			<h3 class="text-[13px] font-semibold text-[var(--color-text-primary)]">ATT&amp;CK</h3>
+			<h3 class="heading-3">ATT&amp;CK</h3>
 			<div class="flex flex-wrap gap-1.5">
 				{#each ttps as t (t)}
 					<a

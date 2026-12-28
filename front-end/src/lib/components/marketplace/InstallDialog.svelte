@@ -176,7 +176,7 @@
 >
 	<form onsubmit={handleSubmit} class="space-y-5 p-6">
 		<div class="flex items-start justify-between gap-4">
-			<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">
+			<h2 class="heading-2">
 				{plugin ? `Install ${plugin.plugin.name}` : 'Install from repository'}
 			</h2>
 			<button

@@ -96,12 +96,10 @@
 	<div class="raw-files border-y border-[var(--color-border)]/60">
 		{#each groups as g (g.label)}
 			{@const shown = foldFiles(g.files, unfolded.includes(g.label))}
-			<h3
-				class="flex h-10 items-center gap-2 text-xs font-semibold text-[var(--color-text-primary)]"
-			>
+			<h4 class="heading-4 flex h-10 items-center gap-2">
 				{g.label}
 				<span class="font-normal text-[var(--color-text-secondary)]">{g.files.length}</span>
-			</h3>
+			</h4>
 			<ul class="report-list border-t border-[var(--color-border)]/60">
 				{#each shown as f (f.key)}
 					<li class="raw-file">
@@ -197,7 +195,7 @@
 	.raw-files {
 		container-type: inline-size;
 	}
-	.raw-files > * + h3 {
+	.raw-files > * + h4 {
 		border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
 	}
 	.raw-file {

@@ -11,7 +11,7 @@
 
 <div class="space-y-3 rounded-xl border border-[var(--color-border)] p-4">
 	<div class="flex items-baseline justify-between gap-3">
-		<h3 class="text-sm font-semibold text-[var(--color-text-primary)]">{title}</h3>
+		<h3 class="heading-3">{title}</h3>
 		<span class="text-xs text-[var(--color-text-secondary)]">
 			{result.trace.generation === 0 ? 'draft' : `generation ${result.trace.generation}`}
 		</span>

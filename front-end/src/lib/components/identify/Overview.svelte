@@ -96,7 +96,7 @@
 	</div>
 
 	<div class={cardClass}>
-		<h2 class="mb-3 text-sm font-semibold text-[var(--color-text-primary)]">Pipeline</h2>
+		<h2 class="heading-2 mb-3">Pipeline</h2>
 		<ol class="space-y-2 text-sm">
 			{#each stages as stage, i (stage.name)}
 				<li class="grid grid-cols-[24px_130px_1fr] gap-2">

@@ -26,12 +26,9 @@
 	<div class="space-y-4">
 		{#each grouped as [kind, list] (kind)}
 			<div class="space-y-2">
-				<div
-					class="text-xs font-medium uppercase tracking-wide text-[var(--color-text-secondary)]"
-					title={kind}
-				>
+				<div class="heading-label" title={kind}>
 					{kindLabel(kind)}
-					<span class="ml-1 opacity-70">({list.length})</span>
+					<span class="ml-1 font-normal">{list.length}</span>
 				</div>
 				<ul class="space-y-1">
 					{#each list as ind, i (kind + ':' + i)}

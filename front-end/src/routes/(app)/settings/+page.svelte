@@ -66,7 +66,7 @@
 		},
 		{
 			href: '/settings/context-menu',
-			title: 'Context Menu',
+			title: 'Context menu',
 			description:
 				'Configure the right-click context menu - lookup providers, built-in actions, defang format, and custom actions.',
 			icon: 'providers'
@@ -76,7 +76,7 @@
 </script>
 
 <div class="mx-auto max-w-7xl space-y-6">
-	<h1 class="text-3xl font-semibold text-[var(--color-text-primary)]">Settings</h1>
+	<h1 class="heading-1">Settings</h1>
 
 	<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
 		{#each sections as s (s.href)}
@@ -90,7 +90,7 @@
 					<Icon path={icons[s.icon]} class="size-5" />
 				</div>
 				<div class="min-w-0">
-					<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">{s.title}</h2>
+					<h2 class="heading-2">{s.title}</h2>
 					<p class="mt-1 text-sm text-[var(--color-text-secondary)]">{s.description}</p>
 				</div>
 			</a>

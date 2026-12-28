@@ -32,7 +32,7 @@
 
 	<div class="p-6 space-y-3">
 		<div class="flex flex-wrap items-center gap-2">
-			<h3 class="text-[var(--color-text-primary)] text-lg font-semibold">{item.name}</h3>
+			<h3 class="heading-3">{item.name}</h3>
 			<span
 				class="px-2.5 py-0.5 rounded text-xs font-medium {item.plugin_type === 'host'
 					? 'bg-[#6B7FD9]/20 text-[#8B9AE8]'

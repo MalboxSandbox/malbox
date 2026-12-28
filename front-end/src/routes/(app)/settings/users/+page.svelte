@@ -193,7 +193,7 @@
 	</div>
 
 	<div class="flex items-center justify-between">
-		<h1 class="text-3xl font-semibold text-[var(--color-text-primary)]">Users</h1>
+		<h1 class="heading-1">Users</h1>
 		<button
 			onclick={() => (showCreate = !showCreate)}
 			class="rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:opacity-90"
@@ -290,9 +290,7 @@
 	{#if data.registrations.length > 0}
 		<div class="space-y-3 rounded-2xl bg-[var(--color-bg-secondary)] p-6">
 			<div class="flex items-center gap-2">
-				<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">
-					Pending registrations
-				</h2>
+				<h2 class="heading-2">Pending registrations</h2>
 				<span class="rounded bg-amber-400/10 px-2 py-0.5 text-xs font-medium text-amber-400">
 					{data.registrations.length}
 				</span>

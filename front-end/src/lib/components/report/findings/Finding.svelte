@@ -91,9 +91,9 @@
 	});
 </script>
 
-<div class="flex scroll-mt-6 flex-col gap-3" bind:this={root}>
-	<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-		<h2 class="text-xl font-semibold text-[var(--color-text-primary)]">{label}</h2>
+<div class="flex scroll-mt-6 flex-col gap-2.5" bind:this={root}>
+	<div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+		<h3 class="heading-3">{label}</h3>
 		<span class="text-[13px] text-[var(--color-text-secondary)]" aria-live="polite"
 			>{set.count(shown, filtered)}</span
 		>

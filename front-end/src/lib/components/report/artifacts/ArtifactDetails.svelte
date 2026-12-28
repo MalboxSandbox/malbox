@@ -269,10 +269,11 @@
 		align-items: center;
 		gap: 10px;
 	}
+	/* One level below the view's h2 (globals.css heading-3). */
 	.title {
 		min-width: 0;
-		font-size: 14px;
-		line-height: 20px;
+		font-size: 15px;
+		line-height: 22px;
 		font-weight: 600;
 		overflow-wrap: anywhere;
 	}

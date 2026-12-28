@@ -72,7 +72,7 @@
 	<div class="flex flex-wrap items-start justify-between gap-4">
 		<div class="space-y-3">
 			<div class="flex flex-wrap items-center gap-2">
-				<h1 class="text-3xl font-semibold text-[var(--color-text-primary)]">{plugin.name}</h1>
+				<h1 class="heading-1">{plugin.name}</h1>
 				<span
 					class="{BADGE} {plugin.plugin_type === 'host'
 						? 'bg-[#6B7FD9]/20 text-[#8B9AE8]'
@@ -203,7 +203,7 @@
 	{#if latest?.capabilities}
 		{@const caps = latest.capabilities}
 		<section class={CARD}>
-			<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">Capabilities</h2>
+			<h2 class="heading-2">Capabilities</h2>
 			<dl class="grid grid-cols-1 gap-3 text-sm md:grid-cols-2">
 				<div>
 					<dt class="text-xs text-[var(--color-text-secondary)]">Network egress</dt>
@@ -238,7 +238,7 @@
 	{/if}
 
 	<section class={CARD}>
-		<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">Dependencies</h2>
+		<h2 class="heading-2">Dependencies</h2>
 		{#if data.detail.requires.length === 0}
 			<p class="text-sm text-[var(--color-text-secondary)]">None.</p>
 		{:else}
@@ -259,7 +259,7 @@
 	</section>
 
 	<section class={CARD}>
-		<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">Releases</h2>
+		<h2 class="heading-2">Releases</h2>
 		{#if data.detail.releases.length === 0}
 			<p class="text-sm text-[var(--color-text-secondary)]">No releases published yet.</p>
 		{:else}

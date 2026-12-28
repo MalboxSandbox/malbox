@@ -197,7 +197,7 @@
 <div class="grid grid-cols-1 gap-6 lg:grid-cols-[260px_1fr]">
 	<div class="{cardClass} space-y-4">
 		<div class="flex items-center justify-between">
-			<h2 class="text-sm font-semibold text-[var(--color-text-primary)]">
+			<h2 class="heading-2">
 				{kind === 'rules' ? 'Rule files' : 'Magic files'}
 			</h2>
 			<button class={secondaryButton} onclick={createFile}>New</button>
@@ -307,7 +307,7 @@
 			{#if kind === 'rules' && selectedFile && selectedFile.rules.length > 0}
 				<div class="space-y-2">
 					<div class="flex items-center justify-between">
-						<h3 class="text-sm font-semibold text-[var(--color-text-primary)]">Rules</h3>
+						<h3 class="heading-3">Rules</h3>
 						{#if readonly && draft.config}
 							<button class={primaryButton} onclick={saveConfig} disabled={busy}>
 								Save identify.toml

@@ -75,7 +75,7 @@
 			<!-- Status -->
 			<div class="space-y-3">
 				<div class="flex items-center justify-between">
-					<h3 class="text-[var(--color-text-primary)] text-base font-medium">Status</h3>
+					<h3 class="heading-label">Status</h3>
 					<button
 						onclick={() => (draft = { ...empty })}
 						class="text-sm text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)]"
@@ -98,7 +98,7 @@
 			<!-- Platform -->
 			{#if platforms.length > 0}
 				<div class="space-y-3">
-					<h3 class="text-[var(--color-text-primary)] text-base font-medium">Platform</h3>
+					<h3 class="heading-label">Platform</h3>
 					<div class="grid grid-cols-3 gap-3">
 						{#each platforms as platform (platform)}
 							<button
@@ -114,7 +114,7 @@
 
 			<!-- Owner -->
 			<div class="space-y-3">
-				<h3 class="text-[var(--color-text-primary)] text-base font-medium">Owner</h3>
+				<h3 class="heading-label">Owner</h3>
 				<input
 					type="text"
 					list="filter-owners"
@@ -131,7 +131,7 @@
 
 			<!-- Tag -->
 			<div class="space-y-3">
-				<h3 class="text-[var(--color-text-primary)] text-base font-medium">Tag</h3>
+				<h3 class="heading-label">Tag</h3>
 				<input
 					type="text"
 					list="filter-tags"
@@ -148,7 +148,7 @@
 
 			<!-- Date range -->
 			<div class="space-y-3">
-				<h3 class="text-[var(--color-text-primary)] text-base font-medium">Submitted</h3>
+				<h3 class="heading-label">Submitted</h3>
 				<div class="grid grid-cols-2 gap-3">
 					<label class="space-y-1.5">
 						<span class="text-xs text-[var(--color-text-secondary)]">From</span>

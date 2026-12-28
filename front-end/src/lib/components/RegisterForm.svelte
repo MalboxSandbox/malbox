@@ -96,8 +96,8 @@
 
 <div class="space-y-8">
 	<div class="space-y-2 text-center">
-		<h2 class="text-3xl font-semibold text-[var(--color-text-primary)]">Create Account</h2>
-		<p class="text-[var(--color-text-secondary)]">Get started with your free account today</p>
+		<h1 class="heading-1">Create account</h1>
+		<p class="page-subtitle">Get started with your free account today</p>
 	</div>
 
 	{#if submitted}
@@ -203,7 +203,7 @@
 			{/if}
 
 			<Button type="submit" {loading} disabled={!agreeToTerms}>
-				{loading ? 'Sending request...' : 'Create Account'}
+				{loading ? 'Sending request...' : 'Create account'}
 			</Button>
 		</form>
 	{/if}

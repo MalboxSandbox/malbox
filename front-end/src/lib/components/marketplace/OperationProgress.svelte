@@ -148,7 +148,7 @@
 	class="space-y-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-5"
 >
 	<div class="flex items-center justify-between gap-3">
-		<h3 class="text-sm font-semibold text-[var(--color-text-primary)]">
+		<h3 class="heading-3">
 			<span class="capitalize">{operation.kind}</span>
 			{operation.plugin}
 		</h3>

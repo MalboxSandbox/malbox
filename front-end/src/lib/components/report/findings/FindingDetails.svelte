@@ -120,7 +120,7 @@
 	<div class="top">
 		<Glyph icon={details.icon} tone={details.tone} large={!flat} plain={flat} />
 		<div class="min-w-0">
-			<h3 class="title">{details.title}</h3>
+			<h4 class="title">{details.title}</h4>
 			{#if details.sub}<div class="small">{details.sub}</div>{/if}
 		</div>
 		<button type="button" class="tool shut" aria-label="Close" title="Close" onclick={onclose}
@@ -153,7 +153,7 @@
 	{:else}
 		{#each details.sections as s, i (i)}
 			<section>
-				{#if s.type !== 'matches'}<h4 class="label">{s.label}</h4>{/if}
+				{#if s.type !== 'matches'}<h5 class="label">{s.label}</h5>{/if}
 				{#if s.type === 'pairs'}
 					{#if s.pairs.length}<dl class="pairs">{@render pairs(s.pairs)}</dl>{/if}
 					{#if s.href}
@@ -185,8 +185,9 @@
 		gap: 10px;
 		align-items: center;
 	}
+	/* One level below the finding's h3 (globals.css heading-4). */
 	.title {
-		font-size: 14px;
+		font-size: 13px;
 		line-height: 20px;
 		font-weight: 600;
 		overflow-wrap: anywhere;

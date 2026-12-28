@@ -103,7 +103,7 @@
 		source={level === 1 ? s.source : null}
 		collapsible
 		collapsed={s.collapsed}
-		{level}
+		level={level + 3}
 	>
 		<div class="flex flex-col gap-4">
 			{#each s.blocks as block, i (i)}
@@ -132,7 +132,7 @@
 			{/if}
 		</div>
 		{#if s.children.length > 0}
-			<div class="flex flex-col gap-8 border-l border-[var(--color-border)]/40 pl-5">
+			<div class="flex flex-col gap-6 border-l border-[var(--color-border)]/40 pl-5">
 				{#each s.children as child (child.anchor)}
 					{@render section(child, level + 1, root)}
 				{/each}
@@ -144,18 +144,18 @@
 {#if content.topics.length === 0 && content.failed.length === 0}
 	<p class="text-sm text-[var(--color-text-secondary)]">{emptyText}</p>
 {:else}
-	<div class="flex flex-col gap-16">
+	<div class="flex flex-col gap-8">
 		{#if content.failed.length > 0}
 			<section
 				id="section-failed"
 				class="flex scroll-mt-6 flex-wrap items-start gap-x-6 gap-y-3 rounded-xl border border-dashed border-[var(--color-border)] p-5"
 			>
 				<div class="flex min-w-0 flex-[1_1_320px] flex-col gap-2">
-					<h2 class="text-sm font-semibold text-[var(--color-text-primary)]">
+					<h3 class="heading-3">
 						{content.failed.length === 1
 							? `${content.failed[0].label} didn't finish`
 							: `${content.failed.length} analyzers didn't finish`}
-					</h2>
+					</h3>
 					<p class="text-[13px] leading-5 text-[var(--color-text-secondary)]">
 						They produced no results for this run. The rest of the analysis is unaffected.
 					</p>
@@ -182,7 +182,7 @@
 
 		{#each content.topics as topic (topic.id)}
 			{@const found = findings.get(topic.id)}
-			<section id="section-{topic.anchor}" class="relative flex scroll-mt-6 flex-col gap-10">
+			<section id="section-{topic.anchor}" class="relative flex scroll-mt-6 flex-col gap-6">
 				{#if found}
 					<!-- Links to the sections the component stands for lead to the topic. -->
 					{#each topic.sections.filter((s) => !found.rest.some((r) => r.anchor === s.anchor)) as s (s.anchor)}
@@ -192,10 +192,10 @@
 				{#if found?.set}
 					{#key loader}<Finding set={found.set} label={topic.label} />{/key}
 				{:else}
-					<div class="flex items-baseline gap-3 border-b border-[var(--color-border)]/60 pb-3">
-						<h2 class="text-xl font-semibold text-[var(--color-text-primary)]">{topic.label}</h2>
+					<div class="-mb-3.5 flex items-baseline gap-2">
+						<h3 class="heading-3">{topic.label}</h3>
 						{#if !found?.loading}
-							<span class="text-xs text-[var(--color-text-secondary)]"
+							<span class="text-[13px] text-[var(--color-text-secondary)]"
 								>{topic.sections.length === 1
 									? '1 section'
 									: `${topic.sections.length} sections`}</span

@@ -306,7 +306,7 @@
 		<header
 			class="flex h-15 shrink-0 items-center gap-2 border-b border-[var(--color-border)] pr-3.5 pl-6 max-md:pl-4"
 		>
-			<h2 id="submission-options-title" class="flex-1 text-base font-semibold">Options</h2>
+			<h2 id="submission-options-title" class="heading-2 flex-1">Options</h2>
 			<SelectMenu
 				label="Preset"
 				choices={presetChoices}
@@ -392,12 +392,12 @@
 						>
 							<ArrowLeftIcon class="size-4" />
 						</button>
-						<h3 class="min-w-0 flex-1 truncate text-lg font-semibold">{openPlugin.info.name}</h3>
+						<h3 class="heading-3 min-w-0 flex-1 truncate">{openPlugin.info.name}</h3>
 						{@render toggle(openPlugin)}
 					</div>
 					{@render rows(openPlugin.options)}
 				{:else if section === 'plugins'}
-					<h3 class="mb-2 text-lg font-semibold">Plugins</h3>
+					<h3 class="heading-3 mb-2">Plugins</h3>
 					{#if guestRows.length > 0}
 						<h4 class="{HEADING} flex justify-between gap-4">
 							In the machine
@@ -417,7 +417,7 @@
 						</p>
 					{/if}
 				{:else}
-					<h3 class="mb-2 text-lg font-semibold">
+					<h3 class="heading-3 mb-2">
 						{SECTIONS.find((s) => s.id === section)?.label}
 					</h3>
 					{#if section === 'files'}

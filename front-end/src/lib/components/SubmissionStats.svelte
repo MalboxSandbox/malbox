@@ -16,7 +16,7 @@
 
 <div class="rounded-2xl bg-[var(--color-bg-secondary)] p-6">
 	<div class="mb-6 flex items-center justify-between border-b border-[var(--color-border)] pb-6">
-		<h2 class="text-xl font-semibold text-[var(--color-text-primary)]">Submission Statistics</h2>
+		<h2 class="heading-2">Submission statistics</h2>
 		<div class="flex gap-2">
 			<button
 				onclick={() => (statsTab = 'user')}

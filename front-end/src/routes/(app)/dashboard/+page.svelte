@@ -18,10 +18,8 @@
 
 <div class="mx-auto flex max-w-7xl flex-col gap-8">
 	<div class="space-y-3 text-center">
-		<h1 class="text-3xl font-semibold text-[var(--color-text-primary)]">
-			Upload your File, URL or Hash
-		</h1>
-		<p class="text-[var(--color-text-secondary)]">
+		<h1 class="heading-1">Upload your File, URL or Hash</h1>
+		<p class="page-subtitle">
 			Upload your sample and get started with analysis, or just insert a hash or URL to match with
 			your IOC database!
 		</p>

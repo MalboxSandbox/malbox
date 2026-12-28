@@ -67,8 +67,8 @@
 
 <div class="space-y-8">
 	<div class="space-y-2 text-center">
-		<h2 class="text-3xl font-semibold text-[var(--color-text-primary)]">Sign In</h2>
-		<p class="text-[var(--color-text-secondary)]">Enter your credentials to access your account</p>
+		<h1 class="heading-1">Sign in</h1>
+		<p class="page-subtitle">Enter your credentials to access your account</p>
 	</div>
 
 	<form onsubmit={handleLogin} class="space-y-6">
@@ -119,7 +119,7 @@
 		{/if}
 
 		<Button type="submit" {loading}>
-			{loading ? 'Signing in...' : 'Sign In'}
+			{loading ? 'Signing in...' : 'Sign in'}
 		</Button>
 	</form>
 
@@ -199,9 +199,7 @@
                    bg-[var(--color-bg-tertiary)] border border-[var(--color-border)]
                    rounded-2xl p-6 w-full max-w-md z-50"
 		>
-			<h3 use:title class="text-xl font-semibold text-[var(--color-text-primary)] mb-2">
-				Reset Password
-			</h3>
+			<h2 use:title class="heading-2 mb-2">Reset password</h2>
 			<p use:description class="text-[var(--color-text-secondary)] text-sm mb-6">
 				Enter your email address and we'll send you a link to reset your password.
 			</p>

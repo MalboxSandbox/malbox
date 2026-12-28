@@ -875,10 +875,7 @@
 		/>
 		<div class="flex min-w-0 flex-[1_1_420px] flex-col gap-1">
 			<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-				<h1
-					class="break-all text-xl font-semibold leading-7 text-[var(--color-text-primary)]"
-					title={sampleName}
-				>
+				<h1 class="heading-1 break-all" title={sampleName}>
 					{truncateMiddle(sampleName)}
 				</h1>
 				<span
@@ -887,7 +884,7 @@
 						: STATE_TONE[verdict]}">{verdictLabel}</span
 				>
 				{#if score !== null}
-					<span class="text-sm text-[var(--color-text-secondary)]">{score} / 100</span>
+					<span class="text-[13px] text-[var(--color-text-secondary)]">{score} / 100</span>
 				{/if}
 			</div>
 			<div

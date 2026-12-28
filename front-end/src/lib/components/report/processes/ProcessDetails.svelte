@@ -12,6 +12,7 @@
 	import { detectIndicator, relatedSamplesHref } from '#lib/search/query.ts';
 	import { contextMenuStore } from '#lib/stores/contextMenu.svelte.ts';
 	import VerdictPill from '../VerdictPill.svelte';
+	import { getHeadingLevel, headingClass, headingTag } from '#lib/components/ui/heading.ts';
 	import type { ProcessExplorer } from './explorer.svelte.ts';
 	import { processFiles } from './files.ts';
 	import { UI_ICONS } from './icons.ts';
@@ -217,6 +218,8 @@
 
 	const BUTTON =
 		'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-[var(--color-bg-card)] px-2.5 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-border)]';
+	// The panel's title sits one level below the section holding the processes.
+	const level = getHeadingLevel(3) + 1;
 	const ROW = '-mx-1.5 flex min-h-8 items-center gap-2 rounded-md px-1.5 py-1';
 	const QUIET = 'text-xs text-[var(--color-text-secondary)]';
 </script>
@@ -224,7 +227,7 @@
 {#snippet section(title: string, count: number | null, body: import('svelte').Snippet)}
 	{@const open = !explorer.folded.has(title)}
 	<section class="flex flex-col gap-0.5">
-		<h4>
+		<svelte:element this={headingTag(level + 1)}>
 			<button
 				type="button"
 				aria-expanded={open}
@@ -240,7 +243,7 @@
 						: '-rotate-90'}"
 				/>
 			</button>
-		</h4>
+		</svelte:element>
 		{#if open}<div class="flex flex-col gap-0.5">{@render body()}</div>{/if}
 	</section>
 {/snippet}
@@ -261,7 +264,11 @@
 		<div class="flex items-center gap-3">
 			<ProcessShape {node} size="large" stacked={stack} />
 			<div class="flex min-w-0 flex-1 flex-col gap-0.5" class:pl-1.5={stack}>
-				<h3 class="truncate text-[15px] font-semibold leading-5" title={node.name}>{node.name}</h3>
+				<svelte:element
+					this={headingTag(level)}
+					class="{headingClass(level)} truncate"
+					title={node.name}>{node.name}</svelte:element
+				>
 				<span class="flex min-h-5 items-center gap-2">
 					{#if node.verdict}<VerdictPill classification={node.verdict} />{/if}
 					<span class="tabular-nums {QUIET}">{kind}</span>

@@ -72,7 +72,7 @@
 	}
 </script>
 
-<div class="flex flex-col gap-12">
+<div class="flex flex-col gap-8">
 	{#if ai}
 		<section id="section-ov-summary" class="flex max-w-[920px] scroll-mt-6 flex-col gap-2.5">
 			<div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">

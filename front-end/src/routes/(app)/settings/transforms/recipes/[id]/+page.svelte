@@ -127,11 +127,11 @@
 	<div class="rounded-2xl bg-[var(--color-bg-secondary)] p-8">
 		<div class="flex items-start justify-between gap-4">
 			<div>
-				<h1 class="text-2xl font-semibold text-[var(--color-text-primary)]">
+				<h1 class="heading-1">
 					{data.recipe.name}
 				</h1>
 				{#if data.recipe.description}
-					<p class="mt-1 text-sm text-[var(--color-text-secondary)]">
+					<p class="page-subtitle">
 						{data.recipe.description}
 					</p>
 				{/if}
@@ -182,7 +182,7 @@
 	<!-- Edit details -->
 	<div class="rounded-2xl bg-[var(--color-bg-secondary)] p-8">
 		<div class="flex items-center justify-between">
-			<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">Edit Details</h2>
+			<h2 class="heading-2">Edit details</h2>
 			<div class="flex items-center gap-2">
 				{#if dirty}
 					<button
@@ -248,7 +248,7 @@
 	<!-- Pipeline steps -->
 	<div class="rounded-2xl bg-[var(--color-bg-secondary)] p-8">
 		<div class="flex items-center justify-between">
-			<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">Pipeline Steps</h2>
+			<h2 class="heading-2">Pipeline steps</h2>
 			<span class="text-xs text-[var(--color-text-secondary)]">{steps.length} total</span>
 		</div>
 
@@ -343,7 +343,7 @@
 	<div class="rounded-2xl border border-red-500/10 bg-[var(--color-bg-secondary)] p-8">
 		<div class="flex items-center justify-between">
 			<div>
-				<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">Delete Recipe</h2>
+				<h2 class="heading-2">Delete recipe</h2>
 				<p class="mt-1 text-sm text-[var(--color-text-secondary)]">This action cannot be undone.</p>
 			</div>
 			{#if deleteConfirm}

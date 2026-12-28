@@ -138,7 +138,7 @@
 
 	<div class="{cardClass} space-y-3">
 		<div class="flex items-center justify-between">
-			<h2 class="text-sm font-semibold text-[var(--color-text-primary)]">User rows</h2>
+			<h2 class="heading-2">User rows</h2>
 			<button class={secondaryButton} onclick={() => addRow()}>Add row</button>
 		</div>
 		{#if view.mapping.length === 0}
@@ -188,7 +188,7 @@
 
 	<div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
 		<div class="{cardClass} space-y-3">
-			<h2 class="text-sm font-semibold text-[var(--color-text-primary)]">Untrusted MIME types</h2>
+			<h2 class="heading-2">Untrusted MIME types</h2>
 			<p class="text-xs text-[var(--color-text-secondary)]">
 				Last resort for files still unknown or text/plain: libmagic's MIME type, then Magika's.
 				Stock entries:
@@ -235,7 +235,7 @@
 		</div>
 
 		<div class="{cardClass} space-y-3">
-			<h2 class="text-sm font-semibold text-[var(--color-text-primary)]">Types</h2>
+			<h2 class="heading-2">Types</h2>
 			<p class="text-xs text-[var(--color-text-secondary)]">
 				Canonical extension (with the dot) used to name samples in guests, and a description.
 			</p>
@@ -283,7 +283,7 @@
 
 	<div class="{cardClass} space-y-3">
 		<div class="flex items-center justify-between gap-3">
-			<h2 class="text-sm font-semibold text-[var(--color-text-primary)]">
+			<h2 class="heading-2">
 				Stock rows ({stock.mappings.length})
 			</h2>
 			<input class="{inputClass} max-w-xs" placeholder="Filter" bind:value={stockFilter} />

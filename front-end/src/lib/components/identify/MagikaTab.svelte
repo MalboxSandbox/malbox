@@ -81,7 +81,7 @@
 
 	<div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
 		<div class="{cardClass} space-y-3">
-			<h2 class="text-sm font-semibold text-[var(--color-text-primary)]">Your labels</h2>
+			<h2 class="heading-2">Your labels</h2>
 			{#each Object.entries(labels) as [label, type] (label)}
 				<div class="grid grid-cols-[1fr_1fr_auto] gap-2">
 					<input
@@ -119,7 +119,7 @@
 		</div>
 
 		<div class="{cardClass} space-y-3">
-			<h2 class="text-sm font-semibold text-[var(--color-text-primary)]">Stock labels</h2>
+			<h2 class="heading-2">Stock labels</h2>
 			<div class="max-h-[28rem] overflow-auto text-xs">
 				{#each Object.entries(stock.magika_labels) as [label, type] (label)}
 					<div class="grid grid-cols-2 gap-2 border-b border-[var(--color-border)] py-1">

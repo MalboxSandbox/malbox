@@ -238,10 +238,8 @@
 				class="mx-auto flex w-full max-w-[720px] flex-col gap-4"
 			>
 				<div class="flex flex-col gap-1.5 text-center">
-					<h1 id="search-title" class="text-2xl font-semibold text-[var(--color-text-primary)]">
-						Search
-					</h1>
-					<p class="text-sm text-[var(--color-text-secondary)]">
+					<h1 id="search-title" class="heading-1">Search</h1>
+					<p class="page-subtitle">
 						Find samples, runs and findings by hash, indicator, file name or any field.
 					</p>
 				</div>
@@ -262,7 +260,7 @@
 
 			<div class="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-x-10 gap-y-8">
 				<section aria-label="Recent searches" class="flex min-w-0 flex-col gap-2">
-					<h2 class="text-sm font-semibold text-[var(--color-text-primary)]">Recent</h2>
+					<h2 class="heading-2">Recent</h2>
 					{#if recentSearches.entries.length === 0}
 						<p
 							class="border-y border-[var(--color-border)]/60 px-3 py-3 text-[13px] text-[var(--color-text-secondary)]"
@@ -301,7 +299,7 @@
 				</section>
 
 				<section aria-label="Example searches" class="flex min-w-0 flex-col gap-2">
-					<h2 class="text-sm font-semibold text-[var(--color-text-primary)]">Try a search</h2>
+					<h2 class="heading-2">Try a search</h2>
 					<div
 						class="flex flex-col divide-y divide-[var(--color-border)]/60 border-y border-[var(--color-border)]/60"
 					>
@@ -322,7 +320,7 @@
 				</section>
 
 				<section aria-label="Query syntax" class="flex min-w-0 flex-col gap-2">
-					<h2 class="text-sm font-semibold text-[var(--color-text-primary)]">Query syntax</h2>
+					<h2 class="heading-2">Query syntax</h2>
 					<dl
 						class="flex flex-col divide-y divide-[var(--color-border)]/60 border-y border-[var(--color-border)]/60"
 					>
@@ -344,7 +342,7 @@
 	{:else}
 		<div class="flex flex-col gap-3">
 			<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-				<h1 class="min-w-0 break-all text-xl font-semibold text-[var(--color-text-primary)]">
+				<h1 class="heading-1 min-w-0 break-all">
 					{#if data.text.trim()}
 						Results for <span class="text-[var(--color-text-secondary)]">“</span
 						>{data.text.trim()}<span class="text-[var(--color-text-secondary)]">”</span>

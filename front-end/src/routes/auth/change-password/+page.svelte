@@ -45,8 +45,8 @@
 
 <div class="space-y-8">
 	<div class="space-y-2 text-center">
-		<h2 class="text-3xl font-semibold text-[var(--color-text-primary)]">Change password</h2>
-		<p class="text-[var(--color-text-secondary)]">
+		<h1 class="heading-1">Change password</h1>
+		<p class="page-subtitle">
 			{data.me.password_change_required
 				? 'You must choose a new password before continuing.'
 				: `Signed in as ${data.me.username}.`}

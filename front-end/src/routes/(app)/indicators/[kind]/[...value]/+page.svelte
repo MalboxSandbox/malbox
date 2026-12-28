@@ -237,7 +237,7 @@
 						class="inline-flex h-[22px] items-center rounded-md bg-[var(--color-bg-card)] px-2 text-xs font-medium text-[var(--color-text-secondary)]"
 						title={data.kind}>{tagOf(data.kind)}</span
 					>
-					<h1 class="min-w-0 break-all text-xl font-semibold text-[var(--color-text-primary)]">
+					<h1 class="heading-1 min-w-0 break-all">
 						{data.value}
 					</h1>
 					{#if headerVerdict}
@@ -247,7 +247,7 @@
 						>
 					{/if}
 				</div>
-				<p class="text-[13px] text-[var(--color-text-secondary)]">
+				<p class="page-subtitle">
 					{seenSummary}
 				</p>
 			</div>
@@ -281,6 +281,7 @@
 	{#if intelKind}
 		<ReportSection
 			id="intel"
+			level={2}
 			title="Intelligence"
 			meta={entity && entity.enrichments.length > 0 ? String(entity.enrichments.length) : null}
 		>
@@ -316,7 +317,7 @@
 								class="flex min-w-0 flex-col gap-2.5 rounded-lg border border-[var(--color-border)]/60 p-4"
 							>
 								<div class="flex flex-wrap items-center gap-2">
-									<h3 class="text-sm font-semibold text-[var(--color-text-primary)]">
+									<h3 class="heading-3">
 										{e.connector}
 									</h3>
 									<span class="text-xs text-[var(--color-text-secondary)]"
@@ -420,7 +421,7 @@
 				{/if}
 				{#if entity && entity.related.length > 0}
 					<section aria-label="Related (intel)" class="flex flex-col gap-1.5">
-						<h3 class="text-sm font-semibold text-[var(--color-text-primary)]">Related (intel)</h3>
+						<h3 class="heading-3">Related (intel)</h3>
 						<div
 							class="flex flex-col divide-y divide-[var(--color-border)]/60 border-y border-[var(--color-border)]/60"
 						>
@@ -484,7 +485,9 @@
 		<ActivityBars {buckets} />
 	</figure>
 
-	<section aria-label="Related" class="flex flex-col gap-2">
+	<section aria-labelledby="related-title" class="flex flex-col gap-2">
+		<!-- The tabs name the open list; the h2 keeps the outline for screen readers. -->
+		<h2 id="related-title" class="sr-only">Related</h2>
 		<div class="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)]/60 pb-2">
 			<nav aria-label="Related" class="flex gap-1">
 				{#each tabs as t (t.id)}
@@ -532,7 +535,7 @@
 					{#each data.relations as g (g.title)}
 						<section aria-label={g.title} class="flex min-w-0 flex-col gap-1.5">
 							<div class="flex items-baseline gap-2 px-2">
-								<h3 class="text-sm font-semibold text-[var(--color-text-primary)]">{g.title}</h3>
+								<h3 class="heading-3">{g.title}</h3>
 								<span class="text-xs text-[var(--color-text-secondary)]">{g.items.length}</span>
 							</div>
 							<div

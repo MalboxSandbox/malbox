@@ -17,7 +17,7 @@
 	let activeTab = $state<Tab>('providers');
 
 	const tabs: { value: Tab; label: string }[] = [
-		{ value: 'providers', label: 'Lookup Providers' },
+		{ value: 'providers', label: 'Lookup providers' },
 		{ value: 'behavior', label: 'Behavior' }
 	];
 
@@ -234,13 +234,13 @@
 	<div class="flex items-center gap-3 text-sm text-[var(--color-text-secondary)]">
 		<a href="/settings" class="hover:text-[var(--color-text-primary)]">Settings</a>
 		<span>/</span>
-		<span class="text-[var(--color-text-primary)]">Context Menu</span>
+		<span class="text-[var(--color-text-primary)]">Context menu</span>
 	</div>
 
 	<!-- Header -->
 	<div>
-		<h1 class="text-3xl font-semibold text-[var(--color-text-primary)]">Context Menu</h1>
-		<p class="mt-1 text-sm text-[var(--color-text-secondary)]">
+		<h1 class="heading-1">Context menu</h1>
+		<p class="page-subtitle">
 			Configure the right-click context menu for indicators, artifacts, and other elements.
 		</p>
 	</div>
@@ -263,7 +263,7 @@
 	{#if activeTab === 'providers'}
 		<div class="flex items-center justify-between">
 			<div>
-				<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">Lookup Providers</h2>
+				<h2 class="heading-2">Lookup providers</h2>
 				<p class="mt-0.5 text-sm text-[var(--color-text-secondary)]">
 					External services used for indicator lookups in the context menu.
 				</p>
@@ -312,7 +312,7 @@
 								{:else}
 									<GlobeIcon class="size-5 shrink-0 text-[var(--color-text-secondary)]" />
 								{/if}
-								<h3 class="text-base font-semibold text-[var(--color-text-primary)]">
+								<h3 class="heading-3">
 									{provider.name}
 								</h3>
 								{#if !provider.enabled}
@@ -389,7 +389,7 @@
 					class="w-full max-w-lg rounded-2xl bg-[var(--color-bg-secondary)] p-6 shadow-2xl"
 					onclick={(e) => e.stopPropagation()}
 				>
-					<h2 class="mb-4 text-lg font-semibold text-[var(--color-text-primary)]">
+					<h2 class="heading-2 mb-4">
 						{providerEditing ? 'Edit Provider' : 'Add Provider'}
 					</h2>
 
@@ -502,7 +502,7 @@
 		<!-- Menu Actions -->
 		<div class="flex items-center justify-between">
 			<div>
-				<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">Menu Actions</h2>
+				<h2 class="heading-2">Menu actions</h2>
 				<p class="mt-0.5 text-sm text-[var(--color-text-secondary)]">
 					Configure which actions appear in the context menu.
 				</p>
@@ -666,7 +666,7 @@
 
 		<!-- Defang Format -->
 		<div>
-			<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">Defang Format</h2>
+			<h2 class="heading-2">Defang format</h2>
 			<p class="mt-0.5 text-sm text-[var(--color-text-secondary)]">
 				Configure how indicators are defanged when copied.
 			</p>
@@ -770,7 +770,7 @@
 					class="w-full max-w-lg rounded-2xl bg-[var(--color-bg-secondary)] p-6 shadow-2xl"
 					onclick={(e) => e.stopPropagation()}
 				>
-					<h2 class="mb-4 text-lg font-semibold text-[var(--color-text-primary)]">
+					<h2 class="heading-2 mb-4">
 						{actionEditing ? 'Edit Action' : 'Add Custom Action'}
 					</h2>
 

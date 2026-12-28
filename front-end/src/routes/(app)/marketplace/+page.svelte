@@ -87,7 +87,7 @@
 
 <div class="max-w-7xl mx-auto space-y-8">
 	<div class="flex flex-wrap items-center justify-between gap-4">
-		<h1 class="text-[var(--color-text-primary)] text-3xl font-semibold">Marketplace</h1>
+		<h1 class="heading-1">Marketplace</h1>
 
 		<div class="flex flex-wrap items-center gap-3">
 			<div class="flex items-center bg-[var(--color-bg-tertiary)] rounded-xl p-1.5">
@@ -133,9 +133,7 @@
 	<div class="bg-[var(--color-bg-secondary)] px-6 py-12 rounded-2xl flex flex-col gap-12">
 		<div class="space-y-12">
 			<div class="text-center max-w-3xl mx-auto space-y-6">
-				<h2 class="text-[var(--color-text-primary)] text-3xl font-semibold">
-					Discover plugins for every stage of analysis
-				</h2>
+				<h2 class="heading-2">Discover plugins for every stage of analysis</h2>
 				<p class="text-[var(--color-text-secondary)] text-md max-w-2xl mx-auto">
 					Host plugins analyse samples and artifacts on the daemon; guest plugins run inside the
 					analysis VM. Every plugin listed here comes from a configured registry.
@@ -173,7 +171,7 @@
 			{#each sections as section (section.title)}
 				<div class="space-y-4">
 					<div>
-						<h2 class="text-[var(--color-text-primary)] text-2xl font-semibold">
+						<h2 class="heading-2">
 							{section.title}
 						</h2>
 						<p class="text-[var(--color-text-secondary)] text-sm">{section.subtitle}</p>

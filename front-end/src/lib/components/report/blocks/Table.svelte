@@ -142,7 +142,7 @@
 	<div class="max-h-[32rem] overflow-auto rounded-lg bg-[var(--color-bg-primary)]">
 		<table class="w-full text-sm">
 			<thead class="sticky top-0 z-10 bg-[var(--color-bg-primary)]">
-				<tr class="text-xs uppercase text-[var(--color-text-secondary)]">
+				<tr class="text-xs text-[var(--color-text-secondary)]">
 					{#each columns as c (c.key)}
 						<th class="px-4 py-2.5 font-medium {cellAlign(c.type)}">
 							{#if sortable}

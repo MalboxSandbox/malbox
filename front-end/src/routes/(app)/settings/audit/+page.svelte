@@ -50,7 +50,7 @@
 		<span class="text-[var(--color-text-primary)]">Audit log</span>
 	</div>
 
-	<h1 class="text-3xl font-semibold text-[var(--color-text-primary)]">Audit log</h1>
+	<h1 class="heading-1">Audit log</h1>
 
 	<div class="space-y-6 rounded-2xl bg-[var(--color-bg-secondary)] p-6">
 		<form method="GET" class="flex flex-wrap items-center gap-3">
