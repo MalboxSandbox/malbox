@@ -729,3 +729,22 @@ html[data-current-path="/changelog"] a.nav-anchor[href="/changelog"] svg {
 .callout[data-callout-type] [data-component-part="callout-content"] code {
   background-color: rgb(var(--callout-accent) / 0.08);
 }
+
+/*
+ * Page title: the "Copy page" menu sits on the breadcrumb row instead of beside
+ * the title, so the title gets the full content width and stays on one line.
+ * Pages without a breadcrumb keep Mintlify's layout.
+ */
+#header > div:has(> .eyebrow) {
+  position: relative;
+}
+
+#header > div:has(> .eyebrow) > div:has(> #page-title) {
+  position: static;
+}
+
+#header > div:has(> .eyebrow) #page-title + #page-context-menu {
+  position: absolute;
+  top: -7px;
+  right: 0;
+}
