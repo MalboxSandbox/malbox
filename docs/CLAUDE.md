@@ -55,6 +55,16 @@ Follow the [Mintlify accessibility guide](https://www.mintlify.com/docs/guides/a
 - Colors in `docs.json` and `custom.css` need a contrast ratio of 4.5:1 for text in light and dark mode.
 - Run `mint a11y` before finishing. CI runs it on every docs change.
 
+## SEO
+
+Follow the [Mintlify SEO guide](https://www.mintlify.com/docs/guides/seo). `python3 .github/scripts/check-docs-seo.py` checks the frontmatter rules; CI runs it on every docs change.
+
+- `title`: the page heading, without "Malbox"; at most 28 characters so it doesn't wrap on desktop, primary keyword first, phrased the way people search, unique. Put a shorter navigation label in `sidebarTitle`.
+- `"og:title"`: always `"Malbox - <title>"`. Mintlify uses it as the browser tab and search result title.
+- `description`: 130–160 characters, active voice, says what the reader can do or learn, unique.
+- `keywords`: a list of the terms people search for.
+- Link each new page from related pages with descriptive link text, so no page is reachable from the navigation alone.
+
 ## Changelog
 
 `changelog.mdx` holds one `<Update>` per GitHub release, and each release's GitHub notes are generated from its entry.
