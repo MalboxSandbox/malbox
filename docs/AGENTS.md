@@ -58,6 +58,18 @@ keywords: ["relevant", "keywords", "here"]
 - Use `<Card>` and `<Columns>` for highlighting content
 - Wrap images in `<Frame>` with descriptive alt text
 
+## Accessibility
+
+Follow the [Mintlify accessibility guide](https://www.mintlify.com/docs/guides/accessibility).
+
+- Give every image alt text that says what it shows and why it is there, and describe its information in the text as well. Give every iframe and video a `title`, and every custom SVG diagram `role="img"` and an `aria-label`.
+- Use headings in order without skipping levels, and do not add an H1: it comes from `title`.
+- Write link text that names the destination. Never use "click here", "here", or "learn more".
+- Give every table column a header, including the first one.
+- Do not convey information by color or symbols alone: write "Yes" or "No" instead of ✓ or an empty cell.
+- Colors in `docs.json` and `custom.css` need a contrast ratio of 4.5:1 for text in light and dark mode.
+- Run `mint a11y` before finishing. CI runs it on every docs change.
+
 ## Changelog
 
 `changelog.mdx` holds one `<Update>` per GitHub release, and each release's GitHub notes are generated from its entry.
