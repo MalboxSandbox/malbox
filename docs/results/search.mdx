@@ -1,9 +1,10 @@
 ---
 title: "Search analysis results"
+"og:title": "Malbox - Search analysis results"
 sidebarTitle: "Search"
-description: "Search samples, tasks, and plugin results with one query language, from the web UI or the HTTP API"
+description: "Search malware samples, tasks, and plugin results in Malbox with one query language from the web UI or HTTP API, including indexes, facets, and indicators."
 icon: "search"
-keywords: ["search", "permissions", "indicators", "facets", "HTTP API"]
+keywords: ["search", "query language", "indicators", "facets", "http api", "permissions"]
 ---
 
 Malbox indexes every sample, [task](/orchestration/overview#planning-and-execution), and [plugin result](/reference/plugins/results) so you can search them with one query language. You can search from the **Search** page of the web UI or through the [`/v1/search` HTTP API](#search).
@@ -12,7 +13,7 @@ Search runs on PostgreSQL by default, with no extra service. For large deploymen
 
 ## Access and visibility
 
-Search, facets, and histograms require `task:read` and only include tasks you can see, reports from those tasks, and samples contained in those tasks. Sample verdicts, scores, and aggregate counts remain instance-wide once you can see a sample.
+Search, facets, and histograms require `task:read` and only include tasks you can see, reports from those tasks, and samples contained in those tasks. [Task visibility](/authentication/task-visibility) decides which tasks those are. Sample verdicts, scores, and aggregate counts remain instance-wide once you can see a sample.
 
 Without `task:all`, you search report content such as indicators, labels, and TTPs in the `results` index (**Findings**), not in `samples`, because sample-level report content combines analyses from tasks you might not be allowed to read. The capabilities endpoint lists the fields available to your credential.
 

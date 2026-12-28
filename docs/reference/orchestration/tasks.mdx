@@ -1,8 +1,10 @@
 ---
-title: "Tasks"
-description: "Reference for task statuses, completion fields, the task-wide verdict, and analysis limits"
+title: "Task statuses and fields"
+"og:title": "Malbox - Task statuses and fields"
+sidebarTitle: "Tasks"
+description: "Reference for Malbox analysis tasks: task statuses, completion fields, the task-wide verdict, task visibility, and analysis limits for each submission."
 icon: "list-todo"
-keywords: ["tasks", "status", "visibility", "ownership", "limits"]
+keywords: ["analysis tasks", "task status", "verdict", "visibility", "ownership", "limits"]
 ---
 
 This page lists task statuses, completion fields, and limits. See [Task completion](/orchestration/overview#task-completion) for the conceptual overview, and the [Artifacts](/reference/results/artifacts) and [Jobs](/reference/orchestration/jobs) references for the files and work within a task.
@@ -38,7 +40,7 @@ A `private` task is visible to its owner and users with `task:all`. An `instance
 
 Set `visibility` when you [submit](/reference/orchestration/submission-parameters#visibility), or change it with `PATCH /v1/tasks/{id}`. Changing visibility requires `task:create` and ownership, or `task:all` in place of ownership. Tasks created before accounts existed have no owner and remain `instance`; they cannot be made private.
 
-See [Accounts and access](/reference/configuration/auth#task-visibility) for sample access and [Task API](/reference/api/tasks#authentication) for action permissions.
+See [Task visibility and sharing](/authentication/task-visibility) for an introduction, [Accounts and access](/reference/configuration/auth#task-visibility) for sample access and [Task API](/reference/api/tasks#authentication) for action permissions.
 
 ## Limits
 

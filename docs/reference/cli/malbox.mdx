@@ -1,7 +1,9 @@
 ---
-title: "malbox"
-description: "CLI reference for the malbox command-line tool"
-keywords: ["cli", "authentication", "API keys", "users", "whoami", "tasks"]
+title: "malbox CLI reference"
+"og:title": "Malbox - malbox CLI reference"
+sidebarTitle: "malbox"
+description: "CLI reference for the malbox command-line tool: log in, use a remote daemon, manage users and API keys, and submit, list and inspect analysis tasks."
+keywords: ["malbox cli", "cli", "authentication", "api keys", "users", "whoami", "tasks", "submit sample"]
 icon: "square-terminal"
 ---
 
@@ -28,7 +30,7 @@ The API URL defaults to the value in `~/.config/malbox/cli.toml`. If no config f
 
 ## Authentication
 
-Commands that call the daemon send an [API key](/reference/configuration/auth#api-keys), not your account password or browser session. The CLI takes it from, in order:
+Commands that call the daemon send an [API key](/authentication/api-keys), not your account password or browser session. The CLI takes it from, in order:
 
 1. The `MALBOX_TOKEN` environment variable.
 2. The file named by `api.token_file` in `cli.toml`.

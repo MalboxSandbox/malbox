@@ -1,9 +1,10 @@
 ---
-title: "Accounts and access"
+title: "Accounts and access settings"
+"og:title": "Malbox - Accounts and access settings"
 sidebarTitle: "Accounts and access"
-description: "Reference for accounts, roles and permissions, sessions, API keys, task visibility, the audit log, and the [auth] section of malbox.toml"
+description: "Reference for Malbox accounts, roles and permissions, sessions, API keys, task visibility, the audit log and the [auth] section of the malbox.toml file."
 icon: "key-round"
-keywords: ["authentication", "roles", "permissions", "api keys", "sessions", "visibility", "audit"]
+keywords: ["authentication", "rbac", "user accounts", "permissions", "api keys", "sessions", "audit log"]
 ---
 
 Every API route except `GET /healthz`, `POST /v1/auth/login` and `POST /v1/auth/register` needs a credential: a browser session or an API key. This page describes accounts, what each role may do, who sees which task, and the `[auth]` section of `malbox.toml`. For endpoint paths, request fields and responses, see the [Auth API](/reference/api/auth).
