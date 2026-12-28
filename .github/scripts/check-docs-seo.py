@@ -10,6 +10,7 @@ Rules follow https://www.mintlify.com/docs/guides/seo:
   its own subject.
 - `description`: 130 to 160 characters; unique.
 - `keywords`: a non-empty list.
+  The home page keeps its own description and needs no keywords.
 - No H1 in the page body: Mintlify renders `title` as the H1.
 
 Usage: check-docs-seo.py [page.mdx ...]   (default: every page under docs/)
@@ -87,10 +88,11 @@ def main() -> int:
                 errors.append(f'{rel}: "og:title" must be "{OG_PREFIX}<subject>", at most 60 characters')
         elif og_title != wanted:
             errors.append(f'{rel}: "og:title" must be "{wanted}"')
-        if not DESC_MIN <= len(desc) <= DESC_MAX:
-            errors.append(f"{rel}: description is {len(desc)} characters, want {DESC_MIN}-{DESC_MAX}")
-        if not re.fullmatch(r"\[\s*\S.*\]", keywords):
-            errors.append(f"{rel}: keywords must be a non-empty list")
+        if rel != HOME:
+            if not DESC_MIN <= len(desc) <= DESC_MAX:
+                errors.append(f"{rel}: description is {len(desc)} characters, want {DESC_MIN}-{DESC_MAX}")
+            if not re.fullmatch(r"\[\s*\S.*\]", keywords):
+                errors.append(f"{rel}: keywords must be a non-empty list")
         for key, value in (("title", title), ("description", desc)):
             owner = seen[key].get(value)
             if value and owner and owner != rel:
