@@ -8,7 +8,9 @@ import type {
 
 /**
  * One entry under the open view in the sidebar: a section of the page to
- * scroll to, or a link (such as one artifact of the Artifacts view).
+ * scroll to, or a link (such as one artifact of the Artifacts view). Entries
+ * without `group` are the view's topics; depth 1 entries are listed under
+ * their topic while it is being read, deeper ones only on the page.
  */
 export interface ReportNavSub {
 	id: string;
@@ -18,14 +20,8 @@ export interface ReportNavSub {
 	tone?: 'danger';
 	/** Navigates instead of scrolling to `section-{id}`. */
 	href?: string;
-	/** Stroke icon path (24×24) drawn after the label, such as a file type. */
-	icon?: string;
-	/** Tint classes for the icon's tile. */
-	iconTone?: string;
 	/** Nesting depth under another entry, 0 for none. */
 	depth?: number;
-	/** Whether this is the first child of its parent (draws the connector from it). */
-	firstChild?: boolean;
 	/** Highlighted for links; sections are highlighted by scroll position. */
 	current?: boolean;
 	dimmed?: boolean;

@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { compare, haystack, highlight, kindOf, placements, summaryLine, typeLabel } from './browse';
+import {
+	compare,
+	folderAnchor,
+	haystack,
+	highlight,
+	imageFolders,
+	kindAnchor,
+	kindOf,
+	placements,
+	summaryLine,
+	typeLabel
+} from './browse';
 import type { ArtifactView } from './view';
 
 function view(id: number, path: string, extra: Partial<ArtifactView> = {}): ArtifactView {
@@ -137,5 +148,36 @@ describe('summaryLine', () => {
 		expect(
 			summaryLine(view(3, 'dotnet/decompiled/x.cs', { type: 'code/csharp' }), 'code', undefined)
 		).toBe('C# source · Decompiled from the sample');
+	});
+});
+
+describe('imageFolders', () => {
+	it('puts the largest folder first and loose files last', () => {
+		const files = [
+			view(2, 'r/app.ico'),
+			view(3, 'r/Server.Resources.Hvnc.chrome.png'),
+			view(4, 'r/Server.Resources.Brand.avast.png'),
+			view(5, 'r/Server.Resources.Brand.avg.png'),
+			view(6, 'r/Server.Resources.Brand.eset.png'),
+			view(7, 'r/Server.Resources.Hvnc.edge.png'),
+			view(8, 'r/Server.Resources.Hvnc.cmd.png'),
+			view(9, 'r/Server.Resources.Brand.k7.png')
+		];
+		const found = imageFolders(files, placements(files));
+		expect(found.map((f) => [f.key, f.files.length])).toEqual([
+			['Server.Resources.Brand', 4],
+			['Server.Resources.Hvnc', 3],
+			['r', 1]
+		]);
+	});
+});
+
+describe('anchors', () => {
+	it('names kind groups and image folders for the page', () => {
+		expect(kindAnchor('exe')).toBe('art-exe');
+		expect(folderAnchor('Server.Resources.BrandIcons')).toBe(
+			'art-image-server-resources-brandicons'
+		);
+		expect(folderAnchor('')).toBe('art-image-other');
 	});
 });

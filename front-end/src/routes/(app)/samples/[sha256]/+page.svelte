@@ -46,8 +46,15 @@
 	import PluginFilter from '#lib/components/report/PluginFilter.svelte';
 	import { TaskTreeFeed } from '#lib/artifacts/feed.svelte.ts';
 	import { fileName, taskArtifactViews, type ArtifactView } from '#lib/artifacts/view.ts';
-	import { placements } from '#lib/artifacts/browse.ts';
-	import { fileIcon, fileTint } from '#lib/report/fileIcons.ts';
+	import {
+		KINDS,
+		compare,
+		folderAnchor,
+		imageFolders,
+		kindAnchor,
+		kindOf,
+		placements
+	} from '#lib/artifacts/browse.ts';
 	import { newestFirst } from '#lib/report/runs.ts';
 	import { REPORT_TABS, TAB_ICONS, isSectionTab, parseTab, viewIcon } from '#lib/report/tabs.ts';
 	import { verdictState, verdictStateLabel, type VerdictState } from '#lib/report/verdict.ts';
@@ -651,8 +658,6 @@
 			subs.push({ id: 'ov-files', label: 'Files analysed', meta: String(droppedFiles.length) });
 		return subs;
 	});
-	// Deepest indent the sidebar draws; deeper sections line up with it.
-	const MAX_NAV_DEPTH = 4;
 	// A tab's topics, each with its sections (shown while the topic is in
 	// view), nested sections indented; first, what didn't finish.
 	const topicSubs = (content: TabContent, found: Map<string, TopicFindings>): ReportNavSub[] => {
@@ -666,13 +671,11 @@
 			});
 		}
 		const addSections = (sections: ReportSectionView[], depth: number, group: string) =>
-			sections.forEach((s, i) => {
+			sections.forEach((s) => {
 				subs.push({
 					id: s.anchor,
 					label: s.title,
-					...(depth === 1 && { meta: s.by }),
-					depth: Math.min(depth, MAX_NAV_DEPTH),
-					firstChild: i === 0,
+					depth,
 					group
 				});
 				addSections(s.children, depth + 1, group);
@@ -689,36 +692,62 @@
 		}
 		return subs;
 	};
-	// Files nest under the file they came from, depth first from the sample.
+	// Files as the Artifacts tab groups them: its kinds, and under the kind
+	// being read its files (image folders for images), a few at most.
+	const NAV_FILES = 8;
 	const artifactSubs = $derived.by<ReportNavSub[]>(() => {
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local computation variable
-		const byParent = new Map<number | null, ArtifactView[]>();
-		const ids = new Set(artifactViews.map((v) => v.id));
-		for (const v of artifactViews) {
-			const parent = v.parentId !== null && ids.has(v.parentId) ? v.parentId : null;
-			const list = byParent.get(parent);
-			if (list) list.push(v);
-			else byParent.set(parent, [v]);
-		}
-		const names = placements(artifactViews);
+		const place = placements(artifactViews);
+		const nameOf = (v: ArtifactView) => place.get(v.id)?.name ?? v.name;
+		const order = compare('notable', nameOf, () => undefined);
 		const subs: ReportNavSub[] = [];
-		const add = (parent: number | null, depth: number) => {
-			(byParent.get(parent) ?? []).forEach((v, i) => {
+		for (const k of KINDS) {
+			const files = artifactViews.filter((v) => kindOf(v) === k.id).sort(order);
+			if (files.length === 0) continue;
+			const anchor = kindAnchor(k.id);
+			subs.push({ id: anchor, label: k.label, meta: String(files.length) });
+			if (k.id === 'image') {
+				const folders = imageFolders(files, place);
+				if (folders.length < 2) continue;
+				for (const f of folders) {
+					subs.push({
+						id: folderAnchor(f.key),
+						label: f.key ? (f.key.split('.').pop() ?? f.key) : 'Other images',
+						meta: String(f.files.length),
+						depth: 1,
+						group: anchor
+					});
+				}
+				continue;
+			}
+			const listed = files.slice(0, NAV_FILES);
+			if (
+				selectedArtifact &&
+				files.includes(selectedArtifact) &&
+				!listed.includes(selectedArtifact)
+			)
+				listed.push(selectedArtifact);
+			for (const v of listed) {
 				subs.push({
-					id: `art-${v.id}`,
-					label: truncateMiddle(names.get(v.id)?.name ?? v.name, SIDEBAR_NAME_MAX),
+					id: `art-file-${v.id}`,
+					label: truncateMiddle(nameOf(v), SIDEBAR_NAME_MAX + 6),
 					href: artifactHref(v.id),
-					icon: fileIcon(v),
-					iconTone: fileTint(v.group),
-					depth,
-					firstChild: i === 0,
+					depth: 1,
+					group: anchor,
 					current: selectedArtifact?.id === v.id,
 					dimmed: v.state === 'dropped'
 				});
-				add(v.id, depth + 1);
-			});
-		};
-		add(null, 0);
+			}
+			if (files.length > listed.length) {
+				subs.push({
+					id: `${anchor}-more`,
+					label: `${files.length - listed.length} more`,
+					href: `${tabHref('artifacts')}#section-${anchor}`,
+					depth: 1,
+					group: anchor,
+					dimmed: true
+				});
+			}
+		}
 		return subs;
 	});
 	// Plugins' views go after Dynamic; past a few they move into a "More" menu.

@@ -1,42 +1,135 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import type { Component } from 'svelte';
+	import {
+		BlocksIcon,
+		ChevronDownIcon,
+		ChevronRightIcon,
+		DiscIcon,
+		HouseIcon,
+		InboxIcon,
+		LogOutIcon,
+		MenuIcon,
+		PanelLeftCloseIcon,
+		PanelLeftOpenIcon,
+		PlugIcon,
+		ScanSearchIcon,
+		ScrollTextIcon,
+		SearchIcon,
+		ServerIcon,
+		SettingsIcon,
+		StoreIcon,
+		UserIcon,
+		UsersIcon,
+		WebhookIcon
+	} from '@lucide/svelte';
 	import Logo from '#lib/components/ui/Logo.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
-	import { auth } from '#lib/stores/auth.svelte.ts';
-	import { sidebar } from '#lib/stores/sidebar.svelte.ts';
-	import { reportStore } from '#lib/stores/report.svelte.ts';
-	import { icons, type IconName } from '#lib/icons/index.ts';
+	import Popover from '#lib/components/ui/Popover.svelte';
 	import ScoreCircle from '#lib/components/report/ScoreCircle.svelte';
+	import { auth } from '#lib/stores/auth.svelte.ts';
+	import { sidebar, isSettingsPage } from '#lib/stores/sidebar.svelte.ts';
+	import { reportStore, type ReportNavSub } from '#lib/stores/report.svelte.ts';
+	import { SETTINGS_SECTIONS } from '#lib/settings/sections.ts';
 	import { SIDEBAR_NAME_MAX, truncateMiddle } from '#lib/api/format.ts';
 
-	const navItems: { href: string; icon: IconName; label: string }[] = [
-		{ href: '/dashboard', icon: 'home', label: 'Home' },
-		{ href: '/submissions', icon: 'upload', label: 'Submissions' },
-		{ href: '/search', icon: 'lookup', label: 'Search' },
-		{ href: '/marketplace', icon: 'marketplace', label: 'Marketplace' },
-		{ href: '/automation', icon: 'api', label: 'Automation API' }
-	];
+	/**
+	 * The icon rail with the app's places, always shown, and beside it on a
+	 * submission the report's views, the open view's topics and the sections of
+	 * the topic being read; on a settings page, the settings sections.
+	 */
 
-	const isActive = (href: string) => page.url.pathname === href;
+	interface Place {
+		href: string;
+		label: string;
+		icon: Component;
+		/** Paths that belong to this place besides its own. */
+		also?: string[];
+	}
+	const PLACES: Place[] = [
+		{ href: '/dashboard', label: 'Home', icon: HouseIcon },
+		{ href: '/submissions', label: 'Submissions', icon: InboxIcon, also: ['/samples'] },
+		{ href: '/search', label: 'Search', icon: SearchIcon, also: ['/indicators'] },
+		{ href: '/marketplace', label: 'Marketplace', icon: StoreIcon },
+		{ href: '/automation', label: 'Automation API', icon: WebhookIcon }
+	];
+	const SETTINGS_ICONS: Record<string, Component> = {
+		'/settings/account': UserIcon,
+		'/settings/users': UsersIcon,
+		'/settings/audit': ScrollTextIcon,
+		'/settings/machines': ServerIcon,
+		'/settings/images': DiscIcon,
+		'/settings/plugins': PlugIcon,
+		'/settings/identification': ScanSearchIcon,
+		'/settings/transforms': BlocksIcon,
+		'/settings/context-menu': MenuIcon
+	};
+
+	const FOCUS = 'focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]';
+	const RAIL_BUTTON = `group/rb relative flex size-[38px] items-center justify-center rounded-[10px] transition-colors ${FOCUS}`;
+	// The place you are in on the rail reads in the primary blue; the open
+	// view in the panel is a quiet white highlight.
+	const RAIL_ON = 'bg-[var(--color-accent)]/15 text-[var(--color-accent-hover)]';
+	const RAIL_IDLE =
+		'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)]';
+	const TIP =
+		'pointer-events-none absolute left-[calc(100%+10px)] top-1/2 z-50 -translate-y-1/2 whitespace-nowrap rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--color-text-primary)] opacity-0 transition-opacity group-hover/rb:opacity-100 group-focus-visible/rb:opacity-100';
+	const ROW = `flex h-[34px] items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium transition-colors ${FOCUS}`;
+	const ROW_ON = 'bg-[var(--color-bg-card)] text-[var(--color-text-primary)]';
+	const ROW_IDLE =
+		'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)]';
+	// Panel lists start where the rail's first icon does: the rail pads 12px
+	// above 38px buttons, so a 34px row needs 14px to share their middle.
+	const PANEL_LIST = 'flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2.5 pb-2.5 pt-3.5';
+	const ICON_BUTTON = `flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-card)] hover:text-[var(--color-text-primary)] ${FOCUS}`;
+
+	const path = $derived(page.url.pathname);
+	const within = (p: string) => path === p || path.startsWith(`${p}/`);
+	const placeOn = (p: Place) => [p.href, ...(p.also ?? [])].some(within);
 
 	const userName = $derived(auth.user?.display_name ?? auth.user?.username ?? '');
+	let accountOpen = $state(false);
 
 	const samplePage = $derived(reportStore.samplePage);
-	// On a submission the sidebar lists the report's views; the open view's
-	// sections (entries without a link) scroll the page and follow it.
-	const activeView = $derived(samplePage?.views.find((v) => v.active) ?? null);
-	const dynamicSections = $derived(activeView?.subs.filter((s) => !s.href) ?? []);
-	// Entries listed under another one (a topic's sections) show only while
-	// that entry or one of its own is the section in view.
-	const activeGroup = $derived.by(() => {
-		const current = activeView?.subs.find((s) => s.id === activeSectionId);
-		return current ? (current.group ?? current.id) : null;
-	});
-	const shownSubs = $derived(
-		activeView?.subs.filter((s) => !s.group || s.group === activeGroup) ?? []
+	const settingsPanel = $derived(!samplePage && isSettingsPage(path));
+	const panelOpen = $derived(sidebar.panelOpen(path));
+	const settingsRows = $derived(
+		SETTINGS_SECTIONS.filter((s) => !s.permission || auth.can(s.permission))
 	);
 
+	// ---- the open view: topics, and the sections of the topic being read ----
+	const activeView = $derived(samplePage?.views.find((v) => v.active) ?? null);
+	// The sidebar shows two levels under a view: what deeper sections there
+	// are stay on the page.
+	const subs = $derived(activeView?.subs.filter((s) => (s.depth ?? 0) <= 1) ?? []);
+	const topics = $derived(subs.filter((s) => !s.group));
+	const childrenOf = (id: string) => subs.filter((s) => s.group === id);
+	const scrollTargets = $derived(subs.filter((s) => !s.href));
+
 	let activeSectionId = $state('');
+	/** A topic opened with its chevron, besides the one being read. */
+	let peek = $state<string | null>(null);
+	/** The topic being read, closed with its chevron until reading moves on. */
+	let shut = $state<string | null>(null);
+
+	const isOn = (s: ReportNavSub) => (s.href ? !!s.current : activeSectionId === s.id);
+	// The topic being read: that of the open link (a selected file) or of the
+	// section in view.
+	const activeGroup = $derived.by(() => {
+		const current =
+			subs.find((s) => s.href && s.current) ?? subs.find((s) => s.id === activeSectionId);
+		return current ? (current.group ?? current.id) : null;
+	});
+	const opened = (id: string) => (id === activeGroup && id !== shut) || id === peek;
+	function toggleTopic(id: string) {
+		if (opened(id)) {
+			if (peek === id) peek = null;
+			if (id === activeGroup) shut = id;
+		} else {
+			peek = id;
+			if (shut === id) shut = null;
+		}
+	}
 
 	// A section counts as "current" once its top scrolls above this line (px from
 	// the top of the scroll area), leaving room for the section heading.
@@ -79,21 +172,29 @@
 		el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 	}
 
-	// Reset to the first section when navigating to a different sample.
-	let lastSha: string | null = null;
+	// Reset when another sample or view opens.
+	let lastKey: string | null = null;
 	$effect(() => {
-		const sha = samplePage?.sha256 ?? null;
-		if (sha !== lastSha) {
-			lastSha = sha;
+		const key = `${samplePage?.sha256 ?? ''}:${activeView?.id ?? ''}`;
+		if (key !== lastKey) {
+			lastKey = key;
 			activeSectionId = '';
+			peek = null;
+			shut = null;
 		}
+	});
+	// Reading into the peeked topic makes it the open one; reading on past a
+	// closed one lets the next open by itself.
+	$effect(() => {
+		if (peek !== null && activeGroup === peek) peek = null;
+		if (shut !== null && activeGroup !== shut) shut = null;
 	});
 
 	// Scroll-spy: highlight whichever section currently sits near the top of the
 	// scroll area. Re-evaluated on scroll (rAF-throttled) and when the list changes.
 	$effect(() => {
 		if (!samplePage) return;
-		const order = dynamicSections.map((s) => s.id);
+		const order = scrollTargets.map((s) => s.id);
 		if (order.length === 0) return;
 
 		let scroller: HTMLElement | null = null;
@@ -158,121 +259,151 @@
 	});
 </script>
 
-<aside
-	class="group/sidebar h-screen bg-[var(--color-bg-secondary)] border-r border-[var(--color-border)] flex flex-col fixed left-0 top-0 transition-[width] duration-300 ease-out z-30
-		{sidebar.collapsed ? 'w-[72px]' : 'w-64'}"
->
-	<!-- Toggle button -->
-	<button
-		type="button"
-		onclick={() => sidebar.toggle()}
-		class="absolute -right-3 top-1/2 -translate-y-1/2 z-40
-			w-5 h-14 rounded-lg overflow-hidden
-			bg-[var(--color-bg-secondary)] border border-[var(--color-border)]
-			flex items-center justify-center
-			text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-text-secondary)]/30
-			opacity-0 group-hover/sidebar:opacity-100
-			transition-all duration-200 hover:scale-105 active:scale-95
-			shadow-sm cursor-pointer"
-		title={sidebar.collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-	>
-		<div
-			class="absolute inset-x-0 top-1 bottom-1"
-			style="background-image: repeating-linear-gradient(
-				-45deg,
-				var(--color-border) 0px,
-				var(--color-border) 1px,
-				transparent 1px,
-				transparent 5px
-			);
-			mask-image: radial-gradient(ellipse at center, black 0%, transparent 75%);"
-		></div>
-		<svg
-			xmlns="http://www.w3.org/2000/svg"
-			viewBox="0 0 20 20"
-			fill="currentColor"
-			class="relative size-3 transition-transform duration-300 ease-out {sidebar.collapsed
-				? 'rotate-180'
-				: ''}"
+{#snippet entry(s: ReportNavSub, cls: string)}
+	{#if s.href}
+		<a href={s.href} class={cls} aria-current={s.current ? 'page' : undefined} title={s.label}>
+			<span class="min-w-0 flex-1 truncate">{s.label}</span>
+		</a>
+	{:else}
+		<button
+			type="button"
+			onclick={() => scrollToSection(s.id)}
+			class="{cls} text-left"
+			title={s.label}
 		>
-			<path
-				fill-rule="evenodd"
-				d="M11.78 5.22a.75.75 0 0 1 0 1.06L8.06 10l3.72 3.72a.75.75 0 1 1-1.06 1.06l-4.25-4.25a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0Z"
-				clip-rule="evenodd"
-			></path>
-		</svg>
-	</button>
+			<span class="min-w-0 flex-1 truncate">{s.label}</span>
+		</button>
+	{/if}
+{/snippet}
 
-	<!-- Logo: as tall as the page's top bar so both bottom borders line up -->
+<aside class="fixed left-0 top-0 z-30 flex h-screen" aria-label="Sidebar">
+	<!-- Rail: the app's places, always there -->
 	<div
-		class="flex h-[60px] shrink-0 items-center border-b border-[var(--color-border)] px-6 {sidebar.collapsed
-			? 'justify-center'
-			: ''}"
+		class="flex h-full w-[60px] shrink-0 flex-col items-center border-r border-[var(--color-border)] bg-[var(--color-bg-secondary)]"
 	>
-		<Logo iconSize="w-8 h-8" showText={!sidebar.collapsed} />
+		<a
+			href="/dashboard"
+			aria-label="Malbox home"
+			class="flex h-[60px] w-full shrink-0 items-center justify-center border-b border-[var(--color-border)] {FOCUS}"
+		>
+			<Logo iconSize="w-7 h-7" showText={false} />
+		</a>
+		<nav aria-label="Main" class="flex flex-col gap-1 pt-3">
+			{#each PLACES as p (p.href)}
+				<a
+					href={p.href}
+					aria-label={p.label}
+					aria-current={placeOn(p) ? 'page' : undefined}
+					class="{RAIL_BUTTON} {placeOn(p) ? RAIL_ON : RAIL_IDLE}"
+				>
+					<p.icon class="size-[18px]" aria-hidden="true" />
+					<span class={TIP}>{p.label}</span>
+				</a>
+			{/each}
+		</nav>
+		<div class="mt-auto flex flex-col items-center gap-1.5 pb-3.5">
+			{#if sidebar.hasPanel(path) && sidebar.collapsed}
+				<button
+					type="button"
+					onclick={() => sidebar.toggle()}
+					aria-label="Show panel"
+					class="{RAIL_BUTTON} {RAIL_IDLE}"
+				>
+					<PanelLeftOpenIcon class="size-[18px]" aria-hidden="true" />
+					<span class={TIP}>Show panel</span>
+				</button>
+			{/if}
+			<a
+				href="/settings"
+				aria-label="Settings"
+				aria-current={within('/settings') ? 'page' : undefined}
+				class="{RAIL_BUTTON} {within('/settings') ? RAIL_ON : RAIL_IDLE}"
+			>
+				<SettingsIcon class="size-[18px]" aria-hidden="true" />
+				<span class={TIP}>Settings</span>
+			</a>
+			<div class="relative mt-1 flex w-[60px] justify-center">
+				<button
+					type="button"
+					aria-label="Account: {userName}"
+					aria-expanded={accountOpen}
+					onclick={() => (accountOpen = !accountOpen)}
+					class="flex size-7 items-center justify-center rounded-full bg-[var(--color-accent)] text-xs font-semibold leading-none text-white {FOCUS}"
+				>
+					{userName.charAt(0).toUpperCase()}
+				</button>
+				{#if accountOpen}
+					<Popover
+						label="Account"
+						place="beside"
+						width="w-56"
+						onclose={() => (accountOpen = false)}
+					>
+						<div class="truncate px-2 pb-1.5 pt-1 text-[13px] font-semibold">{userName}</div>
+						<a
+							href="/settings/account"
+							onclick={() => (accountOpen = false)}
+							class="flex h-8 items-center gap-2 rounded-lg px-2 text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)] {FOCUS}"
+						>
+							<UserIcon class="size-4" aria-hidden="true" />Account
+						</a>
+						<button
+							type="button"
+							onclick={() => auth.logout()}
+							class="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)] {FOCUS}"
+						>
+							<LogOutIcon class="size-4" aria-hidden="true" />Log out
+						</button>
+					</Popover>
+				{/if}
+			</div>
+		</div>
 	</div>
 
-	<!-- Navigation -->
-	{#if samplePage}
-		<!-- On a submission: the report's views, the open one's sections under it -->
-		<nav
-			aria-label="Submission"
-			class="flex-1 min-h-0 overflow-y-auto pt-4 pb-4 {sidebar.collapsed ? 'px-2' : 'px-3'}"
+	{#if panelOpen}
+		<!-- Panel: what this page holds -->
+		<div
+			class="flex h-full w-[248px] shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-bg-secondary)]"
 		>
-			{#if !sidebar.collapsed}
-				<div class="text-xs font-medium text-[var(--color-text-secondary)] px-3 mb-2">
-					Submission
-				</div>
+			{#if samplePage}
 				<div
-					class="mx-3 flex items-center gap-2 rounded-lg border border-[var(--color-border)]/60 px-2 py-1.5"
+					class="flex h-[60px] shrink-0 items-center gap-2.5 border-b border-[var(--color-border)] pl-3.5 pr-2"
 				>
 					<ScoreCircle
 						score={samplePage.score}
 						classification={samplePage.classification}
 						analyzing={samplePage.analyzing}
-						size={28}
+						size={30}
 						showLabel={false}
 					/>
-					<div class="min-w-0">
+					<div class="min-w-0 flex-1">
 						<div
-							class="truncate text-xs font-semibold text-[var(--color-text-primary)]"
+							class="truncate text-[13px] font-semibold text-[var(--color-text-primary)]"
 							title={samplePage.name}
 						>
 							{truncateMiddle(samplePage.name, SIDEBAR_NAME_MAX)}
 						</div>
-						<div class="truncate text-[11px] leading-[14px] text-[var(--color-text-secondary)]">
+						<div class="truncate text-xs text-[var(--color-text-secondary)]">
 							{samplePage.fileLabel}
 						</div>
 					</div>
-				</div>
-				<div class="text-xs font-medium text-[var(--color-text-secondary)] px-3 mt-5 mb-2">
-					Report
-				</div>
-			{:else}
-				<div class="mb-3 flex justify-center" title={samplePage.name}>
-					<ScoreCircle
-						score={samplePage.score}
-						classification={samplePage.classification}
-						analyzing={samplePage.analyzing}
-						size={36}
-						showLabel={false}
-					/>
-				</div>
-			{/if}
-
-			<div class="space-y-1">
-				{#each samplePage.views as view (view.id)}
-					<a
-						href={view.href}
-						aria-current={view.active ? 'page' : undefined}
-						class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors
-							{sidebar.collapsed ? 'justify-center px-0' : ''}
-							{view.active ? 'text-[#F4F4FF]' : 'text-[#8A8F94] hover:text-[#F4F4FF]'}"
-						title={sidebar.collapsed ? view.label : undefined}
+					<button
+						type="button"
+						onclick={() => sidebar.toggle()}
+						aria-label="Hide panel"
+						title="Hide panel"
+						class={ICON_BUTTON}
 					>
-						<div
-							class="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center transition-colors
-								{view.active ? 'bg-[#1D2342] text-[#516CF9]' : 'bg-[#25272C] text-[#8A8F94]'}"
+						<PanelLeftCloseIcon class="size-4" aria-hidden="true" />
+					</button>
+				</div>
+
+				<nav aria-label="Report" class={PANEL_LIST}>
+					{#each samplePage.views as view (view.id)}
+						<a
+							href={view.href}
+							aria-current={view.active ? 'page' : undefined}
+							class="{ROW} shrink-0 {view.active ? ROW_ON : ROW_IDLE}"
 						>
 							<Icon
 								path={view.icon}
@@ -282,196 +413,140 @@
 								strokeWidth={2}
 								stroke-linecap="round"
 								stroke-linejoin="round"
-								class="w-[18px] h-[18px]"
+								class="size-4 shrink-0"
 							/>
-						</div>
-						{#if !sidebar.collapsed}
-							<span class="text-sm font-medium truncate">{view.label}</span>
+							<span class="min-w-0 flex-1 truncate">{view.label}</span>
 							{#if view.count}
-								<span class="ml-auto text-xs text-[var(--color-text-secondary)]">{view.count}</span>
+								<span class="text-xs font-normal text-[var(--color-text-secondary)] tabular-nums"
+									>{view.count}</span
+								>
 							{/if}
-						{/if}
-					</a>
-					{#if view.active && !sidebar.collapsed && view.subs.length > 0}
-						<div class="relative mb-1.5 flex flex-col gap-0.5">
-							<span
-								aria-hidden="true"
-								class="absolute left-[31px] top-0 bottom-1.5 w-px bg-[var(--color-border)]"
-							></span>
-							{#each shownSubs as sub (sub.id)}
-								{@const on = sub.href ? !!sub.current : activeSectionId === sub.id}
-								{@const cls = `relative flex h-8 items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium transition-colors ${
-									on && !sub.depth
-										? 'bg-[var(--color-bg-card)] text-[var(--color-text-primary)]'
-										: on || activeGroup === sub.id
-											? 'text-[var(--color-text-primary)]'
-											: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
-								} ${sub.dimmed ? 'opacity-70' : ''}`}
-								{@const indent = `margin-left: ${52 + (sub.depth ?? 0) * 16}px`}
-								{#snippet connector()}
-									{#if sub.depth}
-										<span
-											aria-hidden="true"
-											class="absolute -left-0.5 w-1.5 rounded-bl-md border-b-2 border-l-2 border-[var(--color-border)]
-												{sub.firstChild ? '-top-1.5 h-[22px]' : '-top-[18px] h-[34px]'}"
-										></span>
-									{/if}
-								{/snippet}
-								{#snippet meta()}
-									{#if sub.meta}
-										<span
-											class="text-xs font-normal {sub.tone === 'danger'
-												? 'text-red-300'
-												: 'text-[var(--color-text-secondary)]'}">{sub.meta}</span
-										>
-									{/if}
-								{/snippet}
-								{#if sub.href}
-									<a
-										href={sub.href}
-										class={cls}
-										style={indent}
-										aria-current={on ? 'page' : undefined}
-									>
-										{@render connector()}
-										<span class="min-w-0 flex-1 truncate">{sub.label}</span>
-										{@render meta()}
-										{#if sub.icon}
+						</a>
+						{#if view.active && topics.length > 0}
+							<div class="relative mb-1.5 mt-0.5 flex shrink-0 flex-col">
+								<span
+									aria-hidden="true"
+									class="absolute bottom-1 left-[17px] top-1 w-px bg-[var(--color-border)]"
+								></span>
+								{#each topics as t (t.id)}
+									{@const kids = childrenOf(t.id)}
+									{@const open = kids.length > 0 && opened(t.id)}
+									{@const childOn = kids.some(isOn)}
+									{@const bar = isOn(t) && !childOn}
+									<div class="group/t relative flex items-center">
+										{#if bar}
 											<span
-												class="flex size-[18px] shrink-0 items-center justify-center rounded-md {sub.iconTone ??
-													''}"
-											>
-												<Icon
-													path={sub.icon}
-													viewBox="0 0 24 24"
-													fill="none"
-													stroke="currentColor"
-													strokeWidth={2}
-													stroke-linecap="round"
-													stroke-linejoin="round"
-													class="size-[11px]"
-												/>
-											</span>
+												aria-hidden="true"
+												class="absolute bottom-1.5 left-4 top-1.5 w-[3px] rounded-sm bg-[var(--color-text-primary)]"
+											></span>
 										{/if}
-									</a>
-								{:else}
-									<button
-										type="button"
-										onclick={() => scrollToSection(sub.id)}
-										class="{cls} w-auto text-left"
-										style={indent}
-										title={sub.label}
-									>
-										{@render connector()}
-										<span class="min-w-0 flex-1 truncate">{sub.label}</span>
-										{@render meta()}
-									</button>
-								{/if}
-							{/each}
-						</div>
-					{/if}
-				{/each}
-			</div>
-		</nav>
-
-		<a
-			href="/submissions"
-			class="mx-3 flex shrink-0 items-center gap-2 border-t border-[var(--color-border)] px-3 py-3 text-[13px] font-medium text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)]
-				{sidebar.collapsed ? 'justify-center px-0' : ''}"
-			title={sidebar.collapsed ? 'Back to submissions' : undefined}
-		>
-			<svg
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="size-3.5"
-				aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5" /></svg
-			>
-			{#if !sidebar.collapsed}Back to submissions{/if}
-		</a>
-	{:else}
-		<nav class="flex-1 min-h-0 overflow-y-auto pt-4 pb-4 {sidebar.collapsed ? 'px-2' : 'px-3'}">
-			{#if !sidebar.collapsed}
-				<div class="text-xs font-medium text-[var(--color-text-secondary)] px-3 mb-3">
-					Navigation
-				</div>
-			{/if}
-
-			<div class="space-y-2">
-				{#each navItems as item (item.href)}
-					<a
-						href={item.href}
-						class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors
-						       {sidebar.collapsed ? 'justify-center px-0' : ''}
-						       {isActive(item.href) ? 'text-[#F4F4FF]' : 'text-[#8A8F94] hover:text-[#F4F4FF]'}"
-						title={sidebar.collapsed ? item.label : undefined}
-					>
-						<div
-							class="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center transition-colors
-							       {isActive(item.href) ? 'bg-[#1D2342] text-[#516CF9]' : 'bg-[#25272C] text-[#8A8F94]'}"
-						>
-							<Icon path={icons[item.icon]} />
-						</div>
-						{#if !sidebar.collapsed}
-							<span class="text-sm font-medium">{item.label}</span>
+										{@render entry(
+											t,
+											`flex h-[30px] min-w-0 flex-1 items-center rounded-lg pl-9 pr-1 text-sm transition-colors ${FOCUS} ${
+												t.tone === 'danger'
+													? 'text-red-300'
+													: bar || childOn || open
+														? 'font-medium text-[var(--color-text-primary)]'
+														: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+											} ${t.dimmed ? 'opacity-70' : ''}`
+										)}
+										{#if t.meta}
+											<span
+												class="shrink-0 pl-1 text-xs tabular-nums {t.tone === 'danger'
+													? 'text-red-300'
+													: 'text-[var(--color-text-secondary)]'} {kids.length > 0 ? '' : 'pr-2.5'}"
+												>{t.meta}</span
+											>
+										{/if}
+										{#if kids.length > 0}
+											<button
+												type="button"
+												aria-label="{open ? 'Close' : 'Open'} {t.label}"
+												aria-expanded={open}
+												onclick={() => toggleTopic(t.id)}
+												class="ml-0.5 mr-1 flex size-5 shrink-0 items-center justify-center rounded text-[var(--color-text-secondary)] transition-opacity hover:text-[var(--color-text-primary)] {open
+													? ''
+													: 'opacity-0 focus-visible:opacity-100 group-hover/t:opacity-100'} {FOCUS}"
+											>
+												{#if open}
+													<ChevronDownIcon class="size-3" aria-hidden="true" />
+												{:else}
+													<ChevronRightIcon class="size-3" aria-hidden="true" />
+												{/if}
+											</button>
+										{/if}
+									</div>
+									{#if open}
+										<div class="relative mb-1 flex flex-col">
+											<span
+												aria-hidden="true"
+												class="absolute bottom-[3px] left-[37px] top-[3px] w-px bg-[var(--color-border)]"
+											></span>
+											{#each kids as c (c.id)}
+												{@const on = isOn(c)}
+												<div class="relative flex items-center">
+													{#if on}
+														<span
+															aria-hidden="true"
+															class="absolute bottom-[5px] left-9 top-[5px] w-[3px] rounded-sm bg-[var(--color-text-primary)]"
+														></span>
+													{/if}
+													{@render entry(
+														c,
+														`flex h-7 min-w-0 flex-1 items-center rounded-lg pl-[52px] pr-1 text-sm transition-colors ${FOCUS} ${
+															on
+																? 'font-medium text-[var(--color-text-primary)]'
+																: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+														} ${c.dimmed ? 'opacity-70' : ''}`
+													)}
+													{#if c.meta}
+														<span
+															class="shrink-0 pl-1 pr-2.5 text-xs tabular-nums text-[var(--color-text-secondary)]"
+															>{c.meta}</span
+														>
+													{/if}
+												</div>
+											{/each}
+										</div>
+									{/if}
+								{/each}
+							</div>
 						{/if}
-					</a>
-				{/each}
-			</div>
-		</nav>
-	{/if}
-
-	<!-- User Profile -->
-	<div class="border-t border-[var(--color-border)] shrink-0 {sidebar.collapsed ? 'p-3' : 'p-4'}">
-		{#if sidebar.collapsed}
-			<div class="flex justify-center">
+					{/each}
+				</nav>
+			{:else if settingsPanel}
 				<div
-					class="w-8 h-8 rounded-full bg-[var(--color-accent)] flex items-center justify-center text-white text-xs font-semibold leading-none"
+					class="flex h-[60px] shrink-0 items-center gap-2.5 border-b border-[var(--color-border)] pl-[18px] pr-2"
 				>
-					{userName.charAt(0).toUpperCase()}
-				</div>
-			</div>
-		{:else}
-			<div class="flex items-center gap-3">
-				<div
-					class="w-8 h-8 shrink-0 rounded-full bg-[var(--color-accent)] flex items-center justify-center text-white text-xs font-semibold leading-none"
-				>
-					{userName.charAt(0).toUpperCase()}
-				</div>
-				<div class="flex-1 min-w-0">
-					<div class="text-sm font-medium text-[var(--color-text-primary)] truncate">
-						{userName}
-					</div>
-				</div>
-				<a
-					href="/settings"
-					class="p-2 hover:bg-[var(--color-bg-tertiary)] rounded-lg transition-colors"
-					aria-label="Settings"
-				>
-					<Icon path={icons.settings} class="w-5 h-5 text-[var(--color-text-secondary)]" />
-				</a>
-				<button
-					onclick={() => auth.logout()}
-					class="p-2 hover:bg-[var(--color-bg-tertiary)] rounded-lg transition-colors"
-					aria-label="Logout"
-					title="Logout"
-				>
-					<svg
-						class="w-5 h-5 text-[var(--color-text-secondary)]"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
+					<a
+						href="/settings"
+						class="min-w-0 flex-1 truncate text-[15px] font-semibold text-[var(--color-text-primary)] {FOCUS}"
+						>Settings</a
 					>
-						<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-						<polyline points="16 17 21 12 16 7"></polyline>
-						<line x1="21" y1="12" x2="9" y2="12"></line>
-					</svg>
-				</button>
-			</div>
-		{/if}
-	</div>
+					<button
+						type="button"
+						onclick={() => sidebar.toggle()}
+						aria-label="Hide panel"
+						title="Hide panel"
+						class={ICON_BUTTON}
+					>
+						<PanelLeftCloseIcon class="size-4" aria-hidden="true" />
+					</button>
+				</div>
+				<nav aria-label="Settings" class={PANEL_LIST}>
+					{#each settingsRows as s (s.href)}
+						{@const Glyph = SETTINGS_ICONS[s.href] ?? SettingsIcon}
+						<a
+							href={s.href}
+							aria-current={within(s.href) ? 'page' : undefined}
+							class="{ROW} {within(s.href) ? ROW_ON : ROW_IDLE}"
+						>
+							<Glyph class="size-4 shrink-0" aria-hidden="true" />
+							<span class="min-w-0 flex-1 truncate">{s.title}</span>
+						</a>
+					{/each}
+				</nav>
+			{/if}
+		</div>
+	{/if}
 </aside>

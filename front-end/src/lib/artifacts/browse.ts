@@ -269,6 +269,34 @@ export function placements(views: readonly ArtifactView[]): Map<number, Placemen
 	return out;
 }
 
+/**
+ * Image files by the folder they sat in, largest folder first and the files
+ * with no folder (key `''`) last.
+ */
+export function imageFolders(
+	files: readonly ArtifactView[],
+	place: ReadonlyMap<number, Placement>
+): { key: string; files: ArtifactView[] }[] {
+	const byFolder = new Map<string, ArtifactView[]>();
+	for (const v of files) {
+		const f = place.get(v.id)?.folder ?? '';
+		byFolder.set(f, [...(byFolder.get(f) ?? []), v]);
+	}
+	return [...byFolder]
+		.sort((a, b) => (a[0] === '' ? 1 : 0) - (b[0] === '' ? 1 : 0) || b[1].length - a[1].length)
+		.map(([key, list]) => ({ key, files: list }));
+}
+
+/** The page anchor (`section-…` id) of a kind's group on the Artifacts tab. */
+export function kindAnchor(kind: ArtifactKind): string {
+	return `art-${kind}`;
+}
+
+/** The page anchor of an image folder's heading on the Artifacts tab. */
+export function folderAnchor(key: string): string {
+	return `art-image-${key.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase() || 'other'}`;
+}
+
 /** What a file's own report says about it: its ATT&CK techniques and indicators. */
 export interface ArtifactHighlights {
 	ttps: Ttp[];

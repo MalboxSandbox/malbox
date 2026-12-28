@@ -5,8 +5,11 @@
 		KINDS,
 		SORTS,
 		compare,
+		folderAnchor,
 		haystack,
 		highlight,
+		imageFolders,
+		kindAnchor,
 		kindOf,
 		placements,
 		summaryLine,
@@ -122,16 +125,9 @@
 			if (!files.length) continue;
 			const folders: Folder[] = [];
 			if (k.id === 'image') {
-				// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local computation variable
-				const byFolder = new Map<string, ArtifactView[]>();
-				for (const v of files) {
-					const f = place.get(v.id)?.folder ?? '';
-					byFolder.set(f, [...(byFolder.get(f) ?? []), v]);
-				}
-				const many = byFolder.size > 1;
-				for (const [key, list] of [...byFolder].sort(
-					(a, b) => (a[0] === '' ? 1 : 0) - (b[0] === '' ? 1 : 0) || b[1].length - a[1].length
-				)) {
+				const found = imageFolders(files, place);
+				const many = found.length > 1;
+				for (const { key, files: list } of found) {
 					folders.push({ key, label: many ? key || 'Other images' : '', files: list });
 				}
 			}
@@ -320,7 +316,9 @@
 						</div>
 					{/if}
 					{#each groups as g (g.kind)}
-						<div class="gh">{g.label}<span>{g.files.length}</span></div>
+						<div class="gh" id="section-{kindAnchor(g.kind)}">
+							{g.label}<span>{g.files.length}</span>
+						</div>
 						{#if view === 'grid'}
 							<div class="cards">
 								{#each g.files as v (v.id)}
@@ -364,7 +362,9 @@
 						{:else if g.kind === 'image'}
 							{#each g.folders as f (f.key)}
 								{#if f.label}
-									<div class="sh"><b>{f.label}</b>{f.files.length}</div>
+									<div class="sh" id="section-{folderAnchor(f.key)}">
+										<b>{f.label}</b>{f.files.length}
+									</div>
 								{/if}
 								<div class="thumbs">
 									{#each limit(`img:${f.key}`, f.files, kind === 'image' ? Infinity : THUMBS_SHOWN) as v (v.id)}

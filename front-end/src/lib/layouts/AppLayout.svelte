@@ -26,9 +26,8 @@
 	<Sidebar />
 
 	<main
-		class="flex-1 overflow-auto transition-[margin-left] duration-300 ease-out {sidebar.collapsed
-			? 'ml-[72px]'
-			: 'ml-64'}"
+		class="flex-1 overflow-auto transition-[margin-left] duration-200 ease-out"
+		style:margin-left="{sidebar.width(page.url.pathname)}px"
 	>
 		<!-- Same padding and max width as page content, so the search bar's right
 		     edge lines up with the content column on wide screens. -->
@@ -41,7 +40,9 @@
 				{/if}
 			</div>
 		</header>
-		<div class="p-8">
+		<!-- The first line of a page (its breadcrumb) shares its middle with the
+		     rail's first icon and the panel's first row. -->
+		<div class="px-8 pb-8 pt-[21px]">
 			{@render children?.()}
 		</div>
 	</main>
