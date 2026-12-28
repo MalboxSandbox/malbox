@@ -17,7 +17,6 @@ import {
 import { isApiError } from '#lib/api/errors.ts';
 import { getRecipe } from '#lib/api/recipes.ts';
 import { indicatorHref, relatedSamplesHref } from '#lib/search/query.ts';
-import { workbenchHref } from '#lib/utils/workbench.ts';
 import type { TaskStatus } from '#lib/api/types.ts';
 
 function defang(value: string): string {
@@ -125,18 +124,6 @@ function transformSubmenu(): MenuItem | null {
 	};
 }
 
-function sendToWorkbench(): MenuItem {
-	return {
-		kind: 'action',
-		id: 'send-workbench',
-		label: 'Send to Workbench',
-		icon: 'workbench',
-		handler(ctx) {
-			window.open(workbenchHref(ctx.value), '_blank');
-		}
-	};
-}
-
 function customActionItems(contextType: ContextType): MenuItem[] {
 	const actions = contextMenuSettings.settings.customActions.filter(
 		(a) => a.enabled && a.contextTypes.includes(contextType)
@@ -203,13 +190,6 @@ function customActionItems(contextType: ContextType): MenuItem[] {
 							});
 					}
 					break;
-				case 'send-to-workbench': {
-					const steps = a.transformId
-						? [{ transformId: a.transformId, params: {}, source: 'manual' as const }]
-						: undefined;
-					window.open(workbenchHref(ctx.value, steps), '_blank');
-					break;
-				}
 			}
 		}
 	}));
@@ -326,7 +306,6 @@ export function resolveMenuItems(ctx: ContextPayload): MenuItem[] {
 }
 
 function buildHashMenu(ctx: ContextPayload): MenuItem[] {
-	const s = contextMenuSettings.settings;
 	const items: MenuItem[] = [copyAction('Copy value')];
 	const lookup = lookupSubmenu(ctx);
 	if (lookup) {
@@ -334,7 +313,6 @@ function buildHashMenu(ctx: ContextPayload): MenuItem[] {
 	}
 	const custom = customActionItems('hash');
 	if (custom.length > 0) items.push(SEP, ...custom);
-	if (s.showSendToWorkbench) items.push(SEP, sendToWorkbench());
 	return items;
 }
 
@@ -372,7 +350,6 @@ function buildIndicatorMenu(ctx: ContextPayload): MenuItem[] {
 	}
 	const custom = customActionItems('indicator');
 	if (custom.length > 0) items.push(SEP, ...custom);
-	if (s.showSendToWorkbench) items.push(SEP, sendToWorkbench());
 	return items;
 }
 
@@ -401,12 +378,10 @@ function buildTableCellMenu(ctx: ContextPayload): MenuItem[] {
 	}
 	const custom = customActionItems('table-cell');
 	if (custom.length > 0) items.push(SEP, ...custom);
-	if (s.showSendToWorkbench) items.push(SEP, sendToWorkbench());
 	return items;
 }
 
 function buildArtifactMenu(ctx: ContextPayload): MenuItem[] {
-	const s = contextMenuSettings.settings;
 	const items: MenuItem[] = [];
 	const previewFn = ctx.metadata?.onPreview as (() => void) | undefined;
 	if (previewFn) {
@@ -439,7 +414,6 @@ function buildArtifactMenu(ctx: ContextPayload): MenuItem[] {
 	if (analysis.length > 0) items.push(SEP, ...analysis);
 	const custom = customActionItems('artifact');
 	if (custom.length > 0) items.push(SEP, ...custom);
-	if (s.showSendToWorkbench) items.push(sendToWorkbench());
 	return items;
 }
 
@@ -507,7 +481,6 @@ function buildCodeBlockMenu(_ctx: ContextPayload): MenuItem[] {
 	}
 	const custom = customActionItems('code-block');
 	if (custom.length > 0) items.push(SEP, ...custom);
-	if (s.showSendToWorkbench) items.push(SEP, sendToWorkbench());
 	return items;
 }
 
@@ -521,6 +494,5 @@ function buildGenericMenu(_ctx: ContextPayload): MenuItem[] {
 	}
 	const custom = customActionItems('generic');
 	if (custom.length > 0) items.push(SEP, ...custom);
-	if (s.showSendToWorkbench) items.push(SEP, sendToWorkbench());
 	return items;
 }

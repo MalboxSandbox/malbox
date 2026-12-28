@@ -14,8 +14,7 @@
 		{ href: '/submissions', icon: 'upload', label: 'Submissions' },
 		{ href: '/search', icon: 'lookup', label: 'Search' },
 		{ href: '/marketplace', icon: 'marketplace', label: 'Marketplace' },
-		{ href: '/automation', icon: 'api', label: 'Automation API' },
-		{ href: '/workbench', icon: 'workbench', label: 'Workbench' }
+		{ href: '/automation', icon: 'api', label: 'Automation API' }
 	];
 
 	const isActive = (href: string) => page.url.pathname === href;

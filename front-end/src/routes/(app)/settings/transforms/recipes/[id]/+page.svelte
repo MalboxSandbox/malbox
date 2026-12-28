@@ -77,19 +77,6 @@
 		steps = newSteps;
 	}
 
-	function openInWorkbench() {
-		const stepsParam = encodeURIComponent(
-			JSON.stringify(
-				steps.map((s) => ({
-					transformId: s.transform_id,
-					params: s.params,
-					source: 'manual'
-				}))
-			)
-		);
-		window.location.href = `/workbench?steps=${stepsParam}`;
-	}
-
 	function formatDate(iso: string): string {
 		return new Date(iso).toLocaleDateString('en-US', {
 			month: 'short',
@@ -197,12 +184,6 @@
 		<div class="flex items-center justify-between">
 			<h2 class="text-lg font-semibold text-[var(--color-text-primary)]">Edit Details</h2>
 			<div class="flex items-center gap-2">
-				<button
-					onclick={openInWorkbench}
-					class="rounded-lg bg-[var(--color-bg-tertiary)] px-4 py-2 text-sm font-medium text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)]"
-				>
-					Open in Workbench
-				</button>
 				{#if dirty}
 					<button
 						onclick={handleSave}
@@ -272,9 +253,7 @@
 		</div>
 
 		{#if steps.length === 0}
-			<p class="mt-4 text-sm text-[var(--color-text-secondary)]">
-				No steps. Open in the Workbench to build a pipeline.
-			</p>
+			<p class="mt-4 text-sm text-[var(--color-text-secondary)]">No steps.</p>
 		{:else}
 			<div class="mt-4 space-y-2">
 				{#each steps as step, i (i)}

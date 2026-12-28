@@ -6,7 +6,7 @@
 		updateCustomTransform
 	} from '#lib/api/transforms.ts';
 	import { deleteRecipe } from '#lib/api/recipes.ts';
-	import type { TransformKind, CustomTransform, Recipe, RecipeScope } from '#lib/api/types.ts';
+	import type { TransformKind, CustomTransform, RecipeScope } from '#lib/api/types.ts';
 	import type { PageData } from './$types';
 	import { transformStore } from '#lib/stores/transforms.svelte.ts';
 
@@ -168,19 +168,6 @@
 		});
 	}
 
-	function openInWorkbench(recipe: Recipe) {
-		const stepsParam = encodeURIComponent(
-			JSON.stringify(
-				recipe.steps.map((s) => ({
-					transformId: s.transform_id,
-					params: s.params,
-					source: 'manual'
-				}))
-			)
-		);
-		window.location.href = `/workbench?steps=${stepsParam}`;
-	}
-
 	const scopeBadge: Record<RecipeScope, string> = {
 		personal: 'bg-blue-500/10 text-blue-400',
 		shared: 'bg-emerald-400/10 text-emerald-400'
@@ -240,13 +227,6 @@
 				>
 					{showCreate ? 'Cancel' : 'Add transform'}
 				</button>
-			{:else}
-				<a
-					href="/workbench"
-					class="rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:opacity-90"
-				>
-					Create in Workbench
-				</a>
 			{/if}
 		</div>
 	</div>
@@ -550,9 +530,7 @@
 						</svg>
 					</div>
 					<p class="text-sm text-[var(--color-text-secondary)]">
-						{data.recipes.length === 0
-							? 'No recipes yet. Create one in the Workbench.'
-							: 'No recipes match the current filter.'}
+						{data.recipes.length === 0 ? 'No recipes yet.' : 'No recipes match the current filter.'}
 					</p>
 				</div>
 			{:else}
@@ -631,13 +609,6 @@
 								{formatDate(recipe.created_on)}
 							</div>
 							<div class="flex items-center justify-end gap-1">
-								<button
-									onclick={() => openInWorkbench(recipe)}
-									class="rounded-lg px-2 py-1 text-xs text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)]"
-									title="Load in Workbench"
-								>
-									Run
-								</button>
 								{#if deleteConfirm === recipe.id}
 									<button
 										onclick={() => handleDeleteRecipe(recipe.id)}

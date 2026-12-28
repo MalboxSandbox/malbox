@@ -137,8 +137,7 @@
 		{ value: 'open-url', label: 'Open URL' },
 		{ value: 'copy', label: 'Copy to Clipboard' },
 		{ value: 'run-transform', label: 'Run Transform' },
-		{ value: 'run-recipe', label: 'Run Recipe' },
-		{ value: 'send-to-workbench', label: 'Send to Workbench' }
+		{ value: 'run-recipe', label: 'Run Recipe' }
 	];
 
 	const allContextTypes: ContextType[] = [
@@ -155,8 +154,7 @@
 		'open-url': ['hash', 'indicator'],
 		copy: ['hash', 'indicator', 'table-cell', 'code-block', 'generic'],
 		'run-transform': ['indicator', 'table-cell', 'code-block', 'generic'],
-		'run-recipe': ['indicator', 'table-cell', 'code-block', 'generic'],
-		'send-to-workbench': ['hash', 'indicator', 'artifact', 'code-block']
+		'run-recipe': ['indicator', 'table-cell', 'code-block', 'generic']
 	};
 
 	function onActionTypeChange(newType: CustomActionType) {
@@ -209,10 +207,7 @@
 			name: actionFormName.trim(),
 			actionType: actionFormType,
 			urlTemplate: actionFormType === 'open-url' ? actionFormUrl.trim() : undefined,
-			transformId:
-				actionFormType === 'run-transform' || actionFormType === 'send-to-workbench'
-					? actionFormTransformId || undefined
-					: undefined,
+			transformId: actionFormType === 'run-transform' ? actionFormTransformId : undefined,
 			recipeId: actionFormType === 'run-recipe' ? actionFormRecipeId : undefined,
 			contextTypes: actionFormContextTypes,
 			enabled: actionFormEnabled
@@ -559,36 +554,6 @@
 				<div class="flex items-center justify-between py-3 first:pt-0 last:pb-0">
 					<div>
 						<div class="text-sm font-medium text-[var(--color-text-primary)]">
-							Send to Workbench
-						</div>
-						<div class="mt-0.5 text-xs text-[var(--color-text-secondary)]">
-							Open values in the transform workbench
-						</div>
-					</div>
-					<button
-						type="button"
-						aria-label="Toggle send to workbench"
-						class="relative h-6 w-11 shrink-0 rounded-full transition-colors {contextMenuSettings
-							.settings.showSendToWorkbench
-							? 'bg-[var(--color-accent)]'
-							: 'bg-[var(--color-bg-tertiary)]'}"
-						onclick={() =>
-							contextMenuSettings.update({
-								showSendToWorkbench: !contextMenuSettings.settings.showSendToWorkbench
-							})}
-					>
-						<span
-							class="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-[left] {contextMenuSettings
-								.settings.showSendToWorkbench
-								? 'left-[22px]'
-								: 'left-0.5'}"
-						></span>
-					</button>
-				</div>
-
-				<div class="flex items-center justify-between py-3 first:pt-0 last:pb-0">
-					<div>
-						<div class="text-sm font-medium text-[var(--color-text-primary)]">
 							Transform submenu
 						</div>
 						<div class="mt-0.5 text-xs text-[var(--color-text-secondary)]">
@@ -659,10 +624,6 @@
 											>
 										{:else if action.actionType === 'run-recipe'}
 											<span class="text-xs text-[var(--color-text-secondary)]">Recipe</span>
-										{:else if action.actionType === 'send-to-workbench'}
-											<span class="text-xs text-[var(--color-text-secondary)]"
-												>Workbench{action.transformId ? ` + ${action.transformId}` : ''}</span
-											>
 										{:else}
 											<span class="text-xs text-[var(--color-text-secondary)]">Copy</span>
 										{/if}
@@ -867,27 +828,19 @@
 									class="w-full rounded-lg bg-[var(--color-bg-tertiary)] px-4 py-2.5 font-mono text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]/30"
 								/>
 							</div>
-						{:else if actionFormType === 'run-transform' || actionFormType === 'send-to-workbench'}
+						{:else if actionFormType === 'run-transform'}
 							<div>
 								<label
 									for="action-form-transform"
 									class="mb-1 block text-xs font-medium text-[var(--color-text-secondary)]"
+									>Transform</label
 								>
-									Transform
-									{#if actionFormType === 'send-to-workbench'}
-										<span class="font-normal opacity-70">- optional, pre-loads in workbench</span>
-									{/if}
-								</label>
 								<select
 									id="action-form-transform"
 									class="w-full rounded-lg bg-[var(--color-bg-tertiary)] px-4 py-2.5 text-sm text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]/30"
 									bind:value={actionFormTransformId}
 								>
-									{#if actionFormType === 'send-to-workbench'}
-										<option value="">None</option>
-									{:else}
-										<option value="" disabled>Select a transform</option>
-									{/if}
+									<option value="" disabled>Select a transform</option>
 									{#each transformStore.transforms as t (t.id)}
 										<option value={t.id}>{t.name} ({t.category})</option>
 									{/each}

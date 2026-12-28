@@ -61,7 +61,7 @@
 		{
 			href: '/settings/transforms',
 			title: 'Transforms & Recipes',
-			description: 'Manage custom transform definitions and reusable pipelines for the workbench.',
+			description: 'Manage custom transform definitions and reusable pipelines.',
 			icon: 'workbench'
 		},
 		{

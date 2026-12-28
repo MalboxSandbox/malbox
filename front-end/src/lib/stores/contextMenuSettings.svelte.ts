@@ -8,7 +8,6 @@ type ProtocolReplacement = 'hxxp' | 'hXXp';
 
 export type ContextMenuSettingsData = {
 	showDefanged: boolean;
-	showSendToWorkbench: boolean;
 	showTransformSubmenu: boolean;
 	dotReplacement: DotReplacement;
 	protocolReplacement: ProtocolReplacement;
@@ -18,7 +17,6 @@ export type ContextMenuSettingsData = {
 
 const DEFAULTS: ContextMenuSettingsData = {
 	showDefanged: true,
-	showSendToWorkbench: true,
 	showTransformSubmenu: true,
 	dotReplacement: '[.]',
 	protocolReplacement: 'hxxp',
@@ -32,7 +30,14 @@ function loadFromStorage(): ContextMenuSettingsData {
 	if (!raw) return DEFAULTS;
 	try {
 		const data = { ...DEFAULTS, ...JSON.parse(raw) } as ContextMenuSettingsData;
-		return { ...data, defangTypes: migrateKindList(data.defangTypes) };
+		return {
+			...data,
+			defangTypes: migrateKindList(data.defangTypes),
+			// The 'send-to-workbench' action type was removed along with the workbench page.
+			customActions: data.customActions.filter(
+				(a) => (a.actionType as string) !== 'send-to-workbench'
+			)
+		};
 	} catch {
 		return DEFAULTS;
 	}

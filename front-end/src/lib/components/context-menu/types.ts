@@ -49,12 +49,7 @@ export type LookupProvider = {
 	enabled: boolean;
 };
 
-export type CustomActionType =
-	| 'open-url'
-	| 'copy'
-	| 'run-transform'
-	| 'run-recipe'
-	| 'send-to-workbench';
+export type CustomActionType = 'open-url' | 'copy' | 'run-transform' | 'run-recipe';
 
 export type CustomAction = {
 	id: string;
