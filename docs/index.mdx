@@ -1,46 +1,44 @@
 ---
 title: "Introduction"
 "og:title": "Malbox - Open-source malware sandbox"
-description: "Malbox is an open-source malware sandbox for automated static and dynamic file analysis. Learn how it works, how to install it, and how to extend it."
-keywords: ["malware sandbox", "open-source malware sandbox", "malware analysis", "dynamic analysis", "static analysis", "file analysis", "rust"]
+description: "Learn about Malbox and what it offers for file analysis."
 icon: "house"
 ---
 
-Malbox is written in Rust and analyses suspicious files for you. You submit a file, and Malbox identifies its type, runs static analysis plugins on it, and detonates it in an isolated analysis machine while guest plugins observe what it does. Files that analysis extracts or the sample drops are analysed in turn. Each analysis ends with a report: a verdict, indicators, and the artifacts it produced, all searchable.
+## Overview
 
-## What can you do with Malbox?
+Malbox is an open-source malware analysis platform that provides security researchers and cybersecurity teams with a powerful, extensible environment for analyzing files and understanding malicious behavior.
+
+
+## Why Malbox
+
+Malbox delivers a modern alternative to existing open-source solutions with enhanced extensibility, streamlined workflows, and superior usability.
 
 <Columns cols={2}>
-  <Card title="Analyse files automatically" icon="workflow" href="/orchestration/overview">
-    Learn how a submitted sample becomes a task, how jobs run in stages, and how extracted and dropped files are analysed recursively.
+  <Card
+    title="Plugin-based architecture"
+    icon="blocks"
+  >
+    Extend Malbox's analysis capabilities through plugins, allowing you to tailor the platform to your specific workflow and requirements.
   </Card>
-  <Card title="Detonate samples in isolated machines" icon="layers" href="/machines/providers">
-    Run samples in libvirt virtual machines or containers that you prepare once and save as snapshots.
+  <Card
+    title="User-friendly ecosystem"
+    icon="user"
+  >
+    From installation to configuration, Malbox reduces complexity while preserving advanced capabilities and customization options.
   </Card>
-  <Card title="Extend analysis with plugins" icon="blocks" href="/plugins/overview">
-    Write host plugins in Rust, C++, Python or WASM, and guest plugins that observe the sample inside the analysis machine.
+  <Card
+    title="Machinery flexibility"
+    icon="layers"
+  >
+    Deploy on-premise or in the cloud with support for multiple VM providers. Easily extend support through provider and provisioner interfaces.
   </Card>
-  <Card title="Search results and indicators" icon="search" href="/results/search">
-    Search samples, tasks and plugin results, and follow indicators such as domains and hashes across every analysis.
-  </Card>
-  <Card title="Automate with the API and CLI" icon="terminal" href="/reference/api/overview">
-    Submit samples, read reports and manage the instance with the HTTP API or the `malbox` CLI.
-  </Card>
-  <Card title="Control who sees what" icon="users" href="/authentication/overview">
-    Give each user a role, issue API keys for scripts, and choose who can see each analysis.
+  <Card
+    title="Well documented"
+    icon="book-open-text"
+  >
+    Comprehensive, up-to-date documentation helps you understand and work effectively with the platform.
   </Card>
 </Columns>
 
-## How do I get started?
 
-1. Pick an [installation option](/installation/overview): the automatic installer, Docker Compose, or a manual build.
-2. Set up a [machine provider](/machines/providers) and [provision a snapshot](/machines/provisioning) to detonate samples in.
-3. Submit a sample from the web UI or with `malbox task submit`, then read its report on the sample page.
-4. Add analysis of your own by [creating a Rust plugin](/plugin-guides/creating-a-rust-plugin) or a plugin in another supported language.
-
-## Where can I follow development?
-
-- The [changelog](/changelog) lists the changes in each release.
-- The [roadmap](/roadmap) shows what is shipped, in progress and planned.
-- The [contribution guidelines](/contributing/guidelines) explain how to report issues and open pull requests.
-- The source code is on [GitHub](https://github.com/MalboxSandbox/malbox).
