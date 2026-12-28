@@ -270,11 +270,8 @@
 	</div>
 {/snippet}
 
-<div class="flex flex-col gap-1">
-	<TabHeader
-		title="Artifacts"
-		actions={downloadAllHref && views.length > 0 ? downloadAll : undefined}
-	/>
+<div class="flex flex-col gap-3">
+	<TabHeader actions={downloadAllHref && views.length > 0 ? downloadAll : undefined} />
 
 	{#if error}
 		<p class="pt-4 text-sm text-red-300">{error}</p>
@@ -439,7 +436,6 @@
 	.artifacts {
 		--hair: color-mix(in srgb, var(--color-border) 60%, transparent);
 		container-type: inline-size;
-		margin-top: 12px;
 		font-size: 13px;
 		line-height: 18px;
 		color: var(--color-text-primary);

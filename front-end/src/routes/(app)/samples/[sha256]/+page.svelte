@@ -26,6 +26,7 @@
 	import { listPlugins } from '#lib/api/plugins.ts';
 	import { isApiError } from '#lib/api/errors.ts';
 	import { reportStore, type ReportNavSub, type ReportNavView } from '#lib/stores/report.svelte.ts';
+	import { sidebar } from '#lib/stores/sidebar.svelte.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
 	import OptionsDialog from '#lib/components/submission/OptionsDialog.svelte';
 	import {
@@ -768,6 +769,8 @@
 		}));
 		return [...builtins.slice(0, at), ...added, ...builtins.slice(at)];
 	});
+	const panelOpen = $derived(sidebar.panelOpen(page.url.pathname));
+	const viewLabel = $derived(allTabs.find((t) => t.id === tab)?.label ?? 'Overview');
 	const overflowIds = $derived(new Set(extraTabs.slice(INLINE_PLUGIN_TABS).map((t) => t.id)));
 	const barTabs = $derived(allTabs.filter((t) => !overflowIds.has(t.id)));
 	const overflowTabs = $derived(allTabs.filter((t) => overflowIds.has(t.id)));
@@ -1014,59 +1017,66 @@
 		</div>
 	</header>
 
-	<!-- Tabs -->
-	<div class="mb-6 flex flex-wrap items-center gap-1 border-b border-[var(--color-border)]/60 pb-3">
-		<nav aria-label="Report" class="contents">
-			{#each barTabs as t (t.id)}
-				{@const count = navViews.find((v) => v.id === t.id)?.count}
-				<a
-					href={tabHref(t.id)}
-					aria-current={tab === t.id ? 'page' : undefined}
-					class="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors {tab ===
-					t.id
-						? 'bg-[var(--color-bg-card)] text-[var(--color-text-primary)]'
-						: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
-				>
-					{t.label}
-					{#if count}<span class="text-xs text-[var(--color-text-secondary)]">{count}</span>{/if}
-				</a>
-			{/each}
-			{#if overflowTabs.length > 0}
-				{@const current = overflowTabs.find((t) => t.id === tab)}
-				<details class="relative">
-					<summary
-						class="inline-flex h-8 cursor-pointer list-none items-center gap-1 rounded-lg px-3 text-[13px] font-medium transition-colors {current
+	<!-- Tabs: the sidebar's panel lists the views while it shows, so the page
+	     names the open one as its h2 (sample h1, view h2, topic h3); with the
+	     panel hidden the tabs come back and the h2 stays for screen readers. -->
+	<div class="mb-7 flex flex-wrap items-center gap-1 border-b border-[var(--color-border)]/60 pb-3">
+		{#if panelOpen}
+			<h2 class="heading-2 flex h-8 items-center">{viewLabel}</h2>
+		{:else}
+			<h2 class="sr-only">{viewLabel}</h2>
+			<nav aria-label="Report" class="contents">
+				{#each barTabs as t (t.id)}
+					{@const count = navViews.find((v) => v.id === t.id)?.count}
+					<a
+						href={tabHref(t.id)}
+						aria-current={tab === t.id ? 'page' : undefined}
+						class="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors {tab ===
+						t.id
 							? 'bg-[var(--color-bg-card)] text-[var(--color-text-primary)]'
 							: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
 					>
-						{current?.label ?? 'More'}
-						<svg class="size-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"
-							><path
-								fill-rule="evenodd"
-								d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z"
-								clip-rule="evenodd"
-							/></svg
+						{t.label}
+						{#if count}<span class="text-xs text-[var(--color-text-secondary)]">{count}</span>{/if}
+					</a>
+				{/each}
+				{#if overflowTabs.length > 0}
+					{@const current = overflowTabs.find((t) => t.id === tab)}
+					<details class="relative">
+						<summary
+							class="inline-flex h-8 cursor-pointer list-none items-center gap-1 rounded-lg px-3 text-[13px] font-medium transition-colors {current
+								? 'bg-[var(--color-bg-card)] text-[var(--color-text-primary)]'
+								: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
 						>
-					</summary>
-					<div
-						class="absolute left-0 z-20 mt-1 flex min-w-48 flex-col gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-1 shadow-lg"
-					>
-						{#each overflowTabs as t (t.id)}
-							<a
-								href={tabHref(t.id)}
-								aria-current={tab === t.id ? 'page' : undefined}
-								onclick={(e) => e.currentTarget.closest('details')?.removeAttribute('open')}
-								class="flex h-8 items-center rounded-md px-3 text-[13px] font-medium transition-colors {tab ===
-								t.id
-									? 'bg-[var(--color-bg-card)] text-[var(--color-text-primary)]'
-									: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
-								>{t.label}</a
+							{current?.label ?? 'More'}
+							<svg class="size-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"
+								><path
+									fill-rule="evenodd"
+									d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z"
+									clip-rule="evenodd"
+								/></svg
 							>
-						{/each}
-					</div>
-				</details>
-			{/if}
-		</nav>
+						</summary>
+						<div
+							class="absolute left-0 z-20 mt-1 flex min-w-48 flex-col gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-1 shadow-lg"
+						>
+							{#each overflowTabs as t (t.id)}
+								<a
+									href={tabHref(t.id)}
+									aria-current={tab === t.id ? 'page' : undefined}
+									onclick={(e) => e.currentTarget.closest('details')?.removeAttribute('open')}
+									class="flex h-8 items-center rounded-md px-3 text-[13px] font-medium transition-colors {tab ===
+									t.id
+										? 'bg-[var(--color-bg-card)] text-[var(--color-text-primary)]'
+										: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
+									>{t.label}</a
+								>
+							{/each}
+						</div>
+					</details>
+				{/if}
+			</nav>
+		{/if}
 		{#if openSources.length > 1}
 			<div class="ml-auto">
 				<PluginFilter sources={openSources} {shown} onchange={showPlugins} />

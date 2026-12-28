@@ -144,8 +144,9 @@
 	{/if}
 {/snippet}
 
-<div class="flex flex-col gap-1">
-	<TabHeader title="Indicators" actions={graph && indicators.length ? viewSwitch : undefined} />
+<div class="flex flex-col gap-3">
+	<!-- The List / Graph switch sits in the find bar; the graph has no find bar, so there it gets its own row. -->
+	{#if view === 'graph' && graph && indicators.length}<TabHeader actions={viewSwitch} />{/if}
 
 	{#if indicators.length === 0 && ttps.length === 0}
 		<p class="pt-4 text-sm text-[var(--color-text-secondary)]">
@@ -164,6 +165,7 @@
 				bind:chip
 				sorts={SORTS}
 				bind:sort
+				tools={graph && indicators.length ? viewSwitch : undefined}
 			/>
 
 			{#if shownCount === 0 && shownTtps.length === 0}
@@ -324,7 +326,6 @@
 		color: var(--color-text-primary);
 	}
 	.indicators {
-		margin-top: 12px;
 		padding-bottom: 12px;
 	}
 	.gh {
