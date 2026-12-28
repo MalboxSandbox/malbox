@@ -58,6 +58,15 @@ keywords: ["relevant", "keywords", "here"]
 - Use `<Card>` and `<Columns>` for highlighting content
 - Wrap images in `<Frame>` with descriptive alt text
 
+## Changelog
+
+`changelog.mdx` holds one `<Update>` per GitHub release, and each release's GitHub notes are generated from its entry.
+
+- Add changes to the `<Update label="Unreleased">` entry at the top. Create it above the latest release if it is missing. Never add dated or weekly entries.
+- Never rename the Unreleased entry yourself: `.github/scripts/changelog.py release <tag>` turns it into the release entry (`label` is the date, `description` is the tag).
+- Only edit a released entry to fix a mistake in it.
+- Use Markdown, root-relative links, and whole-line `<Note>`, `<Info>`, `<Tip>`, `<Check>`, or `<Warning>` callouts. Other components cannot be converted to GitHub release notes.
+
 ## Internal links
 
 Use root-relative paths: `/guides/quickstart`, not `../quickstart` or full URLs.
