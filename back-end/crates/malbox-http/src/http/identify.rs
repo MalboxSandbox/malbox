@@ -180,7 +180,7 @@ async fn status(State(state): State<AppState>) -> Result<Json<Status>> {
     blocking(&state, |id| Ok(id.status())).await.map(Json)
 }
 
-/// List identification source files
+/// List source files
 ///
 /// Lists the YARA rule files and libmagic files: your files from the source
 /// directory, then the read-only stock file of each kind (`al4.yar`,
@@ -200,7 +200,7 @@ async fn sources(State(state): State<AppState>) -> Result<Json<Sources>> {
     blocking(&state, Identifier::sources).await.map(Json)
 }
 
-/// Get the stock identification tables
+/// Get stock identification tables
 ///
 /// Returns the tables shipped with Malbox: the mapping rows, the Magika
 /// label map, the untrusted MIME map, and the per-type settings. Your
@@ -244,7 +244,7 @@ struct OriginQuery {
     origin: Option<Origin>,
 }
 
-/// Get an identification source file
+/// Get a source file
 ///
 /// Returns the contents and etag of one YARA rule file (`kind` = `rules`) or
 /// libmagic file (`kind` = `magic`). Pass `origin=stock` to read the stock
@@ -296,7 +296,7 @@ struct PutSourceResponse {
     generation: u64,
 }
 
-/// Create or replace an identification source file
+/// Save a source file
 ///
 /// Writes a YARA rule file (`kind` = `rules`, name ending in `.yar` or
 /// `.yara`) or libmagic file (`kind` = `magic`, name ending in `.magic`) in
@@ -357,7 +357,7 @@ struct GenerationResponse {
     generation: u64,
 }
 
-/// Delete an identification source file
+/// Delete a source file
 ///
 /// Deletes one of your YARA rule or libmagic files once the remaining
 /// sources compile; the stock files are never changed. Send the file's etag (or
@@ -404,7 +404,7 @@ struct ConfigResponse {
     etag: Option<String>,
 }
 
-/// Get the identification configuration
+/// Get identification settings
 ///
 /// Returns your `identify.toml` as JSON (mapping rows, Magika labels,
 /// untrusted MIME types, type settings, disabled stock rules) with its etag.
@@ -441,7 +441,7 @@ struct PutConfigResponse {
     generation: u64,
 }
 
-/// Replace the identification configuration
+/// Replace identification settings
 ///
 /// Writes `identify.toml` from JSON once all sources compile with it.
 /// Malbox rewrites the whole file, so comments in a hand-edited file are
@@ -490,7 +490,7 @@ struct OkResponse {
     ok: bool,
 }
 
-/// Validate unsaved identification changes
+/// Validate identification changes
 ///
 /// Applies a draft on top of the sources on disk and checks that the result
 /// compiles, without writing or loading anything. Use it to check edits

@@ -6,8 +6,9 @@
 //! `401`/`403` responses follow from the route's [`Access`], so they cannot
 //! drift from what the guard enforces. A handler documents only the `403`
 //! causes it adds itself; the guard's causes are appended to them. The daemon
-//! serves the document at `GET /openapi.json`, and `docs/openapi.json` is a
-//! copy that the tests below keep current.
+//! serves the document at `GET /openapi.json`. `docs/openapi.json` is
+//! [`docs_openapi`], the same document with the docs site's page metadata,
+//! which the tests below keep current.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -15,6 +16,7 @@ use std::sync::LazyLock;
 use axum::http::Method;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
+use utoipa::openapi::extensions::Extensions;
 use utoipa::openapi::path::Operation;
 use utoipa::openapi::response::ResponseBuilder;
 use utoipa::openapi::schema::{OneOfBuilder, Schema};
@@ -33,6 +35,8 @@ use super::{registrations, samples, search, tasks, transforms, users};
 const BEARER: &str = "bearerAuth";
 /// Security scheme of the browser session cookie.
 const SESSION: &str = "sessionCookie";
+/// Prefix of every docs page title, which reads "Malbox - <subject>".
+const DOCS_TITLE_PREFIX: &str = "Malbox - ";
 /// `403` cause of the same-origin check on cookie-authenticated writes, which
 /// runs on every route, public ones included.
 const CROSS_ORIGIN: &str = "a session-cookie request came from another origin";
@@ -176,6 +180,38 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     doc
 }
 
+/// [`openapi`] as committed in `docs/openapi.json`, from which the docs site
+/// builds the endpoint pages.
+///
+/// Each operation carries Mintlify page metadata (`x-mint.metadata`): its
+/// `og:title`, which Mintlify also uses as the browser and search result
+/// title, reads "Malbox - <summary>" like every other docs page, while the
+/// page heading stays the summary.
+pub fn docs_openapi() -> utoipa::openapi::OpenApi {
+    let mut doc = openapi();
+    for item in doc.paths.paths.values_mut() {
+        let ops = [
+            &mut item.get,
+            &mut item.post,
+            &mut item.put,
+            &mut item.patch,
+            &mut item.delete,
+        ];
+        for op in ops.into_iter().flatten() {
+            let Some(summary) = op.summary.as_deref() else {
+                continue;
+            };
+            let metadata = serde_json::json!({
+                "metadata": { "og:title": format!("{DOCS_TITLE_PREFIX}{summary}") }
+            });
+            op.extensions
+                .get_or_insert_with(Extensions::default)
+                .insert("x-mint".to_owned(), metadata);
+        }
+    }
+    doc
+}
+
 fn add_security_schemes(components: &mut Components) {
     components.add_security_scheme(
         BEARER,
@@ -313,6 +349,11 @@ mod tests {
 
     use super::*;
 
+    /// Longest operation summary. The summary is the title of the endpoint's
+    /// docs page, which wraps onto a second line beyond about this length on
+    /// a 1440-pixel-wide window.
+    const MAX_SUMMARY_CHARS: usize = 32;
+
     /// `(METHOD, path)` of every operation in `doc`.
     fn operations(doc: &utoipa::openapi::OpenApi) -> Vec<(String, String, &Operation)> {
         let mut ops = Vec::new();
@@ -366,20 +407,25 @@ mod tests {
                 op_tags.len() == 1 && tags.contains(op_tags[0].as_str()),
                 "{method} {path} must have exactly one declared tag, has {op_tags:?}"
             );
+            let summary = op.summary.as_deref().unwrap_or_default();
             assert!(
-                op.summary.as_deref().is_some_and(|s| !s.is_empty()),
+                !summary.is_empty(),
                 "{method} {path} has no summary (the first line of its doc comment)"
+            );
+            assert!(
+                summary.chars().count() <= MAX_SUMMARY_CHARS,
+                "{method} {path}: summary {summary:?} is longer than {MAX_SUMMARY_CHARS} characters"
             );
         }
     }
 
-    /// `docs/openapi.json` is the current document. Regenerate it from
+    /// `docs/openapi.json` is the current docs document. Regenerate it from
     /// `back-end/` with
     /// `cargo run -q -p malbox-http --example openapi > ../docs/openapi.json`.
     #[test]
     fn committed_document_is_current() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../docs/openapi.json");
-        let mut current = openapi()
+        let mut current = docs_openapi()
             .to_pretty_json()
             .expect("the document serializes to JSON");
         current.push('\n');

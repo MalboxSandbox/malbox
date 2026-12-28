@@ -51,7 +51,7 @@ mod transforms;
 mod users;
 
 pub use error::Error;
-pub use openapi::openapi;
+pub use openapi::{docs_openapi, openapi};
 /// Result alias for HTTP handlers, defaulting to the API [`Error`].
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 

@@ -35,6 +35,11 @@
               }
             }
           }
+        },
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Health check"
+          }
         }
       }
     },
@@ -56,6 +61,11 @@
                 }
               }
             }
+          }
+        },
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - OpenAPI document"
           }
         }
       }
@@ -137,6 +147,11 @@
               }
             }
           }
+        },
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Sign in with a password"
+          }
         }
       }
     },
@@ -188,7 +203,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Sign out"
+          }
+        }
       }
     },
     "/v1/auth/me": {
@@ -228,7 +248,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get your identity"
+          }
+        }
       }
     },
     "/v1/auth/password": {
@@ -319,7 +344,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Change your password"
+          }
+        }
       }
     },
     "/v1/auth/api-keys": {
@@ -369,7 +399,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List your API keys"
+          }
+        }
       },
       "post": {
         "tags": [
@@ -444,7 +479,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Create an API key"
+          }
+        }
       }
     },
     "/v1/auth/api-keys/{id}": {
@@ -506,7 +546,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Revoke an API key"
+          }
+        }
       }
     },
     "/v1/auth/sessions": {
@@ -556,7 +601,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List your sessions"
+          }
+        }
       }
     },
     "/v1/auth/sessions/{id}": {
@@ -618,7 +668,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - End a session"
+          }
+        }
       }
     },
     "/v1/users": {
@@ -675,7 +730,12 @@
               "user:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List users"
+          }
+        }
       },
       "post": {
         "tags": [
@@ -757,7 +817,12 @@
               "user:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Create a user"
+          }
+        }
       }
     },
     "/v1/users/{id}": {
@@ -833,7 +898,12 @@
               "user:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a user"
+          }
+        }
       },
       "patch": {
         "tags": [
@@ -937,7 +1007,12 @@
               "user:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Update a user"
+          }
+        }
       }
     },
     "/v1/users/{id}/password": {
@@ -1026,7 +1101,12 @@
               "user:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Reset a user's password"
+          }
+        }
       }
     },
     "/v1/users/{id}/api-keys": {
@@ -1105,7 +1185,12 @@
               "user:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List a user's API keys"
+          }
+        }
       }
     },
     "/v1/users/{id}/api-keys/{key_id}": {
@@ -1184,7 +1269,12 @@
               "user:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Revoke a user's API key"
+          }
+        }
       }
     },
     "/v1/users/{id}/sessions": {
@@ -1253,7 +1343,12 @@
               "user:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - End a user's sessions"
+          }
+        }
       }
     },
     "/v1/roles": {
@@ -1306,7 +1401,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List roles"
+          }
+        }
       }
     },
     "/v1/auth/register": {
@@ -1371,6 +1471,11 @@
               }
             }
           }
+        },
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Request an account"
+          }
         }
       }
     },
@@ -1428,7 +1533,12 @@
               "user:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List registration requests"
+          }
+        }
       }
     },
     "/v1/registrations/{id}/approve": {
@@ -1534,7 +1644,12 @@
               "user:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Approve a registration request"
+          }
+        }
       }
     },
     "/v1/registrations/{id}": {
@@ -1603,7 +1718,12 @@
               "user:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Reject a registration request"
+          }
+        }
       }
     },
     "/v1/audit": {
@@ -1710,7 +1830,12 @@
               "audit:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List audit events"
+          }
+        }
       }
     },
     "/v1/tasks": {
@@ -1849,7 +1974,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List tasks"
+          }
+        }
       },
       "post": {
         "tags": [
@@ -1987,7 +2117,12 @@
               "task:create"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Submit a task"
+          }
+        }
       }
     },
     "/v1/tasks/count": {
@@ -2126,7 +2261,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Count tasks"
+          }
+        }
       }
     },
     "/v1/tasks/{id}": {
@@ -2212,7 +2352,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a task"
+          }
+        }
       },
       "patch": {
         "tags": [
@@ -2326,7 +2471,12 @@
               "task:create"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Change task visibility"
+          }
+        }
       }
     },
     "/v1/tasks/{id}/cancel": {
@@ -2422,7 +2572,12 @@
               "task:control"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Cancel a task"
+          }
+        }
       }
     },
     "/v1/tasks/{id}/tree": {
@@ -2508,7 +2663,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a task's artifact tree"
+          }
+        }
       }
     },
     "/v1/tasks/{id}/artifacts/{artifact_id}/content": {
@@ -2620,7 +2780,12 @@
               "artifact:download"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Download an artifact"
+          }
+        }
       }
     },
     "/v1/tasks/{id}/artifacts/{artifact_id}": {
@@ -2756,7 +2921,12 @@
               "task:control"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Change an artifact's priority"
+          }
+        }
       }
     },
     "/v1/tasks/{id}/artifacts/{artifact_id}/cancel": {
@@ -2898,7 +3068,12 @@
               "task:control"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Cancel an artifact"
+          }
+        }
       }
     },
     "/v1/tasks/{id}/artifacts/{artifact_id}/rescan": {
@@ -3040,7 +3215,12 @@
               "task:control"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Rescan an artifact"
+          }
+        }
       }
     },
     "/v1/tasks/{id}/artifacts/{artifact_id}/promote": {
@@ -3182,7 +3362,12 @@
               "task:create"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Promote an artifact to a task"
+          }
+        }
       }
     },
     "/v1/tasks/{id}/jobs": {
@@ -3271,7 +3456,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List a task's jobs"
+          }
+        }
       }
     },
     "/v1/tasks/{id}/jobs/{job_id}/cancel": {
@@ -3377,7 +3567,12 @@
               "task:control"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Cancel a job"
+          }
+        }
       }
     },
     "/v1/tasks/{id}/jobs/{job_id}/logs": {
@@ -3476,7 +3671,12 @@
               "log:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List a job's logs"
+          }
+        }
       }
     },
     "/v1/tasks/{id}/jobs/{job_id}/logs/{log_id}/content": {
@@ -3598,7 +3798,12 @@
               "log:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Download a job log"
+          }
+        }
       }
     },
     "/v1/tasks/{id}/report": {
@@ -3728,7 +3933,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a task's report"
+          }
+        }
       }
     },
     "/v1/tasks/{id}/report/plugins/{plugin_name}": {
@@ -3853,7 +4063,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a plugin's task report"
+          }
+        }
       }
     },
     "/v1/tasks/{id}/indicators": {
@@ -3939,7 +4154,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a task's indicators"
+          }
+        }
       }
     },
     "/v1/samples": {
@@ -4051,7 +4271,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Find a sample by hash"
+          }
+        }
       }
     },
     "/v1/samples/{sha256}": {
@@ -4126,7 +4351,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a sample's overview"
+          }
+        }
       }
     },
     "/v1/samples/{sha256}/report": {
@@ -4235,7 +4465,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a sample's report"
+          }
+        }
       }
     },
     "/v1/samples/{sha256}/report/plugins/{plugin_name}": {
@@ -4339,7 +4574,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a plugin's sample report"
+          }
+        }
       }
     },
     "/v1/events": {
@@ -4425,7 +4665,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Stream task events"
+          }
+        }
       }
     },
     "/v1/search/capabilities": {
@@ -4479,7 +4724,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get search capabilities"
+          }
+        }
       }
     },
     "/v1/search/reindex": {
@@ -4533,7 +4783,12 @@
               "search:admin"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Rebuild the search index"
+          }
+        }
       }
     },
     "/v1/search/{index}": {
@@ -4668,7 +4923,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Search an index"
+          }
+        }
       }
     },
     "/v1/search/{index}/facets": {
@@ -4803,7 +5063,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Count field values"
+          }
+        }
       }
     },
     "/v1/search/{index}/histogram": {
@@ -4926,7 +5191,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Count matches over time"
+          }
+        }
       }
     },
     "/v1/indicators": {
@@ -5049,7 +5319,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List indicators"
+          }
+        }
       }
     },
     "/v1/indicators/{id}": {
@@ -5125,7 +5400,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get an indicator"
+          }
+        }
       }
     },
     "/v1/indicators/{id}/sightings": {
@@ -5232,7 +5512,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List an indicator's sightings"
+          }
+        }
       }
     },
     "/v1/indicators/{id}/history": {
@@ -5240,7 +5525,7 @@
         "tags": [
           "indicators"
         ],
-        "summary": "Get an indicator's answer history",
+        "summary": "Get indicator answer history",
         "description": "Returns how the connectors' answers about the indicator changed, newest\nfirst. When you only looked the indicator up, the answers fetched since\nyour lookup.",
         "operationId": "get_indicator_history",
         "parameters": [
@@ -5341,7 +5626,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get indicator answer history"
+          }
+        }
       }
     },
     "/v1/indicators/lookup": {
@@ -5425,7 +5715,12 @@
               "indicator:lookup"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Look up an indicator"
+          }
+        }
       }
     },
     "/v1/indicators/{id}/refresh": {
@@ -5531,7 +5826,12 @@
               "indicator:lookup"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Refresh an indicator"
+          }
+        }
       }
     },
     "/v1/indicators/{id}/lookup": {
@@ -5539,7 +5839,7 @@
         "tags": [
           "indicators"
         ],
-        "summary": "Forget your lookup of an indicator",
+        "summary": "Forget an indicator lookup",
         "description": "Removes the indicator from the ones you looked up. You keep seeing it\nwhile it appears in a task you can see.",
         "operationId": "forget_indicator_lookup",
         "parameters": [
@@ -5600,7 +5900,12 @@
               "task:read"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Forget an indicator lookup"
+          }
+        }
       }
     },
     "/v1/machines": {
@@ -5653,7 +5958,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List machines"
+          }
+        }
       }
     },
     "/v1/machines/{id}": {
@@ -5735,7 +6045,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a machine"
+          }
+        }
       }
     },
     "/v1/machines/{id}/snapshots": {
@@ -5810,7 +6125,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List a machine's snapshots"
+          }
+        }
       }
     },
     "/v1/machines/{id}/snapshots/{snapshot_id}": {
@@ -5898,7 +6218,12 @@
               "machine:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Delete a snapshot"
+          }
+        }
       }
     },
     "/v1/machines/{id}/provision": {
@@ -6034,7 +6359,12 @@
               "machine:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Provision a machine"
+          }
+        }
       }
     },
     "/v1/machines/{id}/provisions": {
@@ -6042,7 +6372,7 @@
         "tags": [
           "machines"
         ],
-        "summary": "List a machine's provisioning runs",
+        "summary": "List provisioning runs",
         "description": "Returns the provisioning runs of machine `id`, newest first, with their\nstatus, configuration and the snapshot each successful run created. An\nunknown machine ID returns an empty list.",
         "operationId": "list_machine_provisions",
         "parameters": [
@@ -6109,7 +6439,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List provisioning runs"
+          }
+        }
       }
     },
     "/v1/snapshots": {
@@ -6183,7 +6518,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List snapshots by platform"
+          }
+        }
       }
     },
     "/v1/images": {
@@ -6236,7 +6576,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List images"
+          }
+        }
       },
       "post": {
         "tags": [
@@ -6338,7 +6683,12 @@
               "machine:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Register an image"
+          }
+        }
       }
     },
     "/v1/images/{name}": {
@@ -6409,7 +6759,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get an image"
+          }
+        }
       },
       "delete": {
         "tags": [
@@ -6485,7 +6840,12 @@
               "machine:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Delete an image"
+          }
+        }
       }
     },
     "/v1/plugins": {
@@ -6549,7 +6909,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List installed plugins"
+          }
+        }
       }
     },
     "/v1/plugins/available": {
@@ -6610,7 +6975,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List plugins available for tasks"
+          }
+        }
       }
     },
     "/v1/marketplace/registries": {
@@ -6673,7 +7043,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List plugin registries"
+          }
+        }
       }
     },
     "/v1/marketplace/registries/refresh": {
@@ -6760,7 +7135,12 @@
               "plugin:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Refresh plugin registries"
+          }
+        }
       }
     },
     "/v1/marketplace/plugins": {
@@ -6862,7 +7242,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List marketplace plugins"
+          }
+        }
       }
     },
     "/v1/marketplace/plugins/{registry}/{name}": {
@@ -6952,7 +7337,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a marketplace plugin"
+          }
+        }
       }
     },
     "/v1/marketplace/install": {
@@ -7036,7 +7426,12 @@
               "plugin:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Install a plugin"
+          }
+        }
       }
     },
     "/v1/marketplace/update": {
@@ -7130,7 +7525,12 @@
               "plugin:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Update a plugin"
+          }
+        }
       }
     },
     "/v1/marketplace/remove": {
@@ -7224,7 +7624,12 @@
               "plugin:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Remove a plugin"
+          }
+        }
       }
     },
     "/v1/marketplace/operations": {
@@ -7281,7 +7686,12 @@
               "plugin:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List plugin operations"
+          }
+        }
       }
     },
     "/v1/marketplace/operations/{id}": {
@@ -7367,7 +7777,12 @@
               "plugin:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a plugin operation"
+          }
+        }
       }
     },
     "/v1/marketplace/operations/{id}/events": {
@@ -7453,7 +7868,12 @@
               "plugin:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Follow a plugin operation"
+          }
+        }
       }
     },
     "/v1/recipes": {
@@ -7545,7 +7965,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List recipes"
+          }
+        }
       },
       "post": {
         "tags": [
@@ -7617,7 +8042,12 @@
               "recipe:write"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Create a recipe"
+          }
+        }
       }
     },
     "/v1/recipes/{id}": {
@@ -7689,7 +8119,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a recipe"
+          }
+        }
       },
       "put": {
         "tags": [
@@ -7783,7 +8218,12 @@
               "recipe:write"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Update a recipe"
+          }
+        }
       },
       "delete": {
         "tags": [
@@ -7850,7 +8290,12 @@
               "recipe:write"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Delete a recipe"
+          }
+        }
       }
     },
     "/v1/transforms": {
@@ -7903,7 +8348,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List transforms"
+          }
+        }
       },
       "post": {
         "tags": [
@@ -7975,7 +8425,12 @@
               "transform:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Create a transform"
+          }
+        }
       }
     },
     "/v1/transforms/{id}": {
@@ -8047,7 +8502,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a transform"
+          }
+        }
       },
       "put": {
         "tags": [
@@ -8141,7 +8601,12 @@
               "transform:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Update a transform"
+          }
+        }
       },
       "delete": {
         "tags": [
@@ -8208,7 +8673,12 @@
               "transform:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Delete a transform"
+          }
+        }
       }
     },
     "/v1/identify": {
@@ -8258,7 +8728,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get the identification status"
+          }
+        }
       }
     },
     "/v1/identify/config": {
@@ -8266,7 +8741,7 @@
         "tags": [
           "identify"
         ],
-        "summary": "Get the identification configuration",
+        "summary": "Get identification settings",
         "description": "Returns your `identify.toml` as JSON (mapping rows, Magika labels,\nuntrusted MIME types, type settings, disabled stock rules) with its etag.\nA missing file is an empty configuration with a `null` etag.",
         "operationId": "get_identify_config",
         "responses": {
@@ -8318,13 +8793,18 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get identification settings"
+          }
+        }
       },
       "put": {
         "tags": [
           "identify"
         ],
-        "summary": "Replace the identification configuration",
+        "summary": "Replace identification settings",
         "description": "Writes `identify.toml` from JSON once all sources compile with it.\nMalbox rewrites the whole file, so comments in a hand-edited file are\nlost. If the file exists, send its etag (from `GET /v1/identify/config`\nor `GET /v1/identify/sources`) or `*` in `If-Match`; if it does not,\nsend no `If-Match`. A successful write reloads the sources at once and\nsends an `identify` event on `GET /v1/events`.\n\nThe request body is limited to 8 MiB and the written file to 256 KiB.",
         "operationId": "put_identify_config",
         "parameters": [
@@ -8424,7 +8904,12 @@
               "identify:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Replace identification settings"
+          }
+        }
       }
     },
     "/v1/identify/sources": {
@@ -8432,7 +8917,7 @@
         "tags": [
           "identify"
         ],
-        "summary": "List identification source files",
+        "summary": "List source files",
         "description": "Lists the YARA rule files and libmagic files: your files from the source\ndirectory, then the read-only stock file of each kind (`al4.yar`,\n`al4.magic`). Each entry has the etag you need to replace or delete the\nfile, and YARA files list their loaded rules. Also returns the etag of\n`identify.toml`.",
         "operationId": "list_identify_sources",
         "responses": {
@@ -8474,7 +8959,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List source files"
+          }
+        }
       }
     },
     "/v1/identify/stock": {
@@ -8482,7 +8972,7 @@
         "tags": [
           "identify"
         ],
-        "summary": "Get the stock identification tables",
+        "summary": "Get stock identification tables",
         "description": "Returns the tables shipped with Malbox: the mapping rows, the Magika\nlabel map, the untrusted MIME map, and the per-type settings. Your\n`identify.toml` entries are consulted before these.",
         "operationId": "get_identify_stock",
         "responses": {
@@ -8524,7 +9014,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get stock identification tables"
+          }
+        }
       }
     },
     "/v1/identify/types": {
@@ -8577,7 +9072,12 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List artifact types"
+          }
+        }
       }
     },
     "/v1/identify/test": {
@@ -8681,7 +9181,12 @@
               "identify:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Test file identification"
+          }
+        }
       }
     },
     "/v1/identify/validate": {
@@ -8689,7 +9194,7 @@
         "tags": [
           "identify"
         ],
-        "summary": "Validate unsaved identification changes",
+        "summary": "Validate identification changes",
         "description": "Applies a draft on top of the sources on disk and checks that the result\ncompiles, without writing or loading anything. Use it to check edits\nbefore saving them with the `PUT` endpoints, and `POST\n/v1/identify/test` to see how a draft identifies a file.\n\nThe request body is limited to `[http] max_upload_size`. Concurrent\nvalidations and draft tests run one at a time.",
         "operationId": "validate_identify_draft",
         "requestBody": {
@@ -8765,7 +9270,12 @@
               "identify:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Validate identification changes"
+          }
+        }
       }
     },
     "/v1/identify/{kind}/{file}": {
@@ -8773,7 +9283,7 @@
         "tags": [
           "identify"
         ],
-        "summary": "Get an identification source file",
+        "summary": "Get a source file",
         "description": "Returns the contents and etag of one YARA rule file (`kind` = `rules`) or\nlibmagic file (`kind` = `magic`). Pass `origin=stock` to read the stock\nfile.",
         "operationId": "get_identify_source",
         "parameters": [
@@ -8864,13 +9374,18 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a source file"
+          }
+        }
       },
       "put": {
         "tags": [
           "identify"
         ],
-        "summary": "Create or replace an identification source file",
+        "summary": "Save a source file",
         "description": "Writes a YARA rule file (`kind` = `rules`, name ending in `.yar` or\n`.yara`) or libmagic file (`kind` = `magic`, name ending in `.magic`) in\nthe source directory. File names are lowercase letters, digits, `-` and\n`_`, at most 64 characters and starting with a letter or digit, plus the\nextension. The stock files are never changed.\n\nTo create a file, send no `If-Match`. To replace one, send its current\netag (from `GET /v1/identify/sources`, a read, or a previous write) or\n`*`. Malbox compiles all sources with the change first and writes nothing\nif they do not compile. A successful write reloads the sources at once and\nsends an `identify` event on `GET /v1/events`.\n\nThe request body is limited to 8 MiB and the file contents to 1 MiB.",
         "operationId": "put_identify_source",
         "parameters": [
@@ -8998,13 +9513,18 @@
               "identify:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Save a source file"
+          }
+        }
       },
       "delete": {
         "tags": [
           "identify"
         ],
-        "summary": "Delete an identification source file",
+        "summary": "Delete a source file",
         "description": "Deletes one of your YARA rule or libmagic files once the remaining\nsources compile; the stock files are never changed. Send the file's etag (or\n`*`) in `If-Match`. A successful delete reloads the sources at once and\nsends an `identify` event on `GET /v1/events`.",
         "operationId": "delete_identify_source",
         "parameters": [
@@ -9109,7 +9629,12 @@
               "identify:manage"
             ]
           }
-        ]
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Delete a source file"
+          }
+        }
       }
     }
   },

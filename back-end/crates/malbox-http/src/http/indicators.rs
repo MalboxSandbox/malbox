@@ -631,7 +631,7 @@ impl From<HistoryRow> for EnrichmentHistoryDto {
     }
 }
 
-/// Get an indicator's answer history
+/// Get indicator answer history
 ///
 /// Returns how the connectors' answers about the indicator changed, newest
 /// first. When you only looked the indicator up, the answers fetched since
@@ -841,7 +841,7 @@ async fn refresh_indicator(
     ))
 }
 
-/// Forget your lookup of an indicator
+/// Forget an indicator lookup
 ///
 /// Removes the indicator from the ones you looked up. You keep seeing it
 /// while it appears in a task you can see.

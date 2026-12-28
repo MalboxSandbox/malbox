@@ -326,7 +326,7 @@ async fn provision_assets(name: &str, dir: PathBuf) -> Result<PathBuf> {
     })
 }
 
-/// List a machine's provisioning runs
+/// List provisioning runs
 ///
 /// Returns the provisioning runs of machine `id`, newest first, with their
 /// status, configuration and the snapshot each successful run created. An
