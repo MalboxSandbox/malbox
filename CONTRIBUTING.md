@@ -120,3 +120,13 @@ As for our workflow, we use the following with the following branch names :
 ## Versioning
 
 We use the [Semantic Versioning](https://semver.org/).
+
+## Release notes
+
+[`docs/changelog.mdx`](docs/changelog.mdx) is the source of release notes. Pull requests with user-facing changes add them to its `<Update label="Unreleased">` entry. Before tagging a release, turn that entry into the release's entry in the commit you tag:
+
+```sh
+python3 .github/scripts/changelog.py release v0.1.0-alpha.12
+```
+
+The release workflow publishes that entry as the GitHub release notes, followed by the commit log, and fails before building when the tag has no entry.
