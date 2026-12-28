@@ -97,7 +97,16 @@
 </script>
 
 <div class="mx-auto max-w-7xl space-y-6">
-	<div class="flex items-center justify-end gap-4">
+	<div class="flex flex-wrap items-center justify-between gap-4">
+		<div class="min-w-0">
+			<h1 class="heading-1">Submissions</h1>
+			{#if data.total !== null}
+				<p class="page-subtitle tabular-nums">
+					{data.total.toLocaleString('en-US')}
+					{data.total === 1 ? 'submission' : 'submissions'}
+				</p>
+			{/if}
+		</div>
 		<div class="flex items-center gap-6">
 			<div class="flex items-center rounded-xl bg-[var(--color-bg-tertiary)] p-1.5">
 				{#each tabs as tab (tab.label)}
