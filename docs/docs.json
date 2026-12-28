@@ -3,9 +3,9 @@
   "theme": "mint",
   "name": "Malbox Docs",
   "colors": {
-    "primary": "#516cf9",
+    "primary": "#4a66f9",
     "light": "#516cf9",
-    "dark": "#516cf9"
+    "dark": "#4a66f9"
   },
   "banner": {
     "content": "Documentation is still a work-in-progress! Some parts may be missing or incomplete.",

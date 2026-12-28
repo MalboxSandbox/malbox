@@ -81,7 +81,7 @@ html[data-current-path="/changelog"] a.nav-anchor[href="/changelog"] svg {
 }
 
 .rm-label--done {
-  color: #059669;
+  color: #047857;
   background: #ecfdf5;
 }
 
@@ -91,7 +91,7 @@ html[data-current-path="/changelog"] a.nav-anchor[href="/changelog"] svg {
 }
 
 .rm-label--plan {
-  color: #64748b;
+  color: #475569;
   background: #f1f5f9;
 }
 
@@ -163,7 +163,7 @@ html[data-current-path="/changelog"] a.nav-anchor[href="/changelog"] svg {
 .tt,
 .tf {
   --tt-fg: #18181b;
-  --tt-muted: #71717a;
+  --tt-muted: #6b6b74;
   --tt-line: #d4d4d8;
   --tt-border: #e4e4e7;
   --tt-dash: #a1a1aa;
