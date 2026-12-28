@@ -32,7 +32,9 @@ As for our workflow, we use the following branch names:
 - feature: `feat/<feature name>`
 - develop: `dev/<version number>`
 
-![Git workflow](/images/git-workflow.png)
+Feature branches start from and merge back into the develop branch. Hotfix branches start from and merge back into the main branch. The develop branch merges into the main branch for each release.
+
+![Diagram of the Git branching model: two feature commits merge into develop, a hotfix merges into the main branch, and develop merges into the main branch for the v1 release](/images/git-workflow.png)
 
 ## Versioning
 

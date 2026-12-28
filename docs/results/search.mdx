@@ -159,20 +159,20 @@ A query may be at most 4096 bytes, contain at most 256 predicates, and nest at m
 
 | Field | Type | Facet | Description |
 |-------|------|-------|-------------|
-| `id` | integer | | Sample ID |
-| `sha256`, `sha1`, `md5`, `sha512` | keyword, lowercased | | Hashes |
-| `ssdeep` | keyword | | ssdeep fuzzy hash (`blocksize:hash1:hash2`), case-sensitive. Quote the value: `ssdeep:"3:aaX8v:aV"` |
-| `size` | integer | | Size in bytes |
-| `magic` | text | | File type description |
-| `type` | keyword | ✓ | [File type](/reference/results/artifact-types) of the latest artifact with this hash, such as `executable/windows/pe32` |
-| `created` | date | | When the sample was first stored |
-| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | Sample verdict |
-| `score` | integer | | Sample score |
-| `task_count` | integer | | Number of tasks that analysed the sample |
-| `plugin` | keyword, multi | ✓ | Plugins that reported on the sample |
-| `label` | keyword, multi | | Labels from every report on the sample |
-| `ttp` | keyword, multi, uppercased | | MITRE ATT&CK technique IDs from every report on the sample, such as `T1055` |
-| [indicator kinds](#indicator-fields) | keyword, multi | ✓ | Indicator values from every report on the sample |
+| `id` | integer | No | Sample ID |
+| `sha256`, `sha1`, `md5`, `sha512` | keyword, lowercased | No | Hashes |
+| `ssdeep` | keyword | No | ssdeep fuzzy hash (`blocksize:hash1:hash2`), case-sensitive. Quote the value: `ssdeep:"3:aaX8v:aV"` |
+| `size` | integer | No | Size in bytes |
+| `magic` | text | No | File type description |
+| `type` | keyword | Yes | [File type](/reference/results/artifact-types) of the latest artifact with this hash, such as `executable/windows/pe32` |
+| `created` | date | No | When the sample was first stored |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | Yes | Sample verdict |
+| `score` | integer | No | Sample score |
+| `task_count` | integer | No | Number of tasks that analysed the sample |
+| `plugin` | keyword, multi | Yes | Plugins that reported on the sample |
+| `label` | keyword, multi | No | Labels from every report on the sample |
+| `ttp` | keyword, multi, uppercased | No | MITRE ATT&CK technique IDs from every report on the sample, such as `T1055` |
+| [indicator kinds](#indicator-fields) | keyword, multi | Yes | Indicator values from every report on the sample |
 
 `label`, `ttp`, and the indicator fields combine the reports of every task on a sample, including tasks you can't see, so searching or faceting them on `samples` requires `task:all`. Without it, you get an error that points to the `results` index, where each report is checked on its own. This also applies to an administrator's API key that omits `task:all`.
 
@@ -180,38 +180,38 @@ A query may be at most 4096 bytes, contain at most 256 predicates, and nest at m
 
 | Field | Type | Facet | Description |
 |-------|------|-------|-------------|
-| `id` | integer | | Task ID |
-| `status` | enum: `pending`, `running`, `completed`, `failed`, `canceled` | ✓ | [Task status](/reference/orchestration/tasks#task-statuses) |
-| `target` | keyword | | Task target |
-| `platform` | enum: `windows`, `linux` | ✓ | Requested platform |
-| `owner` | keyword | ✓ | Task owner |
-| `tag` | keyword, multi | ✓ | Task tags |
-| `created`, `completed` | date | | When the task was created and completed |
-| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | [Task verdict](/reference/orchestration/tasks#task-fields) |
-| `score` | integer | | Task score |
-| `error_count`, `artifact_count` | integer | | Number of errors and artifacts |
-| `sha256` | keyword, lowercased | | SHA256 of the submitted sample |
-| `partial` | boolean | | The task completed as [partial](/reference/orchestration/tasks#task-fields) |
+| `id` | integer | No | Task ID |
+| `status` | enum: `pending`, `running`, `completed`, `failed`, `canceled` | Yes | [Task status](/reference/orchestration/tasks#task-statuses) |
+| `target` | keyword | No | Task target |
+| `platform` | enum: `windows`, `linux` | Yes | Requested platform |
+| `owner` | keyword | Yes | Task owner |
+| `tag` | keyword, multi | Yes | Task tags |
+| `created`, `completed` | date | No | When the task was created and completed |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | Yes | [Task verdict](/reference/orchestration/tasks#task-fields) |
+| `score` | integer | No | Task score |
+| `error_count`, `artifact_count` | integer | No | Number of errors and artifacts |
+| `sha256` | keyword, lowercased | No | SHA256 of the submitted sample |
+| `partial` | boolean | No | The task completed as [partial](/reference/orchestration/tasks#task-fields) |
 
 ### `results`
 
 | Field | Type | Facet | Description |
 |-------|------|-------|-------------|
-| `id` | integer | | Report ID |
-| `task_id`, `artifact_id` | integer | | Task and [artifact](/results/artifacts) the report belongs to |
-| `sha256` | keyword, lowercased | | SHA256 of the analysed artifact |
-| `type` | keyword | ✓ | File type of the analysed artifact |
-| `plugin` | keyword | ✓ | Plugin name |
-| `plugin_version` | keyword | | Plugin version |
-| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | Report classification |
-| `confidence` | enum: `low`, `medium`, `high` | ✓ | Report confidence |
-| `score` | integer | | Report score |
-| `label` | keyword, multi | ✓ | Report labels |
-| `summary` | text | | Report summary |
-| `ttp` | keyword, multi, uppercased | | MITRE ATT&CK technique IDs |
-| `source` | enum: `static`, `dynamic` | ✓ | `dynamic` for reports from a [detonation](/reference/orchestration/detonation), `static` for [host plugins](/host-plugins/overview) |
-| `created` | date | | When the report was stored |
-| [indicator kinds](#indicator-fields) | keyword, multi | ✓ | Indicator values in the report |
+| `id` | integer | No | Report ID |
+| `task_id`, `artifact_id` | integer | No | Task and [artifact](/results/artifacts) the report belongs to |
+| `sha256` | keyword, lowercased | No | SHA256 of the analysed artifact |
+| `type` | keyword | Yes | File type of the analysed artifact |
+| `plugin` | keyword | Yes | Plugin name |
+| `plugin_version` | keyword | No | Plugin version |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | Yes | Report classification |
+| `confidence` | enum: `low`, `medium`, `high` | Yes | Report confidence |
+| `score` | integer | No | Report score |
+| `label` | keyword, multi | Yes | Report labels |
+| `summary` | text | No | Report summary |
+| `ttp` | keyword, multi, uppercased | No | MITRE ATT&CK technique IDs |
+| `source` | enum: `static`, `dynamic` | Yes | `dynamic` for reports from a [detonation](/reference/orchestration/detonation), `static` for [host plugins](/host-plugins/overview) |
+| `created` | date | No | When the report was stored |
+| [indicator kinds](#indicator-fields) | keyword, multi | Yes | Indicator values in the report |
 
 ### `indicators`
 
@@ -219,16 +219,16 @@ An indicator is in the index once a report of a task you can see contains it. Si
 
 | Field | Type | Facet | Description |
 |-------|------|-------|-------------|
-| `id` | integer | | Indicator ID |
-| `kind` | keyword | ✓ | [Indicator kind](/reference/plugins/results#indicator-kinds), such as `network.domain` |
-| `value` | keyword | | Canonical value: domains lowercased without a trailing dot, addresses in standard notation, hashes lowercased |
-| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | ✓ | Worst classification the indicator connectors gave |
-| `score` | integer | | Highest score the indicator connectors gave |
-| `label` | keyword, multi | | Labels of the stored answers |
-| `connector` | keyword, multi | | Indicator connectors that know the indicator |
-| `sightings` | integer | | Reports that contain it |
-| `first_seen`, `last_seen` | date | | First and latest sighting |
-| `created` | date | | When the indicator was first stored |
+| `id` | integer | No | Indicator ID |
+| `kind` | keyword | Yes | [Indicator kind](/reference/plugins/results#indicator-kinds), such as `network.domain` |
+| `value` | keyword | No | Canonical value: domains lowercased without a trailing dot, addresses in standard notation, hashes lowercased |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | Yes | Worst classification the indicator connectors gave |
+| `score` | integer | No | Highest score the indicator connectors gave |
+| `label` | keyword, multi | No | Labels of the stored answers |
+| `connector` | keyword, multi | No | Indicator connectors that know the indicator |
+| `sightings` | integer | No | Reports that contain it |
+| `first_seen`, `last_seen` | date | No | First and latest sighting |
+| `created` | date | No | When the indicator was first stored |
 
 ### Indicator fields
 
@@ -303,7 +303,7 @@ Task items carry `id`, `status`, `target`, `platform`, `owner`, `tags`, `created
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `q` | `string` | `*` | Query |
-| `fields` | `string` | - | Required. One to five comma-separated facetable fields (marked ✓ in the [field tables](#fields)). |
+| `fields` | `string` | - | Required. One to five comma-separated facetable fields (**Yes** in the Facet column of the [field tables](#fields)). |
 | `size` | `integer` | `10` | Values per field, 1 to 50 |
 
 ```bash
@@ -361,7 +361,7 @@ The response has `interval`, `buckets` (each with a UTC `start` and a `count`; e
 
 Both backends accept the same query language and return the same results, with these exceptions:
 
-| | PostgreSQL | OpenSearch |
+| Feature | PostgreSQL | OpenSearch |
 |---|---|---|
 | Fuzzy terms (`~`) | Rejected with 422 (`fuzzy queries require the OpenSearch backend`) | Supported |
 | Phrase proximity (`"a b"~n`) | Rejected with 422 (`phrase proximity requires the OpenSearch backend`) | Supported |
