@@ -13,8 +13,27 @@ env:
   WINDOWS_TARGET: x86_64-pc-windows-gnu
 
 jobs:
+  # Release notes come from the tag's entry in docs/changelog.mdx. Runs first
+  # so a tag without docs release notes fails before anything is built.
+  release-notes:
+    name: Extract release notes from the docs changelog
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Extract release notes
+      run: python3 .github/scripts/changelog.py notes "${GITHUB_REF_NAME}" > release-notes.md
+
+    - name: Upload release notes
+      uses: actions/upload-artifact@v7
+      with:
+        name: release-notes
+        path: release-notes.md
+
   build-backend:
     name: Build backend binaries
+    needs: release-notes
     runs-on: blacksmith-4vcpu-ubuntu-2404
     defaults:
       run:
@@ -58,6 +77,7 @@ jobs:
 
   build-python-sdk:
     name: Build Python Plugin SDK wheel
+    needs: release-notes
     runs-on: blacksmith-4vcpu-ubuntu-2404
 
     steps:
@@ -98,6 +118,7 @@ jobs:
 
   build-cpp-sdk-linux:
     name: Build C++ Plugin SDK (Linux)
+    needs: release-notes
     runs-on: blacksmith-4vcpu-ubuntu-2404
     defaults:
       run:
@@ -132,6 +153,7 @@ jobs:
 
   build-cpp-sdk-windows:
     name: Build C++ Plugin SDK (Windows)
+    needs: release-notes
     runs-on: blacksmith-4vcpu-ubuntu-2404
     defaults:
       run:
@@ -166,6 +188,7 @@ jobs:
 
   build-frontend:
     name: Build front-end SPA
+    needs: release-notes
     runs-on: blacksmith-4vcpu-ubuntu-2404
     defaults:
       run:
@@ -197,6 +220,7 @@ jobs:
 
   build-compose-bundle:
     name: Package compose bundle
+    needs: release-notes
     runs-on: blacksmith-4vcpu-ubuntu-2404
 
     steps:
@@ -216,7 +240,7 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: [build-backend, build-python-sdk, build-cpp-sdk-linux, build-cpp-sdk-windows, build-frontend, build-compose-bundle]
+    needs: [release-notes, build-backend, build-python-sdk, build-cpp-sdk-linux, build-cpp-sdk-windows, build-frontend, build-compose-bundle]
     runs-on: blacksmith-4vcpu-ubuntu-2404
 
     steps:
@@ -230,7 +254,7 @@ jobs:
         path: artifacts
         merge-multiple: true
 
-    - name: Generate changelog
+    - name: Generate commit log
       uses: orhun/git-cliff-action@v4
       id: changelog
       with:
@@ -250,9 +274,15 @@ jobs:
     - name: Create release
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        CHANGELOG: ${{ steps.changelog.outputs.content }}
+        COMMITS: ${{ steps.changelog.outputs.content }}
       run: |
         VERSION="${GITHUB_REF_NAME}"
+
+        # Curated notes from docs/changelog.mdx, then the git-cliff commit log.
+        {
+          cat artifacts/release-notes.md
+          printf '\n<details>\n<summary>Commits</summary>\n\n%s\n\n</details>\n' "${COMMITS}"
+        } > notes.md
 
         # Mark as prerelease only when the tag carries a pre-release suffix
         # (e.g. v0.2.0-alpha.1), so the flag agrees with the tag semantics
@@ -265,5 +295,5 @@ jobs:
         gh release create "${VERSION}" \
           --title "${VERSION}" \
           ${PRERELEASE_FLAG} \
-          --notes "${CHANGELOG}" \
+          --notes-file notes.md \
           artifacts/*.tar.gz artifacts/*.whl artifacts/*.sha256
