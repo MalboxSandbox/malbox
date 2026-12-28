@@ -6,11 +6,13 @@ on:
     paths:
       - 'docs/**'
       - '.github/workflows/docs.yml'
+      - '.github/scripts/check-docs-seo.py'
   pull_request:
     branches: ["main", "dev*"]
     paths:
       - 'docs/**'
       - '.github/workflows/docs.yml'
+      - '.github/scripts/check-docs-seo.py'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -41,3 +43,7 @@ jobs:
 
     - name: Check accessibility
       run: npx --yes "mint@${MINT_VERSION}" a11y
+
+    - name: Check SEO metadata
+      working-directory: .
+      run: python3 .github/scripts/check-docs-seo.py
