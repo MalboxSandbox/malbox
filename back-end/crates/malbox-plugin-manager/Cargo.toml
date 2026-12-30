@@ -23,7 +23,7 @@ toml.workspace = true
 prost = "0.14.3"
 tonic = "0.14.6"
 tracing.workspace = true
-nix = { version = "0.31", features = ["process", "signal"] }
+nix = { version = "0.32", features = ["process", "signal"] }
 
 sha2.workspace = true
 hex.workspace = true
