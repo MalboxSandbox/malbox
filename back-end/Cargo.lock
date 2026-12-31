@@ -4021,6 +4021,7 @@ dependencies = [
  "chrono",
  "libc",
  "malbox-machinery",
+ "malbox-network-conformance",
  "quick-xml 0.43.0",
  "serde",
  "serde_json",

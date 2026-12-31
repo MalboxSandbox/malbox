@@ -64,6 +64,15 @@ enabled = ["libvirt"]
 [providers.libvirt]
 uri = "qemu:///system"
 # storage_pool = "default"
+# network = "default"           # network of the "open" link; provisioning always uses it
+
+# Networks for detonations that must not reach the internet directly. Both are
+# created on first use; subnets must be /24.
+# [providers.libvirt.links]
+# closed_network = "malbox-closed"
+# closed_subnet = "192.168.160.0/24"
+# gateway_network = "malbox-gateway"
+# gateway_subnet = "192.168.161.0/24"
 
 # [providers.libvirt.capture]
 # enabled = true            # per-detonation pcap of the VM's tap device (local libvirt only)
@@ -103,10 +112,6 @@ uri = "qemu:///system"
 # cpus = 4
 # memory = 8192          # MB
 # disk_size = 65536      # MB
-# # Optional: provider-specific overrides (libvirt example)
-# [machines.provider_config]
-# nic_model = "virtio"
-# cpu_mode = "host-model"
 #
 # [[machines]]
 # name = "ubuntu-analysis"

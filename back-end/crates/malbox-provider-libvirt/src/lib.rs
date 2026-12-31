@@ -1,7 +1,8 @@
 //! Libvirt/KVM machinery provider: defines, boots, snapshots and clones VMs.
 
 use std::collections::HashSet;
-use std::sync::{Arc, RwLock};
+use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex, RwLock};
 use tracing::{debug, error, warn};
 use virt::{connect::Connect, storage_pool::StoragePool};
 
@@ -22,17 +23,20 @@ use malbox_machinery::{CreateMachineParams, MachineId};
 /// - VM snapshots (via Snapshot capability)
 /// - VM cloning (via Clone capability)
 /// - Per-detonation packet capture (via `PacketCapture` capability)
+/// - Per-boot network selection (via `NetworkControl` capability)
 pub struct LibvirtProvider {
     conn: Arc<Connect>,
     config: LibvirtConfig,
     storage_pool: Arc<StoragePool>,
     allocated: Arc<RwLock<HashSet<MachineId>>>,
+    /// Serialises creating the closed and gateway networks and filter.
+    link_setup: Arc<Mutex<()>>,
 }
 
 malbox_machinery::register_provider!(
     LibvirtProvider,
     name = "libvirt",
-    capabilities = [Snapshot, Clone, PacketCapture]
+    capabilities = [Snapshot, Clone, PacketCapture, NetworkControl]
 );
 
 impl std::fmt::Debug for LibvirtProvider {
@@ -51,6 +55,14 @@ pub struct LibvirtConfig {
     /// Storage pool holding machine disks (defaults to `default`).
     #[serde(default = "default_storage_pool")]
     pub storage_pool: String,
+    /// Libvirt network of machines on the `open` link (defaults to `default`,
+    /// libvirt's NAT network). Provisioning always uses it.
+    #[serde(default = "default_network")]
+    pub network: String,
+    /// Networks of the `closed` and `gateway` links
+    /// (`[providers.libvirt.links]`).
+    #[serde(default)]
+    pub links: LinksConfig,
     /// Per-detonation packet capture (`[providers.libvirt.capture]`).
     #[serde(default)]
     pub capture: CaptureConfig,
@@ -58,6 +70,57 @@ pub struct LibvirtConfig {
 
 fn default_storage_pool() -> String {
     "default".to_string()
+}
+
+fn default_network() -> String {
+    "default".to_string()
+}
+
+/// Libvirt networks for machines that must not reach the internet directly.
+/// Both are created on first use.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LinksConfig {
+    /// Isolated network without forwarding.
+    pub closed_network: String,
+    /// Its IPv4 `/24`, used when the network is created.
+    pub closed_subnet: String,
+    /// Network whose traffic the malbox gateway routes.
+    pub gateway_network: String,
+    /// Its IPv4 `/24`, used when the network is created.
+    pub gateway_subnet: String,
+}
+
+impl Default for LinksConfig {
+    fn default() -> Self {
+        Self {
+            closed_network: "malbox-closed".to_string(),
+            closed_subnet: "192.168.160.0/24".to_string(),
+            gateway_network: "malbox-gateway".to_string(),
+            gateway_subnet: "192.168.161.0/24".to_string(),
+        }
+    }
+}
+
+impl LinksConfig {
+    fn validate(&self) -> Result<(), LibvirtError> {
+        parse_slash_24("links.closed_subnet", &self.closed_subnet)?;
+        parse_slash_24("links.gateway_subnet", &self.gateway_subnet)?;
+        Ok(())
+    }
+}
+
+/// The network address of `subnet`, which must be an IPv4 `/24`.
+pub(crate) fn parse_slash_24(key: &str, subnet: &str) -> Result<Ipv4Addr, LibvirtError> {
+    subnet
+        .strip_suffix("/24")
+        .and_then(|address| address.parse::<Ipv4Addr>().ok())
+        .filter(|address| address.octets()[3] == 0)
+        .ok_or_else(|| {
+            LibvirtError::Config(format!(
+                "{key} '{subnet}' must be an IPv4 /24 network such as 192.168.160.0/24"
+            ))
+        })
 }
 
 /// Packet capture of a running domain's tap device with `tcpdump`.
@@ -83,27 +146,6 @@ impl Default for CaptureConfig {
     }
 }
 
-/// Optional provider-specific overrides from machine config.
-/// Fields that are `None` use the provider's built-in defaults.
-#[derive(Debug, Clone, Default, serde::Deserialize)]
-pub struct LibvirtOverrides {
-    /// NIC device model (e.g. `e1000`, `virtio`).
-    pub nic_model: Option<String>,
-    /// CPU mode (e.g. `host-passthrough`).
-    pub cpu_mode: Option<String>,
-    /// Libvirt network to attach the NIC to.
-    pub network: Option<String>,
-}
-
-impl LibvirtOverrides {
-    /// Deserialize from an opaque `toml::Value`, or return defaults if None.
-    pub fn from_provider_config(config: Option<&malbox_machinery::provider::TomlValue>) -> Self {
-        config
-            .and_then(|v| malbox_machinery::provider::config::deserialize(v).ok())
-            .unwrap_or_default()
-    }
-}
-
 impl LibvirtProvider {
     /// Create a new `LibvirtProvider` from configuration.
     ///
@@ -117,6 +159,7 @@ impl LibvirtProvider {
         // Use machinery's config helper to deserialize without depending on toml directly
         let config: LibvirtConfig = malbox_machinery::provider::config::deserialize(config)
             .map_err(|e| LibvirtError::Libvirt(format!("Failed to deserialize config: {e}")))?;
+        config.links.validate()?;
 
         Self::with_config(config)
     }
@@ -154,6 +197,7 @@ impl LibvirtProvider {
             config,
             storage_pool: Arc::new(storage_pool),
             allocated: Arc::new(RwLock::new(allocated)),
+            link_setup: Arc::new(Mutex::new(())),
         })
     }
 
@@ -253,13 +297,15 @@ impl LibvirtProvider {
         ))
     }
 
-    /// Build domain XML from creation parameters.
+    /// Build domain XML from creation parameters, with the NIC on `network`.
     pub(crate) fn build_domain_xml(
         name: &str,
         params: &CreateMachineParams,
         disk_path: &str,
+        network: &str,
     ) -> Result<String, LibvirtError> {
-        let domain = XmlDomain::from_params(name.to_string(), params, disk_path.to_string());
+        let domain =
+            XmlDomain::from_params(name.to_string(), params, disk_path.to_string(), network);
         domain
             .to_xml()
             .map_err(|e| LibvirtError::Libvirt(format!("XML serialization error: {e}")))
@@ -295,6 +341,8 @@ fn install_libvirt_error_handler() {
                 virt::sys::VIR_ERR_NO_DOMAIN
                     | virt::sys::VIR_ERR_NO_STORAGE_VOL
                     | virt::sys::VIR_ERR_NO_DOMAIN_SNAPSHOT
+                    | virt::sys::VIR_ERR_NO_NETWORK
+                    | virt::sys::VIR_ERR_NO_NWFILTER
             )
         });
 
@@ -339,5 +387,18 @@ mod tests {
             ),
             "{err}"
         );
+    }
+
+    #[test]
+    fn link_subnets_must_be_slash_24_networks() {
+        assert!(LinksConfig::default().validate().is_ok());
+        for subnet in ["192.168.160.0/16", "192.168.160.5/24", "nope", "::/24"] {
+            let links = LinksConfig {
+                closed_subnet: subnet.to_string(),
+                ..LinksConfig::default()
+            };
+            let error = links.validate().unwrap_err().to_string();
+            assert!(error.contains("links.closed_subnet"), "{subnet}: {error}");
+        }
     }
 }

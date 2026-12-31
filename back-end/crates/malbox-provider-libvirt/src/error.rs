@@ -8,6 +8,9 @@ pub enum LibvirtError {
     /// Error from libvirt library itself.
     #[error("Libvirt error: {0}")]
     Libvirt(String),
+    /// Invalid provider or machine configuration.
+    #[error("Configuration error: {0}")]
+    Config(String),
     /// Timeout error.
     #[error("Operation `{operation}` timed out after {duration:?}")]
     Timeout {

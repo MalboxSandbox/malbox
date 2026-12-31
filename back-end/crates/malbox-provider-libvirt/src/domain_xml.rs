@@ -1,5 +1,6 @@
 use malbox_machinery::machine::{Arch, CreateMachineParams};
 use serde::{Deserialize, Serialize};
+use std::net::Ipv4Addr;
 
 /// Domain structure that serializes/deserializes to/from libvirt XML format.
 #[derive(Debug, Serialize, Deserialize)]
@@ -149,6 +150,53 @@ pub(crate) struct Interface {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<InterfaceTarget>,
     pub model: InterfaceModel,
+    /// Network filter applied to the NIC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filterref: Option<FilterRef>,
+    /// Bridge port options.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<PortOptions>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct FilterRef {
+    #[serde(rename = "@filter")]
+    pub filter: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameter: Vec<FilterParameter>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct FilterParameter {
+    #[serde(rename = "@name")]
+    pub name: String,
+    #[serde(rename = "@value")]
+    pub value: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct PortOptions {
+    /// `yes` keeps the port from exchanging frames with other isolated ports.
+    #[serde(rename = "@isolated", default, skip_serializing_if = "Option::is_none")]
+    pub isolated: Option<String>,
+}
+
+/// The network filter of a link and the only address it lets the guest use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LinkFilter {
+    pub name: &'static str,
+    pub address: Ipv4Addr,
+}
+
+/// Where a NIC is to be connected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkTarget {
+    /// Libvirt network name.
+    pub network: String,
+    /// Network filter, or `None` for unfiltered traffic.
+    pub filter: Option<LinkFilter>,
+    /// Whether the NIC is kept from other isolated ports of the bridge.
+    pub isolated: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -254,13 +302,14 @@ pub(crate) struct VideoModel {
 impl Domain {
     /// Build a libvirt domain XML from machine creation parameters.
     ///
-    /// Uses sensible defaults for disk format (qcow2), network (NAT via
-    /// libvirt's default network), and device models. The disk bus is set
-    /// to virtio and the NIC model to e1000.
+    /// Uses sensible defaults for disk format (qcow2) and device models, with
+    /// the NIC on libvirt network `network`. The disk bus is set to virtio and
+    /// the NIC model to e1000.
     pub(crate) fn from_params(
         name: String,
         params: &CreateMachineParams,
         disk_path: String,
+        network: &str,
     ) -> Self {
         let (os_type, arch_str, machine_type) = match params.arch {
             Arch::X64 => ("hvm", "x86_64", "pc-q35-5.2"),
@@ -305,7 +354,7 @@ impl Domain {
             on_poweroff: "destroy".to_string(),
             on_reboot: "restart".to_string(),
             on_crash: "destroy".to_string(),
-            devices: Devices::defaults(emulator.to_string(), disk_path),
+            devices: Devices::defaults(emulator.to_string(), disk_path, network),
         }
     }
 
@@ -356,11 +405,60 @@ impl Clock {
     }
 }
 
+impl Interface {
+    /// Device XML connecting this NIC to `link`, for
+    /// `virDomainUpdateDeviceFlags`; `None` when it already is.
+    ///
+    /// Keeps the MAC address (libvirt matches the device by it) and model.
+    pub(crate) fn on_link(&self, link: &LinkTarget) -> Result<Option<String>, quick_xml::SeError> {
+        let isolated = self
+            .port
+            .as_ref()
+            .is_some_and(|p| p.isolated.as_deref() == Some("yes"));
+        // Never libvirt's own address learning: it remembers a guest's lease
+        // when the guest moves to another network, and then blocks the guest.
+        let filterref = link.filter.map(|filter| FilterRef {
+            filter: filter.name.to_string(),
+            parameter: vec![FilterParameter {
+                name: "IP".to_string(),
+                value: filter.address.to_string(),
+            }],
+        });
+        if self.kind == "network"
+            && self.source.network.as_deref() == Some(link.network.as_str())
+            && self.filterref == filterref
+            && isolated == link.isolated
+        {
+            return Ok(None);
+        }
+        let moved = Interface {
+            kind: "network".to_string(),
+            mac: self.mac.as_ref().map(|m| MacAddress {
+                address: m.address.clone(),
+            }),
+            source: InterfaceSource {
+                network: Some(link.network.clone()),
+                bridge: None,
+            },
+            target: None,
+            model: InterfaceModel {
+                model_type: self.model.model_type.clone(),
+            },
+            filterref,
+            port: link.isolated.then(|| PortOptions {
+                isolated: Some("yes".to_string()),
+            }),
+        };
+        quick_xml::se::to_string_with_root("interface", &moved).map(Some)
+    }
+}
+
 impl Devices {
-    /// Default device set: virtio qcow2 disk, NAT e1000 NIC, serial console,
-    /// guest-agent channel, localhost VNC and standard VGA video. QXL is not
-    /// used: distribution QEMU builds (RHEL 9, Fedora) no longer include it.
-    fn defaults(emulator: String, disk_path: String) -> Self {
+    /// Default device set: virtio qcow2 disk, e1000 NIC on `network`, serial
+    /// console, guest-agent channel, localhost VNC and standard VGA video. QXL
+    /// is not used: distribution QEMU builds (RHEL 9, Fedora) no longer
+    /// include it.
+    fn defaults(emulator: String, disk_path: String, network: &str) -> Self {
         Devices {
             emulator,
             disk: Disk {
@@ -376,18 +474,19 @@ impl Devices {
                     bus: "virtio".to_string(),
                 },
             },
-            // Default: NAT via libvirt's "default" network with e1000 NIC
             interface: Interface {
                 kind: "network".to_string(),
                 mac: None,
                 source: InterfaceSource {
-                    network: Some("default".to_string()),
+                    network: Some(network.to_string()),
                     bridge: None,
                 },
                 target: None,
                 model: InterfaceModel {
                     model_type: "e1000".to_string(),
                 },
+                filterref: None,
+                port: None,
             },
             console: Console {
                 console_type: "pty".to_string(),
@@ -431,6 +530,14 @@ mod tests {
     use super::*;
     use malbox_machinery::machine::Platform;
 
+    fn plain(network: &str) -> LinkTarget {
+        LinkTarget {
+            network: network.to_string(),
+            filter: None,
+            isolated: false,
+        }
+    }
+
     #[test]
     fn live_interface_exposes_its_tap_device() {
         let xml = "<interface type='network'><source network='default'/>\
@@ -459,12 +566,121 @@ mod tests {
             base_image: None,
             provider_config: None,
         };
-        let domain = Domain::from_params("malbox-vm".to_string(), &params, "/d.qcow2".to_string());
+        let domain = Domain::from_params(
+            "malbox-vm".to_string(),
+            &params,
+            "/d.qcow2".to_string(),
+            "malbox-isolated",
+        );
         let xml = domain.to_xml().expect("serialise domain");
         let start = xml.find("<interface").expect("interface element");
         let end = xml.find("</interface>").expect("interface end");
         assert!(!xml[start..end].contains("<target"), "{xml}");
         let parsed = Domain::from_xml(&xml).expect("round trip");
         assert!(parsed.devices.interface.target.is_none());
+        assert_eq!(
+            parsed.devices.interface.source.network.as_deref(),
+            Some("malbox-isolated")
+        );
+    }
+
+    #[test]
+    fn nic_on_another_network_moves_keeping_mac_and_model() {
+        let xml = "<interface type='network'><mac address='52:54:00:1e:e8:b5'/>\
+                   <source network='default'/><model type='e1000'/></interface>";
+        let iface: Interface = quick_xml::de::from_str(xml).expect("parse interface");
+
+        let device = iface
+            .on_link(&plain("malbox-isolated"))
+            .expect("serialise")
+            .expect("NIC must move");
+        let moved: Interface = quick_xml::de::from_str(&device).expect("parse device");
+
+        assert!(
+            device.starts_with("<interface type=\"network\">"),
+            "{device}"
+        );
+        assert_eq!(moved.source.network.as_deref(), Some("malbox-isolated"));
+        assert_eq!(moved.mac.expect("mac").address, "52:54:00:1e:e8:b5");
+        assert_eq!(moved.model.model_type, "e1000");
+        assert!(moved.source.bridge.is_none() && moved.target.is_none());
+    }
+
+    #[test]
+    fn nic_already_on_the_network_stays() {
+        let xml = "<interface type='network'><source network='malbox-isolated'/>\
+                   <model type='e1000'/></interface>";
+        let iface: Interface = quick_xml::de::from_str(xml).expect("parse interface");
+        assert!(
+            iface
+                .on_link(&plain("malbox-isolated"))
+                .expect("serialise")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn filter_and_isolation_survive_a_round_trip() {
+        let xml = "<interface type='network'><mac address='52:54:00:1e:e8:b5'/>\
+                   <source network='default'/><model type='e1000'/></interface>";
+        let iface: Interface = quick_xml::de::from_str(xml).expect("parse interface");
+        let closed = LinkTarget {
+            network: "malbox-closed".to_string(),
+            filter: Some(LinkFilter {
+                name: "malbox-closed",
+                address: Ipv4Addr::new(192, 168, 160, 10),
+            }),
+            isolated: true,
+        };
+
+        let device = iface
+            .on_link(&closed)
+            .expect("serialise")
+            .expect("NIC must move");
+        let moved: Interface = quick_xml::de::from_str(&device).expect("parse device");
+
+        let filterref = moved.filterref.as_ref().expect("filter");
+        assert_eq!(filterref.filter, "malbox-closed");
+        let parameter = filterref.parameter.first().expect("filter parameter");
+        assert_eq!(
+            (parameter.name.as_str(), parameter.value.as_str()),
+            ("IP", "192.168.160.10")
+        );
+        assert!(moved.on_link(&closed).expect("serialise").is_none());
+
+        // A filter for another address would block the guest.
+        let readdressed = LinkTarget {
+            filter: Some(LinkFilter {
+                name: "malbox-closed",
+                address: Ipv4Addr::new(192, 168, 160, 11),
+            }),
+            ..closed
+        };
+        assert!(moved.on_link(&readdressed).expect("serialise").is_some());
+
+        // Same network without filter or isolation is another link.
+        let device = moved
+            .on_link(&plain("malbox-closed"))
+            .expect("serialise")
+            .expect("NIC must change");
+        assert!(
+            !device.contains("filterref") && !device.contains("<port"),
+            "{device}"
+        );
+    }
+
+    #[test]
+    fn bridged_nic_moves_to_the_network() {
+        let xml = "<interface type='bridge'><source bridge='br0'/>\
+                   <model type='virtio'/></interface>";
+        let iface: Interface = quick_xml::de::from_str(xml).expect("parse interface");
+        let device = iface
+            .on_link(&plain("default"))
+            .expect("serialise")
+            .expect("NIC must move");
+        let moved: Interface = quick_xml::de::from_str(&device).expect("parse device");
+        assert_eq!(moved.kind, "network");
+        assert!(moved.source.bridge.is_none());
+        assert_eq!(moved.model.model_type, "virtio");
     }
 }
