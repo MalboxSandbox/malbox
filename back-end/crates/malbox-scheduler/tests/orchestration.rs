@@ -1717,6 +1717,45 @@ async fn machine_wait_does_not_use_the_artifact_budget() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn detonation_without_time_to_run_is_not_started() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let lease = env.seed_machine().await;
+    let detonation = FakeDetonationRunner::slots(lease, 1, |_| mon(vec![]));
+    let run = env
+        .start(
+            routing(vec![], vec![profile("dyn", ".*")]),
+            FakeHostRunner::new(|_, _, _| Reply::Outputs(vec![])),
+            Arc::clone(&detonation),
+        )
+        .await;
+    // Less than the profile's 10 s timeout plus the boot allowance.
+    let params = SubmissionParams {
+        deadline_secs: Some(60),
+        ..Default::default()
+    };
+    let task_id = env.submit(&run, b"MZ r", "r.exe", params).await;
+    let task = env.wait_terminal(task_id).await;
+
+    assert_eq!(task.status, TaskState::Completed);
+    assert!(task.partial);
+    let jobs = env.jobs(task_id).await;
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].state, "skipped");
+    assert_eq!(jobs[0].skip_reason, Some(SkipReason::NotEnoughTime));
+    let message = jobs[0].error_message.as_deref().unwrap_or_default();
+    assert!(
+        message.starts_with("not enough task time left to detonate: "),
+        "{message}"
+    );
+    assert!(message.contains("10 s timeout"), "{message}");
+    assert_eq!(jobs[0].machine_id, None);
+    assert_eq!(detonation.runs(), Vec::<String>::new());
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn detonation_budget_by_interest() {
     let Some(env) = Env::new(|_| {}).await else {
         return;
