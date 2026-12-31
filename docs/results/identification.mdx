@@ -1,0 +1,70 @@
+---
+title: "File identification"
+"og:title": "Malbox - File identification"
+description: "Learn how Malbox identifies files, how the file type affects analysis, and how to check why a sample appears as a different type than you expected."
+keywords: ["file identification", "file types", "artifact types", "file extensions", "plugin routing", "identification rules"]
+icon: "scan-search"
+---
+
+import { IdentificationFlow } from "/snippets/identification-flow.jsx"
+
+Malbox identifies the format of each file it stores, including the sample you submit and any [child artifacts](/results/artifacts#relations) that plugins extract or collect during analysis. It examines the file's contents and uses the extension when one is available.
+
+Malbox records the result as the file's **artifact type**. The [orchestrator](/orchestration/overview#jobs) uses this type along with the task's settings to select host plugins and decide whether to run the file in an analysis machine.
+
+## File format detection
+
+Malbox assigns the type `empty` to zero-byte files. For all other files, it uses `libmagic` to get a description and a MIME type, such as `application/zip`. It then checks for distinctive patterns in the file. If none of its magic rules match, Malbox uses the description, MIME type and file extension to look up an [artifact type](/reference/results/artifact-types).
+
+<IdentificationFlow />
+
+<Visibility for="agents">
+
+```text
+Non-empty file
+  -> libmagic (MIME type and description)
+  -> Magic rules (no match: look up the type in the mapping table)
+  -> Structural checks
+  -> YARA rules
+  -> If unknown or text/plain and at least 200 bytes: Magika
+  -> If still unknown or text/plain: MIME type fallback
+  -> Record the artifact type
+```
+
+</Visibility>
+
+Several formats share the same file header. Word stores `.docx` documents as ZIP archives, so the ZIP header alone doesn't distinguish a Word document from an ordinary archive. Malbox checks the paths inside the archive for the Office document structure. Entries such as `[Content_Types].xml`, `_rels/.rels` and `word/document.xml` identify a Word document (`document/office/word`), even if the file has a `.zip` extension.
+
+A ZIP archive containing `invoice.docx` keeps the type `archive/zip`. When a plugin extracts `invoice.docx`, Malbox identifies it separately as a Word document.
+
+Scripts often look like plain text. Malbox uses YARA rules to recognise patterns in the contents, so it can identify JavaScript even without a `.js` extension.
+
+If the type is still `unknown` or `text/plain`, Malbox uses Magika, a machine learning model for file identification. Files smaller than 200 bytes skip Magika. If the format remains unclear, Malbox checks the MIME type against a [fallback table](/reference/results/identification#pipeline).
+
+If you see `text/plain`, Malbox recognised text but couldn't narrow it down further. `unknown` means it couldn't identify the format. To judge whether the file is malicious, look at the verdict and the findings in the report.
+
+## Check the identification
+
+In the report, open **Artifacts** and select a file. **Type** shows the result. When identification details are available, **Identified** tells you which check or rule decided the type.
+
+For a closer look, you can test the file without starting an analysis or saving a new sample. You need the [operator or admin role](/authentication/overview#roles) to run the test.
+
+<Steps>
+  <Step title="Choose a sample">
+    Open **Settings → Identification → Test**. Choose a file or paste the SHA-256 of a stored sample you can access.
+  </Step>
+  <Step title="Check the file name">
+    An upload uses its original name. If you enter a hash, Malbox tests the sample without a name. Enter the original name in **File name** to include its extension in the test.
+  </Step>
+  <Step title="Read the result">
+    Select **Identify**. Under **Saved sources**, **Decided by** names the check that assigned the final type. The list below shows each check in order and any changes it made to the type.
+  </Step>
+</Steps>
+
+## Test a rule change
+
+If you regularly analyse a format Malbox doesn't recognise, you can [add your own identification rules](/reference/results/identification). Before saving a rule, switch to **Test**, select **Include unsaved changes** and run **Identify**.
+
+Compare **Saved sources** and **With unsaved changes** for a file you want the rule to recognise. Then try a similar file that the rule should leave alone. For instance, a rule for a new ZIP-based format shouldn't change how Malbox identifies ordinary ZIP archives or Word documents.
+
+Malbox records the type when it stores each artifact. Saving a rule changes how Malbox identifies new artifacts. Existing reports keep the original result, so a test with today's rules can give a different answer for the same file.

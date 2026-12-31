@@ -61,11 +61,9 @@ Reaching an analysis limit does not fail the whole task. The affected artifact i
 
 Malbox identifies a file when it is stored and assigns an artifact type, such as `archive/zip` or `executable/windows/pe32`. [Host plugins](/host-plugins/overview) and [detonation profiles](/reference/orchestration/settings#detonation-profiles) use that type for [routing](/reference/orchestration/jobs#routing).
 
-File identification is modelled on AssemblyLine 4. It uses libmagic and custom magic rules, an ordered mapping table for MIME types, descriptions and extensions, structural checks, YARA rules, and Magika. Structural checks cover PE headers, ZIP members, OLE CLSIDs and encryption, PDF markers, JSON/CSV, and URI files. Fallback types are used for untrusted MIME types.
+If the type isn't what you expected, see [File identification](/results/identification) to find out which check decided it and how to test the file with different rules. The task tree also records that decision in the `identification` field of `GET /v1/tasks/{id}/tree`. Changing the rules doesn't change the type of an existing artifact.
 
-The assigned type is recorded on the artifact. Later rule changes affect newly stored artifacts, not existing ones. The `identification` field in `GET /v1/tasks/{id}/tree` records which identification step assigned the type.
-
-You can add and test mapping rows, YARA and magic rules, and Magika labels and types, or disable stock YARA rules. Use **Settings → Identification** or [`[identify]` source files](/reference/results/identification). See [Artifact types](/reference/results/artifact-types) for the stock types.
+See [Artifact types](/reference/results/artifact-types) for the stock types and the [identification reference](/reference/results/identification) for the AssemblyLine 4-based checks and how to customise them.
 
 ## Artifact states
 

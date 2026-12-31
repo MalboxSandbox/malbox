@@ -50,6 +50,7 @@
             "pages": [
               "results/artifacts",
               "results/incomplete",
+              "results/identification",
               "results/search"
             ]
           },

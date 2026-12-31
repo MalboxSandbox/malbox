@@ -592,6 +592,43 @@ html[data-current-path="/changelog"] a.nav-anchor[href="/changelog"] svg {
   font-family: inherit;
 }
 
+/* Keep both halves of the identification flow at the same scale. */
+.tf.identify-flow {
+  container: identify / inline-size;
+  display: grid;
+  grid-template-columns: 344fr 256fr;
+  max-width: 600px;
+  margin-inline: auto;
+}
+
+.identify-flow svg {
+  min-width: 0;
+}
+
+.identify-wrap {
+  display: none;
+}
+
+@container identify (max-width: 540px) {
+  .identify-flow svg {
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: calc(256 / 360 * 100%);
+    margin-top: calc(40 / 360 * 100%);
+  }
+
+  .identify-flow svg:first-child {
+    justify-self: start;
+    width: calc(344 / 360 * 100%);
+    margin-top: 0;
+    overflow: visible;
+  }
+
+  .identify-wrap {
+    display: block;
+  }
+}
+
 .tf-box,
 .tf-task {
   fill: var(--tt-card);
