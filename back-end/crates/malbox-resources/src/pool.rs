@@ -149,7 +149,8 @@ impl MachinePool {
     ///
     /// # Errors
     ///
-    /// Fails if deleting the snapshot's provision runs or its row fails.
+    /// Fails if the machine is in use, or if deleting the snapshot's
+    /// provision runs or its row fails.
     pub async fn delete_snapshot(
         &self,
         machine_id: i32,
@@ -157,6 +158,26 @@ impl MachinePool {
     ) -> Result<()> {
         use malbox_database::repositories::{provision_runs, snapshots};
         use malbox_machinery::provider::capabilities::snapshot::SnapshotId;
+
+        let machine = self
+            .get(machine_id)
+            .await?
+            .ok_or(ResourceError::MachineNotFound {
+                id: machine_id.to_string(),
+            })?;
+        match machine.status {
+            MachineStatusDb::Ready | MachineStatusDb::Failed => {}
+            MachineStatusDb::Assigned => {
+                return Err(ResourceError::MachineAssigned { id: machine_id });
+            }
+            busy => {
+                return Err(ResourceError::InvalidMachineState {
+                    id: machine_id,
+                    status: format!("{busy:?}").to_lowercase(),
+                    expected: "ready".to_string(),
+                });
+            }
+        }
 
         if let Some(snapshot_cap) = self.provider.snapshot() {
             let snap_id = SnapshotId(snapshot.provider_snapshot_id.clone());

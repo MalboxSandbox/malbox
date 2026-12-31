@@ -129,7 +129,7 @@ async fn list_snapshots(
 /// provider and from Malbox, together with the provisioning runs that
 /// created it. If the provider fails to delete it, the snapshot is still
 /// removed from Malbox. Delete a snapshot before provisioning a new one with
-/// the same name.
+/// the same name. Refused while the machine is in use.
 // Provider deletion is best-effort so the database never keeps an orphaned
 // reference.
 #[utoipa::path(
@@ -145,6 +145,7 @@ async fn list_snapshots(
         (status = 204, description = "The snapshot is deleted."),
         (status = 400, description = "`id` is not an integer.", body = crate::http::openapi::ErrorBody),
         (status = 404, description = "The machine has no snapshot with this name.", body = crate::http::openapi::ErrorBody),
+        (status = 409, description = "The machine is running a task or being provisioned.", body = crate::http::openapi::ErrorBody),
     )
 )]
 async fn delete_snapshot(

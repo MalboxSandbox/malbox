@@ -8,6 +8,7 @@ mod common;
 use common::TestDb;
 use malbox_config::MachineConfig;
 use malbox_config::provisioning::ProvisionStep;
+use malbox_database::repositories::snapshots;
 use malbox_guest::build::{PresetStore, VariantStore};
 use malbox_guest::pki::GuestPki;
 use malbox_guest::profile::ProfileStore;
@@ -16,7 +17,7 @@ use malbox_machinery::provider::ProviderCapabilities;
 use malbox_machinery::provider::capabilities::StopMode;
 use malbox_machinery::provider::capabilities::snapshot::{SnapshotId, SnapshotInfo};
 use malbox_machinery::{Allocate, Machine, ProviderHandle, Snapshot};
-use malbox_resources::{GuestArtifacts, MachinePool};
+use malbox_resources::{GuestArtifacts, MachinePool, ResourceError};
 use sqlx::PgPool;
 use std::error::Error;
 use std::sync::{Arc, Mutex};
@@ -290,6 +291,33 @@ async fn a_released_machine_without_an_active_snapshot_keeps_the_others() {
     assert_eq!(status, "ready");
     assert_eq!(snapshots, ["base", "light"]);
     assert_eq!(provider.calls(), ["restore light"]);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_machine_in_use_keeps_its_snapshots() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let provider = healthy();
+    let id = insert_machine(&db.pool, "assigned", Some("light")).await;
+    let machines = machine_pool(&db.pool, &provider);
+    let light = snapshots::fetch_snapshot_by_name(&db.pool, id, "light")
+        .await
+        .expect("query")
+        .expect("snapshot");
+
+    let error = machines
+        .delete_snapshot(id, &light)
+        .await
+        .expect_err("the machine runs a task");
+
+    assert!(
+        matches!(error, ResourceError::MachineAssigned { .. }),
+        "{error}"
+    );
+    assert_eq!(state(&db.pool, id).await.2, ["base", "light"]);
+    assert_eq!(provider.calls(), [""; 0]);
     db.drop().await;
 }
 

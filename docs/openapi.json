@@ -7837,7 +7837,7 @@
           "snapshots"
         ],
         "summary": "Delete a snapshot",
-        "description": "Deletes the snapshot named `snapshot_id` of machine `id` from the\nprovider and from Malbox, together with the provisioning runs that\ncreated it. If the provider fails to delete it, the snapshot is still\nremoved from Malbox. Delete a snapshot before provisioning a new one with\nthe same name.",
+        "description": "Deletes the snapshot named `snapshot_id` of machine `id` from the\nprovider and from Malbox, together with the provisioning runs that\ncreated it. If the provider fails to delete it, the snapshot is still\nremoved from Malbox. Delete a snapshot before provisioning a new one with\nthe same name. Refused while the machine is in use.",
         "operationId": "delete_machine_snapshot",
         "parameters": [
           {
@@ -7896,6 +7896,16 @@
           },
           "404": {
             "description": "The machine has no snapshot with this name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The machine is running a task or being provisioned.",
             "content": {
               "application/json": {
                 "schema": {
