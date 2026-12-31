@@ -1,6 +1,6 @@
 //! Plugin operations the daemon runs in the background.
 
-use crate::api::Query;
+use crate::api::{ApiClient, Query, ServerEvent};
 use crate::context::{Context, print_json};
 use crate::error::{CliError, Result};
 use crate::output::format::{self, status};
@@ -82,6 +82,55 @@ enum Event {
     /// `finished`, and whatever a newer daemon adds.
     #[serde(other)]
     Other,
+}
+
+/// How far an operation is.
+#[derive(Debug)]
+pub(in crate::commands) struct Progress {
+    pub(super) step: String,
+    /// Share of the step done, from 0 to 1.
+    pub(super) share: Option<f64>,
+}
+
+/// The progress an event reports, if it does.
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "approximate shares drawn as a short bar"
+)]
+pub(super) fn progress(event: &ServerEvent) -> Option<Progress> {
+    let (step, share) = match serde_json::from_str(&event.data).ok()? {
+        Event::StepStarted { step } => (step, None),
+        Event::BuildProgress { done, total, label } => {
+            let share = Some(total).filter(|total| *total > 0);
+            (
+                format!("building {label}"),
+                share.map(|total| (done as f64) / (total as f64)),
+            )
+        }
+        Event::DownloadProgress { done, total, label } => (
+            format!("downloading {label}"),
+            total
+                .filter(|total| *total > 0)
+                .map(|total| (done as f64) / (total as f64)),
+        ),
+        _ => return None,
+    };
+    Some(Progress {
+        step: clean(&step).replace('\n', " "),
+        share,
+    })
+}
+
+/// Waits until the operation `id` is over.
+pub(super) async fn outcome_of(api: &ApiClient, id: &str) -> Result<Operation> {
+    loop {
+        let operation: Operation = view(&api.get(&["marketplace", "operations", id]).await?)?;
+        if operation.finished() {
+            return Ok(operation);
+        }
+        tokio::time::sleep(POLL).await;
+    }
 }
 
 impl Event {

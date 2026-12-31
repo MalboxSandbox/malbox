@@ -1,4 +1,4 @@
-use crate::api::{Paging, Query};
+use crate::api::{ApiClient, Paging, Query};
 use crate::commands::Command;
 use crate::context::Context;
 use crate::error::Result;
@@ -8,6 +8,7 @@ use crate::output::text::{age, age_or_dash, bytes, join, short_hash, view};
 use crate::types::LimitArgs;
 use clap::{Parser, ValueEnum};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -75,11 +76,17 @@ enum Interval {
 #[derive(Deserialize, Debug)]
 pub(super) struct SampleHit {
     pub(super) sha256: String,
+    pub(super) md5: Option<String>,
     pub(super) r#type: Option<String>,
+    pub(super) magic: Option<String>,
     pub(super) size: i64,
     pub(super) verdict: Option<String>,
     pub(super) score: Option<i64>,
     pub(super) task_count: u64,
+    #[serde(default)]
+    pub(super) indicator_count: u64,
+    #[serde(default)]
+    pub(super) plugins: Vec<String>,
     pub(super) created: String,
 }
 
@@ -113,7 +120,66 @@ pub(super) struct IndicatorHit {
     pub(super) verdict: Option<String>,
     pub(super) score: Option<i64>,
     pub(super) labels: Vec<String>,
+    #[serde(default)]
+    pub(super) connectors: Vec<String>,
+    #[serde(default)]
+    pub(super) sightings: u64,
+    pub(super) first_seen: Option<String>,
     pub(super) last_seen: Option<String>,
+}
+
+/// Matches of a query, read a page at a time.
+#[derive(Debug)]
+pub(super) struct Hits<T> {
+    pub(super) query: String,
+    pub(super) items: Vec<T>,
+    /// Where the next page starts; `None` after the last one.
+    pub(super) next: Option<String>,
+    total: String,
+}
+
+impl<T: DeserializeOwned> Hits<T> {
+    /// Reads the page of `query` at `cursor`; an empty query matches everything.
+    pub(super) async fn read(
+        api: &ApiClient,
+        index: Index,
+        query: String,
+        cursor: Option<&str>,
+    ) -> Result<Self> {
+        let q = if query.is_empty() { "*" } else { &query };
+        let params = Query::default()
+            .with("q", Some(q))
+            .with("limit", Some(50))
+            .with("cursor", cursor);
+        let mut page = api.get_with(&["search", index.name()], &params).await?;
+        let total = &page["total"];
+        let at_least = if total["relation"] == "gte" {
+            "over "
+        } else {
+            ""
+        };
+        Ok(Self {
+            total: format!("{at_least}{}", total["value"]),
+            next: page["next_cursor"].as_str().map(str::to_owned),
+            items: view(&page["items"].take())?,
+            query,
+        })
+    }
+
+    /// Appends the page that follows.
+    pub(super) fn extend(&mut self, page: Self) {
+        self.items.extend(page.items);
+        self.next = page.next;
+    }
+
+    /// How many matches there are.
+    pub(super) fn facts(&self) -> String {
+        if self.total == "1" {
+            "1 match".into()
+        } else {
+            format!("{} matches", self.total)
+        }
+    }
 }
 
 impl Command for SearchCommand {

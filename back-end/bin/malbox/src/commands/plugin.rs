@@ -1,3 +1,4 @@
+pub(crate) mod explore;
 pub(crate) mod local;
 mod market;
 mod operation;
@@ -5,6 +6,7 @@ mod operation;
 use crate::api::marketplace::{MarketplacePlugin, PluginDetail, Registry, RegistryRefresh};
 use crate::api::{ApiClient, Query};
 use crate::commands::Command;
+use crate::commands::explore::{Place, explore};
 use crate::context::{Context, print_json};
 use crate::error::{CliError, Result};
 use crate::output::format;
@@ -28,8 +30,10 @@ use std::path::PathBuf;
 #[command(
     long_about = "Browse the marketplace and manage plugins.\n\n\
                   Commands ask the daemon, wherever it runs. With --local they work on this\n\
-                  host's plugins directory and registries instead, without a daemon.",
+                  host's plugins directory and registries instead, without a daemon.\n\n\
+                  Without a subcommand, an interactive marketplace opens.",
     after_help = "Examples:\n  \
+                  malbox plugin                      explore, install and update interactively\n  \
                   malbox plugin browse\n  \
                   malbox plugin browse yara --type guest\n  \
                   malbox plugin show yara-scanner\n  \
@@ -39,7 +43,14 @@ use std::path::PathBuf;
 )]
 pub(crate) struct PluginCommand {
     #[command(subcommand)]
-    command: PluginCommands,
+    command: Option<PluginCommands>,
+}
+
+impl PluginCommand {
+    /// Whether the interactive marketplace was asked for.
+    pub(crate) fn is_interactive(&self) -> bool {
+        self.command.is_none()
+    }
 }
 
 /// `--local`, for commands that also work without a daemon.
@@ -185,7 +196,10 @@ enum RegistryCommands {
 
 impl Command for PluginCommand {
     async fn execute(self, ctx: &Context) -> Result<()> {
-        match self.command {
+        let Some(command) = self.command else {
+            return explore(ctx, Place::Plugins).await;
+        };
+        match command {
             PluginCommands::Browse(args) => browse(ctx, args).await,
             PluginCommands::List {
                 kind,

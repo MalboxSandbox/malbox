@@ -1,4 +1,5 @@
 use crate::commands::Command;
+use crate::commands::explore::{Opens, Place, explore};
 use crate::context::Context;
 use crate::error::{CliError, Result};
 use crate::output::content::{ContentKind, write_content};
@@ -13,15 +14,20 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(
     long_about = "Download, rescan and control files a task produced.\n\n\
-                  'malbox task tree <TASK>' shows the artifact IDs.",
+                  'malbox task tree <TASK>' shows the artifact IDs. Without a subcommand, an\n\
+                  interactive tree opens.",
+    args_conflicts_with_subcommands = true,
     after_help = "Examples:\n  \
+                  malbox artifact 7                  explore interactively\n  \
                   malbox artifact get 7 12 --output dump.bin\n  \
                   malbox artifact rescan 7 12 --plugins yara-scanner\n  \
                   malbox artifact promote 7 12"
 )]
 pub(crate) struct ArtifactCommand {
+    /// Task whose artifacts to explore (pick from a list if omitted)
+    task: Option<i32>,
     #[command(subcommand)]
-    command: ArtifactCommands,
+    command: Option<ArtifactCommands>,
 }
 
 /// An artifact of a task.
@@ -90,7 +96,17 @@ enum ArtifactCommands {
 
 impl Command for ArtifactCommand {
     async fn execute(self, ctx: &Context) -> Result<()> {
-        match self.command {
+        let Some(command) = self.command else {
+            let place = match self.task {
+                Some(task) => Place::Artifacts { task },
+                None => Place::Tasks {
+                    sample: None,
+                    enter: Opens::Artifacts,
+                },
+            };
+            return explore(ctx, place).await;
+        };
+        match command {
             ArtifactCommands::Get { artifact, output } => get(ctx, &artifact, output).await,
             ArtifactCommands::Rescan {
                 artifact,

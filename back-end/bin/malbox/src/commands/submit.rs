@@ -1,5 +1,7 @@
 //! `malbox submit`: samples in, tasks (and with `--wait`, verdicts) out.
 
+mod guide;
+
 use crate::api::tasks::TaskInfo;
 use crate::commands::task::watch::{self, Mode};
 use crate::commands::{Command, machine, report, snapshot};
@@ -8,6 +10,7 @@ use crate::error::{CliError, Result};
 use crate::output::format;
 use crate::output::progress::Spinner;
 use crate::output::text::{plural, view};
+use crate::tui;
 use crate::types::{Platform, TaskVisibility};
 use clap::{ArgGroup, Parser, ValueEnum};
 use reqwest::multipart;
@@ -20,6 +23,7 @@ use std::path::{Path, PathBuf};
 #[command(
     group = ArgGroup::new("sample").args(["files", "hash"]),
     after_help = "Examples:\n  \
+                  malbox submit                      asks for everything\n  \
                   malbox submit invoice.exe --watch\n  \
                   malbox submit *.dll --tags campaign-2024\n  \
                   malbox submit --hash 44d88612fea8a8f36de82e1278abb02f\n  \
@@ -32,7 +36,7 @@ use std::path::{Path, PathBuf};
     reason = "each bool is an independent clap flag"
 )]
 pub(crate) struct SubmitCommand {
-    /// Files to analyze, one task each
+    /// Files to analyze, one task each (asks if omitted)
     #[arg(value_name = "FILE")]
     files: Vec<PathBuf>,
     /// Analyze a stored sample, or one a fetch connector can get, by MD5, SHA-1 or SHA-256
@@ -165,11 +169,14 @@ impl FailOn {
 }
 
 impl Command for SubmitCommand {
-    async fn execute(self, ctx: &Context) -> Result<()> {
+    async fn execute(mut self, ctx: &Context) -> Result<()> {
         if self.files.is_empty() && self.hash.is_none() {
-            return Err(CliError::InvalidArgument(
-                "name a file to submit, or a stored sample with --hash".into(),
-            ));
+            if ctx.json() || !tui::interactive() {
+                return Err(CliError::InvalidArgument(
+                    "name a file to submit, or a stored sample with --hash".into(),
+                ));
+            }
+            guide::complete(ctx, &mut self).await?;
         }
         if self.watch && self.files.len() > 1 {
             return Err(CliError::InvalidArgument(

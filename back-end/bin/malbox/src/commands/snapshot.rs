@@ -94,6 +94,11 @@ async fn everywhere(ctx: &Context, platform: Option<Platform>) -> Result<Value> 
     Ok(all.into())
 }
 
+/// The snapshots of every machine.
+pub(super) async fn all(ctx: &Context) -> Result<Vec<Snapshot>> {
+    view(&everywhere(ctx, None).await?)
+}
+
 /// UUID of the snapshot named `name`, on `machine` when given.
 pub(super) async fn resolve(
     ctx: &Context,

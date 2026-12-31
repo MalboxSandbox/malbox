@@ -1,5 +1,8 @@
+pub(crate) mod explore;
+
 use crate::api::Query;
 use crate::api::tasks::SampleInfo;
+use crate::commands::explore::{Place, explore};
 use crate::commands::{Command, report};
 use crate::context::Context;
 use crate::error::{CliError, Result};
@@ -12,12 +15,13 @@ use serde::Deserialize;
 /// Search samples and look them up by hash.
 #[derive(Parser)]
 #[command(after_help = "Examples:\n  \
+                  malbox sample                      search interactively\n  \
                   malbox sample show 44d88612fea8a8f36de82e1278abb02f\n  \
                   malbox sample report <sha256>\n  \
                   malbox search 'type:executable* AND verdict:malicious'    to find samples")]
 pub(crate) struct SampleCommand {
     #[command(subcommand)]
-    command: SampleCommands,
+    command: Option<SampleCommands>,
 }
 
 #[derive(Subcommand)]
@@ -74,7 +78,10 @@ struct Appearance {
 
 impl Command for SampleCommand {
     async fn execute(self, ctx: &Context) -> Result<()> {
-        match self.command {
+        let Some(command) = self.command else {
+            return explore(ctx, Place::Samples).await;
+        };
+        match command {
             SampleCommands::Show { hash } => show(ctx, &hash).await,
             SampleCommands::Report { hash, plugin, full } => {
                 let sha256 = sha256_of(ctx, &hash).await?;

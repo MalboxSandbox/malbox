@@ -1,5 +1,8 @@
+pub(crate) mod explore;
+
 use crate::api::{ApiClient, Listing, Paging, Query};
 use crate::commands::Command;
+use crate::commands::explore::{Place, explore};
 use crate::context::Context;
 use crate::error::{CliError, Result};
 use crate::output::format::{self, Tone, verdict};
@@ -18,13 +21,14 @@ use serde_json::{Value, json};
                   An indicator is named by its ID or as KIND=VALUE, such as\n\
                   network.domain=example.com.",
     after_help = "Examples:\n  \
+                  malbox indicator                   search interactively\n  \
                   malbox indicator list --verdict malicious\n  \
                   malbox indicator show network.domain=example.com\n  \
                   malbox indicator lookup network.ipv4=203.0.113.7"
 )]
 pub(crate) struct IndicatorCommand {
     #[command(subcommand)]
-    command: IndicatorCommands,
+    command: Option<IndicatorCommands>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -167,7 +171,10 @@ struct HistoryEntry {
 
 impl Command for IndicatorCommand {
     async fn execute(self, ctx: &Context) -> Result<()> {
-        match self.command {
+        let Some(command) = self.command else {
+            return explore(ctx, Place::Indicators).await;
+        };
+        match command {
             IndicatorCommands::List {
                 kind,
                 verdict,

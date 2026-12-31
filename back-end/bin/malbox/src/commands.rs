@@ -12,6 +12,7 @@ mod auth;
 mod completion;
 mod daemon;
 mod dev;
+pub(crate) mod explore;
 mod identify;
 mod image;
 mod index;
@@ -44,6 +45,8 @@ pub(crate) use crate::command::Command;
                   malbox submit invoice.exe --watch\n  \
                   malbox task report 412\n  \
                   malbox plugin browse\n\n\
+                  task, artifact, sample, indicator and plugin open an interactive list\n\
+                  without a subcommand, and submit asks for the sample.\n\n\
                   Run 'malbox <command> --help' for a command's options and examples."
 )]
 pub(crate) struct Cli {
@@ -152,6 +155,9 @@ impl Commands {
     /// How to do the same without a daemon, for commands with `--local`.
     pub(crate) fn local_hint(&self) -> Option<&'static str> {
         match self {
+            Self::Plugin(plugin) if plugin.is_interactive() => {
+                Some("Look at the marketplace without a daemon: malbox plugin browse --local")
+            }
             Self::Plugin(_) => {
                 Some("Work on this host's plugins directory without a daemon: add --local")
             }
@@ -190,6 +196,9 @@ const GROUPS: [(&str, &[&str]); 4] = [
     ("System", &["status", "daemon", "dev", "api", "completion"]),
 ];
 
+/// Commands that open an interactive list when given no subcommand.
+const VIEWS: [&str; 5] = ["task", "artifact", "sample", "indicator", "plugin"];
+
 /// The clap command, with the subcommands of `--help` grouped.
 pub(crate) fn cli() -> clap::Command {
     let command = Cli::command();
@@ -205,6 +214,16 @@ pub(crate) fn cli() -> clap::Command {
         }
         groups.push('\n');
     }
+    // Without a terminal there is nothing to open, so a subcommand is needed.
+    let command = if crate::tui::interactive() {
+        command
+    } else {
+        VIEWS.iter().fold(command, |command, name| {
+            command.mut_subcommand(name, |c| {
+                c.subcommand_required(true).arg_required_else_help(true)
+            })
+        })
+    };
     command.help_template(format!(
         "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{groups}Options:\n{{options}}{{after-help}}"
     ))

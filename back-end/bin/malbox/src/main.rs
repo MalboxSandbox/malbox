@@ -20,6 +20,7 @@ mod commands;
 mod context;
 mod error;
 mod output;
+mod tui;
 mod types;
 mod utils;
 use commands::{Cli, Command};

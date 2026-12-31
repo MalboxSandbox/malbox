@@ -42,6 +42,22 @@ pub(crate) fn clean(s: &str) -> Cow<'_, str> {
     }
 }
 
+/// A plain file name for something a sample named: its last path component
+/// with unusual characters replaced, or `fallback` when nothing is left.
+pub(crate) fn file_name(name: &str, fallback: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let safe = last.replace(
+        |c: char| !(c.is_alphanumeric() || matches!(c, '.' | '-' | '_')),
+        "_",
+    );
+    let safe = safe.trim_start_matches(['.', '-']);
+    if safe.is_empty() {
+        fallback.to_owned()
+    } else {
+        safe.to_owned()
+    }
+}
+
 fn parse_timestamp(timestamp: &str) -> Option<DateTime<Utc>> {
     if let Ok(at) = DateTime::parse_from_rfc3339(timestamp) {
         return Some(at.to_utc());
@@ -178,6 +194,20 @@ mod tests {
         assert!(matches!(clean("plain.txt"), Cow::Borrowed(_)));
         let cleaned: Vec<String> = view(&serde_json::json!(["x\u{7}"])).unwrap();
         assert_eq!(cleaned, ["x?"]);
+    }
+
+    #[test]
+    fn file_names_stay_in_their_directory() {
+        for (name, want) in [
+            ("speakeasy/image/a.unpacked.exe", "a.unpacked.exe"),
+            ("C:\\Windows\\x y.dll", "x_y.dll"),
+            ("../../.bashrc", "bashrc"),
+            ("..", "artifact-1"),
+            ("dir/", "artifact-1"),
+            ("-rf", "rf"),
+        ] {
+            assert_eq!(file_name(name, "artifact-1"), want, "{name}");
+        }
     }
 
     #[test]

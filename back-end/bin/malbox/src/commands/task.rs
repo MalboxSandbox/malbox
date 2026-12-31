@@ -1,9 +1,13 @@
+pub(crate) mod artifacts;
+pub(crate) mod explore;
+pub(crate) mod logs;
 pub(crate) mod outcome;
 mod tree;
 pub(crate) mod watch;
 
 use crate::api::Query;
 use crate::api::tasks::{ArtifactInfo, JobInfo, JobLogInfo, TASK_PAGES, TaskInfo, TaskTree};
+use crate::commands::explore::{Opens, Place, explore};
 use crate::commands::{Command, report};
 use crate::context::{Context, print_json};
 use crate::error::{CliError, Result};
@@ -23,6 +27,7 @@ use std::path::PathBuf;
 /// List, follow and control analysis tasks.
 #[derive(Parser)]
 #[command(after_help = "Examples:\n  \
+                  malbox task                        explore interactively\n  \
                   malbox task list --status running,pending\n  \
                   malbox task list --since 2h --tag phishing\n  \
                   malbox task watch 7\n  \
@@ -30,7 +35,7 @@ use std::path::PathBuf;
                   malbox task logs 7 42 --log 3")]
 pub(crate) struct TaskCommand {
     #[command(subcommand)]
-    command: TaskCommands,
+    command: Option<TaskCommands>,
 }
 
 #[derive(Subcommand)]
@@ -184,7 +189,14 @@ struct CancelArgs {
 
 impl Command for TaskCommand {
     async fn execute(self, ctx: &Context) -> Result<()> {
-        match self.command {
+        let Some(command) = self.command else {
+            let place = Place::Tasks {
+                sample: None,
+                enter: Opens::Report,
+            };
+            return explore(ctx, place).await;
+        };
+        match command {
             TaskCommands::List(args) => list(ctx, args).await,
             TaskCommands::Count(filter) => count(ctx, filter).await,
             TaskCommands::Show(task) => show(ctx, pick(ctx, task).await?).await,

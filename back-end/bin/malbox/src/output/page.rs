@@ -87,7 +87,6 @@ impl Page {
     }
 
     /// The lines a view shows.
-    #[cfg(test)]
     pub(crate) fn into_lines(self) -> Vec<String> {
         self.lines
             .into_iter()
