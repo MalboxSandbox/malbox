@@ -17,6 +17,17 @@
 - Keep sentences concise but informative
 - Never use marketing language ("powerful", "seamless", "robust")
 
+## Simplified Technical English
+
+Use the `asd-ste100` skill whenever you write or edit prose in an MDX page.
+
+- Use Strict mode for procedure steps, warnings, and error explanations. Use STE-flavored mode for everything else.
+- Keep every fact, condition, number, and hedge ("may", "usually"). If a shorter sentence would lose one, keep the longer sentence.
+- Do not change code, quoted program output, UI labels, or link targets. Do not reword an existing heading: other pages link to its anchor.
+- Passive voice is acceptable when the actor is unknown or does not matter.
+- Run `python3 .agents/skills/asd-ste100/scripts/ste-lint.py --disable synonym-rotation <page.mdx>` on each page you change. Fix the semicolon, long-sentence, phrasal-verb, nominalization, and marketing-adjective findings, except in code or where a fix would change the meaning. Passive-voice and present-perfect findings are advisory.
+- Do not rewrite released changelog entries for style.
+
 ## Required page structure
 
 Every page must start with frontmatter:
