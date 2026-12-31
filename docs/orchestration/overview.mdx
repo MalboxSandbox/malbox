@@ -50,11 +50,11 @@ Files produced by those jobs can become inputs to further analysis. For example,
 
 ## Jobs
 
-Before scheduling work, Malbox [identifies the file type](/results/identification) of each artifact. It uses the type and the task's settings to decide whether to analyse the file. A log or memory dump may be kept as a supporting output without further analysis. Limits can also prevent a file from being analysed.
+Before scheduling work, Malbox [identifies the file type](/results/identification) of each artifact. It uses the type and the task's settings to decide whether to analyze the file. A log or memory dump may be kept as a supporting output without further analysis. Limits can also prevent a file from being analyzed.
 
 ### Stages
 
-An analysed artifact's work is organised into **stages**. The sequence starts with filtering and extraction, continues with static analysis and detonation, and ends with post-processing and review. This lets later analysis use findings from earlier work. Only applicable jobs are scheduled, so not every artifact needs work in every stage.
+An analyzed artifact's work is organized into **stages**. The sequence starts with filtering and extraction, continues with static analysis and detonation, and ends with post-processing and review. This lets later analysis use findings from earlier work. Only applicable jobs are scheduled, so not every artifact needs work in every stage.
 
 Each stage groups the **jobs** for that part of the analysis. A job is an individual piece of work on the artifact. The next stage waits for all jobs in earlier stages on that artifact to finish. This ordering applies per artifact, rather than making every file in the task wait at the same stage.
 
@@ -65,7 +65,7 @@ Each stage groups the **jobs** for that part of the analysis. A job is an indivi
 ```text
 Submission
   -> Identify type      (the root artifact; child artifacts from the stages return here)
-  -> Analyse?
+  -> Analyze?
        no  -> Stored or dropped
        yes -> Stages: filter -> extract -> static -> dynamic -> post -> review
   -> Reports
@@ -102,8 +102,8 @@ Orchestrator
   Job queue   -> Executors              (claim)
   Executors   -> Task actor             (job finished)
 
-Executors <-> Guest plugins             (gRPC, in the analysis VM)
-Executors  -> Sample                    (launch, in the analysis VM)
+Executors <-> Guest plugins             (gRPC, in the analysis machine)
+Executors  -> Sample                    (launch, in the analysis machine)
 Executors <-> Native host plugins       (IPC)
 Executors <-> WASM host plugins         (wasmtime)
 ```
@@ -120,7 +120,7 @@ The daemon keeps task and job state in the database, so it can recover interrupt
 
 A task finishes once its work is settled. Its result brings together findings from across the artifact tree, with a verdict based on the most severe classification reported.
 
-Finishing does not always mean every analysis succeeded. Some jobs may fail, and limits or cancellation may leave parts of the tree unanalysed. The task lists [what its results are missing](/results/incomplete), so you can tell them from a complete analysis. Limits also bound how far analysis can continue as plugins discover new files.
+Finishing does not always mean every analysis succeeded. Some jobs may fail, and limits or cancellation may leave parts of the tree unanalyzed. The task lists [what its results are missing](/results/incomplete), so you can tell them from a complete analysis. Limits also bound how far analysis can continue as plugins discover new files.
 
 ## Further reading
 

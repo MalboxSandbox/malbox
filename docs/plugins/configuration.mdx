@@ -25,7 +25,7 @@ A plugin's type determines where it runs. Host plugins have two runtimes, with d
 |------|---------------|--------------|
 | **Native host** | A separate process with the daemon user's privileges | Local tools, libraries and datasets. Resources kept loaded between jobs |
 | **WASM host** | A restricted WebAssembly environment inside the daemon | Sandboxed file analysis and external-service integrations |
-| **Guest** | Inside the analysis VM | Observing the sample's behavior during detonation |
+| **Guest** | Inside the analysis machine | Observing the sample's behavior during detonation |
 
 Both host runtimes use `type = "host"`. A `component` entry selects a WebAssembly component instead of a native program. Guest plugins use `type = "guest"`. They are started as part of a detonation, whereas host plugins are routed to files.
 

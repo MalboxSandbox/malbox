@@ -25,7 +25,7 @@ With the default `malbox.agent` process creator, the agent creates the sample pr
 Daemon <-> Guest agent         (gRPC, mutual TLS, guest profile port)
 Daemon <-> Other guest plugins (gRPC, mutual TLS, guest profile ports)
 
-Analysis VM, under the profile's account:
+Analysis machine, under the profile's account:
   Guest agent -> Sample        (create suspended, resume, wait, kill)
   Sample     -x Guest plugins  (connections from inside the guest are refused)
 ```
@@ -46,7 +46,7 @@ See [Provisioning](/machines/provisioning) to prepare a machine and [Plugin conf
 
 ## Communication and authentication
 
-Guest plugins communicate over gRPC rather than the shared-memory IPC used by native host plugins. Work and results cross the boundary between the daemon and the VM instead of staying between processes on the same host. The SDK handles this communication so the plugin can focus on its analysis.
+Guest plugins communicate over gRPC rather than the shared-memory IPC used by native host plugins. Work and results cross the boundary between the daemon and the analysis machine instead of staying between processes on the same host. The SDK handles this communication so the plugin can focus on its analysis.
 
 Guest connections use credentials prepared for the machine. Guest plugins require a client certificate trusted by the daemon's guest CA. They also reject connections from loopback and the guest's own address before the TLS handshake. Setting the profile's `bind` to `"machine-ip"` limits the listening address to the machine IP known to the daemon.
 

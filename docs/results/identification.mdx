@@ -37,11 +37,11 @@ Several formats share the same file header. Word stores `.docx` documents as ZIP
 
 A ZIP archive containing `invoice.docx` keeps the type `archive/zip`. When a plugin extracts `invoice.docx`, Malbox identifies it separately as a Word document.
 
-Scripts often look like plain text. Malbox uses YARA rules to recognise patterns in the contents, so it can identify JavaScript even without a `.js` extension.
+Scripts often look like plain text. Malbox uses YARA rules to recognize patterns in the contents, so it can identify JavaScript even without a `.js` extension.
 
 If the type is still `unknown` or `text/plain`, Malbox uses Magika, a machine learning model for file identification. Files smaller than 200 bytes skip Magika. If the format remains unclear, Malbox checks the MIME type against a [fallback table](/reference/results/identification#pipeline).
 
-If you see `text/plain`, Malbox recognised text but couldn't identify a more specific type. `unknown` means it couldn't identify the format. To judge whether the file is malicious, look at the verdict and the findings in the report.
+If you see `text/plain`, Malbox recognized text but couldn't identify a more specific type. `unknown` means it couldn't identify the format. To judge whether the file is malicious, look at the verdict and the findings in the report.
 
 ## Check the identification
 
@@ -63,7 +63,7 @@ For a closer look, you can test the file without starting an analysis or saving 
 
 ## Test a rule change
 
-If you regularly analyse a format Malbox doesn't recognise, you can [add your own identification rules](/reference/results/identification). Test the rule before you save it. Switch to **Test** and select **Include unsaved changes**. Then select **Identify**.
+If you regularly analyze a format Malbox doesn't recognize, you can [add your own identification rules](/reference/results/identification). Test the rule before you save it. Switch to **Test** and select **Include unsaved changes**. Then select **Identify**.
 
 Compare **Saved sources** and **With unsaved changes** for a file you want the rule to recognise. Then test a similar file that the rule should not affect. For instance, a rule for a new ZIP-based format shouldn't change how Malbox identifies ordinary ZIP archives or Word documents.
 

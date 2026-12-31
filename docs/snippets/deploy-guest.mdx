@@ -1,4 +1,4 @@
-You must deploy guest plugin binaries inside the analysis VM. Place them in the daemon's plugin directory so that the daemon knows about them. Then provision the binary into the VM:
+You must deploy guest plugin binaries inside the analysis machine. Place them in the daemon's plugin directory so that the daemon knows about them. Then provision the binary into the machine:
 
 <Tree>
   <Tree.Folder name="~/.config/malbox/plugins/" defaultOpen>
@@ -7,7 +7,7 @@ You must deploy guest plugin binaries inside the analysis VM. Place them in the 
   </Tree.Folder>
 </Tree>
 
-Provision into the VM using the deploy playbook:
+Provision into the machine using the deploy playbook:
 
 ```bash
 cargo run -p malbox -- machine provision <machine_id> \

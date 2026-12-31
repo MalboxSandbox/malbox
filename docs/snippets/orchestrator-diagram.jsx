@@ -36,7 +36,7 @@ export const OrchestratorDiagram = () => {
       <svg
         viewBox="0 0 600 516"
         role="img"
-        aria-label="The HTTP API sends submit, cancel and rescan requests to the coordinator. Inside the orchestrator, the coordinator starts one task actor per task, the task actor plans jobs and releases them to the job queue, executors claim them, and executors report each finished job back to the task actor. Executors talk to guest plugins over gRPC and launch the sample in the analysis VM, and talk to native host plugins over IPC and to WASM host plugins through wasmtime."
+        aria-label="The HTTP API sends submit, cancel and rescan requests to the coordinator. Inside the orchestrator, the coordinator starts one task actor per task, the task actor plans jobs and releases them to the job queue, executors claim them, and executors report each finished job back to the task actor. Executors talk to guest plugins over gRPC and launch the sample in the analysis machine, and talk to native host plugins over IPC and to WASM host plugins through wasmtime."
       >
         <defs>
           <marker id="od-arrow" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="7" markerHeight="7" orient="auto">
@@ -78,7 +78,7 @@ export const OrchestratorDiagram = () => {
 
           <rect className="tf-group tf-group--machine" x={6} y={430} width={286} height={80} rx={12} />
           <text className="tf-title" x={20} y={447}>
-            Analysis VM
+            Analysis machine
           </text>
           {box(48, 464, 116, "Guest plugins", "tf-plugin")}
           {box(180, 464, 100, "Sample")}

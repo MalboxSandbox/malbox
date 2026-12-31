@@ -217,7 +217,7 @@ If several rules match one event, they run in file order. A failed `exec` is rec
 
 | Event from `malbox` | Fields | Published when |
 |---------------------|--------|----------------|
-| `sample.created` | `pid`, `image`, `suspended` | Process creation, provided the process creator reports a process id. |
+| `sample.created` | `pid`, `image`, `suspended` | Process creation, provided the process creator reports a process ID. |
 | `process.exit` | `pid`, `exit_code` | Root-process exit, provided the process creator has `exit`: `malbox.agent` or a guest plugin with a `helper`. `exit_code` is `null` if it could not be read. |
 | `reboot` | `phase` (`begin` or `done`) | Before reboot, then after the guest returns and its plugins are ready. |
 | `stop` | `reason` | Detonation shutdown. This event is published after rule processing ends, so rules cannot react to it. |
@@ -236,8 +236,8 @@ Capabilities describe guarantees beyond process creation. Use them to ensure the
 
 | Capability | Guarantee |
 |---------|-----------|
-| `suspend` | Creates the process suspended when asked, so guest plugins learn its id before it runs. |
-| `pid` | Reports the process id, so `sample.created` is published. |
+| `suspend` | Creates the process suspended when asked, so guest plugins learn its process ID before it runs. |
+| `pid` | Reports the process ID, so `sample.created` is published. |
 | `exit` | Reports when the root process exits, so `process.exit` is published. |
 | `kill` | Can kill the process and its children, for a running plugin's `kill`. |
 
@@ -408,7 +408,7 @@ do = [{ exec = ["tasklist", "/FI", "PID eq {event.pid}"], timeout_secs = 10 }]
 
 The first rule matches paths such as `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`: matching ignores case, and `*` includes backslashes. It fires once. After reboot, Malbox does not relaunch the sample. Anything it registered starts through the guest's normal startup behavior.
 
-The second rule demonstrates event-field interpolation. On every `process.exit`, it runs `tasklist /FI "PID eq <pid>"` using that event's process id and records success or failure in the timeline.
+The second rule demonstrates event-field interpolation. On every `process.exit`, it runs `tasklist /FI "PID eq <pid>"` using that event's process ID and records success or failure in the timeline.
 
 ### Hand the detonation to a host plugin
 

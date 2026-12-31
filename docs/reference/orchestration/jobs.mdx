@@ -7,11 +7,11 @@ keywords: ["analysis jobs", "job routing", "job stages", "retries", "result cach
 icon: "refresh-cw"
 ---
 
-Malbox schedules jobs for each analysed artifact. This page describes how jobs are selected, ordered, retried, and supplied with earlier findings. See [Orchestration](/orchestration/overview#jobs) for the conceptual overview, and [Tasks](/reference/orchestration/tasks) for the status of the task as a whole.
+Malbox schedules jobs for each analyzed artifact. This page describes how jobs are selected, ordered, retried, and supplied with earlier findings. See [Orchestration](/orchestration/overview#jobs) for the conceptual overview, and [Tasks](/reference/orchestration/tasks) for the status of the task as a whole.
 
 ## Job types
 
-A **host job** runs one [host plugin](/host-plugins/overview) on one artifact. A **detonation job** boots an analysis machine, copies the artifact into it, and starts the selected [guest plugins](/guest-plugins/overview). It then launches the sample once and collects the guest plugins' observations. An analysed artifact can have at most one detonation job. See [Detonation](/reference/orchestration/detonation) for selection and machine requirements.
+A **host job** runs one [host plugin](/host-plugins/overview) on one artifact. A **detonation job** boots an analysis machine, copies the artifact into it, and starts the selected [guest plugins](/guest-plugins/overview). It then launches the sample once and collects the guest plugins' observations. An analyzed artifact can have at most one detonation job. See [Detonation](/reference/orchestration/detonation) for selection and machine requirements.
 
 ## Routing
 
@@ -19,7 +19,7 @@ Malbox identifies each file when it is stored and assigns an [artifact type](/re
 
 Host plugins declare accepted types with a regular expression in their configuration's [`[routing]`](/reference/plugins/manifest#routing) section. Detonation profiles match against the same types.
 
-A host plugin receives a job for an analysed artifact when all four conditions are met:
+A host plugin receives a job for an analyzed artifact when all four conditions are met:
 
 1. The plugin is selected and not excluded. A submission can name plugins in its `plugins` list. If the list names none, every host plugin is selected.
 2. The plugin's `accepts` matches the artifact type and its `rejects` does not.
@@ -71,7 +71,7 @@ Jobs marked as `skipped` did not run. Jobs marked as `cached` reused an earlier 
 
 | Reason | Meaning | Limit |
 |--------|---------|-------|
-| `dropped_by_plugin` | A plugin of an earlier stage asked to [stop analysing the artifact](#filtering). | |
+| `dropped_by_plugin` | A plugin of an earlier stage asked to [stop analyzing the artifact](#filtering). | |
 | `members_detonated` | The [archive's members](/reference/orchestration/detonation#archive-siblings) are detonated instead of the archive. | |
 | `detonation_budget` | The task used all of its [detonation budget](/reference/orchestration/detonation#detonation-budget). | `max_detonations` |
 | `not_enough_time` | Too little time was left before the task deadline. | `task_deadline_secs` |

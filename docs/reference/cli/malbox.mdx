@@ -67,8 +67,8 @@ $ malbox plugin
 |------|-----------------|
 | `malbox plugin` | Browse the marketplace, and install, update and remove plugins. You see what a plugin may do before you confirm. Mark several plugins with space. |
 | `malbox task` | Follow tasks live, read reports and logs, and cancel tasks |
-| `malbox artifact [task]` | Explore what a task extracted, and download, rescan or analyse a file as a new task. Without a task ID, you pick the task first. |
-| `malbox sample` | Search samples, read reports, see the tasks a sample was found in, and analyse it again |
+| `malbox artifact [task]` | Explore what a task extracted, and download, rescan or analyze a file as a new task. Without a task ID, you pick the task first. |
+| `malbox sample` | Search samples, read reports, see the tasks a sample was found in, and analyze it again |
 | `malbox indicator` | Search indicators, see sightings and history, and ask your connectors |
 
 These keys work in every list. The last line names the others, and `?` lists all of them.
@@ -155,7 +155,7 @@ malbox submit
 
 Without a file or a hash, `malbox submit` asks for the sample, the machine to run it on and an archive password. It then prints the command that does the same without questions.
 
-Each file becomes one task. `--hash` analyses a stored sample, or a sample that a fetch connector can get, by MD5, SHA-1 or SHA-256.
+Each file becomes one task. `--hash` analyzes a stored sample, or a sample that a fetch connector can get, by MD5, SHA-1 or SHA-256.
 
 | Flag | Description |
 |------|-------------|
@@ -186,7 +186,7 @@ Each file becomes one task. `--hash` analyses a stored sample, or a sample that 
 | `--continue-after-extract` | Continue to run later stages on an archive after `host-archive-extractor` extracted files from it. Without this flag, those stages are skipped. Sets the plugin's `continue_after_extract` parameter. A `--param` for the same key takes precedence. |
 | `--param` | Plugin parameter override (repeatable). The value is parsed as JSON, or used as a plain string if it is not valid JSON. [`malbox plugin show <plugin>`](#plugin-show) lists a plugin's parameters. |
 
-If you pass `--platform`, `--snapshot`, or `--machine`, the sample is detonated on a matching machine. Otherwise, it is detonated only if a [detonation profile](/reference/orchestration/settings#detonation-profiles) matches its type. Host plugins run on the sample and on every analysed child artifact. See [Orchestration](/orchestration/overview) for how artifacts and jobs work, and [Submission parameters](/reference/orchestration/submission-parameters) for what the flags set.
+If you pass `--platform`, `--snapshot`, or `--machine`, the sample is detonated on a matching machine. Otherwise, it is detonated only if a [detonation profile](/reference/orchestration/settings#detonation-profiles) matches its type. Host plugins run on the sample and on every analyzed child artifact. See [Orchestration](/orchestration/overview) for how artifacts and jobs work, and [Submission parameters](/reference/orchestration/submission-parameters) for what the flags set.
 
 ```bash
 malbox submit archive.zip --password infected --param host-archive-extractor.passwords='["x"]'
@@ -247,9 +247,9 @@ Download, rescan and control files a task produced. `malbox task tree` shows the
 |---------|-------------|
 | `artifact get <task> <artifact>` | Print an artifact, or save it with `--output`. Binary content is never printed to a terminal. |
 | `artifact rescan <task> <artifact>` | Run plugins again within the task. `--plugins` limits which plugins run. `--use-cache` accepts cached results. |
-| `artifact promote <task> <artifact>` | Analyse the artifact as a new task |
+| `artifact promote <task> <artifact>` | Analyze the artifact as a new task |
 | `artifact priority <task> <artifact> <priority>` | Change how soon its jobs run. `--subtree` includes what was extracted from it. |
-| `artifact cancel <task> <artifact>` | Stop analysing the artifact and what was extracted from it. With `--keep-descendants`, the analysis of what was extracted continues. |
+| `artifact cancel <task> <artifact>` | Stop analyzing the artifact and what was extracted from it. With `--keep-descendants`, the analysis of what was extracted continues. |
 
 <Warning>
 Artifacts may be live malware. `artifact get --output` writes the original bytes to your disk.

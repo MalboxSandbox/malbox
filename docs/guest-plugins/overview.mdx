@@ -1,13 +1,13 @@
 ---
-title: "Guest plugins inside the VM"
-"og:title": "Malbox - Guest plugins inside the VM"
+title: "Guest plugins overview"
+"og:title": "Malbox - Guest plugins overview"
 sidebarTitle: "Overview"
-description: "Learn how guest plugins observe sample execution inside a malware analysis VM, prepare the environment before launch, and return findings to the daemon."
+description: "Learn how guest plugins observe sample execution inside an analysis machine, prepare the environment before launch, and return findings to the daemon."
 keywords: ["guest plugins", "dynamic analysis", "detonation", "virtual machines", "behavior analysis"]
 icon: "book-open"
 ---
 
-Guest plugins run inside the analysis VM, alongside the sample. You use them to collect information from the environment where the sample executes, such as operating-system events or system-call traces. Several plugins can observe the same execution and contribute different findings to the task.
+Guest plugins run inside the analysis machine, alongside the sample. You use them to collect information from the environment where the sample executes, such as operating-system events or system-call traces. Several plugins can observe the same execution and contribute different findings to the task.
 
 Unlike a host analysis plugin, a guest plugin participates in a **detonation** rather than receiving a separate job for every matching file. The daemon coordinates the machine, sample and selected plugins, and launches the sample once.
 
@@ -19,7 +19,7 @@ Host analysis can run before and after that execution. An extractor might first 
 
 ## Prepare the environment
 
-Guest plugins must be deployed into the analysis environment before they can take part in a detonation. Installing a plugin on the daemon host alone does not make it available inside every VM.
+Guest plugins must be deployed into the analysis environment before they can take part in a detonation. Installing a plugin on the daemon host alone does not make it available inside every analysis machine.
 
 [Provisioning](/machines/provisioning) prepares the machine, installs the selected plugins with their connection settings, and can save the prepared environment as a snapshot. A [guest profile](/guest-plugins/guest-profiles) supplies their names and deployment paths. Optional [build presets](/guest-plugins/build-presets) change how the deployed binaries are built.
 

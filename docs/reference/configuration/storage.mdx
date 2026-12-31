@@ -83,7 +83,7 @@ With a `prefix`, put it in front of `results/*`. Malbox deletes no other objects
 
 ### Local cache
 
-Plugins and VMs need samples as local files. With S3, Malbox downloads a blob to `{cache_dir}/blobs/` the first time it needs a local copy. `cache_dir` is `[paths] cache_dir` (by default `~/.cache/malbox`). When the cache grows past `cache_max_bytes`, the least recently used files are deleted.
+Plugins and analysis machines need samples as local files. With S3, Malbox downloads a blob to `{cache_dir}/blobs/` the first time it needs a local copy. `cache_dir` is `[paths] cache_dir` (by default `~/.cache/malbox`). When the cache grows past `cache_max_bytes`, the least recently used files are deleted.
 
 If a job cannot fetch a sample from S3 because of a network or store error, the job fails and is [retried](/reference/orchestration/jobs#retries).
 

@@ -9,7 +9,7 @@ tag: "NEW"
 
 ## Getting started
 
-A WASM plugin is a host plugin built as a WebAssembly component. The daemon runs it in-process with wasmtime, in a sandbox: it can only do what its manifest declares in [`[capabilities]`](/reference/plugins/manifest#capabilities). Use it for plugins that call remote services or that you do not want to run with the daemon's privileges. See [WASM plugins](/host-plugins/wasm#capabilities) for the sandbox, secrets, and scheduling behaviour.
+A WASM plugin is a host plugin built as a WebAssembly component. The daemon runs it in-process with wasmtime, in a sandbox: it can only do what its manifest declares in [`[capabilities]`](/reference/plugins/manifest#capabilities). Use it for plugins that call remote services or that you do not want to run with the daemon's privileges. See [WASM plugins](/host-plugins/wasm#capabilities) for the sandbox, secrets, and scheduling behavior.
 
 ## Prerequisites
 
@@ -79,7 +79,7 @@ struct Echo;
 
 impl Plugin for Echo {
     fn run(job: Job) -> Result<Outcome, Failure> {
-        malbox_wasm_sdk::log::info(&format!("analysing {}", job.artifact.sha256));
+        malbox_wasm_sdk::log::info(&format!("analyzing {}", job.artifact.sha256));
         Ok(Outcome::Nothing)
     }
 }

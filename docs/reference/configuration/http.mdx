@@ -2,7 +2,7 @@
 title: "HTTP, TLS and CORS settings"
 "og:title": "Malbox - HTTP, TLS and CORS settings"
 sidebarTitle: "HTTP server"
-description: "Reference for the [http] section of malbox.toml: configure the API listener address, TLS certificates, CORS, the upload size limit and the bundled front-end."
+description: "Reference for the [http] section of malbox.toml: configure the API listener address, TLS certificates, CORS, the upload size limit and the bundled web UI."
 keywords: ["http server", "tls", "cors", "upload size", "malbox.toml"]
 icon: "globe"
 ---
@@ -28,7 +28,7 @@ max_upload_size = 104857600
 | `key_path` | `string` | - | PEM private key file. Required when `tls_enabled` is `true`. |
 | `cors_origins` | `string[]` | `[]` | Browser origins allowed to call the API from another origin, such as `http://localhost:5173`. `"*"` allows any origin. |
 | `max_upload_size` | `integer` | `104857600` (100 MiB) | Largest sample upload accepted by `POST /v1/tasks`, in bytes. |
-| `web_dir` | `string` | - | Directory of the built front-end to serve from the same origin as the API. Without it, the daemon serves the API only. |
+| `web_dir` | `string` | - | Directory of the built web UI to serve from the same origin as the API. Without it, the daemon serves the API only. |
 
 ### TLS
 
@@ -45,7 +45,7 @@ key_path = "/etc/malbox/tls/privkey.pem"
 
 ### CORS
 
-An empty `cors_origins` list sends no CORS headers, so only pages served from the API's own origin (such as the front-end served from `web_dir`) can call it. List an origin when the front-end runs elsewhere, for example the Vite dev server. Every entry must be a valid origin. Otherwise, the daemon refuses to start.
+With an empty `cors_origins` list, the daemon sends no CORS headers. Only pages served from the API's own origin (such as the web UI served from `web_dir`) can then call it. List an origin when the web UI runs elsewhere, for example the Vite dev server. Every entry must be a valid origin. Otherwise, the daemon refuses to start.
 
 Pages on another origin cannot use a login session. They authenticate with an [API key](/reference/configuration/auth#api-keys).
 

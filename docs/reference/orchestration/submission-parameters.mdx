@@ -7,7 +7,7 @@ icon: "upload"
 keywords: ["sample submission", "submission parameters", "visibility", "detonation", "plugin parameters", "archive password"]
 ---
 
-A submission accepts an optional `params` object that changes how its task is analysed. See [Orchestration](/orchestration/overview) for the conceptual overview.
+A submission accepts an optional `params` object that changes how its task is analyzed. See [Orchestration](/orchestration/overview) for the conceptual overview.
 
 From the CLI, set the parameters with the [`malbox submit`](/reference/cli/malbox#submit) flags. Over HTTP, send `params` as a JSON-encoded multipart field or as `params` in a JSON body.
 
@@ -31,7 +31,7 @@ Every field is optional.
 | `ignore_cache` | `bool` | `false` | Do not reuse cached results. |
 | `ignore_recursion_prevention` | `bool` | `false` | Ignore plugin `recursion_prevention` lists. |
 | `ignore_filtering` | `bool` | `false` | Skip `filter`-stage plugins and ignore `drop_artifact()` requests. |
-| `ignore_size` | `bool` | `false` | Analyse artifacts above `max_file_size`. |
+| `ignore_size` | `bool` | `false` | Analyze artifacts above `max_file_size`. |
 | `detonate_alone` | `bool` | `false` | Detonate each file without copying its [archive siblings](/reference/orchestration/detonation#archive-siblings) into the guest. |
 | `full_window` | `bool` | `false` | Observe every detonation until its timeout, even after every process of the sample has [exited](/reference/orchestration/detonation#ending-early). |
 | `plugin_params` | `object` | `{}` | Plugin parameter overrides for host and guest plugins, keyed by plugin, then by parameter name. Each parameter must be one that the plugin lets tasks set (`scope = "task"` in its [`[parameters]`](/reference/plugins/manifest#parameters)), with a matching type. `GET /v1/plugins` and `malbox plugin show <plugin>` list them. Setting a parameter does not select the plugin. |
@@ -86,25 +86,25 @@ A rule matches when every `match` field that it sets holds. `"match": {}` matche
 | `type` | The regular expression matches its whole artifact type. |
 | `max_depth` | Its depth is at most this value (the submitted sample is depth 0). |
 | `max_size` | Its size is at most this many bytes. |
-| `requested` | The emitting plugin did (`true`) or did not (`false`) ask for it to be analysed. |
+| `requested` | The emitting plugin did (`true`) or did not (`false`) ask for it to be analyzed. |
 
 | `action` | What happens |
 |----------|--------------|
-| `plugin` (default) | Analysed if the emitting plugin asked for it, otherwise stored. |
-| `analyze` | Analysed as a sample of its own. Size, depth and count limits still apply. |
-| `store` | Content stored, not analysed. A rescan can still analyse it. |
+| `plugin` (default) | Analyzed if the emitting plugin asked for it, otherwise stored. |
+| `analyze` | Analyzed as a sample of its own. Size, depth and count limits still apply. |
+| `store` | Content stored, not analyzed. A rescan can still analyze it. |
 | `discard` | Content not stored. The artifact is listed as `dropped` with `drop_reason` `discarded`. |
 
-| `detonate` | Behaviour |
+| `detonate` | Behavior |
 |------------|-----------|
 | `auto` (default) | Detonated when a detonation profile matches, unless a detonated parent or [recursion prevention](/reference/orchestration/detonation#recursion-prevention) forbids it. |
 | `profile` | Detonated when a detonation profile matches, even below a detonated parent. |
 | `submission` | Detonated with the submission's [detonation settings](#detonation-settings), before other artifacts. The submitted sample itself is then not detonated. See [Picking archive members](/reference/orchestration/detonation#picking-archive-members). |
 | `never` | Not detonated. Its descendants are also not detonated, unless their own rule says `profile`. |
 
-`plugins` replaces the task's plugin selection for a matching artifact, and `excluded_plugins` adds to the task's excluded plugins. A rescan's plugin list still takes precedence. `detonate`, `plugins` and `excluded_plugins` only apply to analysed artifacts.
+`plugins` replaces the task's plugin selection for a matching artifact, and `excluded_plugins` adds to the task's excluded plugins. A rescan's plugin list still takes precedence. `detonate`, `plugins` and `excluded_plugins` only apply to analyzed artifacts.
 
-A rule only narrows what happens to the artifacts it matches. The others still follow their plugin. To analyse only some artifacts, end the list with a rule for everything else:
+A rule only narrows what happens to the artifacts it matches. The others still follow their plugin. To analyze only some artifacts, end the list with a rule for everything else:
 
 ```json
 [
@@ -113,7 +113,7 @@ A rule only narrows what happens to the artifacts it matches. The others still f
 ]
 ```
 
-In the web UI, rules are under **Options → Extracted files** and read as *if*, *then*, *otherwise*. **Otherwise** sets that final rule, and **Add rule → Only analyze some files** starts the two rules above. A rule without a condition is omitted. When you re-analyse a sample, each rule shows how many files of the open run it matches. Rules on **Plugin asked for analysis** show no number, because the API does not report what the plugin asked for.
+In the web UI, rules are under **Options → Extracted files** and read as *if*, *then*, *otherwise*. **Otherwise** sets that final rule, and **Add rule → Only analyze some files** starts the two rules above. A rule without a condition is omitted. When you re-analyze a sample, each rule shows how many files of the open run it matches. Rules on **Plugin asked for analysis** show no number, because the API does not report what the plugin asked for.
 
 When several parents lead to the same artifact, an analysis request is never withdrawn, and a `discard` never deletes content that another parent stored. The artifact's `artifact_rule` field holds the index of the rule that decided it.
 

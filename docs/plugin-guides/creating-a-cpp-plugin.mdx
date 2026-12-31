@@ -128,10 +128,10 @@ Each result name should match an entry in your `plugin.toml` under `[results.*]`
 When your plugin extracts, unpacks, or decodes a file, push it as an artifact. The daemon stores it as a child of the current artifact and, if analysis is requested, routes it to every plugin that accepts its type. See [Orchestration](/orchestration/overview).
 
 ```cpp
-// In-memory bytes, analysed by default (relation "extracted")
+// In-memory bytes, analyzed by default (relation "extracted")
 ctx.results().push_artifact("payload.exe", byte_span);
 
-// A file on disk, kept but not analysed
+// A file on disk, kept but not analyzed
 malbox::ArtifactOpts opts{.relation = malbox::ArtifactRelation::Output, .analyze = 0};
 ctx.results().push_artifact_file("strings.txt", "/tmp/strings.txt", opts);
 ```

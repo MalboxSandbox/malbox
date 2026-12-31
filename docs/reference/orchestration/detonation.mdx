@@ -11,7 +11,7 @@ Malbox runs a detonation as one job on an analysis machine, with selected guest 
 
 ## Selection
 
-An analysed artifact can have at most one [detonation job](/reference/orchestration/jobs#job-types). Malbox selects its settings in the following order:
+An analyzed artifact can have at most one [detonation job](/reference/orchestration/jobs#job-types). Malbox selects its settings in the following order:
 
 1. If the submission names a `platform`, `snapshot_id`, or `machine_id`, the submitted sample is detonated there. The job is named `submission` and uses the submission's `timeout` and `plugins`. An archive is handled differently. See [Submitted archives](#submitted-archives).
 2. If the submission names a profile in `params.detonation.profile`, the submitted sample uses that profile.
@@ -40,13 +40,13 @@ Before starting the sample, the daemon:
 
 If no plugin runs the detonation, the daemon runs the package's prepare steps and asks the process creator to create the process. A failed prepare step prevents launch.
 
-With the default process creator, `malbox.agent`, the process is created suspended. Every plugin receives a `SampleCreated` event with the process id. The daemon waits for each plugin to acknowledge the event before it resumes the process. A plugin acknowledges the event by returning from its handler. Each plugin has 10 seconds to respond. A missed response is recorded in the detonation lifecycle report and does not block launch indefinitely.
+With the default process creator, `malbox.agent`, the process is created suspended. Every plugin receives a `SampleCreated` event with the process ID. The daemon waits for each plugin to acknowledge the event before it resumes the process. A plugin acknowledges the event by returning from its handler. Each plugin has 10 seconds to respond. A missed response is recorded in the detonation lifecycle report and does not block launch indefinitely.
 
 A guest plugin that declares [`attach = "required"`](/reference/plugins/manifest#required-attach) is the exception. If it fails or misses the deadline, the daemon kills the sample without resuming it, and the launch fails.
 
 Other process creators provide only their declared [capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities).
 
-Required attach needs a process creator that guarantees a process id. Malbox rejects `malbox.exec` before launch when any guest plugin requires attach. Use `malbox.agent` for suspended creation.
+Required attach needs a process creator that guarantees a process ID. Malbox rejects `malbox.exec` before launch when any guest plugin requires attach. Use `malbox.agent` for suspended creation.
 
 During observation, daemon and plugin events are available to package rules or to the plugin that runs the detonation. The exit of the root process alone does not end a detonation: it [ends early](#ending-early) once every process of the sample is gone. To stop on the exit of the root process, use a package rule or a plugin that runs the detonation. Either one needs a process creator that provides `exit`.
 
@@ -106,9 +106,9 @@ A sample reaches nothing outside its machine unless its [network route](/referen
 
 ### Launch results and failures
 
-Every detonation produces a `Detonation lifecycle` report from `malbox.detonation`. It records the package, process creator, running plugin, command line, working directory, and process id. Its timeline includes:
+Every detonation produces a `Detonation lifecycle` report from `malbox.detonation`. It records the package, process creator, running plugin, command line, working directory, and process ID. Its timeline includes:
 
-- Plugin readiness and missed acknowledgements
+- Plugin readiness and missed acknowledgments
 - Prepare steps, process creation, and resume
 - Matched rules, plugin events, the exit of the root process, and the exit of the sample's last process
 - The reason observation ended

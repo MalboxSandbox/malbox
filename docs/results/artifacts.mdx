@@ -7,7 +7,7 @@ icon: "files"
 keywords: ["artifacts", "outputs", "download", "deduplication", "rescan", "promote", "permissions"]
 ---
 
-An **artifact** is a file associated with a Malbox [task](/orchestration/overview#planning-and-execution). The submitted sample is the root artifact. Files produced during analysis, such as extracted payloads, dropped files, memory dumps, and logs, become child artifacts. You can inspect their relationships, download stored content, and choose which files to analyse further.
+An **artifact** is a file associated with a Malbox [task](/orchestration/overview#planning-and-execution). The submitted sample is the root artifact. Files produced during analysis, such as extracted payloads, dropped files, memory dumps, and logs, become child artifacts. You can inspect their relationships, download stored content, and choose which files to analyze further.
 
 See the [Artifacts reference](/reference/results/artifacts) for relation values, analysis defaults, states, and drop reasons.
 
@@ -15,16 +15,16 @@ See the [Artifacts reference](/reference/results/artifacts) for relation values,
 
 Not every file needs its own analysis. An extracted executable may be passed to other plugins, while a log may only need to be kept alongside the findings:
 
-- An **analysed** artifact is registered as a sample and receives [jobs](/orchestration/overview#jobs) from matching plugins.
-- A **stored** artifact is kept for download, and Malbox does not schedule plugins to analyse it.
+- An **analyzed** artifact is registered as a sample and receives [jobs](/orchestration/overview#jobs) from matching plugins.
+- A **stored** artifact is kept for download, and Malbox does not schedule plugins to analyze it.
 
-A stored artifact can be analysed later through a [rescan or promotion](#per-artifact-control). See [Routing](/reference/orchestration/jobs#routing) for how jobs are selected and [Stages](/reference/orchestration/jobs#stages) for how they are ordered.
+A stored artifact can be analyzed later through a [rescan or promotion](#per-artifact-control). See [Routing](/reference/orchestration/jobs#routing) for how jobs are selected and [Stages](/reference/orchestration/jobs#stages) for how they are ordered.
 
 ## Relations
 
 Each parent-child link records how the child was produced. A file can be `extracted` from an archive, `dropped` by a running sample, or recovered as an `unpacked` payload. Plugins specify this relation when they [push an artifact](/reference/plugins/sdk).
 
-The relation determines whether the child is analysed by default. Extracted, dropped, unpacked, and downloaded files, as well as network captures and behaviour `telemetry` bundles, are selected for analysis. Memory dumps and general plugin outputs are stored without analysis. An output becomes an `output` artifact unless it is a [report](/reference/plugins/results#reports), a [reserved control message](/reference/plugins/results#how-the-daemon-stores-results), a [job log](/reference/plugins/results#job-logs), or explicitly pushed as an artifact.
+The relation determines whether the child is analyzed by default. Extracted, dropped, unpacked, and downloaded files, as well as network captures and behavior `telemetry` bundles, are selected for analysis. Memory dumps and general plugin outputs are stored without analysis. An output becomes an `output` artifact unless it is a [report](/reference/plugins/results#reports), a [reserved control message](/reference/plugins/results#how-the-daemon-stores-results), a [job log](/reference/plugins/results#job-logs), or explicitly pushed as an artifact.
 
 See the [relations reference](/reference/results/artifacts#relations) for the full list and defaults.
 
@@ -41,7 +41,7 @@ An artifact's record and its file content are stored separately. PostgreSQL hold
 The blob store can use local disk or an S3-compatible service:
 
 - **Local disk** is the default. File content is stored under the daemon's data directory.
-- **S3-compatible storage** keeps file content in the configured bucket. When a plugin or VM needs a local file, Malbox downloads a copy to its [local blob cache](/reference/configuration/storage#local-cache). The cache removes the least recently used files when it exceeds its configured size.
+- **S3-compatible storage** keeps file content in the configured bucket. When a plugin or analysis machine needs a local file, Malbox downloads a copy to its [local blob cache](/reference/configuration/storage#local-cache). The cache removes the least recently used files when it exceeds its configured size.
 
 Both backends use the same object-key layout for samples and artifacts. Full plugin reports also use the blob store, but are stored separately from file content. VM images and plugin logs remain on local disk.
 
@@ -49,9 +49,9 @@ See [Storage configuration](/reference/configuration/storage) for paths, object 
 
 ### When limits affect storage
 
-An artifact record does not always mean its content is available. The [per-task limits](/reference/orchestration/settings#per-task-limits) distinguish between retaining a file and allowing it to be analysed:
+An artifact record does not always mean its content is available. The [per-task limits](/reference/orchestration/settings#per-task-limits) distinguish between retaining a file and allowing it to be analyzed:
 
-- Files beyond the depth, analysed-artifact count, or file-size limit are kept without analysis.
+- Files beyond the depth, analyzed-artifact count, or file-size limit are kept without analysis.
 - A file that would exceed `max_total_bytes` is recorded without its content.
 - Outputs beyond `max_artifacts_per_job` are discarded, and the job records a [`file_limit` gap](/reference/orchestration/tasks#gap-codes).
 
@@ -63,7 +63,7 @@ Malbox identifies a file when it is stored and assigns an artifact type, such as
 
 If the type isn't what you expected, see [File identification](/results/identification). That page explains how to see which check decided the type, and how to test the file with different rules. The task tree also records that decision in the `identification` field of `GET /v1/tasks/{id}/tree`. Changing the rules doesn't change the type of an existing artifact.
 
-See [Artifact types](/reference/results/artifact-types) for the stock types. See the [identification reference](/reference/results/identification) for the AssemblyLine 4-based checks and how to customise them.
+See [Artifact types](/reference/results/artifact-types) for the stock types. See the [identification reference](/reference/results/identification) for the AssemblyLine 4-based checks and how to customize them.
 
 ## Artifact states
 
@@ -81,7 +81,7 @@ You can inspect and manage individual artifacts through the [CLI](/reference/cli
 - **Download.** Use `GET /v1/tasks/{id}/artifacts/{artifact_id}/content` to retrieve an artifact whose content was stored.
 - **Cancel.** Cancel an artifact's unfinished jobs, with or without its descendants. You can also cancel individual jobs or the whole task.
 - **Reprioritize.** Change the priority of an artifact's queued jobs, optionally including all its descendants.
-- **Rescan.** Run jobs on an artifact again, or analyse an artifact that was only stored. A rescan reopens a finished task.
+- **Rescan.** Run jobs on an artifact again, or analyze an artifact that was only stored. A rescan reopens a finished task.
 - **Promote.** Submit a stored artifact as a new task whose parent is the original task.
 
 Rescan when you want the new analysis to remain part of the existing task. Promote when you want a separate task for that file.

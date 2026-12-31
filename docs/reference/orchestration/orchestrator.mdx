@@ -27,7 +27,7 @@ See [Retries](/reference/orchestration/jobs#retries) and [Error codes](/referenc
 
 Each active task has an actor responsible for changes to the task's status and its [artifacts' states](/results/artifacts#artifact-states). The actor:
 
-- Plans jobs for each new analysed artifact, using plugin [routing](/reference/orchestration/jobs#routing) and the [detonation profiles](/reference/orchestration/settings#detonation-profiles).
+- Plans jobs for each new analyzed artifact, using plugin [routing](/reference/orchestration/jobs#routing) and the [detonation profiles](/reference/orchestration/settings#detonation-profiles).
 - Releases each artifact's jobs one [stage](/reference/orchestration/jobs#stages) at a time, replaying [cached results](/reference/orchestration/jobs#result-cache) when possible.
 - Admits or drops the child artifacts that finished jobs produced, applying the task's [limits](/reference/orchestration/settings#per-task-limits).
 - Decides which child artifacts use the [detonation budget](/reference/orchestration/detonation#detonation-budget).

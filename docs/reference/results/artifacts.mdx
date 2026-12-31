@@ -11,9 +11,9 @@ This page lists artifact relations and states. See [Artifacts](/results/artifact
 
 ## Relations
 
-Each edge from a parent artifact to a child has a relation. A plugin chooses the relation when it [pushes an artifact](/reference/plugins/sdk), and the relation decides whether the child is analysed by default.
+Each edge from a parent artifact to a child has a relation. A plugin chooses the relation when it [pushes an artifact](/reference/plugins/sdk), and the relation decides whether the child is analyzed by default.
 
-| Relation | Meaning | Analysed by default |
+| Relation | Meaning | Analyzed by default |
 |----------|---------|---------------------|
 | `root` | The submitted sample. Reserved. Plugins cannot use it. | Yes |
 | `extracted` | Extracted from a container (archive, document, installer). | Yes |
@@ -23,7 +23,7 @@ Each edge from a parent artifact to a child has a relation. A plugin chooses the
 | `downloaded` | Downloaded by the sample. | Yes |
 | `pcap` | A network capture. | Yes |
 | `output` | Any other plugin output, such as a screenshot or decoded data. | No |
-| `telemetry` | Raw behaviour telemetry recorded during a detonation, such as ETW recordings, API-call logs, or normalised events. Analysed by downstream plugins. | Yes |
+| `telemetry` | Raw behavior telemetry recorded during a detonation, such as ETW recordings, API-call logs, or normalized events. Analyzed by downstream plugins. | Yes |
 
 Plugin outputs that are not reports, not [job logs](/reference/plugins/results#job-logs), and not pushed as artifacts are stored as `output` artifacts.
 
@@ -31,7 +31,7 @@ Plugin outputs that are not reports, not [job logs](/reference/plugins/results#j
 
 | State | Meaning |
 |-------|---------|
-| `stored` | Kept, not analysed. |
+| `stored` | Kept, not analyzed. |
 | `dropped` | A limit prevented analysis or storage of the content, or an [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) discarded the artifact. `drop_reason` says which one. |
 | `pending` | Selected for analysis. Jobs are being planned. |
 | `running` | Has unfinished jobs. |
@@ -44,7 +44,7 @@ Plugin outputs that are not reports, not [job logs](/reference/plugins/results#j
 |--------|---------|
 | `too_large` | The artifact exceeds the maximum size for analysis. |
 | `max_depth` | The artifact is deeper below the root than the task allows. |
-| `max_artifacts` | The task already analyses its maximum number of artifacts. |
+| `max_artifacts` | The task already analyzes its maximum number of artifacts. |
 | `max_total_bytes` | Storing the content would exceed the task's byte budget. The artifact is recorded without content. |
 | `discarded` | An [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) discards it. The artifact is recorded without content. |
 

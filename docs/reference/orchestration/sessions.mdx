@@ -16,7 +16,7 @@ Use this API reference when implementing a host plugin that takes part in detona
 
 Rust and Python host plugins can do every job. C++ host plugins receive detonation events through `on_event`, but cannot run the detonation or create the process. WASM plugins cannot take part in detonations. Guest plugins customize process creation through their own [`create_process` handler](/plugin-guides/creating-a-rust-plugin#creating-the-sample-process), not this API.
 
-A plugin's jobs are declared in its code. The daemon learns them by running `<plugin> --describe` when it scans plugins. If this command fails or does not finish within 30 seconds, the plugin is invalid. A host plugin is planned as an artifact analyser only if it does the `AnalyzeArtifact` job.
+A plugin's jobs are declared in its code. The daemon learns them by running `<plugin> --describe` when it scans plugins. If this command fails or does not finish within 30 seconds, the plugin is invalid. A host plugin is planned as an artifact analyzer only if it does the `AnalyzeArtifact` job.
 
 ## Setting up a plugin
 

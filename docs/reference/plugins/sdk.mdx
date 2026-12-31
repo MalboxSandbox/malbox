@@ -58,7 +58,7 @@ Enable the feature for the guest build only, not as a permanent dependency featu
 
 ## Artifacts and job context
 
-Push files your plugin extracts, drops, unpacks, or dumps as child artifacts with `ResultSink::push_artifact`. See [Orchestration](/orchestration/overview) for how child artifacts are analysed.
+Push files your plugin extracts, drops, unpacks, or dumps as child artifacts with `ResultSink::push_artifact`. See [Orchestration](/orchestration/overview) for how child artifacts are analyzed.
 
 ```rust
 pub fn push_artifact(&self, name: &str, source: ArtifactSource, opts: ArtifactOpts) -> Result<()>;
@@ -72,7 +72,7 @@ ArtifactOpts::new(ArtifactRelation::Extracted)  // analyze: relation default
 
 Push a diagnostic log of the job, such as a status JSON or a tool's log file, with `ResultSink::push_log(result: PluginResult) -> Result<()>`. Logs are stored with the job and are never artifacts. See [Job logs](/reference/plugins/results#job-logs).
 
-`ArtifactRelation` has the variants `Extracted`, `Dropped`, `Unpacked`, `Memdump`, `Downloaded`, `Pcap`, `Output`, and `Telemetry` (wire value 8, analysed by default). `Root` is reserved and rejected. WASM plugins cannot emit `telemetry`. Pushes that request analysis count against the job's artifact budget. Once the budget is spent, `push_artifact` returns `SdkError::ArtifactLimit { limit }` and sends nothing.
+`ArtifactRelation` has the variants `Extracted`, `Dropped`, `Unpacked`, `Memdump`, `Downloaded`, `Pcap`, `Output`, and `Telemetry` (wire value 8, analyzed by default). `Root` is reserved and rejected. WASM plugins cannot emit `telemetry`. Pushes that request analysis count against the job's artifact budget. Once the budget is spent, `push_artifact` returns `SdkError::ArtifactLimit { limit }` and sends nothing.
 
 | `Context` method | Description |
 |------------------|-------------|
@@ -82,7 +82,7 @@ Push a diagnostic log of the job, such as a status JSON or a tool's log file, wi
 | `TaskInfo` method | Return type | Description |
 |-------------------|-------------|-------------|
 | `job_id()` | `Option<i64>` | Orchestrator job ID. |
-| `artifact()` | `Option<ArtifactInfo>` | The artifact being analysed: `id`, `sha256`, `artifact_type`, `name`, `depth`. |
+| `artifact()` | `Option<ArtifactInfo>` | The artifact being analyzed: `id`, `sha256`, `artifact_type`, `name`, `depth`. |
 | `deep_scan()` | `bool` | Whether the submitter asked for a deep scan. |
 | `max_file_size()` | `Option<u64>` | Largest artifact size in bytes the daemon analyses. `u64::MAX` when the submission set `ignore_size`. |
 | `remaining_bytes()` | `Option<u64>` | Bytes this task may still store before it reaches `max_total_bytes`. |
@@ -143,7 +143,7 @@ Complete API reference for the Malbox C++20 Plugin SDK. For a step-by-step walkt
 
 <Tabs>
   <Tab title="Host">
-    Every host plugin subclasses `malbox::HostPlugin`. To analyse artifacts, also derive from `malbox::AnalyzeArtifact`. A plugin without it is not planned as an analyser. All `HostPlugin` methods have default no-op implementations.
+    Every host plugin subclasses `malbox::HostPlugin`. To analyze artifacts, also derive from `malbox::AnalyzeArtifact`. A plugin without it is not planned as an analyzer. All `HostPlugin` methods have default no-op implementations.
 
     ```cpp
     #include <malbox/plugin.hpp>
@@ -902,7 +902,7 @@ Running the plugin with `--describe` prints its jobs as `{"jobs":[...]}` and exi
 
 #### `analyze_artifact`
 
-Called for each assigned analysis task. A plugin that does not override it is not planned as an analyser.
+Called for each assigned analysis task. A plugin that does not override it is not planned as an analyzer.
 
 ```python
 def analyze_artifact(self, ctx: Context) -> None
@@ -997,7 +997,7 @@ Obtained via `ctx.task()`. Only valid during the handler scope.
 | `sample_path` | `Path` | Absolute path to the sample on disk |
 | `config` | `dict[str, str]` | Task configuration key-value pairs |
 | `job_id` | `int \| None` | Orchestrator job ID |
-| `artifact` | `dict \| None` | The artifact being analysed: `id`, `sha256`, `artifact_type`, `name`, `depth` |
+| `artifact` | `dict \| None` | The artifact being analyzed: `id`, `sha256`, `artifact_type`, `name`, `depth` |
 | `deep_scan` | `bool` | Whether the submitter asked for a deep scan |
 | `max_file_size` | `int \| None` | Largest artifact size in bytes the daemon analyses |
 | `remaining_bytes` | `int \| None` | Bytes this task may still store |

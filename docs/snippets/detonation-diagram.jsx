@@ -39,7 +39,7 @@ export const DetonationDiagram = () => {
       <svg
         viewBox="0 0 600 628"
         role="img"
-        aria-label="A detonation job places the sample and its archive siblings in the guest under names drawn from the snapshot's guest profile. It then chooses a detonation package and waits for its plugins to get ready. Without a plugin that runs the detonation, the package's prepare steps run and the sample is launched; with one, that plugin asks for the launch. The default process creator creates the sample suspended, tells the plugins its process id, and resumes it. During the observation window, package rules or the running plugin react to events, and the guest can be rebooted up to twice. On timeout, a stop or a cancel, the plugins are stopped and their results collected into the detonation lifecycle report and the plugin reports."
+        aria-label="A detonation job places the sample and its archive siblings in the guest under names drawn from the snapshot's guest profile. It then chooses a detonation package and waits for its plugins to get ready. Without a plugin that runs the detonation, the package's prepare steps run and the sample is launched; with one, that plugin asks for the launch. The default process creator creates the sample suspended, tells the plugins its process ID, and resumes it. During the observation window, package rules or the running plugin react to events, and the guest can be rebooted up to twice. On timeout, a stop or a cancel, the plugins are stopped and their results collected into the detonation lifecycle report and the plugin reports."
       >
         <defs>
           <marker id="ld-arrow" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="7" markerHeight="7" orient="auto">

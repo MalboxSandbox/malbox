@@ -25,7 +25,7 @@ The result `name` must match a key declared in `[results.<name>]` in your `plugi
 
 | Result | Stored as |
 |--------|-----------|
-| Name `report` (JSON) | The plugin's report for the artifact it analysed. An invalid report fails the job. |
+| Name `report` (JSON) | The plugin's report for the artifact it analyzed. An invalid report fails the job. |
 | Name `malbox.shared` (JSON object) | Merged into the task's shared data. Sent by `shared_put`. |
 | Name `malbox.drop` | Skips the artifact's remaining stages. Sent by `drop_artifact`. |
 | Pushed with `push_artifact` | A child artifact with the relation you chose. See [Artifact relations](/results/artifacts#relations). |
@@ -39,7 +39,7 @@ The names `malbox.shared` and `malbox.drop` are reserved for these purposes.
 A job log is a diagnostic output of a job, such as a status JSON or a tool's log file. Push one with `ResultSink::push_log` in Rust and C++, or `ctx.results().push_log(result)` in Python. WASM plugins cannot push logs.
 
 - The result's name is the log's name and must not be empty. A JSON result that parses keeps the `json` format. Other results are stored as `text` when they are valid UTF-8, and as `bytes` otherwise.
-- Logs are not deduplicated, identified, analysed or linked from reports, and do not count toward `max_total_bytes` or the job's artifact budget.
+- Logs are not deduplicated, identified, analyzed or linked from reports, and do not count toward `max_total_bytes` or the job's artifact budget.
 - What each guest plugin logs during a detonation is stored as a log of the detonation job, also when the job fails. The log is named `guest-boot<n>.log` for boot `n`. A guest plugin's log is capped at 8 MiB per boot.
 - All logs of a job run share [`max_job_log_bytes`](/reference/orchestration/settings#per-task-limits). A log that does not fit is truncated (a truncated JSON log becomes `text`), and later logs are dropped. When a job succeeds, the plugins' logs are stored before the guest logs.
 - A log that cannot be stored is skipped with a warning in the daemon log. Such a log never fails the job.
@@ -49,7 +49,7 @@ Reading logs requires the `log:read` permission. List a job's logs with `GET /v1
 
 ## Reports
 
-A report is a structured JSON result pushed with the reserved name `report`. It provides a semantic layer for machine-queryable metadata and a presentation layer for frontend rendering.
+A report is a structured JSON result pushed with the reserved name `report`. It provides a semantic layer for machine-queryable metadata and a presentation layer for rendering in the web UI.
 
 ### Classification
 
@@ -155,7 +155,7 @@ A plugin that bundles several tools can list each one as a source in the report'
 
 ### Topics
 
-A results tab (Static analysis, Dynamic analysis, or a [view](#views)) is one page of topics. Each topic holds every plugin's sections about it. The imports from one tool sit next to the imports from another. A section names its topic in `topic`. Topics appear in the order below. Any other value becomes a topic of its own. That topic is labelled with the value (`my_findings` shows as "My findings") and placed after the well-known topics, before Diagnostics. A section without a topic goes under its source's name, or its plugin's name.
+A results tab (Static analysis, Dynamic analysis, or a [view](#views)) is one page of topics. Each topic holds every plugin's sections about it. The imports from one tool sit next to the imports from another. A section names its topic in `topic`. Topics appear in the order below. Any other value becomes a topic of its own. That topic is labeled with the value (`my_findings` shows as "My findings") and placed after the well-known topics, before Diagnostics. A section without a topic goes under its source's name, or its plugin's name.
 
 | Topic | Label | For |
 |-------|-------|-----|
@@ -164,7 +164,7 @@ A results tab (Static analysis, Dynamic analysis, or a [view](#views)) is one pa
 | `intel` | Threat intelligence | What external services know about the sample or its indicators: reputation, first-seen dates, families, related indicators |
 | `capabilities` | Capabilities | What the code can do, inferred statically: capabilities, MITRE ATT&CK, Malware Behavior Catalog |
 | `structure` | File structure | Headers, sections, segments, data directories, entry point, load config, TLS, debug info, document and container structure |
-| `imports` | Imports & libraries | Imports, exports, linked libraries, notable APIs, recognised library functions |
+| `imports` | Imports & libraries | Imports, exports, linked libraries, notable APIs, recognized library functions |
 | `code` | Code & scripts | Macros, JavaScript, actions and automatic triggers, decompiled or disassembled code |
 | `strings` | Strings | Extracted, decoded or deobfuscated strings |
 | `embedded` | Embedded content | Resources, attachments, embedded files and objects, archive members, overlays, extracted artifacts |
@@ -183,7 +183,7 @@ Sections from every plugin sit side by side under a topic, so title a section fo
 
 #### Files, registry, network and detections
 
-The web UI merges the tables of some topics into one list per topic, across every plugin. Each list has a filter, shows the selected entry's details beside it, and shows a tree where entries have a folder, key or process. The web UI recognises a table by its topic and its column keys. Any plugin that reports these columns gets the same view:
+The web UI merges the tables of some topics into one list per topic, across every plugin. Each list has a filter, shows the selected entry's details beside it, and shows a tree where entries have a folder, key or process. The web UI recognizes a table by its topic and its column keys. Any plugin that reports these columns gets the same view:
 
 | Topic | Columns needed | Also used |
 |-------|----------------|-----------|
@@ -364,7 +364,7 @@ A reference to a sibling `PluginResult` produced by the same plugin.
 
 ## Presentation blocks
 
-Report sections contain an ordered list of typed blocks for frontend rendering. Unknown block types degrade gracefully to a JSON tree view.
+Report sections contain an ordered list of typed blocks for rendering in the web UI. Unknown block types degrade gracefully to a JSON tree view.
 
 | Block | Description |
 |-------|-------------|
@@ -387,7 +387,7 @@ Report sections contain an ordered list of typed blocks for frontend rendering. 
 
 ### Callout levels
 
-The UI treats callout levels as signals about the sample. Use `note` for remarks about the analysis itself.
+The web UI treats callout levels as signals about the sample. Use `note` for remarks about the analysis itself.
 
 | Level | Meaning |
 |-------|---------|
@@ -445,7 +445,7 @@ The Tree block's optional `style` field selects how nodes are drawn.
 
 The web UI shows a `process` tree in its section with a **Graph**, **Tree** and **List** switch. The tree opens on **Graph**, and the section header counts the processes. The Overview tab previews the first process tree as **Processes**, and clicking a process there opens it selected in its section.
 
-The UI reads each node's label and `meta` as follows:
+The web UI reads each node's label and `meta` as follows:
 
 - A node is a process when its label contains `(PID n)`, looks like a file name such as `cmd.exe`, or has children. A label containing `->` is never a process.
 - Any other leaf is something its parent did, such as `credential dump -> lsass.exe (PID 680)`. The text before `->` names the action. A target with `(PID n)` links to that process, and a target that is a `host:port`, URL, domain or address becomes a network destination node. An action counts as a finding of its process when it has a `technique` or `severity`, or when its name says what it was, such as `credential dump` or `C2 beacon`. Anything else that reaches a node, such as `DNS lookup -> example.com`, is only drawn as an arrow.

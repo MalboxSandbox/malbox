@@ -34,7 +34,7 @@ export const TaskFlow = () => {
       <svg
         viewBox="0 0 600 524"
         role="img"
-        aria-label="A submission becomes the root artifact. Each artifact has its type identified and is then either stored or dropped, or analysed in the stages filter, extract, static, dynamic, post and review. Child artifacts from the stages go back to type identification. The stages produce reports; when no job is left, the final stage runs final-stage host plugins and task connectors, and the task completes."
+        aria-label="A submission becomes the root artifact. Each artifact has its type identified and is then either stored or dropped, or analyzed in the stages filter, extract, static, dynamic, post and review. Child artifacts from the stages go back to type identification. The stages produce reports; when no job is left, the final stage runs final-stage host plugins and task connectors, and the task completes."
       >
         <defs>
           <marker id="tf-arrow" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="7" markerHeight="7" orient="auto">
@@ -51,7 +51,7 @@ export const TaskFlow = () => {
 
           <path className="tf-box" d="M300,136L362,168L300,200L238,168Z" />
           <text className="tf-text" x={300} y={168}>
-            Analyse?
+            Analyze?
           </text>
 
           {arrow("M362,168H431")}

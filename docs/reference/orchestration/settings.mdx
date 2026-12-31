@@ -52,13 +52,13 @@ These are the defaults for every task. A submission can lower them through its [
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `max_depth` | `integer` | `6` | Maximum artifact depth. The submitted sample is depth 0. A child whose depth would reach this value is stored but not analysed (drop reason `max_depth`). |
-| `max_artifacts` | `integer` | `500` | Maximum number of analysed artifacts per task, including the submitted sample. Further children are stored but not analysed (`max_artifacts`). |
+| `max_depth` | `integer` | `6` | Maximum artifact depth. The submitted sample is depth 0. A child whose depth would reach this value is stored but not analyzed (drop reason `max_depth`). |
+| `max_artifacts` | `integer` | `500` | Maximum number of analyzed artifacts per task, including the submitted sample. Further children are stored but not analyzed (`max_artifacts`). |
 | `max_artifacts_per_job` | `integer` | `1000` | Maximum number of artifacts of any kind that one job may emit. Extra outputs are discarded and recorded as a [`file_limit` gap](/reference/orchestration/tasks#gap-codes). |
 | `max_detonations` | `integer` | `3` | Maximum number of detonation jobs per task. |
 | `max_total_bytes` | `integer` | `2147483648` (2 GiB) | Maximum total size of stored artifacts per task. An artifact that would exceed it is recorded without content (`max_total_bytes`). |
 | `max_job_log_bytes` | `integer` | `67108864` (64 MiB) | Maximum total size of [job logs](/reference/plugins/results#job-logs) stored per job run, counting plugin-pushed logs and guest log streams together. A log that does not fit is truncated, and later logs are dropped. The job then has a [`log_limit` gap](/reference/orchestration/tasks#gap-codes). Logs do not count toward `max_total_bytes`. |
-| `max_file_size` | `integer` | `104857600` (100 MiB) | Artifacts larger than this are kept but not analysed (`too_large`). |
+| `max_file_size` | `integer` | `104857600` (100 MiB) | Artifacts larger than this are kept but not analyzed (`too_large`). |
 | `task_deadline_secs` | `integer` | `7200` | Wall-clock limit for a task. When it passes, every unfinished job is canceled and the task completes with [incomplete results](/reference/orchestration/tasks#incomplete-results). |
 | `max_artifact_time_secs` | `integer` | `1800` | Time limit for one artifact's jobs, counted from when its jobs are planned. When it passes, the artifact is canceled, but its children continue. |
 
@@ -141,7 +141,7 @@ plugins = ["clicker", "net-capture"]
 | `route` | `string` | No | `[network] default_route` | [Network route](/reference/orchestration/network-routes) of the profile's detonations. |
 | `plugins` | `string[]` | No | `[]` | Host plugins taking part in the detonation. May also name a helper guest plugin, `malbox.agent`, or `malbox.exec` to choose the [process creator](/reference/orchestration/detonators). |
 
-Every listed host plugin receives the detonation's events. At most one may run the detonation, and at most one may create the process. The package's `plugins` are added to the list. A submission's `params.detonation.plugins` replaces the profile's list. Guest plugins other than helpers belong in `guest_plugins`. A plugin's jobs come from its code. A host plugin also analyses artifacts only if it does the `AnalyzeArtifact` job. See [Detonation configuration](/orchestration/detonation-configuration#apply-settings-at-the-right-scope).
+Every listed host plugin receives the detonation's events. At most one may run the detonation, and at most one may create the process. The package's `plugins` are added to the list. A submission's `params.detonation.plugins` replaces the profile's list. Guest plugins other than helpers belong in `guest_plugins`. A plugin's jobs come from its code. A host plugin also analyzes artifacts only if it does the `AnalyzeArtifact` job. See [Detonation configuration](/orchestration/detonation-configuration#apply-settings-at-the-right-scope).
 
 ### Machine tags
 

@@ -25,7 +25,7 @@ There are four indexes. Each query runs against one of them.
 
 | Index | One entry per | Typical use |
 |-------|---------------|-------------|
-| `samples` | Submitted sample or [analysed artifact](/results/artifacts#analysis-and-supporting-outputs), one entry per SHA256 | "Which malicious files are Windows executables?" |
+| `samples` | Submitted sample or [analyzed artifact](/results/artifacts#analysis-and-supporting-outputs), one entry per SHA256 | "Which malicious files are Windows executables?" |
 | `tasks` | Submitted [task](/orchestration/overview#planning-and-execution) | "Which of my tasks tagged `urgent` failed?" |
 | `results` | [Plugin report](/reference/plugins/results#reports) on one artifact | "Which plugin reports mention this mutex?" |
 | `indicators` | [Indicator](/reference/plugins/results#indicator) seen in a task you can see, with what the [indicator connectors](/plugin-guides/creating-a-connector#stored-answers) answered about it | "Which domains does a connector now call malicious?" |

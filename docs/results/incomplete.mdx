@@ -25,7 +25,7 @@ The API returns the same list as [`gaps`](/reference/orchestration/tasks#incompl
 |---------------|------------|
 | A job finished, but could not collect everything | Raise the limit it names, if it names one. The [gap code](/reference/orchestration/tasks#gap-codes) shows what kind of data is missing. |
 | A job failed | Find its [error code](/reference/orchestration/jobs#error-codes). After the cause is fixed, [rescan the artifact](/results/artifacts#per-artifact-control). |
-| A job was skipped, or a file was not analysed or stored | A limit was reached. Raise that limit. |
+| A job was skipped, or a file was not analyzed or stored | A limit was reached. Raise that limit. |
 | Something was canceled | A user canceled it, or a time limit passed. |
 
 Files that your own [artifact rules](/reference/orchestration/submission-parameters#artifact-rules) excluded don't make an analysis incomplete.
@@ -37,8 +37,8 @@ When a setting raises the limit that was reached, the list names that setting. A
 | Setting | Raise it when |
 |---------|---------------|
 | `max_depth` | Files were nested too deep. |
-| `max_artifacts` | The task reached its number of analysed files. |
-| `max_file_size` | A file was too large to analyse. |
+| `max_artifacts` | The task reached its number of analyzed files. |
+| `max_file_size` | A file was too large to analyze. |
 | `max_total_bytes` | Files were not stored because the task reached its storage limit. |
 | `max_artifacts_per_job` | A job produced more files than were kept. |
 | `max_job_log_bytes` | Logs were truncated or not stored. |
@@ -50,4 +50,4 @@ When a setting raises the limit that was reached, the list names that setting. A
 
 Many samples never exit on their own, so a detonation often ends at its time limit while the sample is still running. Malbox shows this as a notice, not as missing data: the analysis observed everything it was asked to. The [artifact tree](/reference/cli/malbox#task) of the CLI says, for example, `ended after 300 s: time limit, sample still running`.
 
-If you expect more behaviour later, submit the file again with a longer `--timeout`. A detonation can also end early, [once every process of the sample has exited](/reference/orchestration/detonation#ending-early). To observe it until the timeout anyway, submit with `--full-window`.
+If you expect more behavior later, submit the file again with a longer `--timeout`. A detonation can also end early, [once every process of the sample has exited](/reference/orchestration/detonation#ending-early). To observe it until the timeout anyway, submit with `--full-window`.

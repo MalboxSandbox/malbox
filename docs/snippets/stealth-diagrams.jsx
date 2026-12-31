@@ -240,7 +240,7 @@ export const GuestDetonationDiagram = () => {
           {twoWay("M351,19H506V133")}
           {label(506, 82, "gRPC")}
 
-          {group(6, 100, 588, 190, "Analysis VM, as the profile's account", true)}
+          {group(6, 100, 588, 190, "Analysis machine, as the guest profile's account", true)}
           {box(200, 134, 200, "Guest agent", "tf-plugin")}
           {box(436, 134, 140, "Guest plugins", "tf-plugin")}
 

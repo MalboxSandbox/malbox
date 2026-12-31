@@ -88,7 +88,7 @@ The daemon runs without capabilities, so give them to tcpdump instead:
 sudo setcap cap_net_raw,cap_net_admin=eip /usr/bin/tcpdump
 ```
 
-The capture is stored as `network.pcap`, a child artifact of the detonated sample with relation `pcap` and type `network/pcap`. It is analysed like other artifacts. The `Detonation lifecycle` report's timeline gets a `capture` entry:
+The capture is stored as `network.pcap`, a child artifact of the detonated sample with relation `pcap` and type `network/pcap`. It is analyzed like other artifacts. The `Detonation lifecycle` report's timeline gets a `capture` entry:
 
 | Entry | Meaning |
 | --- | --- |

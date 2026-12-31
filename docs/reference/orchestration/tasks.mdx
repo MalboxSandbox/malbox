@@ -29,7 +29,7 @@ A task finishes when no jobs remain queued or running. A completed task can incl
 | `owner_id` | Submitter's user ID. Absent on tasks created before accounts existed. |
 | `visibility` | `private` or `instance`. See [Task visibility](#task-visibility). |
 | `error_count` | Number of failed jobs, excluding task connectors. |
-| `artifact_count` | Number of analysed artifacts. |
+| `artifact_count` | Number of analyzed artifacts. |
 | `partial` | True when the results are [incomplete](#incomplete-results). |
 | `gaps` | What the results are [missing](#incomplete-results). Not in task lists. |
 
@@ -60,7 +60,7 @@ Fields that do not apply are omitted.
 | `gap` | A completed job could not collect everything. | [Gap codes](#gap-codes) |
 | `job_failed` | A job failed. | [Error codes](/reference/orchestration/jobs#error-codes) |
 | `job_skipped` | A limit closed a job before it ran. | [Skip reasons](/reference/orchestration/jobs#skip-reasons) |
-| `artifact_dropped` | A limit kept an artifact from being analysed or stored. | [Drop reasons](/reference/results/artifacts#artifact-states) |
+| `artifact_dropped` | A limit kept an artifact from being analyzed or stored. | [Drop reasons](/reference/results/artifacts#artifact-states) |
 | `canceled` | An artifact or a job was canceled. | [Cancel causes](/reference/orchestration/jobs#cancel-causes) |
 
 Artifacts that an [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) discarded and [task connectors](/plugin-guides/creating-a-connector#task-connectors) that failed do not count: the results miss nothing because of them.
@@ -100,7 +100,7 @@ See [Task visibility and sharing](/authentication/task-visibility) for an introd
 
 ## Limits
 
-Task limits bound artifact depth, the number of analysed artifacts, total stored bytes, artifact size, detonations, and deadlines. Configure them in [`[orchestration]`](/reference/orchestration/settings#per-task-limits).
+Task limits bound artifact depth, the number of analyzed artifacts, total stored bytes, artifact size, detonations, and deadlines. Configure them in [`[orchestration]`](/reference/orchestration/settings#per-task-limits).
 
 Reaching a limit does not fail the task. A child artifact that exceeds a limit is recorded as `dropped`, with a `drop_reason`, and the task is [incomplete](#incomplete-results). Whether the file content is retained depends on the [limit reached](/results/artifacts#when-limits-affect-storage).
 

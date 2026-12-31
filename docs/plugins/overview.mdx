@@ -7,7 +7,7 @@ keywords: ["malbox plugins", "plugin system", "malware sandbox", "host plugins",
 icon: "book-open"
 ---
 
-The Malbox plugin system lets you extend analysis without changing the core application. A plugin can inspect a file, extract its contents, observe it running inside a VM, or get information from an external service. Malbox decides when to run that work and collects the results into the task.
+The Malbox plugin system lets you extend analysis without changing the core application. A plugin can inspect a file, extract its contents, observe it running inside an analysis machine, or get information from an external service. Malbox decides when to run that work and collects the results into the task.
 
 ## Purpose and scope
 
@@ -19,7 +19,7 @@ You can combine plugins with different purposes and runtimes in the same analysi
 
 When you submit a sample, Malbox creates a [**task**](/orchestration/overview#planning-and-execution). The submitted file is its first [**artifact**](/results/artifacts). Files extracted from it become additional artifacts, and each artifact selected for analysis gets its own work.
 
-A [**job**](/orchestration/overview#jobs) is a unit of that work. A host analysis job runs one plugin on one artifact. A [detonation job](/reference/orchestration/detonation) runs the sample in a VM while the selected guest plugins observe it. Host plugins listed in the detonation's `plugins` can take part too. The distinction between tasks and jobs lets Malbox track progress and failures without treating the whole task as a single plugin run.
+A [**job**](/orchestration/overview#jobs) is a unit of that work. A host analysis job runs one plugin on one artifact. A [detonation job](/reference/orchestration/detonation) runs the sample in an analysis machine while the selected guest plugins observe it. Host plugins listed in the detonation's `plugins` can take part too. The distinction between tasks and jobs lets Malbox track progress and failures without treating the whole task as a single plugin run.
 
 Plugins are selected by the [file types](/results/artifacts#file-types) they accept and the task's settings. Work proceeds in [stages](/reference/orchestration/jobs#stages), so extraction can happen before static analysis, and plugins that interpret earlier findings can run afterward. New files can go through the same process, within the task's [limits](/reference/orchestration/tasks#limits).
 
@@ -34,7 +34,7 @@ Host and guest describe where a plugin runs. These are peer environments with di
 | Role | Where it runs | What it contributes |
 |------|---------------|---------------------|
 | [Host plugins](/host-plugins/overview) | On the analysis server, natively or in a WASM sandbox | File inspection, extraction and analysis of earlier findings. Native host plugins can also run a detonation, create the sample process or react to its events |
-| [Guest plugins](/guest-plugins/overview) | Inside the analysis VM | Observations of the sample during detonation |
+| [Guest plugins](/guest-plugins/overview) | Inside the analysis machine | Observations of the sample during detonation |
 
 [Connectors](/host-plugins/connectors) are WASM host plugins that add external intelligence, remote analysis, task delivery and sample retrieval.
 
@@ -42,7 +42,7 @@ Both host and guest plugins can contribute to the same task. Choosing a runtime 
 
 ### Why different mechanisms?
 
-Native host plugins communicate with the daemon through shared-memory IPC, which lets independent local programs exchange work efficiently. WASM plugins use controlled interfaces inside the daemon, so access to samples and services remains restricted by the sandbox. Guest plugins use gRPC to exchange work and results across the VM boundary.
+Native host plugins communicate with the daemon through shared-memory IPC, which lets independent local programs exchange work efficiently. WASM plugins use controlled interfaces inside the daemon, so access to samples and services remains restricted by the sandbox. Guest plugins use gRPC to exchange work and results across the boundary of the analysis machine.
 
 The transport follows where the plugin runs and what access it needs. Scheduling and result collection remain the daemon's responsibility across all three runtimes. The dedicated pages explain each environment and its lifecycle.
 

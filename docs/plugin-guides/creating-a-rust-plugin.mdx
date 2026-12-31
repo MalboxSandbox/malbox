@@ -122,7 +122,7 @@ On host plugins, `PluginResult::file` reads the file and sends its content inlin
 
 ## Pushing artifacts
 
-When your plugin extracts, unpacks, or decodes a file, push it as an artifact. The daemon stores it as a child of the current artifact and, if analysis is requested, routes it to every plugin that accepts its type. See [Orchestration](/orchestration/overview) for how child artifacts are analysed.
+When your plugin extracts, unpacks, or decodes a file, push it as an artifact. The daemon stores it as a child of the current artifact and, if analysis is requested, routes it to every plugin that accepts its type. See [Orchestration](/orchestration/overview) for how child artifacts are analyzed.
 
 ```rust
 // ArtifactOpts, ArtifactRelation, ArtifactSource and SdkError are in malbox::prelude
@@ -134,7 +134,7 @@ match ctx.results().push_artifact("payload.exe", ArtifactSource::Bytes(buf), opt
     Err(e) => return Err(e),
 }
 
-// From a file on disk, kept but not analysed
+// From a file on disk, kept but not analyzed
 ctx.results().push_artifact(
     "strings.txt",
     ArtifactSource::File(path),
@@ -142,7 +142,7 @@ ctx.results().push_artifact(
 )?;
 ```
 
-The [relation](/reference/results/artifacts#relations) decides whether the artifact is analysed by default. Override the default with `.analyze(bool)`. Each job may request analysis of a limited number of artifacts. Once the budget is spent, `push_artifact` returns `SdkError::ArtifactLimit` and sends nothing.
+The [relation](/reference/results/artifacts#relations) decides whether the artifact is analyzed by default. Override the default with `.analyze(bool)`. Each job may request analysis of a limited number of artifacts. Once the budget is spent, `push_artifact` returns `SdkError::ArtifactLimit` and sends nothing.
 
 ## Job context
 

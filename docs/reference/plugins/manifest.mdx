@@ -116,7 +116,7 @@ A guest plugin's listen address and port, its directories, and its TLS credentia
 
 | Type | Description |
 |------|-------------|
-| `"guest"` | Executes inside a sandboxed VM. Communicates via gRPC. Terminated with the sandbox after task completion. |
+| `"guest"` | Executes inside an analysis machine. Communicates via gRPC. Terminated with the analysis machine after task completion. |
 | `"host"` | Executes on the host system: a native process over iceoryx2 IPC, or a [WASM plugin](/host-plugins/wasm#capabilities) inside the daemon. Can persist across multiple tasks. |
 
 ### Execution contexts
@@ -170,7 +170,7 @@ For artifacts, the runtime skips files you already sent explicitly (via `ctx.res
 
 ##### `[[runtime.auto_collect.artifacts.rules]]`
 
-Rules push matching collected files as artifacts with a relation, so they can be analysed like files a plugin pushed with `push_artifact`. For each file, the runtime applies the first rule whose `include` matches and whose `exclude` does not match. Files that no rule matches are collected as plain outputs.
+Rules push matching collected files as artifacts with a relation, so they can be analyzed like files a plugin pushed with `push_artifact`. For each file, the runtime applies the first rule whose `include` matches and whose `exclude` does not match. Files that no rule matches are collected as plain outputs.
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
@@ -215,7 +215,7 @@ requirements = "requirements.txt"
 
 ## `[routing]`
 
-This section is for host plugins only. It decides which artifacts the plugin runs on and in which stage. Every field is optional. Without the section, the plugin runs in the `static` stage on every analysed artifact. Routing applies only to plugins that implement the `analyze_artifact` job. Other host plugins are never planned as analysers. See [Orchestration](/orchestration/overview) for how routing, stages, and caching fit together.
+This section is for host plugins only. It decides which artifacts the plugin runs on and in which stage. Every field is optional. Without the section, the plugin runs in the `static` stage on every analyzed artifact. Routing applies only to plugins that implement the `analyze_artifact` job. Other host plugins are never planned as analyzers. See [Orchestration](/orchestration/overview) for how routing, stages, and caching fit together.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -377,9 +377,9 @@ Declares result entries that this plugin may produce. Each key under `[results]`
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `description` | `string` | No | What this result contains. |
-| `user_visible` | `bool` | No | Whether this result should be shown in the frontend UI. |
-| `display_name` | `string` | No | Human-readable name for display in the UI. |
-| `render` | `string` | No | Rendering hint for the frontend (e.g. `"json"`). |
+| `user_visible` | `bool` | No | Whether this result should be shown in the web UI. |
+| `display_name` | `string` | No | Human-readable name for display in the web UI. |
+| `render` | `string` | No | Rendering hint for the web UI (e.g. `"json"`). |
 
 ## `[capabilities]`
 
