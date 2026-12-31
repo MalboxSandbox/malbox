@@ -1,0 +1,16 @@
+[package]
+name = "malbox-network-conformance"
+version.workspace = true
+edition = "2024"
+description = "Contract test for the network links of Malbox machine providers"
+publish = false
+
+[dependencies]
+malbox-machinery = { workspace = true }
+async-trait = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+
+[lints]
+workspace = true

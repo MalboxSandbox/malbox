@@ -80,6 +80,7 @@ fn empty_registration_hides_implemented_capabilities() {
     assert!(handle.guest_access().is_none());
     assert!(handle.introspection().is_none());
     assert!(handle.packet_capture().is_none());
+    assert!(handle.network_control().is_none());
     for name in [
         "snapshot",
         "clone",
@@ -87,6 +88,7 @@ fn empty_registration_hides_implemented_capabilities() {
         "guest_access",
         "introspection",
         "packet_capture",
+        "network_control",
         "unknown",
         "Allocate",
     ] {
@@ -109,6 +111,7 @@ fn advertised_introspection_outlives_the_handle() {
         "clone",
         "migrate",
         "guest_access",
+        "network_control",
         "unknown",
         "Introspection",
     ] {

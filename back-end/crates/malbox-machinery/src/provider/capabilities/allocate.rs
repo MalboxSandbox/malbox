@@ -23,6 +23,10 @@ pub trait Allocate: Send + Sync {
     async fn destroy(&self, machine: &Machine) -> Result<(), Box<dyn Error + Send + Sync>>;
 
     /// Start a stopped machine. No-op if already running.
+    ///
+    /// Return [`NetworkError::Unsupported`](crate::NetworkError::Unsupported)
+    /// when the host turns out not to enforce the machine's link, so that the
+    /// machine is not taken for broken.
     async fn start(&self, machine: &Machine) -> Result<(), Box<dyn Error + Send + Sync>>;
 
     /// Stop a running machine.

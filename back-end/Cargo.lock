@@ -3790,6 +3790,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "malbox-network-conformance"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "malbox-machinery",
+ "tokio",
+]
+
+[[package]]
 name = "malbox-plugin-core"
 version = "0.1.0"
 dependencies = [

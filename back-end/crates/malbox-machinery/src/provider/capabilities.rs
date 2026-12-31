@@ -11,6 +11,7 @@ pub mod clone;
 pub mod guest_access;
 pub mod introspection;
 pub mod migrate;
+pub mod network_control;
 pub mod packet_capture;
 pub mod snapshot;
 
@@ -24,5 +25,6 @@ pub use introspection::{
     Introspection, IntrospectionError, IntrospectionSession, IntrospectionTarget, XenDomainId,
 };
 pub use migrate::Migrate;
+pub use network_control::{Exposure, LinkInfo, LinkMode, NetworkControl, NetworkError};
 pub use packet_capture::{CaptureError, CaptureSession, CaptureStats, PacketCapture};
 pub use snapshot::{Snapshot, SnapshotId, SnapshotInfo};

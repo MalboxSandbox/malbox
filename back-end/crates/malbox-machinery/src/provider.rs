@@ -3,7 +3,7 @@
 //! capabilities.
 
 use crate::provider::capabilities::{
-    Allocate, Clone, GuestAccess, Introspection, Migrate, PacketCapture, Snapshot,
+    Allocate, Clone, GuestAccess, Introspection, Migrate, NetworkControl, PacketCapture, Snapshot,
 };
 use std::sync::Arc;
 
@@ -135,6 +135,7 @@ define_provider_capabilities!(
     (GuestAccess, guest_access, "guest_access"),
     (Introspection, introspection, "introspection"),
     (PacketCapture, packet_capture, "packet_capture"),
+    (NetworkControl, network_control, "network_control"),
 );
 
 /// Metadata about a registered provider.
