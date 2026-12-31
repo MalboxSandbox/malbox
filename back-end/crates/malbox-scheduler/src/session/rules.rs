@@ -3,6 +3,7 @@
 use globset::{GlobBuilder, GlobMatcher};
 use malbox_plugin_transport::session::SessionEvent;
 
+use super::bus;
 use crate::package::{Action, Rule, scalar_text};
 
 struct Armed {
@@ -73,6 +74,34 @@ impl Rules {
         }
         triggered
     }
+
+    /// Whether a rule could still react to something once the sample is
+    /// gone: it has not fired for good, and its event may still come.
+    pub(crate) fn waiting(&self, root: RootExit) -> bool {
+        self.rules.iter().any(|armed| {
+            let rule = &armed.rule;
+            let from_session = rule
+                .source
+                .as_deref()
+                .is_none_or(|source| source == bus::SESSION_SOURCE);
+            // What the session itself publishes only once, or never while
+            // the rules still apply.
+            let over = from_session
+                && match rule.event.as_str() {
+                    bus::SAMPLE_CREATED | bus::STOP => true,
+                    bus::PROCESS_EXIT => root == RootExit::Published,
+                    _ => false,
+                };
+            !armed.spent && !over
+        })
+    }
+}
+
+/// Whether the session published the exit of the sample's root process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RootExit {
+    Pending,
+    Published,
 }
 
 #[cfg(test)]
@@ -151,6 +180,30 @@ mod tests {
         }]);
         assert_eq!(repeat.triggered(&e).len(), 1);
         assert_eq!(repeat.triggered(&e).len(), 1);
+    }
+
+    #[test]
+    fn rules_wait_while_their_event_can_come() {
+        use RootExit::{Pending, Published};
+        let waiting = |rule: Rule, root| Rules::new(&[rule]).waiting(root);
+        assert!(!Rules::default().waiting(Pending));
+        assert!(waiting(rule("window.opened", None, &[]), Published));
+        assert!(!waiting(rule("sample.created", None, &[]), Pending));
+        assert!(waiting(rule("process.exit", None, &[]), Pending));
+        assert!(!waiting(rule("process.exit", None, &[]), Published));
+        // A plugin's own event of that name can come at any time.
+        assert!(waiting(rule("process.exit", Some("mon"), &[]), Published));
+
+        let tick = event("tick", "t", Value::Null);
+        let mut once = Rules::new(&[rule("tick", None, &[])]);
+        once.triggered(&tick);
+        assert!(!once.waiting(Published), "it fired for good");
+        let mut repeat = Rules::new(&[Rule {
+            once: false,
+            ..rule("tick", None, &[])
+        }]);
+        repeat.triggered(&tick);
+        assert!(repeat.waiting(Published));
     }
 
     #[test]

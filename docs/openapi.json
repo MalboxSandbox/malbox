@@ -18821,6 +18821,11 @@
             "description": "Detonate each file without copying its archive siblings into the\nguest. Defaults to `false`.",
             "default": false
           },
+          "full_window": {
+            "type": "boolean",
+            "description": "Observe every detonation until its timeout, even after every process\nof the sample has exited. Defaults to `false`.",
+            "default": false
+          },
           "plugin_params": {
             "type": "object",
             "description": "Plugin parameter values, keyed by plugin name, then parameter name. Each\nparameter must be one the plugin lets tasks set (listed under\n`parameters` by `GET /v1/plugins`), with a matching type (`bool`, `int`,\n`string` or a list of strings).",

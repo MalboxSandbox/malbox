@@ -18,6 +18,10 @@ pub(crate) const STOP: &str = "stop";
 /// The guest is rebooting (`{phase: "begin"}`) or is back (`{phase: "done"}`).
 pub(crate) const REBOOT: &str = "reboot";
 
+/// A plugin names a process as the sample's: `{pid}`. For processes the
+/// sample reached without starting them, such as injection targets.
+pub(crate) const SAMPLE_PROCESS: &str = "sample.process";
+
 /// Numbers events and holds the ones the session has not reacted to yet.
 #[derive(Default)]
 pub(crate) struct Bus {

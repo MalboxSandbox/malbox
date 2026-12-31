@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use malbox_guest::launch::{LaunchOutcome, LaunchSpec, WaitOutcome};
+use malbox_guest::launch::{LaunchOutcome, LaunchSpec, ProcessEntry, WaitOutcome};
 use malbox_machinery::{ExecOptions, GuestSession};
 use malbox_plugin_transport::daemon::{ExecMode, GrpcClient, GuestClientTls, GuestEndpoint};
 
@@ -103,6 +103,9 @@ pub(crate) trait GuestAgent: Send + Sync {
     async fn wait_process(&self, pid: u32, timeout: Duration) -> Result<WaitOutcome, String>;
     /// Kill process `pid` and the processes it started.
     async fn kill_process(&self, pid: u32) -> Result<(), String>;
+    /// The guest's running processes; `None` when the agent cannot report
+    /// them.
+    async fn processes(&self) -> Result<Option<Vec<ProcessEntry>>, String>;
     /// Remove one guest file; `prune_parent` then removes its parent when empty.
     #[expect(
         clippy::fn_params_excessive_bools,
@@ -341,6 +344,13 @@ impl GuestAgent for GrpcChannel {
     async fn kill_process(&self, pid: u32) -> Result<(), String> {
         self.client()
             .kill_process(pid)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn processes(&self) -> Result<Option<Vec<ProcessEntry>>, String> {
+        self.client()
+            .list_processes()
             .await
             .map_err(|e| e.to_string())
     }

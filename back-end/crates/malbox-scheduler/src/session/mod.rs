@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use malbox_database::outcome::{DetonationEnd, ErrorCode, JobGap, StopReason};
 use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_guest::build::VariantStore;
-use malbox_guest::launch::{LaunchOutcome, LaunchSpec, WaitOutcome};
+use malbox_guest::launch::{LaunchOutcome, LaunchSpec, ProcessEntry, WaitOutcome};
 use malbox_guest::profile::DetonationNames;
 use malbox_plugin_core::jobs::PluginJob;
 use malbox_plugin_core::manifest::DetonatorCapability;
@@ -30,7 +30,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::package::{self, Action, LaunchPlan, Vars};
 use crate::runner::JobRunError;
@@ -39,6 +39,7 @@ pub(crate) mod bus;
 pub(crate) mod detonator;
 pub(crate) mod host;
 pub(crate) mod io;
+pub(crate) mod processes;
 pub(crate) mod reboot;
 pub(crate) mod rules;
 pub(crate) mod timeline;
@@ -47,14 +48,18 @@ use bus::Bus;
 use detonator::{CreatorKind, CreatorPlugin, Detonator, WAIT_SLACK};
 use host::{Participant, Reply, Seat};
 use io::{ExecOut, FileMode, GuestAgent, GuestChannel, Run};
+use processes::{LostTrack, Tracker};
 use reboot::RebootError;
-use rules::Rules;
+use rules::{RootExit, Rules};
 use timeline::{LifecycleSummary, Timeline};
 
 use crate::capabilities::{self, Controlled};
 
 /// How long a detonation waits for every plugin's READY.
 pub(crate) const GUEST_READY_TIMEOUT: Duration = Duration::from_mins(1);
+/// Most messages taken in at once before the window ends early, so that a
+/// flood of them cannot hide its deadline or a cancel.
+const MAX_WAITING_BATCH: usize = 1024;
 /// How long one plugin may take to acknowledge a created sample.
 const SAMPLE_CREATED_TIMEOUT: Duration = Duration::from_secs(10);
 /// Most bytes of a guest plugin's start failure kept for the timeline and
@@ -138,6 +143,12 @@ pub(crate) enum Incoming {
         pid: u32,
         outcome: Result<WaitOutcome, String>,
     },
+    /// The guest agent answered with its process table, or did not.
+    Processes {
+        /// When it was asked.
+        at: Instant,
+        table: Result<Vec<ProcessEntry>, String>,
+    },
     /// A host plugin sent a session request.
     Request {
         /// Index of the plugin among the session's participants.
@@ -216,6 +227,9 @@ pub(crate) struct SessionInputs<'a> {
     pub(crate) inbox: Inbox,
     /// Length of the observation window.
     pub(crate) timeout_secs: u64,
+    /// How long every process of the sample must have been gone before the
+    /// window ends early; `None` never ends it early.
+    pub(crate) exit_grace: Option<Duration>,
     pub(crate) cancel: &'a CancellationToken,
 }
 
@@ -313,6 +327,36 @@ async fn sleep_until(at: Option<Instant>) {
     }
 }
 
+/// The guest's processes from `agent`.
+async fn read_processes(agent: &dyn GuestAgent) -> Result<Vec<ProcessEntry>, String> {
+    match tokio::time::timeout(processes::POLL_TIMEOUT, agent.processes()).await {
+        Ok(Ok(Some(table))) if table.is_empty() => {
+            Err("the guest agent reported no process".to_string())
+        }
+        Ok(Ok(Some(table))) if table.len() > processes::MAX_PROCESSES => Err(format!(
+            "the guest agent reported {} processes, more than {}",
+            table.len(),
+            processes::MAX_PROCESSES
+        )),
+        Ok(Ok(Some(table))) => Ok(table),
+        Ok(Ok(None)) => Err("the guest agent cannot list processes".to_string()),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err("the guest agent did not answer in time".to_string()),
+    }
+}
+
+/// Whether the session can tell which processes are the sample's.
+enum Tracking {
+    /// No launch was tried yet. Holds the pids plugins named.
+    Waiting(BTreeSet<u32>),
+    /// Every process of the sample is known.
+    Following(Tracker),
+    /// Not for the rest of the detonation: the guest agent could not list
+    /// the processes before the first launch, that launch failed, the guest
+    /// rebooted, or the tracker lost track. Nothing ends the window early.
+    Over,
+}
+
 /// What a process creator reported about the process it created.
 #[derive(Debug)]
 struct Launched {
@@ -363,6 +407,7 @@ struct Session<'a> {
     guest_creators: Vec<usize>,
     starter: &'a dyn GuestStarter,
     timeout_secs: u64,
+    exit_grace: Option<Duration>,
     cancel: &'a CancellationToken,
 
     timeline: Timeline,
@@ -379,6 +424,13 @@ struct Session<'a> {
     /// PID of the root process while the watcher has not lost it or seen it
     /// exit.
     running_root: Option<u32>,
+    root_exit: RootExit,
+    /// Which processes are the sample's.
+    tracking: Tracking,
+    /// Reads the process tables for the tracker.
+    poller: Option<JoinHandle<()>>,
+    /// The timeline says that the rules keep the window open.
+    rules_wait_noted: bool,
     /// End of the observation window, once it started.
     deadline: Option<Instant>,
 
@@ -464,6 +516,7 @@ pub(crate) async fn run(inputs: SessionInputs<'_>) -> SessionResult {
         guest_creators: Vec::new(),
         starter: inputs.guests,
         timeout_secs: inputs.timeout_secs,
+        exit_grace: inputs.exit_grace,
         cancel: inputs.cancel,
         timeline: Timeline::default(),
         summary,
@@ -475,6 +528,10 @@ pub(crate) async fn run(inputs: SessionInputs<'_>) -> SessionResult {
         creator: None,
         watcher: None,
         running_root: None,
+        root_exit: RootExit::Pending,
+        tracking: Tracking::Waiting(BTreeSet::new()),
+        poller: None,
+        rules_wait_noted: false,
         deadline: None,
         seats: inputs.participants.into_iter().map(Seat::new).collect(),
         phase: Phase::Gathering,
@@ -801,6 +858,9 @@ impl Session<'_> {
     /// Number an event, queue it for the rules and hand it to the host
     /// plugins.
     fn publish(&mut self, source: &str, kind: &str, data: serde_json::Value) -> SessionEvent {
+        if kind == bus::SAMPLE_PROCESS {
+            self.name_process(&data);
+        }
         let event = self.bus.publish(source, kind, data);
         self.deliver(&event);
         event
@@ -812,12 +872,163 @@ impl Session<'_> {
         self.publish(bus::SESSION_SOURCE, kind, data)
     }
 
+    /// A plugin named a process as the sample's.
+    fn name_process(&mut self, data: &serde_json::Value) {
+        let Some(pid) = data
+            .get("pid")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|pid| u32::try_from(pid).ok())
+        else {
+            warn!(
+                task_id = self.task_id,
+                "{} event without a pid",
+                bus::SAMPLE_PROCESS
+            );
+            return;
+        };
+        self.count_as_sample(pid);
+    }
+
+    /// Count process `pid` and what it starts as the sample's.
+    fn count_as_sample(&mut self, pid: u32) {
+        let counted = match &mut self.tracking {
+            Tracking::Following(tracker) => tracker.name(pid),
+            Tracking::Waiting(named) => {
+                named.insert(pid);
+                if named.len() > processes::MAX_NAMED {
+                    Err(LostTrack::Named)
+                } else {
+                    Ok(())
+                }
+            }
+            Tracking::Over => Ok(()),
+        };
+        if let Err(lost) = counted {
+            self.lose_track(lost);
+        }
+    }
+
+    /// Take in the process table the guest agent was asked for at `at`, or
+    /// why there is none.
+    fn take_table(&mut self, at: Instant, table: Result<Vec<ProcessEntry>, String>) {
+        // Read before a reboot otherwise.
+        let Tracking::Following(tracker) = &mut self.tracking else {
+            return;
+        };
+        match table {
+            Ok(table) => {
+                if let Err(lost) = tracker.update(table, at) {
+                    self.lose_track(lost);
+                }
+            }
+            Err(e) => {
+                debug!(task_id = self.task_id, error = %e, "no process table");
+                if tracker.reports_silence(Instant::now()) {
+                    self.timeline.push(
+                        "processes",
+                        format!(
+                            "no process table for more than {} s, what still runs is unknown: {}",
+                            processes::MAX_GAP.as_secs(),
+                            clip(e)
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Stop following the sample's processes: the window no longer ends
+    /// early.
+    fn lose_track(&mut self, lost: LostTrack) {
+        warn!(task_id = self.task_id, error = %lost, "lost track of the sample's processes");
+        self.tracking = Tracking::Over;
+        // Left in place for whoever has to wait for its end.
+        if let Some(poller) = &self.poller {
+            poller.abort();
+        }
+        self.timeline.push(
+            "processes",
+            format!("cannot follow the sample's processes anymore: {lost}"),
+        );
+    }
+
+    /// A tracker over the processes running now, before the sample does;
+    /// `Err` says why there cannot be one.
+    async fn baseline(&mut self) -> Result<Tracker, String> {
+        let at = Instant::now();
+        let agent = Arc::clone(&self.agent);
+        let table = self.serve_while(read_processes(&*agent)).await?;
+        Ok(Tracker::new(table, at))
+    }
+
+    /// Follow the processes of the sample, whose root is `pid`, from
+    /// `baseline`. A later launch adds its root to the first one's.
+    fn track(&mut self, baseline: Option<Tracker>, pid: u32) {
+        let Tracking::Waiting(named) = &mut self.tracking else {
+            self.count_as_sample(pid);
+            return;
+        };
+        let Some(tracker) = baseline else {
+            return;
+        };
+        let named = std::mem::take(named);
+        self.tracking = Tracking::Following(tracker);
+        let agent = Arc::clone(&self.agent);
+        let events = self.tx.clone();
+        self.poller = Some(tokio::spawn(async move {
+            loop {
+                let at = Instant::now();
+                let table = read_processes(&*agent).await;
+                if events.send(Incoming::Processes { at, table }).is_err() {
+                    break;
+                }
+                tokio::time::sleep(processes::POLL_INTERVAL).await;
+            }
+        }));
+        for pid in std::iter::once(pid).chain(named) {
+            self.count_as_sample(pid);
+        }
+    }
+
+    /// Forget which processes are the sample's, for good.
+    async fn stop_tracking(&mut self) {
+        self.tracking = Tracking::Over;
+        if let Some(poller) = self.poller.take() {
+            poller.abort();
+            // Wait for the task to let go of the agent.
+            let _ = poller.await;
+        }
+    }
+
+    /// Whether the window can end because the sample is gone: none of its
+    /// processes has run for the grace period, and nothing else is waited
+    /// for.
+    fn sample_gone(&mut self, runner: Option<usize>) -> bool {
+        let gone = match (self.exit_grace, &self.tracking) {
+            (Some(grace), Tracking::Following(tracker)) => {
+                tracker.idle_for().is_some_and(|idle| idle >= grace)
+            }
+            _ => false,
+        };
+        // A plugin running the detonation decides itself when it is over.
+        if !gone || runner.is_some() {
+            return false;
+        }
+        if self.rules.waiting(self.root_exit) {
+            if !self.rules_wait_noted {
+                self.rules_wait_noted = true;
+                self.timeline.push(
+                    "exit",
+                    "still observing: rules of the package wait for events".to_string(),
+                );
+            }
+            return false;
+        }
+        true
+    }
+
     /// Create the sample process: launch (suspended where the creator
     /// can), tell every plugin the PID, then resume.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the launch steps read best top to bottom in one place"
-    )]
     async fn launch(&mut self, mut spec: LaunchSpec) -> Result<SampleProcess, String> {
         // Also reached from a runner's launch request.
         if let Some(refused) = self.unstarted_attach() {
@@ -842,16 +1053,44 @@ impl Session<'_> {
         if wrapped && matches!(detonator, Detonator::Exec) {
             self.make_sample_executable().await?;
         }
-        let created = match &detonator {
-            Detonator::Exec => self.launch_exec(&spec).await?,
-            Detonator::Agent => self.launch_agent(&spec).await?,
-            Detonator::Helper { host_file } => self.launch_helper(host_file, &spec).await?,
+        // Taken once: a second launch adds to the first one's processes, and
+        // after a reboot the sample may already run.
+        let baseline = if matches!(self.tracking, Tracking::Waiting(_)) {
+            Some(self.baseline().await)
+        } else {
+            None
+        };
+        let started = self.start_sample(&detonator, &spec, baseline).await;
+        // Even a failed launch may have left processes behind, which a later
+        // baseline would take for the system's own.
+        if matches!(self.tracking, Tracking::Waiting(_)) {
+            self.tracking = Tracking::Over;
+        }
+        started
+    }
+
+    /// Have `detonator` create the process of `spec`, tell every plugin,
+    /// resume it and follow its processes from `baseline`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the launch steps read best top to bottom in one place"
+    )]
+    async fn start_sample(
+        &mut self,
+        detonator: &Detonator,
+        spec: &LaunchSpec,
+        mut baseline: Option<Result<Tracker, String>>,
+    ) -> Result<SampleProcess, String> {
+        let created = match detonator {
+            Detonator::Exec => self.launch_exec(spec).await?,
+            Detonator::Agent => self.launch_agent(spec).await?,
+            Detonator::Helper { host_file } => self.launch_helper(host_file, spec).await?,
             Detonator::Guest(index) => {
                 // Out of the session while it serves the inbox meanwhile.
                 let guests = std::mem::take(&mut self.guests);
                 let answer = match guests.get(*index) {
                     Some(guest) => {
-                        self.creator_answer(&guest.name, guest.control.launch(&spec))
+                        self.creator_answer(&guest.name, guest.control.launch(spec))
                             .await
                     }
                     None => Err("the process creator is no longer running".to_string()),
@@ -863,7 +1102,7 @@ impl Session<'_> {
                     suspended: outcome.suspended,
                 }
             }
-            Detonator::Host(index) => self.host_launch(*index, &spec).await?,
+            Detonator::Host(index) => self.host_launch(*index, spec).await?,
         };
         let image = spec.argv.first().cloned().unwrap_or_default();
         let Some(pid) = created.pid.filter(|&pid| pid != 0) else {
@@ -911,12 +1150,33 @@ impl Session<'_> {
             return Err(e);
         }
         if sample.suspended {
-            self.resume(&detonator, pid)
+            // Leaves out what the plugins started while they attached.
+            if let Some(Ok(_)) = &baseline
+                && let Ok(refreshed) = self.baseline().await
+            {
+                baseline = Some(if refreshed.shows(pid) {
+                    Ok(refreshed)
+                } else {
+                    Err(format!("the process table does not show pid {pid}"))
+                });
+            }
+            self.resume(detonator, pid)
                 .await
                 .map_err(|e| format!("failed to resume the sample: {e}"))?;
             sample.suspended = false;
             self.timeline.push("resume", format!("pid {pid}"));
         }
+        let baseline = baseline.and_then(|baseline| {
+            baseline
+                .inspect_err(|e| {
+                    self.timeline.push(
+                        "processes",
+                        format!("cannot follow the sample's processes: {e}"),
+                    );
+                })
+                .ok()
+        });
+        self.track(baseline, pid);
         if matches!(detonator, Detonator::Agent | Detonator::Helper { .. }) {
             self.watch_exit(pid);
         }
@@ -1153,8 +1413,8 @@ impl Session<'_> {
     /// The observation window. Without a runner the package's rules react
     /// to events; with one, its operations are carried out in turn, and the
     /// rules react once it ran the package. Ends when a rule or the runner
-    /// stops it, the runner's task ends, the window runs out or the job is
-    /// canceled.
+    /// stops it, the runner's task ends, every process of the sample is
+    /// gone, the window runs out or the job is canceled.
     async fn observe(&mut self, runner: Option<usize>) {
         if self.deadline.is_none() {
             self.deadline = Some(Instant::now() + Duration::from_secs(self.timeout_secs));
@@ -1190,6 +1450,14 @@ impl Session<'_> {
             if now >= deadline {
                 break StopReason::Timeout;
             }
+            if self.sample_gone(runner) {
+                // What still waits may name another process of the sample,
+                // show one, or have the rules or the runner do something.
+                if self.take_waiting() {
+                    continue;
+                }
+                break StopReason::SampleExited;
+            }
             self.expire_waits(now);
             let wake = self.next_expiry().map_or(deadline, |at| at.min(deadline));
             tokio::select! {
@@ -1199,6 +1467,19 @@ impl Session<'_> {
             }
         };
         self.stop(reason);
+    }
+
+    /// Handle up to [`MAX_WAITING_BATCH`] messages already in the inbox;
+    /// whether there were any.
+    fn take_waiting(&mut self) -> bool {
+        let waiting = self.rx.len().min(MAX_WAITING_BATCH);
+        for _ in 0..waiting {
+            let Ok(incoming) = self.rx.try_recv() else {
+                break;
+            };
+            self.handle(incoming);
+        }
+        waiting > 0
     }
 
     /// End the observation, unless it already ended, and return how it
@@ -1213,14 +1494,49 @@ impl Session<'_> {
         let event_reason = self.stop_event_reason(reason);
         // The root's exit may be waiting in the inbox.
         self.drain_inbox();
+        let now = Instant::now();
+        let tracker = match &self.tracking {
+            Tracking::Following(tracker) => Some(tracker),
+            Tracking::Waiting(_) | Tracking::Over => None,
+        };
         let end = DetonationEnd {
             reason,
             observed_secs: self.launched_at.map_or(0, |at| at.elapsed().as_secs()),
             window_secs: self.timeout_secs,
-            // Processes the root started may outlive it unseen, so its exit
-            // proves nothing.
-            sample_running: self.running_root.map(|_| true),
+            // Without a tracker, processes the root started may outlive it
+            // unseen, so its exit proves nothing.
+            sample_running: match tracker {
+                Some(tracker) => tracker.sample_running(now),
+                None => self.running_root.map(|_| true),
+            },
         };
+        if let Some(exit) = tracker.and_then(Tracker::last_exit) {
+            let detail = match &exit.process {
+                Some((name, pid)) => format!("last sample process exited ({name}, pid {pid})"),
+                None => "every sample process has exited".to_string(),
+            };
+            self.timeline.push_at(exit.at, "exit", detail);
+        }
+        if end.sample_running.is_none()
+            && let Some(tracker) = tracker.filter(|tracker| !tracker.is_stale(now))
+        {
+            let found = tracker.possible();
+            let mut listed: Vec<String> = found
+                .iter()
+                .take(5)
+                .map(|(name, pid)| format!("{name} (pid {pid})"))
+                .collect();
+            if found.len() > listed.len() {
+                listed.push(format!("{} more", found.len() - listed.len()));
+            }
+            self.timeline.push(
+                "exit",
+                format!(
+                    "the sample has exited; still running and possibly started by it: {}",
+                    listed.join(", ")
+                ),
+            );
+        }
         self.end = Some(end);
         self.timeline.push(bus::STOP, event_reason.to_string());
         self.emit(bus::STOP, json!({"reason": event_reason}));
@@ -1270,6 +1586,7 @@ impl Session<'_> {
                     exit_code,
                 }) => {
                     self.running_root.take_if(|root| *root == pid);
+                    self.root_exit = RootExit::Published;
                     self.timeline.push(
                         "exit",
                         match exit_code {
@@ -1292,6 +1609,7 @@ impl Session<'_> {
                         .error("exit", format!("lost track of pid {pid}: {e}"));
                 }
             },
+            Incoming::Processes { at, table } => self.take_table(at, table),
             Incoming::Request {
                 participant,
                 request,
@@ -1314,6 +1632,10 @@ impl Session<'_> {
             );
             if let Flow::Stop(reason) = self.run_actions(&actions, event).await {
                 return Flow::Stop(reason);
+            }
+            // The actions may have set something off in the guest.
+            if let Tracking::Following(tracker) = &mut self.tracking {
+                tracker.restart_grace(Instant::now());
             }
         }
         Flow::Continue
@@ -1339,7 +1661,14 @@ impl Session<'_> {
                     let run = Run::Wait(Duration::from_secs(*timeout_secs));
                     let failure = match self.guest_exec(&command, None, &BTreeMap::new(), run).await
                     {
-                        Ok(out) => exec_failure(&out),
+                        Ok(out) => {
+                            // What the command started belongs to the
+                            // package, like the sample itself.
+                            if let Some(pid) = out.pid {
+                                self.count_as_sample(pid);
+                            }
+                            exec_failure(&out)
+                        }
                         Err(e) => Some(e),
                     };
                     let line = command.join(" ");
@@ -1404,6 +1733,10 @@ impl Session<'_> {
             watcher.abort();
             // Wait for the task to let go of the channel.
             let _ = watcher.await;
+        }
+        if let Some(poller) = self.poller.take() {
+            poller.abort();
+            let _ = poller.await;
         }
         // Whatever went wrong with a launch while the job was being
         // canceled is the cancel's doing.
@@ -1472,8 +1805,8 @@ impl Drop for Session<'_> {
     /// A session dropped mid-flight (its job future was dropped) leaves no
     /// tasks behind.
     fn drop(&mut self) {
-        if let Some(watcher) = &self.watcher {
-            watcher.abort();
+        for task in [&self.watcher, &self.poller].into_iter().flatten() {
+            task.abort();
         }
         for guest in &self.guests {
             guest.task.abort();

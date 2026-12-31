@@ -215,6 +215,9 @@ pub struct SubmissionParams {
     /// Detonate each file without copying its archive siblings into the
     /// guest. Defaults to `false`.
     pub detonate_alone: bool,
+    /// Observe every detonation until its timeout, even after every process
+    /// of the sample has exited. Defaults to `false`.
+    pub full_window: bool,
     /// Plugin parameter values, keyed by plugin name, then parameter name. Each
     /// parameter must be one the plugin lets tasks set (listed under
     /// `parameters` by `GET /v1/plugins`), with a matching type (`bool`, `int`,

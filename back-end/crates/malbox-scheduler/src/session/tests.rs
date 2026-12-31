@@ -68,7 +68,14 @@ struct FakeChannel {
     script: fn(&[String]) -> Reply,
     /// How long the guest stays away on a reboot; `None` cannot reboot.
     reboot_secs: Option<u64>,
+    tables: Option<Tables>,
+    /// When the sample was resumed.
+    resumed: Mutex<Option<Instant>>,
 }
+
+/// The guest's processes as the agent reports them, by seconds since the
+/// sample was resumed (0 before).
+type Tables = fn(u64) -> Result<Vec<ProcessEntry>, String>;
 
 impl FakeChannel {
     /// Log `line`, then answer `argv` like a successful helper call.
@@ -152,6 +159,7 @@ impl GuestAgent for FakeChannel {
     }
 
     async fn resume_process(&self, pid: u32) -> Result<(), String> {
+        *self.resumed.lock().expect("resumed lock") = Some(Instant::now());
         let argv = vec!["resume".to_string(), pid.to_string()];
         self.agent_call(format!("resume {pid}"), argv)
             .await
@@ -169,6 +177,14 @@ impl GuestAgent for FakeChannel {
         self.agent_call(format!("kill {pid}"), argv)
             .await
             .map(|_| ())
+    }
+
+    async fn processes(&self) -> Result<Option<Vec<ProcessEntry>>, String> {
+        let Some(tables) = self.tables else {
+            return Ok(None);
+        };
+        let resumed = *self.resumed.lock().expect("resumed lock");
+        tables(resumed.map_or(0, |at| at.elapsed().as_secs())).map(Some)
     }
 
     async fn remove(&self, guest: &str, prune_parent: bool) -> Result<(), String> {
@@ -421,6 +437,9 @@ struct Scenario {
     /// Variant store and build preset of the snapshot guest profile.
     variants: Option<(Arc<VariantStore>, String)>,
     timeout_secs: u64,
+    /// `None`: an agent that cannot list processes.
+    tables: Option<Tables>,
+    exit_grace: Option<Duration>,
     cancel: CancellationToken,
 }
 
@@ -447,6 +466,8 @@ impl Scenario {
             failing: Vec::new(),
             variants: None,
             timeout_secs: 60,
+            tables: None,
+            exit_grace: Some(Duration::from_secs(30)),
             cancel: CancellationToken::new(),
         }
     }
@@ -466,12 +487,16 @@ impl Scenario {
             tag: "agent ",
             script: self.script,
             reboot_secs: self.reboot_secs,
+            tables: self.tables,
+            resumed: Mutex::default(),
         });
         let channel: Arc<dyn GuestChannel> = Arc::new(FakeChannel {
             log: Arc::clone(&self.log),
             tag: "",
             script: self.script,
             reboot_secs: self.reboot_secs,
+            tables: None,
+            resumed: Mutex::default(),
         });
         let helper_channel: Arc<dyn GuestChannel> = Arc::<FakeChannel>::clone(&agent);
         let stage = DetonationNames {
@@ -519,6 +544,7 @@ impl Scenario {
             inbox: self.inbox,
             guests: &starter,
             timeout_secs: self.timeout_secs,
+            exit_grace: self.exit_grace,
             cancel: &self.cancel,
         })
         .await;
@@ -2680,4 +2706,441 @@ async fn static_creator_and_guest_creator_conflict() {
         Some("several plugins create the sample process: spawn-host, spawner")
     );
     assert!(!out.logged("guest-launch"), "{:?}", out.log);
+}
+
+// ----- the end of the sample ---------------------------------------------------
+
+/// The guest agent, which starts the sample as PID 42.
+const AGENT_PID: u32 = 9;
+/// A desktop shell that never exits.
+const SHELL_PID: u32 = 8;
+
+fn guest_process(pid: u32, parent: u32, name: &str) -> ProcessEntry {
+    ProcessEntry {
+        pid,
+        ppid: parent,
+        start_time: u64::from(pid),
+        name: name.into(),
+        path: format!("/opt/{name}"),
+    }
+}
+
+/// The sample runs for 5 s, and a child it started for 10 s.
+fn short_lived(secs: u64) -> Vec<ProcessEntry> {
+    let mut table = vec![
+        guest_process(1, 0, "init"),
+        guest_process(SHELL_PID, 1, "shell"),
+        guest_process(AGENT_PID, 1, "agent"),
+    ];
+    if secs < 5 {
+        table.push(guest_process(42, AGENT_PID, "s.bin"));
+    }
+    if (2..10).contains(&secs) {
+        table.push(guest_process(43, 42, "child"));
+    }
+    table
+}
+
+fn short_lived_scenario(rules: Vec<Rule>) -> Scenario {
+    let mut launch = plan(&["s.bin"]);
+    launch.rules = rules;
+    let mut scenario = Scenario::new(Ok(launch));
+    scenario.tables = Some(|secs| Ok(short_lived(secs)));
+    scenario.timeout_secs = 300;
+    scenario
+}
+
+#[tokio::test(start_paused = true)]
+async fn window_ends_once_every_sample_process_is_gone() {
+    let out = short_lived_scenario(Vec::new()).run().await;
+    assert_eq!(
+        out.result.end,
+        DetonationEnd {
+            reason: StopReason::SampleExited,
+            observed_secs: 40,
+            window_secs: 300,
+            sample_running: Some(false),
+        },
+        "10 s of the child, 30 s of grace"
+    );
+    let timeline = out.timeline();
+    let at = |line: &str| {
+        timeline
+            .iter()
+            .position(|entry| entry == line)
+            .unwrap_or_else(|| panic!("{line}: {timeline:?}"))
+    };
+    assert!(at("exit: last sample process exited (child, pid 43)") < at("stop: sample_exited"));
+    assert!(out.logged("stop mon"), "the plugins stop as usual");
+    assert_eq!(out.result.guests.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn whole_window_is_observed_when_asked_for_or_when_nobody_can_tell() {
+    let mut full = short_lived_scenario(Vec::new());
+    full.exit_grace = None;
+    let mut old_agent = short_lived_scenario(Vec::new());
+    old_agent.tables = None;
+    let mut silent = short_lived_scenario(Vec::new());
+    silent.tables = Some(|secs| {
+        if secs < 3 {
+            Ok(short_lived(secs))
+        } else {
+            Err("connection reset".into())
+        }
+    });
+    let mut lying = short_lived_scenario(Vec::new());
+    // Another PID namespace: the table never shows the sample.
+    lying.tables = Some(|_| Ok(short_lived(60)));
+    for (scenario, sample_running) in [
+        (full, Some(false)),
+        (old_agent, Some(true)),
+        (silent, None),
+        (lying, Some(true)),
+    ] {
+        let out = scenario.run().await;
+        assert_eq!(
+            out.result.end,
+            DetonationEnd {
+                reason: StopReason::Timeout,
+                observed_secs: 300,
+                window_secs: 300,
+                sample_running,
+            },
+            "{:?}",
+            out.timeline()
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_few_lost_tables_do_not_matter() {
+    let mut scenario = short_lived_scenario(Vec::new());
+    scenario.tables = Some(|secs| {
+        if secs % 4 == 1 {
+            Err("busy".into())
+        } else {
+            Ok(short_lived(secs))
+        }
+    });
+    let end = scenario.run().await.result.end;
+    assert_eq!(end.reason, StopReason::SampleExited);
+    assert!((40..45).contains(&end.observed_secs), "{end:?}");
+}
+
+/// How many timeline entries start with `prefix`.
+fn count_entries(out: &Outcome, prefix: &str) -> usize {
+    let timeline = out.timeline();
+    timeline
+        .iter()
+        .filter(|line| line.starts_with(prefix))
+        .count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_end_of_the_tables_is_noted_once() {
+    let mut scenario = short_lived_scenario(Vec::new());
+    // The sample was seen to exit, but the grace period is not observed.
+    scenario.tables = Some(|secs| {
+        if secs < 20 {
+            Ok(short_lived(secs))
+        } else {
+            Err("connection reset".into())
+        }
+    });
+    let out = scenario.run().await;
+    assert_eq!(out.result.end.reason, StopReason::Timeout);
+    assert_eq!(out.result.end.sample_running, None);
+    let note = "processes: no process table for more than 10 s";
+    assert_eq!(count_entries(&out, note), 1, "{:?}", out.timeline());
+    assert_eq!(
+        count_entries(&out, "exit: the sample has exited; still running"),
+        0,
+        "nothing is known to run"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_oversized_table_holds_the_window_open() {
+    let mut scenario = short_lived_scenario(Vec::new());
+    scenario.tables = Some(|secs| {
+        let mut table = short_lived(secs);
+        if secs >= 15 {
+            let limit = u32::try_from(processes::MAX_PROCESSES).expect("fits");
+            table.extend((0..limit).map(|n| guest_process(1000 + n, AGENT_PID, "x")));
+        }
+        Ok(table)
+    });
+    let out = scenario.run().await;
+    assert_eq!(out.result.end.reason, StopReason::Timeout);
+    assert_eq!(out.result.end.sample_running, None);
+}
+
+/// Events naming `count` processes that do not exist.
+fn phantom_processes(count: usize) -> Vec<(&'static str, &'static str, serde_json::Value)> {
+    (0..count)
+        .map(|n| ("mon", "sample.process", json!({ "pid": 100_000 + n })))
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn naming_too_many_processes_ends_the_tracking() {
+    // Named before the launch; the root process counts too.
+    let mut scenario = short_lived_scenario(Vec::new());
+    scenario.events = phantom_processes(processes::MAX_NAMED);
+    assert_eq!(
+        scenario.run().await.result.end.reason,
+        StopReason::SampleExited
+    );
+    let mut early = short_lived_scenario(Vec::new());
+    early.events = phantom_processes(processes::MAX_NAMED + 1);
+
+    // Named while the sample runs.
+    let late = short_lived_scenario(Vec::new());
+    let events = late.inbox.tx.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        for (source, kind, data) in phantom_processes(processes::MAX_NAMED + 1) {
+            events
+                .send(Incoming::PluginEvent {
+                    source: source.into(),
+                    event: PluginEvent {
+                        kind: kind.into(),
+                        data,
+                    },
+                })
+                .expect("session inbox open");
+        }
+    });
+    for scenario in [early, late] {
+        let out = scenario.run().await;
+        assert_eq!(out.result.end.reason, StopReason::Timeout);
+        let note = "processes: cannot follow the sample's processes anymore";
+        assert_eq!(count_entries(&out, note), 1);
+    }
+}
+
+/// Half a second before the grace period ends, puts a table that ends it in
+/// the inbox with `behind` right after it.
+fn end_the_grace_with(
+    scenario: &Scenario,
+    behind: Vec<Incoming>,
+    cancel: Option<CancellationToken>,
+) {
+    let events = scenario.inbox.tx.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(39_500)).await;
+        let table = Incoming::Processes {
+            at: Instant::now() + Duration::from_secs(1),
+            table: Ok(short_lived(41)),
+        };
+        // All of it is there before the session looks again.
+        for message in std::iter::once(table).chain(behind) {
+            events.send(message).expect("session inbox open");
+        }
+        if let Some(cancel) = cancel {
+            cancel.cancel();
+        }
+    });
+}
+
+#[tokio::test(start_paused = true)]
+async fn messages_still_waiting_count_before_the_window_ends_early() {
+    let published = |kind: &str, data| Incoming::PluginEvent {
+        source: "mon".into(),
+        event: PluginEvent {
+            kind: kind.into(),
+            data,
+        },
+    };
+
+    let scenario = short_lived_scenario(Vec::new());
+    end_the_grace_with(&scenario, Vec::new(), None);
+    let end = scenario.run().await.result.end;
+    assert_eq!(end.reason, StopReason::SampleExited);
+    assert_eq!(end.observed_secs, 39, "the table alone ends the window");
+
+    // An injection target.
+    let scenario = short_lived_scenario(Vec::new());
+    let named = published("sample.process", json!({ "pid": SHELL_PID }));
+    end_the_grace_with(&scenario, vec![named], None);
+    let end = scenario.run().await.result.end;
+    assert_eq!(end.reason, StopReason::Timeout);
+    assert_eq!(end.sample_running, Some(true));
+
+    // A newer table with a process nobody saw start.
+    let scenario = short_lived_scenario(Vec::new());
+    let newer = Incoming::Processes {
+        at: Instant::now() + Duration::from_secs(41),
+        table: Ok(vec![
+            guest_process(AGENT_PID, 1, "agent"),
+            guest_process(44, 43, "late"),
+        ]),
+    };
+    end_the_grace_with(&scenario, vec![newer], None);
+    let end = scenario.run().await.result.end;
+    assert!(end.observed_secs > 60, "the grace starts over: {end:?}");
+
+    // A flood hides neither a cancel nor the end.
+    let flood = || {
+        (0..3 * MAX_WAITING_BATCH)
+            .map(|_| published("noise", serde_json::Value::Null))
+            .collect::<Vec<_>>()
+    };
+    let scenario = short_lived_scenario(Vec::new());
+    end_the_grace_with(&scenario, flood(), Some(scenario.cancel.clone()));
+    let end = scenario.run().await.result.end;
+    assert_eq!(end.reason, StopReason::Canceled);
+    let scenario = short_lived_scenario(Vec::new());
+    end_the_grace_with(&scenario, flood(), None);
+    let end = scenario.run().await.result.end;
+    assert_eq!(end.reason, StopReason::SampleExited);
+}
+
+#[tokio::test(start_paused = true)]
+async fn rules_waiting_for_events_keep_the_window_open() {
+    let waits = || rule("window.opened", vec![Action::Note("clicked".into())]);
+    let out = short_lived_scenario(vec![waits()]).run().await;
+    assert_eq!(out.result.end.reason, StopReason::Timeout);
+    assert_eq!(out.result.end.sample_running, Some(false));
+    let notes = out
+        .timeline()
+        .iter()
+        .filter(|line| *line == "exit: still observing: rules of the package wait for events")
+        .count();
+    assert_eq!(notes, 1, "{:?}", out.timeline());
+
+    // The rule fires 25 s in: its actions start the grace period over.
+    let scenario = short_lived_scenario(vec![waits()]);
+    let events = scenario.inbox.tx.clone();
+    let clock = Instant::now();
+    tokio::spawn(async move {
+        tokio::time::sleep_until(clock + Duration::from_secs(25)).await;
+        events
+            .send(Incoming::PluginEvent {
+                source: "mon".into(),
+                event: PluginEvent {
+                    kind: "window.opened".into(),
+                    data: serde_json::Value::Null,
+                },
+            })
+            .expect("session inbox open");
+    });
+    let end = scenario.run().await.result.end;
+    assert_eq!(end.reason, StopReason::SampleExited);
+    assert!((55..=56).contains(&end.observed_secs), "{end:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_process_a_plugin_names_keeps_the_window_open() {
+    for (pid, reason) in [
+        (SHELL_PID, StopReason::Timeout),
+        (43, StopReason::SampleExited),
+    ] {
+        let mut scenario = short_lived_scenario(Vec::new());
+        // Published before the launch, and still counted.
+        scenario.events = vec![("mon", "sample.process", json!({ "pid": pid }))];
+        let end = scenario.run().await.result.end;
+        assert_eq!(end.reason, reason, "pid {pid}");
+        assert_eq!(end.sample_running, Some(reason == StopReason::Timeout));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_starts_after_a_reboot_is_observed_to_the_end() {
+    let mut scenario = short_lived_scenario(vec![rule("process.exit", vec![Action::Reboot])]);
+    scenario.script = exiting_script;
+    scenario.reboot_secs = Some(30);
+    let out = scenario.run().await;
+    assert_eq!(out.starts.len(), 2);
+    assert_eq!(out.result.end.reason, StopReason::Timeout);
+    assert_eq!(out.result.end.sample_running, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_later_launch_does_not_take_the_first_samples_processes_for_the_systems() {
+    let mut scenario = short_lived_scenario(Vec::new());
+    scenario.script = exiting_script;
+    // No table before the first launch; the second one is 10 s after it,
+    // while what the first sample started still runs.
+    scenario.tables = Some(|secs| {
+        let mut table = vec![
+            guest_process(AGENT_PID, 1, "agent"),
+            guest_process(43, 42, "child"),
+        ];
+        match secs {
+            0 => return Err("busy".into()),
+            10.. => table.push(guest_process(42, AGENT_PID, "s.bin")),
+            _ => {}
+        }
+        Ok(table)
+    });
+    scenario.participants = vec![seat("clicker", true, false)];
+    let remote = scenario.remote();
+    acknowledge(&remote, 0, 2);
+    tokio::spawn(async move {
+        remote.call(0, SessionRequest::Ready).await;
+        for pause in [10, 5] {
+            let started = remote.call(0, SessionRequest::Launch { spec: None }).await;
+            assert!(
+                matches!(started, SessionResponse::Process { pid: 42, .. }),
+                "{started:?}"
+            );
+            tokio::time::sleep(Duration::from_secs(pause)).await;
+        }
+        remote.call(0, SessionRequest::Stop).await;
+        remote.done(0);
+    });
+    let out = scenario.run().await;
+    assert_eq!(out.result.end.reason, StopReason::RunnerEnded);
+    assert_eq!(
+        out.log.iter().filter(|line| *line == "resume 42").count(),
+        2,
+        "{:?}",
+        out.log
+    );
+    assert_eq!(
+        out.result.end.sample_running, None,
+        "the child of the first sample still runs"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_that_ends_the_runner_is_the_reason() {
+    // Which of the two the session hears of first is up to chance.
+    for _ in 0..16 {
+        let mut scenario = short_lived_scenario(Vec::new());
+        scenario.participants = vec![seat("clicker", true, false)];
+        let remote = scenario.remote();
+        let cancel = scenario.cancel.clone();
+        acknowledge(&remote, 0, 1);
+        tokio::spawn(async move {
+            remote.call(0, SessionRequest::Ready).await;
+            remote.call(0, SessionRequest::RunPackage).await;
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            cancel.cancel();
+            remote.done(0);
+        });
+        let end = scenario.run().await.result.end;
+        assert_eq!(end.reason, StopReason::Canceled);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_plugin_running_the_detonation_decides_when_it_is_over() {
+    let mut scenario = short_lived_scenario(Vec::new());
+    scenario.participants = vec![seat("clicker", true, false)];
+    let remote = scenario.remote();
+    acknowledge(&remote, 0, 1);
+    tokio::spawn(async move {
+        remote.call(0, SessionRequest::Ready).await;
+        remote.call(0, SessionRequest::RunPackage).await;
+        tokio::time::sleep(Duration::from_secs(200)).await;
+        remote.call(0, SessionRequest::Stop).await;
+        remote.done(0);
+    });
+    let end = scenario.run().await.result.end;
+    assert_eq!(end.reason, StopReason::RunnerEnded);
+    assert_eq!(end.observed_secs, 200);
+    assert_eq!(end.sample_running, Some(false));
 }

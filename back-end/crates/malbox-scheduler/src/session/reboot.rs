@@ -289,6 +289,9 @@ impl Session<'_> {
         }
         // The sample does not survive the reboot, unless it persisted.
         self.running_root = None;
+        // What it configured to start on boot cannot be told from the
+        // system's own programs, so nothing ends the window early anymore.
+        self.stop_tracking().await;
         let segment = self.stop_guests().await;
         self.segments.push(segment);
 

@@ -600,6 +600,8 @@ pub(crate) struct MachineDetonationRunner {
     pub(crate) network: Network,
     /// `orchestration.create_process`.
     pub(crate) default_creator: String,
+    /// `orchestration.sample_exit_grace_secs`; `None` when it is 0.
+    pub(crate) exit_grace: Option<Duration>,
     /// Built guest variants; helper plugins of guest profiles with a build preset
     /// are staged from here.
     pub(crate) variants: Arc<VariantStore>,
@@ -628,6 +630,9 @@ impl MachineDetonationRunner {
             identifier: Arc::clone(&core.identifier),
             network: Network::new(&core.network, core.network_ca.clone()),
             default_creator: core.settings.create_process.clone(),
+            exit_grace: Some(core.settings.sample_exit_grace_secs)
+                .filter(|secs| *secs > 0)
+                .map(Duration::from_secs),
             variants: Arc::new(VariantStore::new(&core.guest.variants_dir)),
             captures_dir,
         }
@@ -1679,6 +1684,7 @@ impl MachineDetonationRunner {
             participants,
             inbox,
             timeout_secs: req.request.timeout_secs,
+            exit_grace: self.exit_grace.filter(|_| !params.full_window),
             cancel: &cancel,
         })
         .await;
