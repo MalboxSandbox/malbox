@@ -59,7 +59,7 @@ A route's permission and the resource's ownership checks both apply. For example
 | `audit:read` | Read the audit log |
 | `log:read` | Read the logs of a task's jobs |
 | `indicator:lookup` | Look up indicators with the indicator connectors and refresh their stored enrichment, 30 times a minute per user. Sends the indicator values to the services those connectors call. Indicator ids are assigned in creation order, so the id a lookup returns shows whether the value was stored before, possibly from a task the user cannot see. |
-| `hunt:write` | Create hunts, run them, change or delete your own, and change the state of your alerts |
+| `hunt:write` | Create hunts, run them, change or delete your own, and change the state of your alerts. Runs and livehunts are capped by the [hunt limits](/reference/configuration/hunts). |
 | `hunt:manage` | Read, run, change and delete every hunt, and read and cancel every hunt run |
 | `network:live` | Submit samples to [network routes](/reference/orchestration/network-routes) that reach real systems: `open`, WireGuard, SOCKS5 and Tor |
 | `plugin:manage` | Install, update and remove plugins and refresh registries. Installs can build and run code on the daemon host, so only `admin` has it. |

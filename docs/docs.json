@@ -395,6 +395,42 @@
                   "PUT /v1/identify/{kind}/{file}",
                   "DELETE /v1/identify/{kind}/{file}"
                 ]
+              },
+              {
+                "group": "Hunt API",
+                "icon": "braces",
+                "expanded": false,
+                "pages": [
+                  {
+                    "group": "Hunts",
+                    "icon": "crosshair",
+                    "pages": [
+                      "GET /v1/hunts",
+                      "POST /v1/hunts",
+                      "POST /v1/hunts/validate",
+                      "POST /v1/hunts/estimate",
+                      "GET /v1/hunts/{id}",
+                      "DELETE /v1/hunts/{id}",
+                      "PATCH /v1/hunts/{id}",
+                      "GET /v1/hunts/{id}/versions",
+                      "POST /v1/hunts/{id}/versions",
+                      "GET /v1/hunts/{id}/runs",
+                      "POST /v1/hunts/{id}/runs",
+                      "GET /v1/hunts/{id}/runs/{run_id}",
+                      "POST /v1/hunts/{id}/runs/{run_id}/cancel",
+                      "GET /v1/hunts/{id}/matches",
+                      "GET /v1/hunts/{id}/skips"
+                    ]
+                  },
+                  {
+                    "group": "Alerts",
+                    "icon": "bell",
+                    "pages": [
+                      "GET /v1/alerts",
+                      "POST /v1/alerts/state"
+                    ]
+                  }
+                ]
               }
             ]
           },
@@ -476,7 +512,8 @@
               "reference/configuration/http",
               "reference/configuration/auth",
               "reference/configuration/database",
-              "reference/configuration/storage"
+              "reference/configuration/storage",
+              "reference/configuration/hunts"
             ]
           }
         ]
