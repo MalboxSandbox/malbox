@@ -7,7 +7,7 @@ keywords: ["search backend", "opensearch", "postgresql search", "malbox.toml", "
 icon: "search"
 ---
 
-This page documents the `[search]` section of `malbox.toml`, which picks the engine behind the [search API](/results/search).
+This page documents the `[search]` section of `malbox.toml`, which picks the engine behind the [search API](/reference/api/search).
 
 The whole section is optional. Without it, search runs on PostgreSQL and needs no extra service.
 
@@ -95,3 +95,35 @@ The daemon validates the section at startup and refuses to start if:
 - an unknown key appears anywhere in the section
 
 `[search.opensearch]` is validated whenever it is present, even while `backend = "postgres"`.
+
+## Backend differences
+
+Both backends accept the same query language and return the same results, with these exceptions:
+
+| Feature | PostgreSQL | OpenSearch |
+|---|---|---|
+| Facet and histogram counts | Items created in the last `facet_window_days` days | All items |
+| Wildcards and regular expressions | Faster with the optional `pg_trgm` extension | Native |
+| Extra service | None | An OpenSearch cluster |
+
+Fuzzy and proximity queries need OpenSearch. See [Operator support](/reference/results/query-language#operator-support).
+
+## Index updates and reindexing
+
+Changes that affect the index are queued in the database in the same transaction. A background indexer applies the queue to the search backend about once a second. With OpenSearch, every change to samples, tasks, plugin reports, artifacts, or verdicts is queued. With PostgreSQL, only plugin report changes are queued, because samples and tasks are searched directly in their tables. If the backend is unreachable, the queue grows and the indexer retries with a backoff of up to 30 seconds. Nothing is lost.
+
+The daemon starts a full reindex on its own when:
+
+- it starts for the first time with search support, which indexes existing data
+- the configured backend differs from the one the index was built for
+- its OpenSearch indices are missing, for example on a new cluster or after switching a managed OpenSearch between native and container
+- a new Malbox release changes the index layout
+
+You can also queue a full reindex by hand:
+
+```bash
+malbox index rebuild
+malbox index status
+```
+
+You can also use `POST /v1/search/reindex`. While a reindex runs, the [`state`](/reference/api/search#capabilities) is `reindexing` and searches may return incomplete results. See [`malbox index`](/reference/cli/malbox#index).

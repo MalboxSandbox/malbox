@@ -1,0 +1,191 @@
+---
+title: "Search query language"
+"og:title": "Malbox - Search query language"
+sidebarTitle: "Query language"
+description: "Reference for the Malbox search query language: operators, value syntax, field types, dates, default fields, limits, and the fields of each search index."
+icon: "text-search"
+keywords: ["query language", "search syntax", "search fields", "lucene", "wildcards", "regular expressions", "indicator fields"]
+---
+
+This page documents the query language of the [web UI search](/results/search), the [search API](/reference/api/search), and [`malbox search`](/reference/cli/malbox#search). The syntax is close to Lucene query syntax.
+
+## Basics
+
+| Query | Meaning |
+|-------|---------|
+| `evil.example` | A bare term. Searched in the index's [default fields](#default-fields). |
+| `verdict:malicious` | Field `verdict` equals `malicious`. |
+| `"command server"` | A phrase. |
+| `verdict:malicious network.domain:evil.example` | Both clauses must match (implicit `AND`). |
+| `verdict:malicious AND label:packed` | Both clauses must match. |
+| `verdict:malicious OR verdict:suspicious` | Either clause matches. |
+| `NOT verdict:clean`, `-verdict:clean` | The clause must not match. |
+| `(verdict:malicious OR verdict:suspicious) AND label:packed` | Grouping. |
+| `tag:(urgent triage)`, `tag:(urgent OR triage)` | Either value matches the field. |
+| `_exists_:summary` | The field has a value. |
+| empty query, `*` | Matches everything. |
+
+`AND`, `OR`, and `NOT` are case-sensitive. Lowercase `and` is an ordinary term. `AND` binds tighter than `OR`, so `a b OR c` means `(a AND b) OR c`.
+
+## Values
+
+| Syntax | Example | Meaning |
+|--------|---------|---------|
+| Term | `label:packed` | Exact value (keyword fields) or word (text fields). |
+| Phrase | `type:"document/pdf"`, `summary:"command server"` | Exact value, or words in order on text fields. Escape `"` and `\` with `\`. |
+| Wildcard | `type:executable*`, `network.domain:ev?l.example` | `*` matches any characters, `?` one character. |
+| Regular expression | `network.domain:/evil\..*/` | The whole value must match. See [Regular expressions](#regular-expressions). |
+| Range | `score:[50 TO 100]`, `score:{0 TO 50}`, `score:[50 TO *]` | `[` `]` include the bound, `{` `}` exclude it, `*` is open. `TO` is uppercase. |
+| Comparison | `score:>=70`, `created:<2026-11-01` | `>`, `>=`, `<`, `<=`. |
+| Fuzzy | `summary:comand~1` | Up to 1 edit away. `~` alone means 2. The maximum is 2. OpenSearch only. |
+| Proximity | `summary:"command server"~3` | The words appear within 3 positions. OpenSearch only. |
+
+To use a special character literally in a term, escape it with `\`. The special characters are whitespace, `(`, `)`, `:`, `"`, `\`, `[`, `]`, `{`, `}`, `~`, `/`, and `*`/`?` (which otherwise make a wildcard). Quoting the value also works: `host.file_path:"C:\\Users\\Public\\a.exe"`.
+
+## Field types
+
+Each field has a type, which decides the values and operators it accepts.
+
+| Type | Accepts | Matching |
+|------|---------|----------|
+| keyword | terms, phrases, wildcards, regular expressions, fuzzy | Exact and case-sensitive, unless the field is normalized (see the field tables). Ranges are rejected. |
+| text | terms, phrases, `foo*` prefixes, fuzzy, proximity | Word match, case-insensitive. Only a trailing `*` after letters, digits, and `_` is allowed. |
+| integer | numbers, ranges, comparisons | Numeric. |
+| date | dates, ranges, comparisons | See [Dates](#dates). |
+| enum | one of the listed values | Case-insensitive, so `verdict:MALICIOUS` works. |
+| boolean | `true`, `false` | |
+
+A value the field cannot accept fails with a message such as ``range queries are not supported on keyword field `type` `` or `` `abc` is not a valid integer for field `size` ``.
+
+## Dates
+
+Date values can be:
+
+- `YYYY-MM-DD`: a whole UTC day. `created:2026-11-28` matches the entire day. `created:[2026-11-01 TO 2026-11-30]` includes all of November 30.
+- An RFC 3339 instant, quoted because it contains `:`: `created:>"2026-11-28T10:00:00Z"`.
+- `now`, or `now-<n>` followed by `d` (days), `h` (hours), or `m` (minutes): `created:>now-7d`.
+
+## Regular expressions
+
+Regular expressions work on keyword fields and must match the whole value. `^` and `$` are implicit and rejected. Both backends accept the same subset:
+
+- literals and `.`
+- character classes `[...]` and `[^...]`
+- groups `(...)` and alternation `|`
+- repetition `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`
+- `\d`, `\s`, `\w` and their negations `\D`, `\S`, `\W`
+
+`#`, `@`, `&`, `<`, `>`, `~`, and `"` must be escaped. Flags and `(?...)` groups are not supported.
+
+## Default fields
+
+A bare term (or phrase, or wildcard) without a field is searched in these fields:
+
+| Index | Default fields |
+|-------|----------------|
+| `samples` | `sha256`, `sha1`, `md5`, `sha512`, and, with `task:all`, every indicator value. Without `task:all`, only the hashes. |
+| `tasks` | `target`, `tag`, `owner`, `sha256` |
+| `results` | `summary`, `label`, and every indicator value |
+| `indicators` | `value`, `label` |
+
+Indicator values are compared both as typed and lowercased, so `Evil.Example` finds a domain stored as `evil.example`. Regular expressions, ranges, and fuzzy terms need a field.
+
+## Limits
+
+A query may be at most 4096 bytes, contain at most 256 predicates, and nest at most 32 levels deep.
+
+## Operator support
+
+Both backends accept the same query language, except for these operators:
+
+| Operator | PostgreSQL | OpenSearch |
+|---|---|---|
+| Fuzzy terms (`~`) | Rejected with 422 (`fuzzy queries require the OpenSearch backend`) | Supported |
+| Phrase proximity (`"a b"~n`) | Rejected with 422 (`phrase proximity requires the OpenSearch backend`) | Supported |
+
+## Fields
+
+### `samples`
+
+| Field | Type | Facet | Description |
+|-------|------|-------|-------------|
+| `id` | integer | No | Sample ID |
+| `sha256`, `sha1`, `md5`, `sha512` | keyword, lowercased | No | Hashes |
+| `ssdeep` | keyword | No | ssdeep fuzzy hash (`blocksize:hash1:hash2`), case-sensitive. Quote the value: `ssdeep:"3:aaX8v:aV"` |
+| `size` | integer | No | Size in bytes |
+| `magic` | text | No | File type description |
+| `type` | keyword | Yes | [File type](/reference/results/artifact-types) of the latest artifact with this hash, such as `executable/windows/pe32` |
+| `created` | date | No | When the sample was first stored |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | Yes | Sample verdict |
+| `score` | integer | No | Sample score |
+| `task_count` | integer | No | Number of tasks that analyzed the sample |
+| `plugin` | keyword, multi | Yes | Plugins that reported on the sample |
+| `label` | keyword, multi | No | Labels from every report on the sample |
+| `ttp` | keyword, multi, uppercased | No | MITRE ATT&CK technique IDs from every report on the sample, such as `T1055` |
+| [indicator kinds](#indicator-fields) | keyword, multi | Yes | Indicator values from every report on the sample |
+
+`label`, `ttp`, and the indicator fields combine the reports of every task on a sample, including tasks you can't see. For this reason, searching or faceting them on `samples` requires `task:all`. Without it, you get an error that points to the `results` index, where each report is checked on its own. This also applies to an administrator's API key that omits `task:all`.
+
+### `tasks`
+
+| Field | Type | Facet | Description |
+|-------|------|-------|-------------|
+| `id` | integer | No | Task ID |
+| `status` | enum: `pending`, `running`, `completed`, `failed`, `canceled` | Yes | [Task status](/reference/orchestration/tasks#task-statuses) |
+| `target` | keyword | No | Task target |
+| `platform` | enum: `windows`, `linux` | Yes | Requested platform |
+| `owner` | keyword | Yes | Task owner |
+| `tag` | keyword, multi | Yes | Task tags |
+| `created`, `completed` | date | No | When the task was created and completed |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | Yes | [Task verdict](/reference/orchestration/tasks#task-fields) |
+| `score` | integer | No | Task score |
+| `error_count`, `artifact_count` | integer | No | Number of errors and artifacts |
+| `sha256` | keyword, lowercased | No | SHA256 of the submitted sample |
+| `partial` | boolean | No | The task's results are [incomplete](/reference/orchestration/tasks#incomplete-results) |
+
+### `results`
+
+| Field | Type | Facet | Description |
+|-------|------|-------|-------------|
+| `id` | integer | No | Report ID |
+| `task_id`, `artifact_id` | integer | No | Task and [artifact](/results/artifacts) the report belongs to |
+| `sha256` | keyword, lowercased | No | SHA256 of the analyzed artifact |
+| `type` | keyword | Yes | File type of the analyzed artifact |
+| `plugin` | keyword | Yes | Plugin name |
+| `plugin_version` | keyword | No | Plugin version |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | Yes | Report classification |
+| `confidence` | enum: `low`, `medium`, `high` | Yes | Report confidence |
+| `score` | integer | No | Report score |
+| `label` | keyword, multi | Yes | Report labels |
+| `summary` | text | No | Report summary |
+| `ttp` | keyword, multi, uppercased | No | MITRE ATT&CK technique IDs |
+| `source` | enum: `static`, `dynamic` | Yes | `dynamic` for reports from a [detonation](/reference/orchestration/detonation), `static` for [host plugins](/host-plugins/overview) |
+| `created` | date | No | When the report was stored |
+| [indicator kinds](#indicator-fields) | keyword, multi | Yes | Indicator values in the report |
+
+### `indicators`
+
+An indicator is in the index once a report of a task you can see contains it. Sighting counts and verdicts are instance-wide.
+
+| Field | Type | Facet | Description |
+|-------|------|-------|-------------|
+| `id` | integer | No | Indicator ID |
+| `kind` | keyword | Yes | [Indicator kind](/reference/plugins/results#indicator-kinds), such as `network.domain` |
+| `value` | keyword | No | Canonical value: domains lowercased without a trailing dot, addresses in standard notation, hashes lowercased |
+| `verdict` | enum: `clean`, `unknown`, `suspicious`, `malicious` | Yes | Worst classification the indicator connectors gave |
+| `score` | integer | No | Highest score the indicator connectors gave |
+| `label` | keyword, multi | No | Labels of the stored answers |
+| `connector` | keyword, multi | No | Indicator connectors that know the indicator |
+| `sightings` | integer | No | Reports that contain it |
+| `first_seen`, `last_seen` | date | No | First and latest sighting |
+| `created` | date | No | When the indicator was first stored |
+
+### Indicator fields
+
+The `samples` and `results` indexes have one field per [indicator kind](/reference/plugins/results#indicator), named after the kind: `network.domain:evil.example`, `hash.sha256:<hash>`, `host.mutex:Global\\abc`.
+
+Values of these kinds are lowercased when indexed and queried, so matching ignores case: `hash.md5`, `hash.sha1`, `hash.sha256`, `hash.sha512`, `hash.tlsh`, `network.ipv6`, `network.domain`, `network.email`, `network.ja3`, `file.pe.imphash`, `file.cert.thumbprint`, `attribution.family`.
+
+All other kinds are matched exactly: `hash.ssdeep`, `network.ipv4`, `network.url`, `network.port`, `network.user_agent`, `host.mutex`, `host.registry_key`, `host.file_path`, `host.process_name`, `host.command_line`, `host.service_name`, `host.pipe_name`, `file.name`, `file.pe.pdb_path`, `file.pe.export`, `file.pe.import`, `file.cert.subject`, `file.string`, `detection.yara_rule`, `detection.av_label`, `detection.signature`, `attribution.actor`, `attribution.campaign`, `crypto.wallet`.
+
+Plugin-specific `custom.<name>` kinds are searchable as fields too (`custom.my_tag:x`). They are matched exactly and cannot be used as facets.

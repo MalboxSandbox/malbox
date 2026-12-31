@@ -298,6 +298,7 @@
                 "icon": "braces",
                 "expanded": false,
                 "pages": [
+                  "reference/api/search",
                   "GET /v1/search/capabilities",
                   "POST /v1/search/reindex",
                   "GET /v1/search/{index}",
@@ -464,6 +465,7 @@
               "reference/results/artifacts",
               "reference/results/artifact-types",
               "reference/results/identification",
+              "reference/results/query-language",
               "reference/results/search"
             ]
           },
