@@ -68,7 +68,9 @@ pub struct TaskArtifact {
     pub drop_reason: Option<DropReason>,
     /// Scheduling priority; higher runs first.
     pub priority: i64,
-    /// Time after which pending analysis of the artifact is abandoned.
+    /// Time after which pending analysis of the artifact is abandoned;
+    /// `None` while it waits for a detonation machine, which the artifact's
+    /// time budget does not count.
     pub deadline: Option<OffsetDateTime>,
     /// What canceled the artifact's analysis, if anything did.
     pub canceled_by: Option<CancelCause>,

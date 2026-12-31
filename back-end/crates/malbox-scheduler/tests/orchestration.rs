@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use malbox_config::OrchestrationConfig;
-use malbox_database::connect_and_migrate;
 use malbox_database::outcome::{
     CancelCause, DetonationEnd, DropReason, ErrorCode, SkipReason, StopReason,
 };
@@ -44,59 +43,14 @@ use malbox_scheduler::{
 };
 use malbox_utils::{BlobStore, hashing};
 use serde_json::json;
-use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
+use sqlx::PgPool;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-// ----- database -----------------------------------------------------------
-
-struct TestDb {
-    admin_url: String,
-    name: String,
-    pool: PgPool,
-}
-
-impl TestDb {
-    async fn create() -> Option<Self> {
-        let Ok(admin_url) = std::env::var("MALBOX_TEST_DATABASE_URL") else {
-            println!("skipping: MALBOX_TEST_DATABASE_URL not set");
-            return None;
-        };
-        let name = format!("malbox_test_{}", Uuid::new_v4().simple());
-        let mut admin = PgConnection::connect(&admin_url)
-            .await
-            .expect("admin connect");
-        sqlx::query(AssertSqlSafe(format!("create database \"{name}\"")))
-            .execute(&mut admin)
-            .await
-            .expect("create database");
-        admin.close().await.expect("close admin");
-        let (base, _) = admin_url.rsplit_once('/').expect("url has a database path");
-        let pool = connect_and_migrate(&format!("{base}/{name}"))
-            .await
-            .expect("connect and migrate");
-        Some(Self {
-            admin_url,
-            name,
-            pool,
-        })
-    }
-
-    async fn drop(self) {
-        self.pool.close().await;
-        let mut admin = PgConnection::connect(&self.admin_url)
-            .await
-            .expect("admin connect");
-        sqlx::query(AssertSqlSafe(format!(
-            "drop database if exists \"{}\" with (force)",
-            self.name
-        )))
-        .execute(&mut admin)
-        .await
-        .expect("drop database");
-    }
-}
+#[path = "../src/testdb.rs"]
+mod testdb;
+use testdb::TestDb;
 
 // ----- fakes ----------------------------------------------------------------
 
@@ -1699,6 +1653,66 @@ async fn artifact_deadline_cancels_jobs_with_a_reason() {
             "{analyzer}"
         );
     }
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn machine_wait_does_not_use_the_artifact_budget() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let lease = env.seed_machine().await;
+    // No free machine until the test frees one.
+    let detonation = FakeDetonationRunner::slots(lease, 0, |_| mon(vec![]));
+    let run = env
+        .start(
+            routing(vec![], vec![profile("dyn", ".*")]),
+            FakeHostRunner::new(|_, _, _| Reply::Outputs(vec![])),
+            Arc::clone(&detonation),
+        )
+        .await;
+    let budget = 2;
+    let params = SubmissionParams {
+        max_artifact_time_secs: Some(budget),
+        ..Default::default()
+    };
+    let task_id = env.submit(&run, b"MZ r", "r.exe", params).await;
+
+    // Queued for a machine, the root has no deadline.
+    let mut cleared = false;
+    for _ in 0..100 {
+        let root = &env.artifacts(task_id).await["root"];
+        if root.state == "running" && root.deadline.is_none() {
+            cleared = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(cleared, "the queued root kept its deadline");
+    // Past the budget and at least one deadline sweep.
+    tokio::time::sleep(Duration::from_secs(budget + 6)).await;
+    let root = &env.artifacts(task_id).await["root"];
+    assert_eq!(root.state, "running");
+    assert_eq!(root.deadline, None);
+    assert_eq!(env.jobs(task_id).await[0].state, "ready");
+
+    let freed = time::OffsetDateTime::now_utc();
+    *detonation.free.lock().unwrap() = 1;
+    let task = env.wait_terminal(task_id).await;
+
+    assert_eq!(task.status, TaskState::Completed);
+    assert!(!task.partial);
+    let root = &env.artifacts(task_id).await["root"];
+    assert_eq!(root.state, "done");
+    assert_eq!(root.canceled_by, None);
+    let deadline = root.deadline.expect("a fresh deadline at dispatch");
+    assert!(
+        deadline >= freed + time::Duration::seconds(i64::try_from(budget).unwrap()),
+        "deadline {deadline} not renewed at dispatch (freed at {freed})"
+    );
+    let jobs = env.jobs(task_id).await;
+    assert_eq!(jobs[0].state, "completed");
+    assert_eq!(detonation.runs(), vec!["r.exe"]);
     env.finish(run).await;
 }
 

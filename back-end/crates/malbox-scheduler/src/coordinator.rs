@@ -33,6 +33,8 @@ pub(crate) enum Command {
     Control(i32, ControlCmd, oneshot::Sender<Result<(), ControlError>>),
     JobFinished(i32, JobFinished),
     JobRetrying(i32, i64),
+    /// A detonation got its machine and is about to boot it.
+    JobStarted(i32, i64),
     /// An actor finished its task. `leftover` holds events it never read.
     ActorExited {
         task_id: i32,
@@ -204,6 +206,12 @@ impl Coordinator {
                     let _ = tx.send(ActorEvent::JobRetrying { job_id });
                 }
             }
+            Command::JobStarted(task_id, job_id) => {
+                // A respawned actor reads the started job from the database.
+                if let Some((_, tx)) = self.actors.get(&task_id) {
+                    let _ = tx.send(ActorEvent::JobStarted { job_id });
+                }
+            }
             Command::ActorExited {
                 task_id,
                 generation,
@@ -299,7 +307,9 @@ impl Coordinator {
                         "late job result for finished task dropped"
                     );
                 }
-                ActorEvent::JobRetrying { .. } | ActorEvent::Tick => {}
+                ActorEvent::JobRetrying { .. }
+                | ActorEvent::JobStarted { .. }
+                | ActorEvent::Tick => {}
             }
             return;
         }
@@ -309,7 +319,7 @@ impl Coordinator {
                 let tx = self.spawn(task_id);
                 let _ = tx.send(event);
             }
-            ActorEvent::JobRetrying { .. } | ActorEvent::Tick => {}
+            ActorEvent::JobRetrying { .. } | ActorEvent::JobStarted { .. } | ActorEvent::Tick => {}
         }
     }
 }

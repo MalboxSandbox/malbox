@@ -55,6 +55,8 @@ mod runner;
 mod running;
 mod session;
 mod submission;
+#[cfg(test)]
+mod testdb;
 mod verdict;
 
 pub use error::{Result, SchedulerError};

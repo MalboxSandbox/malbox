@@ -17,6 +17,7 @@ use tracing::{info, warn};
 use super::{FinishedRun, fail_job, finish_job, load_job_inputs};
 use crate::Shared;
 use crate::companions::{self, CompanionLimits};
+use crate::coordinator::Command;
 use crate::jobctx::{TaskGraph, build_job_config_with};
 use crate::live::{LiveEvent, ProgressReporter};
 use crate::package;
@@ -81,6 +82,10 @@ pub(crate) async fn run(
                     match jobs::claim_job_by_id(&shared.core.db, job.id).await {
                         Ok(Some(job)) => {
                             shared.live.publish(LiveEvent::job(&job));
+                            // Its artifact's time budget starts now.
+                            let _ = shared
+                                .commands
+                                .send(Command::JobStarted(job.task_id, job.id));
                             if let Err(e) = jobs::set_job_machine(
                                 &shared.core.db,
                                 job.id,

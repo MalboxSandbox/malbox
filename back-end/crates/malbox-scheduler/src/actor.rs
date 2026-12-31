@@ -75,7 +75,13 @@ pub(crate) fn skip_message(reason: SkipReason) -> &'static str {
 
 pub(crate) enum ActorEvent {
     JobFinished(JobFinished),
-    JobRetrying { job_id: i64 },
+    JobRetrying {
+        job_id: i64,
+    },
+    /// A detonation claimed its machine.
+    JobStarted {
+        job_id: i64,
+    },
     Control(ControlCmd, oneshot::Sender<Result<(), ControlError>>),
     Tick,
 }
@@ -465,6 +471,20 @@ impl TaskActor {
         }
     }
 
+    /// [`refresh_job`](Self::refresh_job) unless the job has ended: until
+    /// [`ActorEvent::JobFinished`] brings its files, the task must not look
+    /// finished.
+    async fn refresh_open_job(&mut self, job_id: i64) -> Result<Option<i64>> {
+        match jobs::fetch_job(&self.shared.core.db, job_id).await? {
+            Some(j) if j.task_id == self.task.id && !j.is_terminal() => {
+                let artifact_id = j.artifact_id;
+                self.put_job(j);
+                Ok(Some(artifact_id))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Pull a job's edges and their child artifacts into memory.
     async fn absorb_job_edges(&mut self, job_id: i64) -> Result<()> {
         for (edge, mut child) in
@@ -501,6 +521,51 @@ impl TaskActor {
 
     fn artifact_deadline(&self) -> OffsetDateTime {
         secs_from_now(self.limits.max_artifact_time_secs)
+    }
+
+    async fn set_deadline(&mut self, id: i64, deadline: Option<OffsetDateTime>) -> Result<()> {
+        artifacts::set_artifact_deadline(&self.shared.core.db, id, deadline).await?;
+        if let Some(a) = self.artifacts.get_mut(&id) {
+            a.deadline = deadline;
+        }
+        self.publish_artifact(id);
+        Ok(())
+    }
+
+    /// Whether a detonation waiting for a machine holds up the artifact:
+    /// every open job of its current stage is a released detonation.
+    fn awaits_machine(&self, id: i64) -> bool {
+        let open = || {
+            self.jobs_of(id)
+                .filter(|j| !is_final(j) && !j.is_terminal())
+        };
+        let Some(current) = open().map(stage_of).min() else {
+            return false;
+        };
+        open()
+            .filter(|j| stage_of(j) == current)
+            .all(|j| j.kind == "detonation" && j.state == "ready")
+    }
+
+    /// Time waiting for a detonation machine does not count against the
+    /// artifact's budget: clear the deadline of a running artifact while
+    /// [`awaits_machine`](Self::awaits_machine), and give it a fresh one once
+    /// the wait ends without the detonation starting (a started detonation
+    /// renews it on [`ActorEvent::JobStarted`]). The task deadline still
+    /// applies throughout.
+    async fn sync_deadline(&mut self, id: i64) -> Result<()> {
+        let Some(art) = self.artifacts.get(&id) else {
+            return Ok(());
+        };
+        if art.state != "running" {
+            return Ok(());
+        }
+        let deadline = match (self.awaits_machine(id), art.deadline) {
+            (true, Some(_)) => None,
+            (false, None) => Some(self.artifact_deadline()),
+            _ => return Ok(()),
+        };
+        self.set_deadline(id, deadline).await
     }
 
     /// Re-open a finished artifact (rerun / rescan) with a fresh deadline.
@@ -1136,6 +1201,7 @@ impl TaskActor {
             }
             if let Some(id) = self.dirty.pop_first() {
                 self.progress_one(id).await?;
+                self.sync_deadline(id).await?;
                 continue;
             }
             return Ok(());
@@ -1352,6 +1418,26 @@ impl TaskActor {
             ActorEvent::JobRetrying { job_id } => {
                 debug!(task_id = self.task.id, job_id, "job retrying");
                 self.last_event = Instant::now();
+                // A retried detonation waits for a machine again.
+                match self.refresh_open_job(job_id).await? {
+                    Some(artifact_id) => self.sync_deadline(artifact_id).await,
+                    None => Ok(()),
+                }
+            }
+            ActorEvent::JobStarted { job_id } => {
+                self.last_event = Instant::now();
+                let Some(artifact_id) = self.refresh_open_job(job_id).await? else {
+                    return Ok(());
+                };
+                // The artifact's budget restarts with its detonation.
+                if self
+                    .artifacts
+                    .get(&artifact_id)
+                    .is_some_and(|a| a.state == "running")
+                {
+                    let deadline = self.artifact_deadline();
+                    self.set_deadline(artifact_id, Some(deadline)).await?;
+                }
                 Ok(())
             }
             ActorEvent::Control(cmd, reply) => {
@@ -1883,3 +1969,6 @@ impl TaskActor {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
