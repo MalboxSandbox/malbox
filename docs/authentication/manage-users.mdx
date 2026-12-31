@@ -1,0 +1,83 @@
+---
+title: "Manage users"
+"og:title": "Malbox - Manage users"
+description: "Create Malbox accounts, change roles, reset passwords, disable users, and approve self-registration requests in the web UI or with the malbox CLI."
+icon: "user-cog"
+keywords: ["manage users", "create user", "user accounts", "roles", "reset password", "self-registration"]
+---
+
+Prerequisite: sign in with an account that holds `user:manage` (the `admin` role).
+
+You manage accounts in **Settings → Users** in the web UI. The [`malbox user`](/reference/cli/malbox#user) commands do the same from a terminal.
+
+## Create an account
+
+<Steps>
+  <Step title="Create the account">
+    Open **Settings → Users** and select **Create user**. Enter a username, an optional display name, a temporary password and roles. Then select **Create**. You can also use [`malbox user create`](/reference/cli/malbox#user-create).
+
+    The reference lists the [username and password rules](/reference/configuration/auth#manage-users) and [what each role grants](/reference/configuration/auth#roles-and-permissions).
+  </Step>
+  <Step title="Complete the first sign-in">
+    Give the user their temporary password through a secure channel. The user must replace it at their first browser sign-in before they access analyses or create API keys.
+  </Step>
+</Steps>
+
+<Check>
+After the user replaces the password, their state in **Settings → Users** changes from `new password` to `active`.
+</Check>
+
+## Change or disable an account
+
+Use the user's row in **Settings → Users**:
+
+- **Edit roles** changes the user's roles.
+- **Reset password** sets a new temporary password.
+- **Disable** blocks the account, and **Enable** restores it.
+
+See the [account rules](/reference/configuration/auth#manage-users) for when these changes apply.
+
+<Warning>
+An administrator's password reset ends all of the user's sessions and revokes all their API keys. The user must change the temporary password at the next sign-in and create replacement keys for their scripts.
+</Warning>
+
+## Let people request accounts
+
+By default, only administrators create accounts. With self-registration, anyone who reaches the daemon can request one.
+
+<Steps>
+  <Step title="Enable self-registration">
+    Set `allow_registration` in the [`[auth]` section](/reference/configuration/auth#auth) of `malbox.toml`:
+
+    ```toml
+    [auth]
+    allow_registration = true
+    ```
+  </Step>
+  <Step title="Restart the daemon">
+    Restart the daemon to apply the setting. People can then request an account on the **Sign up** page (`/auth/register`).
+  </Step>
+</Steps>
+
+<Check>
+After someone submits the **Sign up** form, the page shows **Request sent**.
+</Check>
+
+## Approve or reject requests
+
+<Steps>
+  <Step title="Review the request">
+    Open **Settings → Users**. Pending requests appear under **Pending registrations** with their username, display name and request time.
+  </Step>
+  <Step title="Approve or reject it">
+    To approve the request, select the roles to grant (`viewer` is preselected). Then select **Approve**.
+
+    To discard the request, select **Reject**.
+  </Step>
+</Steps>
+
+<Check>
+The request disappears from **Pending registrations**. If you approved it, the new account appears in the user list.
+</Check>
+
+See [Self-registration](/reference/configuration/auth#self-registration) in the reference for the limits and status codes.

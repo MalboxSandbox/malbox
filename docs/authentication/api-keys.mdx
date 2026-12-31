@@ -11,33 +11,45 @@ Scripts and integrations can't sign in through a browser, so they use an **API k
 
 ## Create a key
 
+Prerequisite: sign in to the web UI and complete any required password change.
+
 <Steps>
   <Step title="Open Automation">
-    Sign in to the web UI and open the **Automation** page. Then select **Create key**.
+    Open the **Automation** page and select **Create key**. Enter a name of 1 to 64 characters, unique among your existing keys.
   </Step>
   <Step title="Limit what it can do">
-    Give the key a name. Restrict it to the permissions the script actually needs. For example, a script that submits samples and reads their results only needs `task:create` and `task:read`.
+    Select **Restrict this key to selected permissions**. Then choose only the permissions that the script needs. To grant all your permissions, leave the restriction unchecked. If you select the restriction without any permissions, the key grants none.
+
+    For a script that submits samples and reads their results, select `task:create` and `task:read`. Add `artifact:download` only if it needs file contents.
   </Step>
-  <Step title="Copy the token">
-    Optionally set an expiry, then select **Create**. Copy the token right away: Malbox shows it only once.
+  <Step title="Set an expiry and copy the token">
+    Set **Expires in (days)** to 1 through 3650, or leave it empty for no expiry. Select **Create**. Copy the token immediately, because Malbox shows it only once. Store it in your script's secret store or a private token file.
   </Step>
 </Steps>
 
+<Check>
+The **Automation** page lists the new key with its permissions and expiry.
+</Check>
+
 ## Use a key
 
-Send the token in the `Authorization` header:
+Send the token in the `Authorization` header as `Bearer <token>`. For example, with your key in `MALBOX_TOKEN`:
 
 ```bash
-curl -H "Authorization: Bearer $MALBOX_TOKEN" http://127.0.0.1:8080/v1/tasks
+curl -H "Authorization: Bearer $MALBOX_TOKEN" http://127.0.0.1:8080/v1/auth/me
 ```
 
-The CLI reads its key from `MALBOX_TOKEN` or from the key file the daemon created on first start. Run `malbox auth whoami` to check which account it uses.
+<Check>
+The response identifies the account, the credential (`api_key`) and the key's effective `permissions`.
+</Check>
+
+The CLI reads its key from `MALBOX_TOKEN` or from the key file the daemon created on first start. Run [`malbox auth whoami`](/reference/cli/malbox#auth) to check which account and roles it uses.
 
 ## Keep keys safe
 
 - Treat a key like a password, and keep it out of source code.
 - Use one key per script, so you can revoke one without breaking the others.
-- Revoke keys you no longer need on the **Automation** page.
+- Revoke keys you no longer need with **Revoke** on the **Automation** page. Clients that use a revoked key must switch to a new key.
 
 If an administrator resets your password, all your keys are revoked, and you need to create new ones.
 

@@ -68,42 +68,19 @@ Any authenticated user can read machines, images, snapshots, plugins, identifica
 
 ## Manage users
 
-Prerequisite: sign in with `user:manage` (the `admin` role).
+To create, change or disable accounts, see [Manage users](/authentication/manage-users). These rules apply to every account:
 
-<Steps>
-  <Step title="Create an account">
-    Open **Settings → Users** and select **Create user**. Enter a username, an optional display name, a temporary password and roles. You can also use [`malbox user create`](/reference/cli/malbox#user-create).
-
-    Usernames are 2 to 32 characters of lowercase letters, digits, `.`, `_` and `-`. They start with a letter or digit and cannot be changed. Passwords must be 12 to 128 characters.
-  </Step>
-  <Step title="Complete the first sign-in">
-    Give the user their temporary password through a secure channel. The user must replace it at their first browser sign-in before they access analyses or create API keys.
-  </Step>
-  <Step title="Maintain access">
-    Use the user's row in **Settings → Users** to change roles, reset their password, or disable or enable the account. Role changes apply to subsequent requests, including requests made with existing API keys.
-  </Step>
-</Steps>
-
-Users are disabled, never deleted. Disabling an account ends its browser sessions immediately. The last enabled `admin` cannot be disabled or demoted.
-
-<Warning>
-An administrator's password reset ends all of the user's sessions and revokes all their API keys. The user must change the temporary password at the next sign-in and create replacement keys for their scripts.
-</Warning>
+- Usernames are 2 to 32 characters of lowercase letters, digits, `.`, `_` and `-`. They start with a letter or digit and cannot be changed.
+- Passwords must be 12 to 128 characters.
+- Role changes apply to subsequent requests, including requests made with existing API keys.
+- Users are disabled, never deleted. Disabling an account ends its browser sessions immediately.
+- The last enabled `admin` cannot be disabled or demoted.
 
 ## Self-registration
 
-With `allow_registration = true` in `[auth]`, the **Sign up** page of the web UI (`/auth/register`) lets anyone who reaches the daemon request an account. A request holds a username, a display name and the password the requester chose. It grants nothing until an administrator approves it. Until then, the username cannot sign in.
+With `allow_registration = true` in `[auth]`, the **Sign up** page of the web UI (`/auth/register`) lets anyone who reaches the daemon request an account. A request holds a username, a display name and the password the requester chose. It grants nothing until an administrator approves it. Until then, the username cannot sign in. To enable self-registration and to approve or reject requests, see [Manage users](/authentication/manage-users#let-people-request-accounts).
 
-Prerequisite: sign in with `user:manage` (the `admin` role).
-
-<Steps>
-  <Step title="Review the request">
-    Open **Settings → Users**. Pending requests appear under **Pending registrations** with their username, display name and request time.
-  </Step>
-  <Step title="Approve or reject it">
-    Select the roles to grant (`viewer` is preselected), then select **Approve**. The account is created with those roles and the requester's own password, so it signs in without a password change. To discard the request, select **Reject**. The username then becomes available again.
-  </Step>
-</Steps>
+An approved account is created with the granted roles and the requester's own password, so it signs in without a password change. After a rejection, the username becomes available again.
 
 At most 100 requests can be pending. Further requests answer `503` until an administrator approves or rejects some. A username that belongs to an account or a pending request answers `409`, so the sign-up page reveals which usernames exist. While `allow_registration` is `false` (the default), registration answers `403` and only administrators create accounts.
 
@@ -149,34 +126,12 @@ After five failed logins for a username from one client address, further attempt
 
 ## API keys
 
-A key acts as you. You can restrict it to some of your permissions and give it an expiry. Prerequisite: sign in to the web UI and complete any required password change.
-
-<Steps>
-  <Step title="Create a key">
-    Open **Automation** and select **Create key**. Enter a name of 1 to 64 characters, unique among your existing keys.
-  </Step>
-  <Step title="Limit its access">
-    Select **Restrict this key to selected permissions** and choose only what the client needs. Leave the restriction unchecked to grant all your permissions. Selecting the restriction without any permissions grants none.
-
-    For a client that submits samples and reads their results, select `task:create` and `task:read`. Add `artifact:download` only if it needs file contents.
-  </Step>
-  <Step title="Set an expiry and copy the token">
-    Set **Expires in (days)** to 1 through 3650, or leave it empty for no expiry. Select **Create**. Copy the token, because it is shown only once. Store it in your client's secret store or a private token file.
-  </Step>
-</Steps>
-
-Send the token in `Authorization: Bearer <token>`. For example, with your key in `MALBOX_TOKEN`:
-
-```bash
-curl -H "Authorization: Bearer $MALBOX_TOKEN" http://127.0.0.1:8080/v1/auth/me
-```
-
-The response identifies the account, the credential (`api_key`) and the key's effective `permissions`. To inspect the account and roles from the CLI, run [`malbox auth whoami`](/reference/cli/malbox#auth).
+To create, use or revoke a key, see [Create and use API keys](/authentication/api-keys). These rules apply to every key:
 
 - A key never holds more than its owner: its effective permissions are the intersection of its restrictions and your current roles. Removing a role removes those permissions from existing keys too.
 - A key without `task:all` sees only your tasks and instance-visible tasks, even if your account has the `admin` role.
 - A key cannot manage your own API keys or browser sessions, or change your own password. Those actions need a browser session. A key with `user:manage` can administer users and revoke their credentials through the [user API](/reference/api/users/list-users).
-- Expired or revoked keys, and keys of a disabled user, stop working. Use **Revoke** on **Automation** to revoke a key. Clients that use it must switch to a new key.
+- Expired or revoked keys, and keys of a disabled user, stop working.
 - A Bearer token takes precedence over a session cookie. An invalid Bearer token answers `401` even if the request also carries a valid session cookie.
 
 ## Audit log

@@ -31,7 +31,7 @@ Every endpoint except `GET /healthz`, `GET /openapi.json`, `POST /v1/auth/login`
     curl -H "Authorization: Bearer $MALBOX_TOKEN" http://localhost:8080/v1/auth/me
     ```
 
-    Create keys on the **Automation** page of the web UI. A key acts as you and holds at most your permissions. You can restrict it further and give it an expiry. See [API keys](/reference/configuration/auth#api-keys).
+    Create keys on the **Automation** page of the web UI. A key acts as you and holds at most your permissions. You can restrict it further and give it an expiry. See [Create and use API keys](/authentication/api-keys).
   </Tab>
   <Tab title="Browser session">
     The web UI signs in with `POST /v1/auth/login` and receives a session cookie. Cookie-authenticated writes must come from the API's own origin: the browser sends `Sec-Fetch-Site: same-origin`, or an `Origin` that matches `Host`. Allowing an origin in [`cors_origins`](/reference/configuration/http#cors) does not enable sessions from it.

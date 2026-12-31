@@ -100,6 +100,7 @@
             "icon": "lock",
             "pages": [
               "authentication/overview",
+              "authentication/manage-users",
               "authentication/api-keys",
               "authentication/task-visibility"
             ]

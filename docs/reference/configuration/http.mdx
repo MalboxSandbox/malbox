@@ -47,7 +47,7 @@ key_path = "/etc/malbox/tls/privkey.pem"
 
 With an empty `cors_origins` list, the daemon sends no CORS headers. Only pages served from the API's own origin (such as the web UI served from `web_dir`) can then call it. List an origin when the web UI runs elsewhere, for example the Vite dev server. Every entry must be a valid origin. Otherwise, the daemon refuses to start.
 
-Pages on another origin cannot use a login session. They authenticate with an [API key](/reference/configuration/auth#api-keys).
+Pages on another origin cannot use a login session. They authenticate with an [API key](/authentication/api-keys).
 
 ### Upload size
 
