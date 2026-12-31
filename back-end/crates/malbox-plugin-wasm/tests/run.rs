@@ -8,6 +8,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
+use malbox_plugin_core::failure::FailureCode;
 use malbox_plugin_core::job_config;
 use malbox_plugin_core::manifest::{ConnectorConfig, RateLimit};
 use malbox_plugin_core::report::{
@@ -64,6 +65,10 @@ static PROBE: LazyLock<PathBuf> =
 /// The connector probe component, built once per test process.
 static CONNECTOR_PROBE: LazyLock<PathBuf> =
     LazyLock::new(|| build_fixture("connector-probe", "malbox_connector_probe.wasm"));
+
+/// The plugin API 3.0 component, built once per test process.
+static LEGACY_PROBE: LazyLock<PathBuf> =
+    LazyLock::new(|| build_fixture("legacy-probe", "malbox_legacy_probe.wasm"));
 
 /// A runtime with its own cache and secrets, the probe's `key` secret set.
 struct Env {
@@ -314,7 +319,7 @@ async fn task_connector_without_reader_fails() {
     let env = Env::new();
     let connector = env.load_connector(ConnectorConfig::Task {}).await;
     match connector.run(task_request(&env, None)).await {
-        Err(RunError::Failed(message)) => assert!(
+        Err(RunError::Failed(_, message)) => assert!(
             message.contains("only available to task connectors"),
             "{message}"
         ),
@@ -443,10 +448,91 @@ async fn failures_map_to_run_errors() {
         }
         other => panic!("expected transient, got {other:?}"),
     }
-    match run(&env, &probe, json!({"mode": "fail"}), None).await {
-        Err(RunError::Failed(message)) => assert_eq!(message, "probe failed"),
+    for (params, code, message) in [
+        (
+            json!({"mode": "fail"}),
+            FailureCode::PluginError,
+            "probe failed",
+        ),
+        (
+            json!({"mode": "fail-coded"}),
+            FailureCode::ToolFailed,
+            "probe tool failed",
+        ),
+        (
+            json!({"mode": "fail-after-recovery"}),
+            FailureCode::PluginError,
+            "probe failed",
+        ),
+        (
+            json!({}),
+            FailureCode::Configuration,
+            "invalid parameters: missing field `mode`",
+        ),
+    ] {
+        assert_failed(run(&env, &probe, params, None).await, code, message);
+    }
+}
+
+/// `result` is a failure with `code` whose message starts with `message`.
+fn assert_failed(result: Result<Vec<Output>, RunError>, code: FailureCode, message: &str) {
+    match result {
+        Err(RunError::Failed(got, text)) => {
+            assert_eq!(got, code, "{text}");
+            assert!(text.starts_with(message), "{text}");
+        }
         other => panic!("expected failed, got {other:?}"),
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unset_secret_or_missing_egress_is_a_configuration_failure() {
+    if !enabled() {
+        return;
+    }
+    let env = Env::new();
+    let params = json!({"mode": "http-fail", "url": "https://api.example/"});
+    let configure = |g: &mut Grants| {
+        api_egress(g);
+        g.secrets.push("unset".to_owned());
+    };
+    let probe = env.load(configure).await;
+    assert_failed(
+        run(&env, &probe, params.clone(), None).await,
+        FailureCode::Configuration,
+        "secret unset is not set",
+    );
+    let probe = env.load(|_| {}).await;
+    assert_failed(
+        run(&env, &probe, params, None).await,
+        FailureCode::Configuration,
+        "no egress granted",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_component_built_against_api_3_0_still_runs() {
+    if !enabled() {
+        return;
+    }
+    let env = Env::new();
+    let legacy = env
+        .load(|g| {
+            g.component.clone_from(&LEGACY_PROBE);
+            api_egress(g);
+            g.secrets.push("unset".to_owned());
+        })
+        .await;
+    assert_failed(
+        run(&env, &legacy, json!({"mode": "own"}), None).await,
+        FailureCode::PluginError,
+        "legacy failed",
+    );
+    assert_failed(
+        run(&env, &legacy, json!({}), None).await,
+        FailureCode::Configuration,
+        "secret unset is not set",
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -476,7 +562,10 @@ async fn memory_limit_traps_the_guest_only() {
     let env = Env::new();
     let probe = env.load(|g| g.memory_mb = 64).await;
     match run(&env, &probe, json!({"mode": "alloc"}), None).await {
-        Err(RunError::Failed(message)) => assert!(message.contains("trapped"), "{message}"),
+        Err(RunError::Failed(code, message)) => {
+            assert_eq!(code, FailureCode::ResourceLimit, "{message}");
+            assert!(message.contains("trapped"), "{message}");
+        }
         other => panic!("expected a trap, got {other:?}"),
     }
     let outputs = run(&env, &probe, json!({"mode": "report"}), None)

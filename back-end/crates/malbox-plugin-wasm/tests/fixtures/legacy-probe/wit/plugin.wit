@@ -1,0 +1,57 @@
+// The parts of plugin API 3.0's `malbox:plugin` this fixture uses. Frozen:
+// never update it along with `crates/malbox-wasm-sdk/wit/plugin.wit`.
+package malbox:plugin@1.0.0;
+
+interface types {
+  record artifact {
+    sha256: string,
+    kind: string,
+    name: string,
+    depth: u32,
+    size: u64,
+  }
+
+  record job {
+    task-id: s32,
+    job-id: s64,
+    artifact: artifact,
+    params: string,
+    indicators: string,
+    state: option<string>,
+  }
+
+  record deferral {
+    state: string,
+    after-secs: u32,
+  }
+
+  record retry {
+    after-secs: u32,
+    reason: string,
+  }
+
+  variant outcome {
+    report(string),
+    nothing,
+    deferred(deferral),
+  }
+
+  variant failure {
+    transient(retry),
+    failed(string),
+  }
+}
+
+interface host {
+  record header { name: string, value: string }
+  record request { method: string, url: string, headers: list<header>, body: option<list<u8>> }
+  record response { status: u16, headers: list<header>, body: list<u8> }
+  variant http-error { denied(string), network(string), quota(u32) }
+  http: func(req: request) -> result<response, http-error>;
+}
+
+world plugin {
+  import host;
+  use types.{job, outcome, failure};
+  export run: func(job: job) -> result<outcome, failure>;
+}

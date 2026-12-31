@@ -25,6 +25,7 @@ use std::time::Duration;
 pub use component::Component;
 use malbox_plugin_core::artifact::ArtifactMeta;
 use malbox_plugin_core::data::parse_egress;
+use malbox_plugin_core::failure::FailureCode;
 use malbox_plugin_core::manifest::{
     ConnectorConfig, DEFAULT_WASM_MEMORY_MB, PluginManifest, RateLimit, parse_rate,
 };
@@ -213,9 +214,10 @@ pub enum RunError {
         /// Why, as the plugin reported it (secrets redacted).
         reason: String,
     },
-    /// The plugin failed or trapped; the string says why.
-    #[error("{0}")]
-    Failed(String),
+    /// The plugin failed or trapped: which kind of failure it is, and what
+    /// went wrong (secrets redacted).
+    #[error("{1}")]
+    Failed(FailureCode, String),
     /// The plugin broke a host rule, e.g. an output limit.
     #[error("{0}")]
     Violation(String),

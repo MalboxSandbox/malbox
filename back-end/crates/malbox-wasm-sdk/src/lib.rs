@@ -52,6 +52,7 @@ pub mod sample;
 pub use bindings::Guest as Plugin;
 pub use bindings::export_plugin;
 pub use bindings::malbox::plugin::types::{Artifact, Deferral, Failure, Job, Outcome, Retry};
+pub use malbox_plugin_core::failure::FailureCode;
 pub use malbox_plugin_core::report;
 pub use wit_bindgen;
 
@@ -86,6 +87,22 @@ impl Outcome {
 }
 
 impl Failure {
+    /// Fail the job with `message`, recording why as `code`. A
+    /// [`Failure::Failed`] built without this is a
+    /// [`FailureCode::PluginError`].
+    ///
+    /// The code belongs to the latest failure made this way and to its exact
+    /// message: a changed message, or a later failure, loses it. Needs
+    /// `api = "3.7"` in `plugin.toml`.
+    pub fn failed(code: FailureCode, message: impl Into<String>) -> Self {
+        let message = message.into();
+        // Only a component has a host; unit tests of a plugin run natively.
+        if cfg!(target_family = "wasm") {
+            bindings::malbox::plugin::host::failure_code(code.as_str(), &message);
+        }
+        Self::Failed(message)
+    }
+
     /// Retry the job after `after_secs` (0 = scheduler default, at most one
     /// day) because of `reason`, without consuming an attempt.
     pub fn retry(after_secs: u32, reason: impl Into<String>) -> Self {
@@ -96,16 +113,26 @@ impl Failure {
     }
 }
 
+/// Deserialize the parameters JSON of a job.
+fn parse_params<T: DeserializeOwned>(params: &str) -> Result<T, Failure> {
+    serde_json::from_str(params).map_err(|e| {
+        Failure::failed(
+            FailureCode::Configuration,
+            format!("invalid parameters: {e}"),
+        )
+    })
+}
+
 impl Job {
     /// The job's parameters: the manifest's `[parameters]` overlaid with the
     /// submission's.
     ///
     /// # Errors
     ///
-    /// [`Failure::Failed`] when they do not deserialize into `T`.
+    /// [`FailureCode::Configuration`] when they do not deserialize into `T`,
+    /// e.g. because a required one is not set.
     pub fn params<T: DeserializeOwned>(&self) -> Result<T, Failure> {
-        serde_json::from_str(&self.params)
-            .map_err(|e| Failure::Failed(format!("invalid parameters: {e}")))
+        parse_params(&self.params)
     }
 
     /// The state the previous run of this job deferred with, if any.

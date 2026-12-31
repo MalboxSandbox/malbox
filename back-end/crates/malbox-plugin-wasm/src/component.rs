@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use malbox_plugin_core::failure::FailureCode;
 use malbox_plugin_core::job_config;
 use malbox_plugin_core::manifest::ConnectorConfig;
 use malbox_plugin_core::{
@@ -17,7 +18,7 @@ use crate::bindings::connector::malbox::plugin::connector_types::{
     CompletedTask, Context, Event, IndicatorBatch, Outcome,
 };
 use crate::bindings::malbox::plugin::types::{self, Artifact, Failure, Job};
-use crate::host::{RunLimits, RunState, State};
+use crate::host::{LimitReached, RunLimits, RunState, State};
 use crate::http::Secrets;
 use crate::runtime::Shared;
 use crate::{Grants, Output, RunError, RunRequest};
@@ -120,7 +121,9 @@ impl Component {
         let inner = Arc::clone(&self.inner);
         tokio::task::spawn_blocking(move || inner.run_blocking(req, &cancel, handle))
             .await
-            .map_err(|e| RunError::Failed(format!("wasm worker failed: {e}")))?
+            .map_err(|e| {
+                RunError::Failed(FailureCode::PluginError, format!("wasm worker failed: {e}"))
+            })?
     }
 }
 
@@ -170,6 +173,7 @@ impl Inner {
             total_bytes: 0,
             analysed: 0,
             log_lines: 0,
+            failure: None,
         };
         let mut store = Store::new(&self.engine, State::new(limits, run));
         store.limiter(|state| &mut state.limits);
@@ -206,14 +210,21 @@ impl Inner {
                 reason: run.secrets.redact(&retry.reason),
             }),
             Ok(Err(Failure::Failed(message))) => {
-                Err(RunError::Failed(run.secrets.redact(&message)))
+                let code = run.failure_code(&message);
+                Err(RunError::Failed(code, run.secrets.redact(&message)))
             }
             Err(e) if matches!(e.downcast_ref::<Trap>(), Some(Trap::Interrupt)) => {
                 Err(RunError::Timeout)
             }
-            Err(e) => Err(RunError::Failed(
-                run.secrets.redact(&format!("component trapped: {e:#}")),
-            )),
+            Err(e) => {
+                let code = if e.is::<LimitReached>() {
+                    FailureCode::ResourceLimit
+                } else {
+                    FailureCode::PluginError
+                };
+                let message = run.secrets.redact(&format!("component trapped: {e:#}"));
+                Err(RunError::Failed(code, message))
+            }
         }
     }
 }
@@ -366,7 +377,9 @@ fn outputs(
                 "state": deferral.state,
                 "after_secs": after_secs,
             }))
-            .map_err(|e| RunError::Failed(format!("encoding deferral: {e}")))?;
+            .map_err(|e| {
+                RunError::Failed(FailureCode::PluginError, format!("encoding deferral: {e}"))
+            })?;
             Ok(vec![Output {
                 name: DEFER_RESULT_NAME.to_owned(),
                 data,

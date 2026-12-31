@@ -344,7 +344,7 @@ fn run_error(e: &RunError, timeout: Duration) -> String {
         RunError::Transient { after, reason } => {
             format!("transient: retry in {}s: {reason}", after.as_secs())
         }
-        RunError::Failed(message) => format!("failed: {message}"),
+        RunError::Failed(_, message) => format!("failed: {message}"),
         RunError::Timeout => format!("timed out after {}s", timeout.as_secs()),
         RunError::Violation(message) => format!("violation: {message}"),
         other => other.to_string(),

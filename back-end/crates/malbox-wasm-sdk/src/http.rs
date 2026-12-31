@@ -10,8 +10,8 @@ use std::hash::{BuildHasher as _, Hasher as _};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::Failure;
 use crate::bindings::malbox::plugin::host::{self, Header, HttpError};
+use crate::{Failure, FailureCode};
 
 /// Seconds to wait after a 429 or 5xx response without `Retry-After`.
 const DEFAULT_RETRY_SECS: u32 = 60;
@@ -267,7 +267,9 @@ impl Response {
     /// # Errors
     ///
     /// [`Failure::Transient`] for 429 and 5xx (waiting `Retry-After` seconds,
-    /// at most a day, else 60), [`Failure::Failed`] for other 4xx.
+    /// at most a day, else 60), [`Failure::Failed`] for other 4xx, with code
+    /// [`FailureCode::Configuration`] for 401 and 403 (a missing or refused
+    /// credential).
     pub fn raise_for_status(self) -> Result<Self, Failure> {
         match self.status() {
             status @ (429 | 500..=599) => {
@@ -278,10 +280,14 @@ impl Response {
                     .min(MAX_RETRY_SECS);
                 Err(Failure::retry(wait, format!("HTTP {status}")))
             }
-            status @ 400..=499 => Err(Failure::Failed(format!(
-                "HTTP {status}: {}",
-                self.text().chars().take(256).collect::<String>()
-            ))),
+            status @ 400..=499 => {
+                let body: String = self.text().chars().take(256).collect();
+                let message = format!("HTTP {status}: {body}");
+                Err(match status {
+                    401 | 403 => Failure::failed(FailureCode::Configuration, message),
+                    _ => Failure::Failed(message),
+                })
+            }
             _ => Ok(self),
         }
     }

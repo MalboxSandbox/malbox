@@ -4,7 +4,7 @@
 use malbox_wasm_sdk::artifact::{self, Disposition, Relation};
 use malbox_wasm_sdk::http::Request;
 use malbox_wasm_sdk::report::ReportBuilder;
-use malbox_wasm_sdk::{Failure, Job, Outcome, Plugin, kv, sample};
+use malbox_wasm_sdk::{Failure, FailureCode, Job, Outcome, Plugin, kv, sample};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -44,6 +44,16 @@ impl Plugin for Probe {
             }
             "transient" => Err(Failure::retry(5, "probe asked to wait")),
             "fail" => Err(Failure::Failed("probe failed".into())),
+            "fail-coded" => Err(Failure::failed(FailureCode::ToolFailed, "probe tool failed")),
+            // A coded failure the plugin recovers from, then another one.
+            "fail-after-recovery" => {
+                let _ = Failure::failed(FailureCode::Unavailable, "mirror is down");
+                Err(Failure::Failed("probe failed".into()))
+            }
+            "http-fail" => {
+                Request::get(&params.url).header("X-Key", "{secret.unset}").send()?;
+                Ok(Outcome::Nothing)
+            }
             "loop" => {
                 let mut n: u64 = 0;
                 loop {

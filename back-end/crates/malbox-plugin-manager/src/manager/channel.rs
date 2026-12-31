@@ -131,8 +131,8 @@ impl Channel {
                     RunError::Transient { after, reason } => {
                         ManagerError::Transient(plugin_id.clone(), after, reason)
                     }
-                    RunError::Failed(message) => {
-                        ManagerError::Reported(plugin_id.clone(), FailureCode::PluginError, message)
+                    RunError::Failed(code, message) => {
+                        ManagerError::Reported(plugin_id.clone(), code, message)
                     }
                     RunError::Violation(message) => {
                         ManagerError::ProtocolViolation(plugin_id.clone(), message)

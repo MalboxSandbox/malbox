@@ -1,0 +1,18 @@
+[package]
+name = "malbox-legacy-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Test fixture: a WASM plugin built against the plugin API 3.0 world"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "0.64"
+
+[profile.release]
+opt-level = "s"
+
+# Not a member of the back-end workspace.
+[workspace]

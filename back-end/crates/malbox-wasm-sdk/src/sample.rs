@@ -1,7 +1,7 @@
 //! The sample bytes; needs `[capabilities] sample = true`.
 
-use crate::Failure;
 use crate::bindings::malbox::plugin::host;
+use crate::{Failure, FailureCode};
 
 /// Bytes requested per host call.
 const CHUNK: u32 = 4 << 20;
@@ -31,10 +31,13 @@ pub fn read_all() -> Result<Vec<u8>, Failure> {
             return Ok(data);
         }
         data.try_reserve(chunk.len()).map_err(|_| {
-            Failure::Failed(format!(
-                "sample larger than {} bytes does not fit in plugin memory",
-                data.len()
-            ))
+            Failure::failed(
+                FailureCode::ResourceLimit,
+                format!(
+                    "sample larger than {} bytes does not fit in plugin memory",
+                    data.len()
+                ),
+            )
         })?;
         data.extend_from_slice(&chunk);
     }

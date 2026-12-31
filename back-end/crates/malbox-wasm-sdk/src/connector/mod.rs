@@ -85,10 +85,11 @@ impl Context {
     ///
     /// # Errors
     ///
-    /// [`Failure::Failed`] when they do not deserialize into `T`.
+    /// [`FailureCode::Configuration`](crate::FailureCode::Configuration) when
+    /// they do not deserialize into `T`, e.g. because a required one is not
+    /// set.
     pub fn params<T: DeserializeOwned>(&self) -> Result<T, Failure> {
-        serde_json::from_str(&self.params)
-            .map_err(|e| Failure::Failed(format!("invalid parameters: {e}")))
+        crate::parse_params(&self.params)
     }
 
     /// The state the previous run of this job deferred with

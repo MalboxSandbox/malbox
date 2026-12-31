@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use malbox_plugin_core::DROP_RESULT_NAME;
 use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
+use malbox_plugin_core::failure::FailureCode;
 use tracing::warn;
 use wasmtime::ResourceLimiter;
 use wasmtime::component::ResourceTable;
@@ -19,7 +20,7 @@ use crate::bindings::malbox::plugin::host::{
 use crate::http::{self, Secrets};
 use crate::runtime::{HTTP_TIMEOUT, Shared};
 use crate::{Grants, Output, OutputLimits};
-use malbox_plugin_core::report::ReportReader;
+use malbox_plugin_core::report::{ReportError, ReportReader};
 
 /// Characters of one log line the host keeps.
 const MAX_LOG_CHARS: usize = 4096;
@@ -41,6 +42,62 @@ const MAX_MEMORIES: usize = 64;
 const MAX_TABLES: usize = 256;
 /// Elements of every table of one run together (each costs a pointer).
 const MAX_TABLE_ELEMENTS: usize = 1 << 20;
+
+/// Why the host refused or failed a call of the guest, with the code of a run
+/// that fails because of it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct HostError {
+    code: FailureCode,
+    pub(crate) reason: String,
+}
+
+impl HostError {
+    fn new(code: FailureCode, reason: impl Into<String>) -> Self {
+        Self {
+            code,
+            reason: reason.into(),
+        }
+    }
+
+    /// The plugin called the host wrongly, or the host itself failed.
+    pub(crate) fn plugin(reason: impl Into<String>) -> Self {
+        Self::new(FailureCode::PluginError, reason)
+    }
+
+    /// A secret or capability the plugin needs is not set up.
+    pub(crate) fn configuration(reason: impl Into<String>) -> Self {
+        Self::new(FailureCode::Configuration, reason)
+    }
+
+    /// A limit of the host is reached.
+    pub(crate) fn limit(reason: impl Into<String>) -> Self {
+        Self::new(FailureCode::ResourceLimit, reason)
+    }
+
+    /// A service behind the call did not answer.
+    pub(crate) fn unavailable(reason: impl Into<String>) -> Self {
+        Self::new(FailureCode::Unavailable, reason)
+    }
+
+    /// The job's time ran out during the call.
+    fn deadline() -> Self {
+        Self::new(FailureCode::ToolTimeout, "job deadline reached")
+    }
+}
+
+impl From<ReportError> for HostError {
+    fn from(e: ReportError) -> Self {
+        match e {
+            ReportError::Failed(reason) => Self::unavailable(reason),
+            other => Self::plugin(other.to_string()),
+        }
+    }
+}
+
+/// A resource limit of the run trapped the guest.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct LimitReached(String);
 
 /// Bounds one run's resources in total, across every core instance of the
 /// component: per-memory limits alone would multiply with the instance
@@ -71,7 +128,8 @@ impl ResourceLimiter for RunLimits {
     ) -> wasmtime::Result<bool> {
         let delta = desired.saturating_sub(current);
         if delta > self.memory_left {
-            wasmtime::bail!("memory limit of {} MiB reached", self.memory_limit >> 20);
+            let limit = self.memory_limit >> 20;
+            return Err(LimitReached(format!("memory limit of {limit} MiB reached")).into());
         }
         self.memory_left -= delta;
         Ok(true)
@@ -89,7 +147,10 @@ impl ResourceLimiter for RunLimits {
     ) -> wasmtime::Result<bool> {
         let delta = desired.saturating_sub(current);
         if delta > self.table_elements_left {
-            wasmtime::bail!("table limit of {MAX_TABLE_ELEMENTS} elements reached");
+            return Err(LimitReached(format!(
+                "table limit of {MAX_TABLE_ELEMENTS} elements reached"
+            ))
+            .into());
         }
         self.table_elements_left -= delta;
         Ok(true)
@@ -166,6 +227,9 @@ pub(crate) struct RunState {
     pub(crate) total_bytes: u64,
     pub(crate) analysed: usize,
     pub(crate) log_lines: u32,
+    /// The latest failure whose code is known, with its message: a host call
+    /// that failed, or what the guest passed to `failure-code`.
+    pub(crate) failure: Option<(FailureCode, String)>,
 }
 
 impl RunState {
@@ -195,6 +259,21 @@ impl RunState {
         Ok(())
     }
 
+    /// Hand a failed host call to the guest as its reason, remembering the
+    /// code in case the guest fails the run with it.
+    fn explain(&mut self, e: HostError) -> String {
+        self.failure = Some((e.code, e.reason.clone()));
+        e.reason
+    }
+
+    /// The code of a run that returned `failed(message)`.
+    pub(crate) fn failure_code(&self, message: &str) -> FailureCode {
+        match &self.failure {
+            Some((code, known)) if known == message => *code,
+            _ => FailureCode::PluginError,
+        }
+    }
+
     fn remaining(&self) -> Duration {
         self.deadline.saturating_duration_since(Instant::now())
     }
@@ -207,6 +286,117 @@ impl RunState {
         self.handle
             .block_on(async { tokio::time::timeout(remaining, future).await.ok() })
     }
+
+    /// Up to `len` bytes of the sample at `offset`.
+    fn sample_read(&mut self, offset: u64, len: u32) -> Result<Vec<u8>, HostError> {
+        if !self.grants.sample {
+            return Err(HostError::configuration(
+                "sample access not granted: set [capabilities] sample = true",
+            ));
+        }
+        let file = match &self.sample {
+            Some(file) => file,
+            None => self.sample.insert(
+                File::open(&self.sample_path)
+                    .map_err(|e| HostError::plugin(format!("opening sample: {e}")))?,
+            ),
+        };
+        let len = usize::try_from(len.min(MAX_SAMPLE_CHUNK)).unwrap_or(0);
+        let mut buf = vec![0; len];
+        let mut filled = 0;
+        while filled < len {
+            let at = offset.saturating_add(u64::try_from(filled).unwrap_or(u64::MAX));
+            match file.read_at(&mut buf[filled..], at) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(HostError::plugin(format!("reading sample: {e}"))),
+            }
+        }
+        buf.truncate(filled);
+        Ok(buf)
+    }
+
+    /// Queue an emitted artifact.
+    fn emit(&mut self, name: String, data: Vec<u8>, meta: ArtifactMeta) -> Result<(), HostError> {
+        if meta.analyze && self.analysed >= self.max_artifacts {
+            return Err(HostError::limit(format!(
+                "artifact limit reached: this job may emit at most {} analysed artifacts",
+                self.max_artifacts
+            )));
+        }
+        self.admit(data.len()).map_err(HostError::limit)?;
+        if meta.analyze {
+            self.analysed += 1;
+        }
+        self.outputs.push(Output {
+            name,
+            data,
+            json: false,
+            artifact: Some(meta),
+        });
+        Ok(())
+    }
+
+    /// The live value of `key`.
+    fn kv_get(&self, key: &str) -> Result<Option<Vec<u8>>, HostError> {
+        check_key(key)?;
+        self.until_deadline(self.shared.store.kv_get(&self.plugin, key))
+            .ok_or_else(HostError::deadline)?
+            .map_err(|e| HostError::unavailable(format!("key/value store: {e}")))
+    }
+
+    /// Store `value` under `key` for `ttl_secs`.
+    fn kv_put(&self, key: &str, value: &[u8], ttl_secs: Option<u32>) -> Result<(), HostError> {
+        check_key(key)?;
+        if value.len() > MAX_KV_VALUE {
+            return Err(HostError::limit(format!(
+                "value larger than {MAX_KV_VALUE} bytes"
+            )));
+        }
+        let ttl = ttl_secs.map(|s| Duration::from_secs(u64::from(s)));
+        let stored = self
+            .until_deadline(self.shared.store.kv_put(&self.plugin, key, value, ttl))
+            .ok_or_else(HostError::deadline)?
+            .map_err(|e| HostError::unavailable(format!("key/value store: {e}")))?;
+        if stored {
+            Ok(())
+        } else {
+            Err(HostError::limit("key/value store full"))
+        }
+    }
+
+    /// The reader of the task's reports.
+    fn reports(&self) -> Result<&dyn ReportReader, HostError> {
+        self.reports
+            .as_deref()
+            .ok_or_else(|| HostError::plugin("reports are only available to task connectors"))
+    }
+
+    /// The report index as JSON.
+    fn report_index(&self) -> Result<String, HostError> {
+        let entries = self
+            .until_deadline(self.reports()?.index())
+            .ok_or_else(HostError::deadline)??;
+        serde_json::to_string(&entries).map_err(|e| HostError::plugin(e.to_string()))
+    }
+
+    /// Report `id` as JSON.
+    fn report(&self, id: i32) -> Result<String, HostError> {
+        Ok(self
+            .until_deadline(self.reports()?.report(id))
+            .ok_or_else(HostError::deadline)??)
+    }
+}
+
+/// Refuse a key/value key over [`MAX_KV_KEY`] bytes.
+fn check_key(key: &str) -> Result<(), HostError> {
+    if key.len() > MAX_KV_KEY {
+        return Err(HostError::plugin(format!(
+            "key longer than {MAX_KV_KEY} bytes"
+        )));
+    }
+    Ok(())
 }
 
 /// `text` cut to at most `max` bytes on a character boundary.
@@ -219,11 +409,6 @@ fn truncate_bytes(mut text: String, max: usize) -> String {
         text.truncate(end);
     }
     text
-}
-
-/// Why a run without a report reader cannot read reports.
-fn no_reports() -> String {
-    "reports are only available to task connectors".to_owned()
 }
 
 fn relation(relation: Relation) -> ArtifactRelation {
@@ -288,28 +473,7 @@ impl host::Host for State {
 
     fn sample_read(&mut self, offset: u64, len: u32) -> Result<Vec<u8>, String> {
         let run = &mut self.run;
-        if !run.grants.sample {
-            return Err("sample access not granted: set [capabilities] sample = true".to_owned());
-        }
-        if run.sample.is_none() {
-            run.sample =
-                Some(File::open(&run.sample_path).map_err(|e| format!("opening sample: {e}"))?);
-        }
-        let file = run.sample.as_ref().ok_or("sample is not open")?;
-        let len = usize::try_from(len.min(MAX_SAMPLE_CHUNK)).unwrap_or(0);
-        let mut buf = vec![0; len];
-        let mut filled = 0;
-        while filled < len {
-            let at = offset.saturating_add(u64::try_from(filled).unwrap_or(u64::MAX));
-            match file.read_at(&mut buf[filled..], at) {
-                Ok(0) => break,
-                Ok(n) => filled += n,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(format!("reading sample: {e}")),
-            }
-        }
-        buf.truncate(filled);
-        Ok(buf)
+        run.sample_read(offset, len).map_err(|e| run.explain(e))
     }
 
     fn emit_artifact(
@@ -320,27 +484,12 @@ impl host::Host for State {
         analyze: bool,
     ) -> Result<(), String> {
         let run = &mut self.run;
-        if analyze && run.analysed >= run.max_artifacts {
-            return Err(format!(
-                "artifact limit reached: this job may emit at most {} analysed artifacts",
-                run.max_artifacts
-            ));
-        }
-        run.admit(data.len())?;
-        if analyze {
-            run.analysed += 1;
-        }
-        run.outputs.push(Output {
-            name,
-            data,
-            json: false,
-            artifact: Some(ArtifactMeta {
-                relation: relation(relation_kind),
-                analyze,
-                allow_dynamic_recursion: false,
-            }),
-        });
-        Ok(())
+        let meta = ArtifactMeta {
+            relation: relation(relation_kind),
+            analyze,
+            allow_dynamic_recursion: false,
+        };
+        run.emit(name, data, meta).map_err(|e| run.explain(e))
     }
 
     fn drop_artifact(&mut self) {
@@ -357,74 +506,57 @@ impl host::Host for State {
     }
 
     fn http(&mut self, req: Request) -> Result<Response, HttpError> {
-        let run = &self.run;
-        let prepared = http::prepare(req, &run.grants.egress, &run.secrets, &run.shared.redirect)?;
-        let timeout = HTTP_TIMEOUT.min(run.remaining());
-        let response = run.until_deadline(async {
-            if !run.grants.rate.is_empty() {
-                match run
-                    .shared
-                    .store
-                    .rate_acquire(&run.plugin, &run.grants.rate)
-                    .await
-                {
-                    Ok(None) => {}
-                    Ok(Some(secs)) => return Err(HttpError::Quota(secs)),
-                    Err(e) => return Err(HttpError::Network(format!("rate limit store: {e}"))),
-                }
+        let run = &mut self.run;
+        let prepared = http::prepare(req, &run.grants.egress, &run.secrets, &run.shared.redirect)
+            .map_err(|e| HttpError::Denied(run.explain(e)))?;
+        if !run.grants.rate.is_empty() {
+            let store = &run.shared.store;
+            let acquired = run
+                .until_deadline(store.rate_acquire(&run.plugin, &run.grants.rate))
+                .ok_or_else(HostError::deadline)
+                .and_then(|acquired| {
+                    acquired.map_err(|e| HostError::unavailable(format!("rate limit store: {e}")))
+                });
+            match acquired {
+                Ok(None) => {}
+                Ok(Some(secs)) => return Err(HttpError::Quota(secs)),
+                Err(e) => return Err(HttpError::Network(run.explain(e))),
             }
-            http::send(&run.shared.client, prepared, timeout, &run.secrets).await
-        });
-        response.unwrap_or_else(|| Err(HttpError::Network("job deadline reached".to_owned())))
+        }
+        let timeout = HTTP_TIMEOUT.min(run.remaining());
+        run.until_deadline(http::send(
+            &run.shared.client,
+            prepared,
+            timeout,
+            &run.secrets,
+        ))
+        .unwrap_or_else(|| Err(HostError::deadline()))
+        .map_err(|e| HttpError::Network(run.explain(e)))
     }
 
     fn kv_get(&mut self, key: String) -> Result<Option<Vec<u8>>, String> {
-        if key.len() > MAX_KV_KEY {
-            return Err(format!("key longer than {MAX_KV_KEY} bytes"));
-        }
-        let run = &self.run;
-        match run.until_deadline(run.shared.store.kv_get(&run.plugin, &key)) {
-            Some(Ok(value)) => Ok(value),
-            Some(Err(e)) => Err(format!("key/value store: {e}")),
-            None => Err("job deadline reached".to_owned()),
-        }
+        let run = &mut self.run;
+        run.kv_get(&key).map_err(|e| run.explain(e))
     }
 
     fn kv_put(&mut self, key: String, value: Vec<u8>, ttl_secs: Option<u32>) -> Result<(), String> {
-        if key.len() > MAX_KV_KEY {
-            return Err(format!("key longer than {MAX_KV_KEY} bytes"));
-        }
-        if value.len() > MAX_KV_VALUE {
-            return Err(format!("value larger than {MAX_KV_VALUE} bytes"));
-        }
-        let run = &self.run;
-        let ttl = ttl_secs.map(|s| Duration::from_secs(u64::from(s)));
-        match run.until_deadline(run.shared.store.kv_put(&run.plugin, &key, &value, ttl)) {
-            Some(Ok(true)) => Ok(()),
-            Some(Ok(false)) => Err("key/value store full".to_owned()),
-            Some(Err(e)) => Err(format!("key/value store: {e}")),
-            None => Err("job deadline reached".to_owned()),
-        }
+        let run = &mut self.run;
+        run.kv_put(&key, &value, ttl_secs)
+            .map_err(|e| run.explain(e))
     }
 
     fn report_index(&mut self) -> Result<String, String> {
-        let run = &self.run;
-        let reader = run.reports.as_ref().ok_or_else(no_reports)?;
-        match run.until_deadline(reader.index()) {
-            Some(Ok(entries)) => serde_json::to_string(&entries).map_err(|e| e.to_string()),
-            Some(Err(e)) => Err(e.to_string()),
-            None => Err("job deadline reached".to_owned()),
-        }
+        let run = &mut self.run;
+        run.report_index().map_err(|e| run.explain(e))
     }
 
     fn report_get(&mut self, id: i32) -> Result<String, String> {
-        let run = &self.run;
-        let reader = run.reports.as_ref().ok_or_else(no_reports)?;
-        match run.until_deadline(reader.report(id)) {
-            Some(Ok(report)) => Ok(report),
-            Some(Err(e)) => Err(e.to_string()),
-            None => Err("job deadline reached".to_owned()),
-        }
+        let run = &mut self.run;
+        run.report(id).map_err(|e| run.explain(e))
+    }
+
+    fn failure_code(&mut self, code: String, message: String) {
+        self.run.failure = Some((FailureCode::from_wire(&code), message));
     }
 }
 

@@ -11,7 +11,8 @@ use reqwest::Url;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use tracing::warn;
 
-use crate::bindings::malbox::plugin::host::{Header, HttpError, Request, Response};
+use crate::bindings::malbox::plugin::host::{Header, Request, Response};
+use crate::host::HostError;
 
 /// Largest response body the guest receives.
 const MAX_RESPONSE_BYTES: usize = 16 << 20;
@@ -148,9 +149,9 @@ impl Secrets {
     ///
     /// # Errors
     ///
-    /// `denied` naming the first reference to a secret that is not granted
+    /// A configuration error naming the first reference to a secret that is not granted
     /// or not set.
-    pub(crate) fn fill(&self, text: &str) -> Result<String, HttpError> {
+    pub(crate) fn fill(&self, text: &str) -> Result<String, HostError> {
         let filled = self
             .values
             .iter()
@@ -170,7 +171,7 @@ impl Secrets {
         } else {
             format!("secret {name} is not granted: list it in [capabilities] secrets")
         };
-        Err(HttpError::Denied(reason))
+        Err(HostError::configuration(reason))
     }
 }
 
@@ -206,22 +207,22 @@ pub(crate) struct Prepared {
 ///
 /// # Errors
 ///
-/// `denied` for no egress at all, a malformed or non-HTTPS URL, or an
-/// ungranted destination.
+/// A configuration error for no egress at all or an ungranted destination, a
+/// plugin error for a malformed or non-HTTPS URL.
 pub(crate) fn check_egress(
     egress: &BTreeSet<(String, u16)>,
     url: &str,
-) -> Result<(String, u16), HttpError> {
+) -> Result<(String, u16), HostError> {
     if egress.is_empty() {
-        return Err(HttpError::Denied("no egress granted".to_owned()));
+        return Err(HostError::configuration("no egress granted"));
     }
-    let parsed = Url::parse(url).map_err(|e| HttpError::Denied(format!("invalid url: {e}")))?;
+    let parsed = Url::parse(url).map_err(|e| HostError::plugin(format!("invalid url: {e}")))?;
     if parsed.scheme() != "https" {
-        return Err(HttpError::Denied("only https is allowed".to_owned()));
+        return Err(HostError::plugin("only https is allowed"));
     }
     let destination = destination(&parsed)?;
     if !egress.contains(&destination) {
-        return Err(HttpError::Denied(format!(
+        return Err(HostError::configuration(format!(
             "egress denied: {}:{}",
             destination.0, destination.1
         )));
@@ -229,14 +230,14 @@ pub(crate) fn check_egress(
     Ok(destination)
 }
 
-fn destination(url: &Url) -> Result<(String, u16), HttpError> {
+fn destination(url: &Url) -> Result<(String, u16), HostError> {
     let host = url
         .host_str()
-        .ok_or_else(|| HttpError::Denied("url has no host".to_owned()))?
+        .ok_or_else(|| HostError::plugin("url has no host"))?
         .to_ascii_lowercase();
     let port = url
         .port_or_known_default()
-        .ok_or_else(|| HttpError::Denied("url has no port".to_owned()))?;
+        .ok_or_else(|| HostError::plugin("url has no port"))?;
     Ok((host, port))
 }
 
@@ -246,35 +247,35 @@ fn destination(url: &Url) -> Result<(String, u16), HttpError> {
 ///
 /// # Errors
 ///
-/// `denied` for an invalid method, a header in [`FORBIDDEN_HEADERS`], an
-/// ungranted destination or secret, or a substitution that changes the
+/// A plugin error for an invalid URL, method or header in
+/// [`FORBIDDEN_HEADERS`]; a configuration error for an ungranted destination,
+/// an ungranted or unset secret, or a substitution that changes the
 /// destination.
 pub(crate) fn prepare(
     req: Request,
     egress: &BTreeSet<(String, u16)>,
     secrets: &Secrets,
     redirect: &BTreeMap<String, String>,
-) -> Result<Prepared, HttpError> {
+) -> Result<Prepared, HostError> {
     let checked = check_egress(egress, &req.url)?;
     let method = reqwest::Method::from_bytes(req.method.as_bytes())
-        .map_err(|_| HttpError::Denied(format!("invalid method {:?}", req.method)))?;
+        .map_err(|_| HostError::plugin(format!("invalid method {:?}", req.method)))?;
     if let Some(header) = req.headers.iter().find(|h| {
         FORBIDDEN_HEADERS
             .iter()
             .any(|f| h.name.eq_ignore_ascii_case(f))
     }) {
-        return Err(HttpError::Denied(format!(
+        return Err(HostError::plugin(format!(
             "header {} is set by the host",
             header.name
         )));
     }
     let filled = secrets.fill(&req.url)?;
-    let parsed = Url::parse(&filled).map_err(|_| {
-        HttpError::Denied("url is invalid once its secrets are filled in".to_owned())
-    })?;
+    let parsed = Url::parse(&filled)
+        .map_err(|_| HostError::configuration("url is invalid once its secrets are filled in"))?;
     if parsed.scheme() != "https" || destination(&parsed)? != checked {
-        return Err(HttpError::Denied(
-            "secret substitution changed the destination".to_owned(),
+        return Err(HostError::configuration(
+            "secret substitution changed the destination",
         ));
     }
     let url = match redirect.get(&checked.0) {
@@ -288,7 +289,7 @@ pub(crate) fn prepare(
         .headers
         .into_iter()
         .map(|h| Ok((h.name, secrets.fill(&h.value)?)))
-        .collect::<Result<_, HttpError>>()?;
+        .collect::<Result<_, HostError>>()?;
     Ok(Prepared {
         method,
         url,
@@ -311,14 +312,15 @@ fn error_chain(e: &dyn std::error::Error) -> String {
 ///
 /// # Errors
 ///
-/// `network` for transport failures (redacted) and bodies over 16 MiB.
+/// Unavailable for transport failures (redacted), a limit error for bodies
+/// over 16 MiB.
 pub(crate) async fn send(
     client: &reqwest::Client,
     req: Prepared,
     timeout: Duration,
     secrets: &Secrets,
-) -> Result<Response, HttpError> {
-    let network = |e: reqwest::Error| HttpError::Network(secrets.redact(&error_chain(&e)));
+) -> Result<Response, HostError> {
+    let network = |e: reqwest::Error| HostError::unavailable(secrets.redact(&error_chain(&e)));
     let mut builder = client.request(req.method, &req.url).timeout(timeout);
     for (name, value) in req.headers {
         builder = builder.header(name, value);
@@ -339,7 +341,7 @@ pub(crate) async fn send(
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(network)? {
         if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
-            return Err(HttpError::Network("response larger than 16 MiB".to_owned()));
+            return Err(HostError::limit("response larger than 16 MiB"));
         }
         body.extend_from_slice(&chunk);
     }
@@ -358,11 +360,8 @@ mod tests {
         BTreeSet::from([("api.example".to_owned(), 443)])
     }
 
-    fn denied(result: Result<impl std::fmt::Debug, HttpError>) -> String {
-        match result {
-            Err(HttpError::Denied(reason)) => reason,
-            other => panic!("expected denied, got {other:?}"),
-        }
+    fn denied(result: Result<impl std::fmt::Debug, HostError>) -> String {
+        result.expect_err("denied").reason
     }
 
     fn secrets() -> Secrets {
@@ -446,8 +445,10 @@ mod tests {
             &BTreeMap::new(),
         );
         assert_eq!(
-            denied(missing),
-            "secret missing is not set (expected file /etc/malbox/secrets/p/missing)"
+            missing.expect_err("denied"),
+            HostError::configuration(
+                "secret missing is not set (expected file /etc/malbox/secrets/p/missing)"
+            )
         );
         let ungranted = prepare(
             get("https://api.example/{secret.other}", &[], None),

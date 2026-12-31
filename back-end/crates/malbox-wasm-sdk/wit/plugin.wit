@@ -46,6 +46,7 @@ interface types {
   variant failure {
     /// Retry later, without consuming an attempt.
     transient(retry),
+    /// The job fails with this message; see `host.failure-code`.
     failed(string),
   }
 }
@@ -80,6 +81,16 @@ interface host {
   report-index: func() -> result<string, string>;
   /// Full report `id` (a report-entry id) as JSON `malbox_plugin_core::report::Report`.
   report-get: func(id: s32) -> result<string, string>;
+
+  /// Say why the run fails: `code` applies if the run then returns `failed`
+  /// with exactly `message`. Only the last call counts; a host call that
+  /// returns an error counts as one, with the code that fits the error.
+  /// Without a code, the failure is a `plugin_error`.
+  ///
+  /// `code` is a `malbox_plugin_core::failure::FailureCode` name, e.g.
+  /// `configuration`. It is a string, not an enum, so that a new code does
+  /// not change the type existing components import.
+  failure-code: func(code: string, message: string);
 }
 
 world plugin {
