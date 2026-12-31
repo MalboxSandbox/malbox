@@ -266,6 +266,30 @@ impl ApiClient {
         Ok(EventStream::new(response))
     }
 
+    /// Sends a request to `path` (starting with `/`) as typed, and returns the
+    /// response whatever its status.
+    pub(crate) async fn raw(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<Response> {
+        // Appending to the base keeps the credential on the configured host.
+        let url = Some(path)
+            .filter(|path| path.starts_with('/'))
+            .and_then(|path| Url::parse(&format!("{}{path}", self.base_url())).ok())
+            .ok_or_else(|| {
+                CliError::InvalidArgument(format!("'{path}' is not a path such as /v1/tasks"))
+            })?;
+        let mut request = self.request(method, url)?;
+        if let Some(body) = body {
+            request = request
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body);
+        }
+        request.send().await.map_err(|e| self.transport_error(e))
+    }
+
     /// Whether requests, passwords included, cross a network unencrypted.
     pub(crate) fn is_exposed(&self) -> bool {
         self.base.scheme() == "http" && !is_loopback(&self.base)

@@ -19,6 +19,7 @@ mod indicator;
 mod key;
 mod machine;
 mod plugin;
+mod raw;
 mod recipe;
 mod report;
 mod sample;
@@ -141,6 +142,8 @@ pub(crate) enum Commands {
     Daemon(daemon::DaemonCommand),
     /// Develop plugins and maintain registries
     Dev(dev::DevCommand),
+    /// Send a raw API request
+    Api(raw::ApiCommand),
     /// Generate shell completions
     Completion(completion::CompletionCommand),
 }
@@ -184,7 +187,7 @@ const GROUPS: [(&str, &[&str]); 4] = [
         ],
     ),
     ("Accounts", &["auth", "key", "user", "audit"]),
-    ("System", &["status", "daemon", "dev", "completion"]),
+    ("System", &["status", "daemon", "dev", "api", "completion"]),
 ];
 
 /// The clap command, with the subcommands of `--help` grouped.
@@ -231,6 +234,7 @@ impl Command for Cli {
             Commands::Status(cmd) => cmd.execute(ctx).await,
             Commands::Daemon(cmd) => cmd.execute(ctx).await,
             Commands::Dev(cmd) => cmd.execute(ctx).await,
+            Commands::Api(cmd) => cmd.execute(ctx).await,
             Commands::Completion(cmd) => cmd.execute(ctx).await,
         }
     }
