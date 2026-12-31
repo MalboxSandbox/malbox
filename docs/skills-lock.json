@@ -1,5 +1,12 @@
 {
   "skills": {
+    "asd-ste100": {
+      "commit": "5451321367cdf32dfaafb019bc26c911b0b11821",
+      "computedHash": "44169f8f271badddbaf536b78010b4edac809227d179136646852f9a1debb551",
+      "skillPath": "SKILL.md",
+      "source": "danyuchn/asd-ste100-skill",
+      "sourceType": "github"
+    },
     "mintlify": {
       "computedHash": "6907f8c669ebb9e1d95b5dd2a7c59cded9fffa6f2832aa9eb616eb8f066b7bed",
       "source": "mintlify.com",
