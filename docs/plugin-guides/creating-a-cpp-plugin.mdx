@@ -186,15 +186,17 @@ Indicator kinds are typed (`IndicatorKind::NetworkDomain`, `IndicatorKind::HostM
 
 ## Handling errors
 
-Plugin methods can throw `malbox::Error` (or any `std::exception`) to signal failures. The SDK catches exceptions at the FFI boundary and reports them to the runtime with their `what()` message.
+Throw `malbox::Failure` to fail the task and say why. The code becomes the job's [error code](/reference/orchestration/jobs#error-codes) and decides whether the job runs again: `FailureCode::Unavailable` is retried.
 
 ```cpp
 #include <malbox/error.hpp>
 
 if (something_wrong) {
-    throw malbox::Error{malbox::ErrorKind::Unknown, "analysis failed: corrupt sample"};
+    throw malbox::Failure{malbox::FailureCode::InvalidInput, "analysis failed: corrupt sample"};
 }
 ```
+
+The SDK catches any other `std::exception` too and fails the task with its `what()` message and the code `plugin_error`.
 
 SDK methods like `ctx.task().sample_bytes()` also throw `malbox::Error` on failure.
 
@@ -389,15 +391,17 @@ Indicator kinds are typed (`IndicatorKind::NetworkDomain`, `IndicatorKind::HostM
 
 ## Handling errors
 
-Plugin methods can throw `malbox::Error` (or any `std::exception`) to signal failures. The SDK catches exceptions at the FFI boundary and reports them to the runtime with their `what()` message.
+Throw `malbox::Failure` to fail the task and say why. The code becomes the job's [error code](/reference/orchestration/jobs#error-codes) and decides whether the job runs again: `FailureCode::Unavailable` is retried.
 
 ```cpp
 #include <malbox/error.hpp>
 
 if (something_wrong) {
-    throw malbox::Error{malbox::ErrorKind::Unknown, "analysis failed: corrupt sample"};
+    throw malbox::Failure{malbox::FailureCode::InvalidInput, "analysis failed: corrupt sample"};
 }
 ```
+
+The SDK catches any other `std::exception` too and fails the task with its `what()` message and the code `plugin_error`.
 
 SDK methods like `ctx.task().sample_bytes()` also throw `malbox::Error` on failure.
 

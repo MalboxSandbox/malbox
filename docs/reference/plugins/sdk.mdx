@@ -595,6 +595,17 @@ struct ReportView {  // a tab the plugin adds; see results reference "Views"
     ReportView(std::string id, std::string title);
     ReportView& with_icon(std::string name);
 };
+struct Gap {  // something the analysis is missing; see results reference "Gaps"
+    GapCode code;  // GapCode::TimeLimit, EventLimit, EventsLost, ...
+    std::string message;
+    std::optional<uint64_t> count;
+    std::optional<std::string> setting, source, section;
+    Gap(GapCode code, std::string message);
+    Gap& with_count(uint64_t n);
+    Gap& with_setting(std::string s);
+    Gap& with_source(std::string id);
+    Gap& with_section(std::string id);
+};
 ```
 
 ### ReportBuilder
@@ -615,6 +626,7 @@ public:
     ReportBuilder& artifact(ArtifactRef a);
     ReportBuilder& source(ReportSource s);
     ReportBuilder& view(ReportView v);
+    ReportBuilder& gap(Gap g);
     ReportBuilder& raw(std::string pre_encoded_json);
     ReportBuilder& section(SectionBuilder sb);
 
@@ -805,7 +817,22 @@ Its library enables the Rust SDK's `quiet` feature, and its CMake target defines
 
 ## Error handling
 
-The C API returns `-1` for every error and conveys the cause in the message, so `ErrorKind` currently has a single value.
+Throw `malbox::Failure` to fail a task with an [error code](/reference/orchestration/jobs#error-codes):
+
+```cpp
+enum class FailureCode {
+    PluginError, Configuration, InvalidInput, UnsupportedInput,
+    ToolFailed, ToolTimeout, ResourceLimit, Unavailable
+};
+
+class Failure : public std::runtime_error {
+public:
+    Failure(FailureCode code, const std::string& message);
+    FailureCode code() const noexcept;
+};
+```
+
+SDK calls throw `malbox::Error`. The C API returns `-1` for every error and conveys the cause in the message, so `ErrorKind` currently has a single value.
 
 ```cpp
 enum class ErrorKind : int32_t {
@@ -829,7 +856,7 @@ When using `ExecutionContext::Parallel`, multiple `analyze_artifact` calls may e
 | Header | Contents |
 |--------|----------|
 | `malbox/plugin.hpp` | Umbrella header (include this one) |
-| `malbox/error.hpp` | `malbox::Error` and `malbox::ErrorKind` |
+| `malbox/error.hpp` | `malbox::Failure`, `malbox::Error` and `malbox::ErrorKind` |
 | `malbox/types.hpp` | Enums, `PluginMeta`, `HealthStatus` |
 | `malbox/events.hpp` | `Event` class with `EventTag` and payload accessors |
 | `malbox/context.hpp` | `Context`, `TaskInfo`, `ResultSink` |
@@ -1069,6 +1096,7 @@ report = malbox.ReportBuilder(plugin_id: str, plugin_version: str)
 | `artifact(art: ArtifactRef)` | Reference a sibling result |
 | `source(src: ReportSource)` | Add a bundled tool as a [source](/reference/plugins/results#sources) |
 | `view(view: ReportView)` | Add a tab of the plugin's own to the report page; see [Views](/reference/plugins/results#views) |
+| `gap(gap: Gap)` | Declare something the analysis is missing; see [Gaps](/reference/plugins/results#gaps) |
 | `section(id, title, blocks: list[Block], source?, collapsed?, view?, topic?, children?)` | Add a presentation section; `source` names a `ReportSource` id, `collapsed=True` starts it collapsed, `view` names a `ReportView` id, `topic` names a [topic](/reference/plugins/results#topics), `children` is a list of nested `Section`s |
 | `raw(value: Any)` | Attach raw JSON data |
 | `build() -> PluginResult` | Finalize and return as a pushable result |
@@ -1135,9 +1163,15 @@ malbox.ReportSource(id: str, display_name: str | None = None, version: str | Non
                     score: int | None = None, confidence: Confidence | None = None,
                     failed: bool = False)
 malbox.ReportView(id: str, title: str, icon: str | None = None)
+malbox.Gap(code: str, message: str, count: int | None = None, setting: str | None = None,
+           source: str | None = None, section: str | None = None)
 malbox.Section(id: str, title: str, blocks: list[Block], collapsed: bool = False,
                children: list[Section] | None = None)  # nested section, for `section(children=...)`
 ```
+
+## Error handling
+
+Raise `malbox.TaskError(code, message)` in a handler to fail the task. `code` is one of `plugin_error`, `configuration`, `invalid_input`, `unsupported_input`, `tool_failed`, `tool_timeout`, `resource_limit` or `unavailable`; see [error codes](/reference/orchestration/jobs#error-codes). Any other string raises `ValueError`. Any other exception fails the task with `plugin_error`.
 
 ## Logging
 

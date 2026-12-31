@@ -196,13 +196,24 @@ fn process(&self, ctx: &Context) -> Result<()> {
     let sample = ctx.task().sample_bytes()?;
 
     if sample.is_empty() {
-        return Err(SdkError::Plugin("empty sample".into()));
+        return Err(SdkError::failed(FailureCode::InvalidInput, "empty sample"));
     }
 
     ctx.results().push(PluginResult::json("result", &"ok")?)?;
     Ok(())
 }
 ```
+
+Return `SdkError::failed(code, message)` to say why the task failed. The code becomes the job's [error code](/reference/orchestration/jobs#error-codes) and decides whether the job runs again: `FailureCode::Unavailable` is retried. The message is shown to the user as is.
+
+```rust
+return Err(SdkError::failed(
+    FailureCode::Configuration,
+    "rules directory /etc/rules is empty",
+));
+```
+
+`SdkError::Timeout` fails with `tool_timeout`, any other error with `plugin_error`.
 
 ## Handling events
 
@@ -515,13 +526,24 @@ fn init(&self, ctx: &Context) -> Result<()> {
     let sample = ctx.task().sample_bytes()?;
 
     if sample.is_empty() {
-        return Err(SdkError::Plugin("empty sample".into()));
+        return Err(SdkError::failed(FailureCode::InvalidInput, "empty sample"));
     }
 
     ctx.results().push(PluginResult::json("result", &"ok")?)?;
     Ok(())
 }
 ```
+
+Return `SdkError::failed(code, message)` to say why the task failed. The code becomes the job's [error code](/reference/orchestration/jobs#error-codes) and decides whether the job runs again: `FailureCode::Unavailable` is retried. The message is shown to the user as is.
+
+```rust
+return Err(SdkError::failed(
+    FailureCode::Configuration,
+    "rules directory /etc/rules is empty",
+));
+```
+
+`SdkError::Timeout` fails with `tool_timeout`, any other error with `plugin_error`.
 
 ## Holding state
 

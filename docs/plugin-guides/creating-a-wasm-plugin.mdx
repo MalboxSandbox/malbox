@@ -53,7 +53,7 @@ serde_json = "1"   # for the HTTP example below
 name = "wasm-echo"
 version = "0.1.0"
 type = "host"
-api = "3.0"
+api = "3.7"
 component = "wasm_echo.wasm"
 
 [runtime]
@@ -107,7 +107,8 @@ Installing a local WASM plugin never runs a build: Malbox copies the directory a
 | `Outcome::Nothing` | Nothing to report. |
 | `Outcome::later(&state, after_secs)` | Run the job again after `after_secs` (1 s to 1 day), passing `state` (up to 64 KiB) back as `job.state::<T>()`. Artifacts emitted and `drop_current()` called during this run are discarded. |
 | `Err(Failure::retry(secs, reason))` | Retry later (`Failure::Transient`); `0` uses the scheduler's default delay, and waits are capped at one day. The reason is shown as the job's message. |
-| `Err(Failure::Failed(message))` | The job fails. |
+| `Err(Failure::failed(code, message))` | The job fails with this `FailureCode` as its [error code](/reference/orchestration/jobs#error-codes), which decides whether it runs again: `FailureCode::Unavailable` is retried. Needs plugin API 3.7. |
+| `Err(Failure::Failed(message))` | The job fails with `plugin_error`. |
 
 Deferrals and transient retries consume no attempt. See [Deferral and transient failures](/host-plugins/wasm#deferral-and-transient-failures).
 
@@ -124,6 +125,8 @@ Deferrals and transient retries consume no attempt. See [Deferral and transient 
 | `Response::{status, header, bytes, text, json::<T>(), raise_for_status()}` | Read a response. `raise_for_status` turns 429 and 5xx into `Failure::Transient` (after `Retry-After`, at most one day, else 60 s) and other 4xx into `Failure::Failed`. |
 
 `send` turns a rate-limit denial into `Failure::Transient` with the window's wait, a network error into `Failure::Transient` with the error as reason, and a denied request into `Failure::Failed`.
+
+Failures of the host and of the helpers carry a fitting error code when `run` returns them unchanged: `configuration` for an unset secret, a destination or sample access that is not granted, invalid parameters, and HTTP 401 and 403; `resource_limit` for a reached output or key/value limit; `unavailable` when the key/value store does not answer. A plugin that exceeds its memory fails with `resource_limit`.
 
 ### Secrets
 

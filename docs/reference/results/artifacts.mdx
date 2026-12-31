@@ -50,4 +50,4 @@ Plugin outputs that are not reports, not [job logs](/reference/plugins/results#j
 
 An artifact an artifact rule decided carries the rule's index in `artifact_rule` (`null` when no rule matched).
 
-Outputs beyond `max_artifacts_per_job` never become artifacts: they are discarded and counted in the job's error message. See [per-task limits](/reference/orchestration/settings#per-task-limits) for the limits behind these reasons.
+Outputs beyond `max_artifacts_per_job` never become artifacts: they are discarded and counted in a [`file_limit` gap](/reference/orchestration/tasks#gap-codes) of the job. See [per-task limits](/reference/orchestration/settings#per-task-limits) for the limits behind these reasons.

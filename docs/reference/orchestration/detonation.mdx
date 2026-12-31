@@ -19,7 +19,7 @@ An analysed artifact can have at most one [detonation job](/reference/orchestrat
 
 `params.detonate` overrides this selection. Setting it to `"never"` disables detonation. With `"always"`, the submitted sample receives a detonation job even if no profile or explicit machine matches; in that case, the job fails because no machine can serve it.
 
-A detonation job waits for an available machine with the required platform, architecture, snapshot, tags, and guest plugins. If no configured machine can meet those requirements, the job fails with a [`nonrecoverable` error](/reference/orchestration/jobs#error-classes).
+A detonation job waits for an available machine with the required platform, architecture, snapshot, tags, and guest plugins. If no configured machine can meet those requirements, the job fails with the [error code](/reference/orchestration/jobs#error-codes) `no_machine`. If the only machines that meet them are out of service, it fails with `machine_unavailable` and the message says why.
 
 ## Sample launch
 
@@ -27,12 +27,12 @@ The daemon starts the sample once, with the selected guest plugins observing the
 
 ### Placement and readiness
 
-The snapshot must have a [guest profile](/reference/guest-plugins/guest-profiles), recorded during provisioning. A snapshot provisioned before guest profiles were introduced fails detonation with a `nonrecoverable` error stating that it has no guest profile. Re-provision the snapshot to use it.
+The snapshot must have a [guest profile](/reference/guest-plugins/guest-profiles), recorded during provisioning. A snapshot provisioned before guest profiles were introduced fails detonation with `snapshot_invalid`. Re-provision the snapshot to use it.
 
 Before starting the sample, the daemon:
 
-1. Connects to the guest agent, the first of the detonation's guest plugins, on its port from the guest profile and requests the guest's folders. No response within 30 seconds fails the job with a [`machine_lost` error](/reference/orchestration/jobs#error-classes).
-2. Draws and records the guest profile's [detonation names](/reference/guest-plugins/guest-profiles#detonation-names), including the sample's location and any creator helper's staging path. A name that depends on a folder the agent does not report fails the job with a `nonrecoverable` error.
+1. Connects to the guest agent, the first of the detonation's guest plugins, on its port from the guest profile and requests the guest's folders. No response within 30 seconds fails the job with [`machine_lost`](/reference/orchestration/jobs#error-codes).
+2. Draws and records the guest profile's [detonation names](/reference/guest-plugins/guest-profiles#detonation-names), including the sample's location and any creator helper's staging path. A name that depends on a folder the agent does not report fails the job without a retry.
 3. Copies the sample and its [archive siblings](#archive-siblings) into place.
 4. Starts the guest plugins and the listed host plugins, and waits until each is ready: its `DetonationStarted` handler has returned. This readiness wait has a one-minute total deadline. Plugins that miss it are left out and recorded in the detonation lifecycle report.
 
@@ -63,7 +63,7 @@ Every detonation produces a `Detonation lifecycle` report from `malbox.detonatio
 - matched rules, plugin events, and process exit;
 - the reason observation ended.
 
-If launch fails, the daemon still collects and stores the guest plugins' results and the detonation lifecycle report. The job then ends `failed` with a `nonrecoverable` error beginning `launch failed:`. It is not retried. Package resolution, parameter or template errors, missing process creator capabilities, and failed preparation can all prevent launch; see the [package reference](/reference/orchestration/detonation-packages).
+If launch fails, the daemon still collects and stores the guest plugins' results and the detonation lifecycle report. The job then ends `failed` with `launch_failed`. It is not retried. Package resolution, parameter or template errors, missing process creator capabilities, and failed preparation can all prevent launch; see the [package reference](/reference/orchestration/detonation-packages).
 
 For launch overrides, use the [submission parameters](/reference/orchestration/submission-parameters#fields). They can select a package, set its parameters, and change arguments, environment, working directory, or plugins. These overrides also apply to [picked archive members](#picking-archive-members), but other descendants resolve their own settings.
 
@@ -73,7 +73,7 @@ A package rule or the running plugin can reboot the guest at most twice per deto
 
 Guest plugins stop before reboot and start again after the guest returns. Each plugin's earlier reports appear as `Before reboot <n>` sections in its final report. The guest's downtime is added to the detonation timeout.
 
-Malbox does not launch the sample again after reboot. Programs the sample configured to start on boot can run normally. If the guest does not return, the job fails with a [`machine_lost` error](/reference/orchestration/jobs#error-classes).
+Malbox does not launch the sample again after reboot. Programs the sample configured to start on boot can run normally. If the guest does not return, the job fails with [`machine_lost`](/reference/orchestration/jobs#error-codes).
 
 ## Archive siblings
 
@@ -87,7 +87,7 @@ Opening an archive in the guest runs nothing. When a submission chooses an archi
 
 - Extracted executables, installers, scripts, shortcuts, Java and Android files, and documents are detonated with the submission's settings, the same as [picked members](#picking-archive-members), and compete for the [detonation budget](#detonation-budget).
 - An extracted archive passes the detonation on to its own members in the same way.
-- The archive's own detonation job is `skipped` with the message `archive members are detonated instead`.
+- The archive's own detonation job is `skipped` with the reason `members_detonated`.
 
 The archive is detonated itself when no extracted file takes over, for example when no installed plugin extracts it, or its password is unknown. An archive detonated through a [detonation profile](/reference/orchestration/settings#detonation-profiles) matching its type is detonated as usual. To choose which members run, [pick them](#picking-archive-members).
 
@@ -121,7 +121,7 @@ The `max_detonations` limit controls how many artifacts in a task may use an ana
 2. Highest plugin score.
 3. Lowest depth in the artifact tree.
 
-Candidates beyond the budget are marked `skipped` with the message `detonation budget reached`, and the [task is marked partial](/reference/orchestration/tasks#task-fields).
+Candidates beyond the budget are marked `skipped` with the reason `detonation_budget`, and the [task's results are incomplete](/reference/orchestration/tasks#incomplete-results).
 
 Configure the budget under [per-task limits](/reference/orchestration/settings#per-task-limits) and the decision window under [concurrency](/reference/orchestration/settings#concurrency). A submission can lower `max_detonations`, but cannot raise it above the configured limit.
 

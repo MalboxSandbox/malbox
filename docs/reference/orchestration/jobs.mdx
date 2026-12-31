@@ -59,28 +59,82 @@ A plugin can stop further analysis of its current artifact with [`drop_artifact(
 | `running` | Running now. |
 | `completed` | Finished successfully. |
 | `failed` | Failed and will not be retried. |
-| `skipped` | Not run: the artifact was dropped by a plugin, or the detonation budget was spent. |
+| `skipped` | Not run; [`skip_reason`](#skip-reasons) says why. |
 | `cached` | Not run: the result was copied from an earlier identical job. |
-| `canceled` | Canceled. |
+| `canceled` | Canceled; [`canceled_by`](#cancel-causes) says by what. |
 
 Jobs marked as `skipped` did not run. Jobs marked as `cached` reused an earlier identical job's [result](#result-cache).
 
+### Skip reasons
+
+`skip_reason` of a `skipped` job is one of:
+
+| Reason | Meaning | Limit |
+|--------|---------|-------|
+| `dropped_by_plugin` | A plugin of an earlier stage asked to [stop analysing the artifact](#filtering). | |
+| `members_detonated` | The [archive's members](/reference/orchestration/detonation#archive-siblings) are detonated instead of the archive. | |
+| `detonation_budget` | The task used up its [detonation budget](/reference/orchestration/detonation#detonation-budget). | `max_detonations` |
+| `not_enough_time` | Too little time was left before the task deadline. | `task_deadline_secs` |
+| `task_incomplete` | The task did not complete, so its connectors did not run. | |
+| `no_indicators` | The artifact has no indicator the connector handles. | |
+
+A job skipped by a limit leaves the task [incomplete](/reference/orchestration/tasks#incomplete-results). The other reasons mean that there was nothing for the job to do.
+
+### Cancel causes
+
+`canceled_by` of a `canceled` job or [artifact](/reference/results/artifacts#artifact-states) is one of:
+
+| Cause | Meaning |
+|-------|---------|
+| `user` | A user canceled it. |
+| `task_canceled` | A user canceled the task. |
+| `parent_canceled` | Every parent of the artifact was canceled. |
+| `task_deadline` | The task deadline (`task_deadline_secs`) passed. |
+| `artifact_deadline` | The artifact's time budget (`max_artifact_time_secs`) ran out. |
+
 ## Retries
 
-The [error class](#error-classes) determines whether a failure can be retried. Retried jobs run up to `max_attempts` times, including the first attempt. The delay before a retry is `retry_backoff_secs` multiplied by the attempt count. See [Retries and re-runs](/reference/orchestration/settings#retries-and-re-runs) for configuration.
+The [error code](#error-codes) determines whether a failure can be retried. Retried jobs run up to `max_attempts` times, including the first attempt. The delay before a retry is `retry_backoff_secs` multiplied by the attempt count. See [Retries and re-runs](/reference/orchestration/settings#retries-and-re-runs) for configuration.
 
 After a restart, interrupted jobs return to the queue if they have attempts remaining; otherwise, they are marked as failed. See [Coordinator](/reference/orchestration/orchestrator#coordinator) for startup recovery.
 
-## Error classes
+## Error codes
 
-A failed job's error class decides whether it is eligible for a [retry](#retries).
+A failed job has an `error_code`, which says why it failed and decides whether it is eligible for a [retry](#retries). `error_message` describes the failure in words; its text can change between releases, so match on the code.
 
-| Error class | Cause | Retried |
-|-------------|-------|---------|
-| `recoverable` | The plugin crashed, was not ready, or a transient error occurred. | Yes |
-| `timeout` | The plugin exceeded its timeout. The plugin process is killed. | Yes |
-| `machine_lost` | The machine failed to restore, boot, or receive the sample. A machine that fails to restore or boot is marked as failed. | Yes |
-| `nonrecoverable` | The plugin reported an error, returned an invalid report, or no machine can serve the detonation. | No |
+The plugin reported the failure:
+
+| Error code | Cause | Retried |
+|------------|-------|---------|
+| `plugin_error` | The plugin failed without saying which kind of failure it is. | No |
+| `configuration` | A setting, secret or asset the plugin needs is missing or invalid. | No |
+| `invalid_input` | The file is damaged or malformed. | No |
+| `unsupported_input` | The file is of a kind the plugin does not handle. | No |
+| `tool_failed` | A tool the plugin runs failed. | No |
+| `tool_timeout` | A tool the plugin runs did not finish in the time it was given. | No |
+| `resource_limit` | The plugin ran out of memory, disk or another resource. | No |
+| `unavailable` | A service the plugin depends on did not answer. | Yes |
+
+The daemon found the failure:
+
+| Error code | Cause | Retried |
+|------------|-------|---------|
+| `timeout` | The job exceeded its time limit and was stopped. | Yes |
+| `plugin_crashed` | The plugin's process exited or disconnected during the job. | Yes |
+| `plugin_not_ready` | No instance of the plugin became free or healthy in time. | Yes |
+| `plugin_missing` | The plugin is not installed or cannot be loaded. | No |
+| `plugin_incompatible` | The plugin was built for a plugin API this daemon does not support. | No |
+| `protocol_violation` | The plugin broke a rule of the daemon, such as an output limit. | No |
+| `invalid_report` | The plugin's report could not be read. | No |
+| `params_changed` | The plugin's parameters changed after the task was submitted. | No |
+| `no_machine` | No configured machine can run the detonation. | No |
+| `machine_unavailable` | Every machine that can run the detonation is out of service. A machine that failed returns to service when the daemon restarts. | No |
+| `no_profile` | No detonation profile matches the artifact. | No |
+| `snapshot_invalid` | The machine's snapshot lacks what the detonation needs. | No |
+| `machine_lost` | The machine became unusable during the detonation. | Yes |
+| `launch_failed` | The sample could not be started. | No |
+| `interrupted` | The daemon stopped while the job was running. | Yes |
+| `internal` | The daemon failed to run the job or to store its results. | Yes |
 
 A failed job does not fail its task. A [task is `failed`](/reference/orchestration/tasks#task-statuses) only when every job of the submitted sample failed.
 

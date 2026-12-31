@@ -241,6 +241,51 @@ A plugin can add tabs of its own to the report page, next to Overview, Static an
 
 Report schema version 3 (plugin API 2.1) added `views`, `view` and `children`.
 
+### Gaps
+
+A plugin that completes without everything it should have collected says so in the report's `gaps` array. Any gap marks the task's results as [incomplete](/reference/orchestration/tasks#incomplete-results), and the user sees what is missing and which setting to raise. Declare a gap only when results a user would expect are missing, and only in the plugin that lost the data: a plugin that reads another plugin's incomplete output does not repeat its gap. Do not write markers such as `(truncated)` into file contents. Added in plugin API 3.7.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `code` | `string` | Yes | Why data is missing; see [gap codes](/reference/orchestration/tasks#gap-codes) |
+| `message` | `string` | Yes | What is missing, for the user |
+| `count` | `integer` | No | How many events, files or runs are affected |
+| `setting` | `string` | No | The setting or plugin parameter that raises the limit |
+| `source` | `string` | No | `id` of the [source](#sources) it concerns |
+| `section` | `string` | No | `id` of the [section](#section) the data is missing from |
+
+<Tabs>
+  <Tab title="Rust">
+    ```rust
+    let report = ReportBuilder::new("sigma", "1.0.0")
+        .gap(
+            Gap::new(GapCode::EventLimit, "40 events were not evaluated")
+                .count(40)
+                .setting("max_events"),
+        )
+        .build();
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    report = malbox.ReportBuilder("sigma", "1.0.0")
+    report.gap(malbox.Gap(
+        "event_limit", "40 events were not evaluated",
+        count=40, setting="max_events",
+    ))
+    ```
+  </Tab>
+  <Tab title="C++">
+    ```cpp
+    Report r = ReportBuilder("sigma", "1.0.0")
+        .gap(Gap(GapCode::EventLimit, "40 events were not evaluated")
+                 .with_count(40)
+                 .with_setting("max_events"))
+        .build();
+    ```
+  </Tab>
+</Tabs>
+
 ### Indicator
 
 An indicator of compromise (IOC) observed during analysis.

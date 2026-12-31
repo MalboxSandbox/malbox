@@ -42,7 +42,7 @@ description = "My Python analysis plugin"
 authors = ["Your Name"]
 type = "host"
 binary = "main.py"
-api = "3.0"
+api = "3.7"
 
 [runtime]
 state = "persistent"
@@ -249,7 +249,8 @@ malbox.error("failed to parse header")
 
 Python exceptions in handlers are caught and reported to the daemon:
 
-- Exceptions in `analyze_artifact` are reported to the daemon as a plugin error, and the job fails without a retry
+- `malbox.TaskError(code, message)` in `analyze_artifact` fails the job with that [error code](/reference/orchestration/jobs#error-codes), which decides whether the job runs again: `unavailable` is retried. An unknown code raises `ValueError`
+- Any other exception in `analyze_artifact` fails the job with `plugin_error`, without a retry
 - Exceptions in `on_start` prevent the plugin from reaching `Ready` state
 - Tracebacks are captured and included in error messages
 
@@ -258,7 +259,7 @@ def analyze_artifact(self, ctx: malbox.Context):
     task = ctx.task()
     sample = task.sample_bytes()
     if len(sample) == 0:
-        raise ValueError("empty sample")
+        raise malbox.TaskError("invalid_input", "empty sample")
 
     ctx.results().push(malbox.PluginResult.json("result", {"status": "ok"}))
 ```

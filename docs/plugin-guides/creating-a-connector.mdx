@@ -53,7 +53,7 @@ An indicator connector reads what other plugins reported, so it runs in the `pos
 name = "intel-lookup"
 version = "0.1.0"
 type = "host"
-api = "3.6"
+api = "3.7"
 component = "intel_lookup.wasm"
 
 [runtime]
@@ -133,7 +133,7 @@ Users with `indicator:lookup` can also look an indicator up, or refresh it, from
 | `task(ctx, summary)` | As `artifact`. The report's verdict is dropped: a final-stage job never moves the task verdict. |
 | `fetch(ctx, hash)` | `Some(bytes)` when the service has the sample, else `None`. `hash.kind` is `Md5`, `Sha1` or `Sha256`. |
 
-Every method may return `Err(Failure::retry(secs, reason))` to be retried later or `Err(Failure::Failed(message))` to fail. A method of another trigger fails with a message pointing at `[connector] trigger`.
+Every method may return `Err(Failure::retry(secs, reason))` to be retried later, or `Err(Failure::failed(code, message))` to fail with an [error code](/reference/orchestration/jobs#error-codes) (`Failure::Failed(message)` fails with `plugin_error`). A method of another trigger fails with a message pointing at `[connector] trigger`.
 
 `ctx.params::<T>()` and `ctx.state::<T>()` read the parameters and the state of the last deferral; `ctx.report()` starts a report builder carrying the connector's name and version. `cache::cached(key, ttl_secs, || ...)` caches any successful answer in the key/value store.
 

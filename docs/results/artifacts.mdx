@@ -53,9 +53,9 @@ An artifact record does not always mean its content is available. The [per-task 
 
 - Files beyond the depth, analysed-artifact count, or file-size limit are kept without analysis.
 - A file that would exceed `max_total_bytes` is recorded without its content.
-- Outputs beyond `max_artifacts_per_job` are discarded, and the job's error message records that limit.
+- Outputs beyond `max_artifacts_per_job` are discarded, and the job records a [`file_limit` gap](/reference/orchestration/tasks#gap-codes).
 
-Reaching an analysis limit does not fail the whole task. The affected artifact is marked [`dropped`](#artifact-states) with a `drop_reason`, and the [task is marked partial](/reference/orchestration/tasks#task-fields). See [Limits](/reference/orchestration/tasks#limits) for how task limits apply to a submission.
+Reaching an analysis limit does not fail the whole task. The affected artifact is marked [`dropped`](#artifact-states) with a `drop_reason`, and the [task's results are incomplete](/results/incomplete). See [Limits](/reference/orchestration/tasks#limits) for how task limits apply to a submission.
 
 ## File types
 

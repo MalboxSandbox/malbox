@@ -120,7 +120,7 @@ The daemon keeps task and job state in the database, so it can recover interrupt
 
 A task finishes once its work is settled. Its result brings together findings from across the artifact tree, with a verdict based on the most severe classification reported.
 
-Finishing does not always mean every analysis succeeded. Some jobs may fail, and limits or cancellation may leave parts of the tree unanalysed. The task summary records failures and partial results so you can distinguish them from a complete analysis. Limits also bound how far analysis can continue as plugins discover new files.
+Finishing does not always mean every analysis succeeded. Some jobs may fail, and limits or cancellation may leave parts of the tree unanalysed. The task lists [what its results are missing](/results/incomplete), so you can tell them from a complete analysis. Limits also bound how far analysis can continue as plugins discover new files.
 
 ## Further reading
 

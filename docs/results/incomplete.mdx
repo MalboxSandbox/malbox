@@ -1,0 +1,53 @@
+---
+title: "Incomplete results"
+"og:title": "Malbox - Incomplete results"
+description: "What it means when Malbox marks an analysis as incomplete, how to find out what is missing, and which settings to raise to get the rest."
+keywords: ["incomplete analysis", "gaps", "limits", "partial results", "missing results"]
+icon: "circle-dashed"
+---
+
+An analysis is marked **Incomplete** when Malbox knows that its results miss something: data was cut off or lost, a job failed, or a limit or a cancel left work undone. Don't read a clean verdict on an incomplete analysis as proof that a file is harmless.
+
+## See what is missing
+
+The report in the web UI lists each reason. On the command line, run `malbox task show`:
+
+```text
+  Incomplete
+  sysmon: 1200 events were lost
+  capa failed (a tool took too long): capa was stopped after 60 s
+  2 files not analysed: nested too deep (raise max_depth)
+```
+
+The API returns the same list as [`gaps`](/reference/orchestration/tasks#incomplete-results).
+
+| What happened | What to do |
+|---------------|------------|
+| A job finished, but could not collect everything | Raise the limit it names, if it names one. The [gap code](/reference/orchestration/tasks#gap-codes) tells what kind of data is missing. |
+| A job failed | Look up its [error code](/reference/orchestration/jobs#error-codes), then [rescan the artifact](/results/artifacts#per-artifact-control) once the cause is fixed. |
+| A job was skipped, or a file was not analysed or stored | A limit was reached; raise it. |
+| Something was canceled | A user canceled it, or a time limit passed. |
+
+Files that your own [artifact rules](/reference/orchestration/submission-parameters#artifact-rules) left out don't make an analysis incomplete.
+
+## Raise a limit
+
+When a limit is the reason, the list names the setting that raises it. A plugin's own setting is a [plugin parameter](/reference/orchestration/submission-parameters), which you can pass when you submit with `--param <plugin>.<setting>=<value>`. The others are in [`[orchestration]`](/reference/orchestration/settings#per-task-limits) of `malbox.toml`; a submission can lower them but not raise them.
+
+| Setting | Raise it when |
+|---------|---------------|
+| `max_depth` | Files were nested too deep. |
+| `max_artifacts` | The task reached its number of analysed files. |
+| `max_file_size` | A file was too large to analyse. |
+| `max_total_bytes` | Files were not stored because the task reached its storage limit. |
+| `max_artifacts_per_job` | A job produced more files than were kept. |
+| `max_job_log_bytes` | Logs were cut short or not stored. |
+| `max_detonations` | Files were not detonated because the budget was used up. |
+| `max_artifact_time_secs` | The jobs of one file took too long. |
+| `task_deadline_secs` | The whole task took too long, or too little time was left to detonate. |
+
+## Samples still running at the time limit
+
+Many samples never exit on their own, so a detonation often ends at its time limit while the sample is still running. Malbox shows this as a notice, not as missing data: the analysis observed everything it was asked to. The [artifact tree](/reference/cli/malbox#task) of the CLI says, for example, `ended after 300 s: time limit, sample still running`.
+
+If you expect more behaviour later, submit the file again with a longer `--timeout`. A detonation can also end early, [once every process of the sample has exited](/reference/orchestration/detonation#ending-early). To observe it until the timeout anyway, submit with `--full-window`.

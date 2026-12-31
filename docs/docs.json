@@ -49,6 +49,7 @@
             "icon": "folder-search",
             "pages": [
               "results/artifacts",
+              "results/incomplete",
               "results/search"
             ]
           },
