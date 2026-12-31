@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use malbox_plugin_core::MAX_SESSION_EVENT_BYTES;
+use malbox_plugin_core::failure::FailureCode;
 use malbox_plugin_core::jobs::PluginJobs;
 use malbox_plugin_wasm::{OutputLimits, RunError, RunRequest};
 
@@ -130,7 +131,9 @@ impl Channel {
                     RunError::Transient { after, reason } => {
                         ManagerError::Transient(plugin_id.clone(), after, reason)
                     }
-                    RunError::Failed(message) => ManagerError::Reported(plugin_id.clone(), message),
+                    RunError::Failed(message) => {
+                        ManagerError::Reported(plugin_id.clone(), FailureCode::PluginError, message)
+                    }
                     RunError::Violation(message) => {
                         ManagerError::ProtocolViolation(plugin_id.clone(), message)
                     }
@@ -283,7 +286,8 @@ where
                 if let Some(tx) = ready.take() {
                     let _ = tx.send(Err(message.clone()));
                 }
-                return Err(ManagerError::Reported(plugin_id.clone(), message));
+                let code = FailureCode::from_wire(&result.result_name);
+                return Err(ManagerError::Reported(plugin_id.clone(), code, message));
             }
         }
 
@@ -455,6 +459,18 @@ mod tests {
         }
     }
 
+    /// The final message of a task that failed with `code`.
+    fn task_error(code: &str, message: &str) -> proto::TaskResult {
+        proto::TaskResult {
+            task_id: 1,
+            result_name: code.into(),
+            data: message.as_bytes().to_vec(),
+            kind: ResultKind::Error.into(),
+            is_final: true,
+            ..Default::default()
+        }
+    }
+
     async fn collect(
         messages: Vec<proto::TaskResult>,
     ) -> Result<(Vec<PluginOutput>, Vec<PendingPull>)> {
@@ -523,13 +539,7 @@ mod tests {
             ready: Some(tx),
             ..TaskObservers::default()
         };
-        let error = proto::TaskResult {
-            task_id: 1,
-            data: b"analyzer did not arm".to_vec(),
-            kind: ResultKind::Error.into(),
-            is_final: true,
-            ..Default::default()
-        };
+        let error = task_error("configuration", "analyzer did not arm");
         let id = PluginId::new("cape");
         let mut budget = OutputBudget::new(&id, &LIMITS);
         let mut stream = tokio_stream::iter([Ok(error)]);
@@ -537,13 +547,31 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(&err, ManagerError::Reported(_, m) if m == "analyzer did not arm"),
-            "{err}"
+            matches!(
+                &err,
+                ManagerError::Reported(_, FailureCode::Configuration, m)
+                    if m == "analyzer did not arm"
+            ),
+            "{err:?}"
         );
         assert_eq!(
             rx.await.expect("ready answered"),
             Err("analyzer did not arm".to_string())
         );
+    }
+
+    #[tokio::test]
+    async fn an_error_without_a_known_code_is_a_plugin_error() {
+        for name in ["", "report"] {
+            let err = collect(vec![task_error(name, "boom")]).await.unwrap_err();
+            assert!(
+                matches!(
+                    &err,
+                    ManagerError::Reported(_, FailureCode::PluginError, m) if m == "boom"
+                ),
+                "{name:?}: {err:?}"
+            );
+        }
     }
 
     #[tokio::test]

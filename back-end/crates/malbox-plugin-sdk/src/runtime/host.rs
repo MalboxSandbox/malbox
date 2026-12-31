@@ -12,7 +12,7 @@ pub(crate) mod detonation;
 pub(crate) mod link;
 
 use crate::context::Context;
-use crate::error::{Result, SdkError};
+use crate::error::{FailureCode, Result, SdkError};
 use crate::event::Event;
 use crate::meta::PluginMeta;
 use crate::plugin::HostPlugin;
@@ -295,16 +295,8 @@ impl<P: HostPlugin> HostRuntime<P> {
             Ok(r) => r,
             Err(e) => {
                 error!(task_id, error = %e, "Failed to decode task request");
-                let resp = TaskResponseHeader {
-                    task_id,
-                    kind: u8::from(ResponseKind::Error),
-                    flags: FLAG_IS_FINAL,
-                    ..Default::default()
-                };
-                let msg = format!("invalid task request: {e}");
-                if let Err(e) = active_request.send_response(&resp, msg.as_bytes()) {
-                    error!(task_id, error = %e, "Failed to send error response to daemon");
-                }
+                let message = format!("invalid task request: {e}");
+                send_error(active_request, FailureCode::PluginError, &message);
                 return;
             }
         };
@@ -353,16 +345,7 @@ impl<P: HostPlugin> HostRuntime<P> {
                 info!(plugin = %self.meta.name(), task_id, "Task completed");
             }
             Err(e) => {
-                let resp = TaskResponseHeader {
-                    task_id,
-                    kind: u8::from(ResponseKind::Error),
-                    flags: FLAG_IS_FINAL,
-                    ..Default::default()
-                };
-                let msg = e.to_string();
-                if let Err(send_err) = active_request.send_response(&resp, msg.as_bytes()) {
-                    error!(task_id, error = %send_err, "Failed to send task error to daemon");
-                }
+                send_error(active_request, e.failure_code(), &e.to_string());
 
                 let ev = EventHeader {
                     event_type: u16::from(EventKind::TaskFailed),
@@ -376,6 +359,34 @@ impl<P: HostPlugin> HostRuntime<P> {
             }
         }
     }
+}
+
+/// Report the task's failure, ending its response. The code travels as the
+/// result name in front of the message.
+fn send_error(active_request: &ActiveTaskRequest, code: FailureCode, message: &str) {
+    let task_id = active_request.header().task_id;
+    let (name_len, payload) = named_payload(code.as_str(), message.as_bytes());
+    let header = TaskResponseHeader {
+        task_id,
+        kind: u8::from(ResponseKind::Error),
+        flags: FLAG_IS_FINAL,
+        name_len,
+        ..Default::default()
+    };
+    if let Err(e) = active_request.send_response(&header, &payload) {
+        error!(task_id, error = %e, "Failed to send task error to daemon");
+    }
+}
+
+/// `data` behind its result name, and the length of that name for
+/// [`TaskResponseHeader::name_len`]. A name over 255 bytes is cut.
+fn named_payload(name: &str, data: &[u8]) -> (u8, Vec<u8>) {
+    let name = name.as_bytes();
+    let name_len = u8::try_from(name.len()).unwrap_or(u8::MAX);
+    let mut payload = Vec::with_capacity(usize::from(name_len) + data.len());
+    payload.extend_from_slice(&name[..usize::from(name_len)]);
+    payload.extend_from_slice(data);
+    (name_len, payload)
 }
 
 /// The jobs listed in a `malbox.detonation_jobs` value.
@@ -446,13 +457,7 @@ fn forward_result_to_ipc(active_request: &ActiveTaskRequest, msg: &TaskResultMes
         }
     }
 
-    let name_bytes = msg.result_name.as_bytes();
-    let name_len = u8::try_from(name_bytes.len()).unwrap_or(u8::MAX);
-
-    let mut payload = Vec::with_capacity(usize::from(name_len) + msg.data.len());
-    payload.extend_from_slice(&name_bytes[..usize::from(name_len)]);
-    payload.extend_from_slice(&msg.data);
-
+    let (name_len, payload) = named_payload(&msg.result_name, &msg.data);
     let header = TaskResponseHeader {
         task_id: msg.task_id,
         kind: u8::from(kind),

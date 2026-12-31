@@ -181,7 +181,7 @@ pub(crate) fn message_to_proto(msg: TaskResultMessage) -> proto::TaskResult {
         },
         ResultKind::Error => proto::TaskResult {
             task_id: msg.task_id,
-            result_name: String::new(),
+            result_name: msg.result_name,
             data: msg.data,
             format: proto::ResultFormat::Unspecified.into(),
             is_final: true,
@@ -223,13 +223,13 @@ pub(crate) fn send_final_marker(task_id: i32, result_tx: &ResultSender) {
     }
 }
 
-/// Queue the task's failure: `message` ends the task's stream, in place of
-/// the final marker.
-pub(crate) fn send_error(task_id: i32, message: &str, result_tx: &ResultSender) {
+/// Queue the task's failure: `error` ends the task's stream, in place of
+/// the final marker. Its failure code travels as the result name.
+pub(crate) fn send_error(task_id: i32, error: &SdkError, result_tx: &ResultSender) {
     let error = TaskResultMessage {
         task_id,
-        result_name: String::new(),
-        data: message.as_bytes().to_vec(),
+        result_name: error.failure_code().as_str().to_owned(),
+        data: error.to_string().into_bytes(),
         format: ResultFormat::Unspecified,
         is_final: true,
         kind: ResultKind::Error,
@@ -1012,8 +1012,11 @@ mod agent {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_MESSAGE_BYTES, check_host_api, inline_threshold, message_to_proto};
+    use super::{
+        MAX_MESSAGE_BYTES, check_host_api, inline_threshold, message_to_proto, send_error,
+    };
     use crate::context::message::{ResultFormat, ResultKind, TaskResultMessage};
+    use crate::error::{FailureCode, SdkError};
     use malbox_plugin_core::api::ApiVersion;
     use malbox_plugin_transport::grpc::proto;
     use prost::Message;
@@ -1044,6 +1047,18 @@ mod tests {
         let inner = proto::ResultRef::decode(outer.data.as_slice()).unwrap();
         assert!(inner.log);
         assert_eq!(inner.result_name, "status");
+    }
+
+    #[test]
+    fn a_task_error_carries_its_code_as_the_result_name() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let err = SdkError::failed(FailureCode::ToolFailed, "capa crashed");
+        send_error(1, &err, &tx);
+        let sent = message_to_proto(rx.try_recv().expect("the error is queued"));
+        assert_eq!(sent.kind, i32::from(proto::ResultKind::Error));
+        assert_eq!(sent.result_name, "tool_failed");
+        assert_eq!(sent.data, b"capa crashed");
+        assert!(sent.is_final);
     }
 
     #[test]

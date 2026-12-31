@@ -5,6 +5,7 @@
 //! `#[non_exhaustive]` so new variants can be added without breaking
 //! downstream code.
 
+pub use malbox_plugin_core::failure::FailureCode;
 use thiserror::Error;
 
 /// Errors that can occur within the plugin SDK or be propagated from plugins.
@@ -78,9 +79,49 @@ pub enum SdkError {
         limit: usize,
     },
 
+    /// The task failed for a reason the daemon and the user can act on;
+    /// create it with [`SdkError::failed`].
+    #[error("{message}")]
+    Failed {
+        /// Why the task failed; decides whether the daemon runs it again.
+        code: FailureCode,
+        /// What went wrong, for the user.
+        message: String,
+    },
+
     /// An opaque error returned by plugin handler code.
     #[error("plugin error: {0}")]
     Plugin(Box<dyn std::error::Error + Send + Sync>),
+}
+
+impl SdkError {
+    /// A task failure of kind `code`, shown to the user as `message`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use malbox_plugin_sdk::{FailureCode, SdkError};
+    ///
+    /// let err = SdkError::failed(FailureCode::Configuration, "api_key is not set");
+    /// assert_eq!(err.to_string(), "api_key is not set");
+    /// assert_eq!(err.failure_code(), FailureCode::Configuration);
+    /// ```
+    pub fn failed(code: FailureCode, message: impl Into<String>) -> Self {
+        Self::Failed {
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// The code the daemon records when a task fails with this error.
+    #[must_use]
+    pub fn failure_code(&self) -> FailureCode {
+        match self {
+            Self::Failed { code, .. } => *code,
+            Self::Timeout { .. } => FailureCode::ToolTimeout,
+            _ => FailureCode::PluginError,
+        }
+    }
 }
 
 /// A [`Result`](std::result::Result) alias using [`SdkError`] as the error type.
@@ -203,6 +244,15 @@ mod tests {
         let s = err.to_string();
         assert!(s.contains("some_operation"));
         assert!(s.contains("timed out"));
+        assert_eq!(err.failure_code(), FailureCode::ToolTimeout);
+    }
+
+    #[test]
+    fn errors_without_a_code_are_plugin_errors() {
+        assert_eq!(
+            SdkError::Plugin("boom".into()).failure_code(),
+            FailureCode::PluginError
+        );
     }
 
     #[test]

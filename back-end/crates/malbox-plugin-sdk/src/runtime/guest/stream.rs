@@ -141,7 +141,7 @@ pub(super) fn guest_linear_task<P: GuestPlugin>(
         // In place of READY, so the daemon neither waits on nor counts on a
         // plugin that will not observe. The error ends the task's stream:
         // what the cleanup below pushes is not collected.
-        send_error(task_id, &e.to_string(), &result_tx);
+        send_error(task_id, &e, &result_tx);
         deliver(&Event::DetonationStopped(DetonationStop::new("stopped")));
         lock().remove(&task_id);
         return;
@@ -200,7 +200,7 @@ pub(super) fn guest_linear_task<P: GuestPlugin>(
 mod tests {
     use super::*;
     use crate::context::message::ResultKind;
-    use crate::error::SdkError;
+    use crate::error::{FailureCode, SdkError};
     use crate::stash::StashConfig;
 
     /// A monitor whose setup fails.
@@ -209,7 +209,9 @@ mod tests {
     impl GuestPlugin for Unarmed {
         fn on_event(&self, _ctx: &Context, event: &Event) -> crate::Result<()> {
             match event {
-                Event::DetonationStarted => Err(SdkError::Plugin("did not arm".into())),
+                Event::DetonationStarted => {
+                    Err(SdkError::failed(FailureCode::Configuration, "did not arm"))
+                }
                 _ => Ok(()),
             }
         }
@@ -251,7 +253,8 @@ mod tests {
         let error = result_rx.try_recv().expect("the error is queued");
         assert_eq!(error.kind, ResultKind::Error);
         assert!(error.is_final);
-        assert_eq!(error.data, b"plugin error: did not arm");
+        assert_eq!(error.result_name, "configuration");
+        assert_eq!(error.data, b"did not arm");
         assert!(contexts.lock().expect("contexts").is_empty());
     }
 }

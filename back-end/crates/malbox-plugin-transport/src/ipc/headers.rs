@@ -119,7 +119,8 @@ pub enum ResponseKind {
     Ready = 2,
     /// The payload names a file holding the result instead of inlining it.
     FileRef = 3,
-    /// The task failed; the payload is the error message.
+    /// The task failed. The result name is the `FailureCode` wire name and
+    /// the data the UTF-8 error message.
     Error = 4,
     /// Metadata for the next output (postcard-encoded `ArtifactMeta`).
     ArtifactMeta = 5,

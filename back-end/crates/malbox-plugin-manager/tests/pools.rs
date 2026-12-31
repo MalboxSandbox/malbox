@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use common::LiveManager;
 use malbox_config::plugins::PluginOverride;
+use malbox_plugin_core::failure::FailureCode;
 use malbox_plugin_core::job_config;
 use malbox_plugin_core::report::{ReportBuilder, ReportEntry, ReportError, ReportReader};
 use malbox_plugin_manager::discovery::PluginRegistry;
@@ -246,6 +247,25 @@ async fn persistent_instance_serves_consecutive_tasks() {
 
     f.live.shutdown().await;
     assert!(is_gone(first), "instance {first} survives shutdown");
+}
+
+#[tokio::test]
+async fn a_failed_task_reports_its_code_and_message() {
+    let f = fixture("echo-error", "persistent");
+    let handle = f.acquire().await;
+    let err = f
+        .run(&handle, "error", TASK_TIMEOUT)
+        .await
+        .expect_err("the task fails");
+    assert!(
+        matches!(
+            &err,
+            ManagerError::Reported(_, FailureCode::Unavailable, m) if m == "boom"
+        ),
+        "{err:?}"
+    );
+    handle.release().await;
+    f.live.shutdown().await;
 }
 
 #[tokio::test]

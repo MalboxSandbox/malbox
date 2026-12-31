@@ -21,6 +21,7 @@ use tracing::{debug, error, info, warn};
 
 use malbox_plugin_core::api::{ApiVersion, PLUGIN_API, PLUGIN_API_MIN_SUPPORTED, check_compatible};
 use malbox_plugin_core::artifact::ArtifactMeta;
+use malbox_plugin_core::failure::FailureCode;
 use malbox_plugin_transport::error::TransportError;
 use malbox_plugin_transport::ipc::headers::{
     EventKind, FLAG_HAS_MORE_CHUNKS, FLAG_IS_FINAL, FLAG_LOG, ResponseKind, ResultFormat,
@@ -942,10 +943,11 @@ impl Reactor {
         // before treating a final frame as success.
         match kind {
             ResponseKind::Error => {
-                let msg = String::from_utf8_lossy(&payload).into_owned();
+                let (code, message) = split_name(&h, payload);
                 return Some(TaskOutcome::Finished(Err(ManagerError::Reported(
                     plugin_id.clone(),
-                    msg,
+                    FailureCode::from_wire(&code),
+                    String::from_utf8_lossy(&message).into_owned(),
                 ))));
             }
             _ if h.flags & FLAG_IS_FINAL != 0 => {
@@ -987,14 +989,7 @@ impl Reactor {
         let has_more = h.flags & FLAG_HAS_MORE_CHUNKS != 0;
         let log = h.flags & FLAG_LOG != 0;
 
-        let name_len = usize::from(h.name_len);
-        let (result_name, data) = if name_len > 0 && payload.len() >= name_len {
-            let name = String::from_utf8_lossy(&payload[..name_len]).into_owned();
-            let data = payload[name_len..].to_vec();
-            (name, data)
-        } else {
-            (String::new(), payload)
-        };
+        let (result_name, data) = split_name(h, payload);
 
         if has_more {
             if h.chunk_index == 0 {
@@ -1078,6 +1073,17 @@ impl Reactor {
     }
 }
 
+/// The result name and the data of a frame. The name is empty when the frame
+/// has none, or is shorter than the name it announces.
+fn split_name(h: &TaskResponseHeader, mut payload: Vec<u8>) -> (String, Vec<u8>) {
+    let name_len = usize::from(h.name_len);
+    if name_len == 0 || payload.len() < name_len {
+        return (String::new(), payload);
+    }
+    let data = payload.split_off(name_len);
+    (String::from_utf8_lossy(&payload).into_owned(), data)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1134,6 +1140,43 @@ mod tests {
                 ("big.log", &b"abcd"[..], true),
             ]
         );
+    }
+
+    /// What the daemon makes of an error frame named `name`.
+    fn reported(name: &str, message: &str) -> (FailureCode, String) {
+        let (mut header, payload) = result_frame(name, message.as_bytes(), FLAG_IS_FINAL, 0);
+        header.kind = u8::from(ResponseKind::Error);
+        let outcome = Reactor::handle_response(
+            &PluginId::new("p"),
+            1,
+            TaskResponse { header, payload },
+            &mut ChunkAccum::new(),
+            None,
+        );
+        match outcome {
+            Some(TaskOutcome::Finished(Err(ManagerError::Reported(_, code, message)))) => {
+                (code, message)
+            }
+            _ => panic!("the error frame did not end the task with Reported"),
+        }
+    }
+
+    #[test]
+    fn error_frames_carry_their_code_in_the_name() {
+        assert_eq!(
+            reported("tool_timeout", "capa timed out"),
+            (FailureCode::ToolTimeout, "capa timed out".to_owned())
+        );
+    }
+
+    #[test]
+    fn error_frames_without_a_known_code_are_plugin_errors() {
+        for name in ["", "report"] {
+            assert_eq!(
+                reported(name, "boom"),
+                (FailureCode::PluginError, "boom".to_owned())
+            );
+        }
     }
 
     /// A node in a namespace of its own, so the test neither sees nor

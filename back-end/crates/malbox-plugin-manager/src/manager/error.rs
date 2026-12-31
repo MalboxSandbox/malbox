@@ -4,6 +4,7 @@ use thiserror::Error;
 
 use crate::discovery::types::PluginId;
 use malbox_plugin_core::api::IncompatibleApi;
+use malbox_plugin_core::failure::FailureCode;
 use malbox_plugin_transport::error::TransportError;
 
 /// Failure while spawning, acquiring, or running a plugin instance.
@@ -38,9 +39,9 @@ pub enum ManagerError {
     #[error("plugin '{0}' crashed during task")]
     Crashed(PluginId),
 
-    /// The plugin itself reported a task error; the string is its message.
-    #[error("plugin '{0}' reported an error: {1}")]
-    Reported(PluginId, String),
+    /// The plugin itself reported a task error: why it failed and its message.
+    #[error("plugin '{0}' reported an error: {2}")]
+    Reported(PluginId, FailureCode, String),
 
     /// The instance is already executing another task.
     #[error("Plugin '{0}' is busy executing another task")]

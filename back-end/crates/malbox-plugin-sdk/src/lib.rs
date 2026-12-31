@@ -77,7 +77,7 @@ pub mod prelude {
     pub use crate::artifact::{ArtifactOpts, ArtifactRelation, ArtifactSource};
     pub use crate::context::{AncestryEntry, ArtifactInfo, Context, ResultSink, TaskInfo};
     pub use crate::detonation::{Detonation, ExecOutput};
-    pub use crate::error::{Result, SdkError, SessionErrorCode};
+    pub use crate::error::{FailureCode, Result, SdkError, SessionErrorCode};
     pub use crate::event::{
         CustomEvent, DetonationStop, Event, ProcessExit, RebootPhase, SampleProcess,
     };
@@ -88,10 +88,10 @@ pub mod prelude {
         PreparedLaunch, RunDetonation,
     };
     pub use crate::report::{
-        ArtifactRef, Block, CalloutLevel, Classification, Column, Confidence, GraphEdge, GraphNode,
-        Indicator, IndicatorKind, IndicatorKindError, IntoPluginResult, KvPair, PluginInfo,
-        REPORT_RESULT_NAME, Report, ReportBuilder, ReportSource, ReportView, SCHEMA_VERSION,
-        Section, SectionBuilder, TimelineEvent, TreeNode, TreeStyle, Ttp, Verdict,
+        ArtifactRef, Block, CalloutLevel, Classification, Column, Confidence, Gap, GapCode,
+        GraphEdge, GraphNode, Indicator, IndicatorKind, IndicatorKindError, IntoPluginResult,
+        KvPair, PluginInfo, REPORT_RESULT_NAME, Report, ReportBuilder, ReportSource, ReportView,
+        SCHEMA_VERSION, Section, SectionBuilder, TimelineEvent, TreeNode, TreeStyle, Ttp, Verdict,
     };
     pub use crate::result::PluginResult;
     pub use malbox_plugin_core::jobs::PluginJob;
@@ -105,7 +105,7 @@ pub use malbox_plugin_macros::*;
 pub use artifact::{ArtifactOpts, ArtifactRelation, ArtifactSource};
 pub use context::{AncestryEntry, ArtifactInfo, Context, ResultSink, TaskInfo};
 pub use detonation::{Detonation, ExecOutput};
-pub use error::{Result, SdkError, SessionErrorCode};
+pub use error::{FailureCode, Result, SdkError, SessionErrorCode};
 pub use event::{CustomEvent, DetonationStop, Event, ProcessExit, RebootPhase, SampleProcess};
 pub use health::HealthStatus;
 pub use malbox_plugin_core::jobs::PluginJob;
@@ -116,8 +116,8 @@ pub use plugin::{
     PreparedLaunch, RunDetonation,
 };
 pub use report::{
-    CustomKind, IndicatorKind, IndicatorKindError, IntoPluginResult, REPORT_RESULT_NAME, Report,
-    ReportBuilder, SCHEMA_VERSION, SectionBuilder, Verdict,
+    CustomKind, Gap, GapCode, IndicatorKind, IndicatorKindError, IntoPluginResult,
+    REPORT_RESULT_NAME, Report, ReportBuilder, SCHEMA_VERSION, SectionBuilder, Verdict,
 };
 pub use result::PluginResult;
 #[cfg(feature = "host")]

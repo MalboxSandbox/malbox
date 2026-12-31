@@ -3,7 +3,7 @@
 //! Every task reads the config key `echo.mode`:
 //! - `ok`: pushes JSON `echo` with this process's pid, the plugin directory
 //!   and the sample's size;
-//! - `error`: fails with `boom`;
+//! - `error`: fails with code `unavailable` and message `boom`;
 //! - `sleep`: writes `<plugin_dir>/sleep-<pid>.pid`, then sleeps 600 s;
 //! - `abort`: aborts the process;
 //! - `spawn`: starts `sleep 600`, writes its pid to
@@ -25,7 +25,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use malbox_plugin_sdk::{
-    AnalyzeArtifact, Context, Event, HostJobs, HostPlugin, PluginMeta, PluginResult, SdkError,
+    AnalyzeArtifact, Context, Event, FailureCode, HostJobs, HostPlugin, PluginMeta, PluginResult,
+    SdkError,
 };
 
 /// How long the `sleep` and `spawn` modes block.
@@ -59,7 +60,7 @@ impl AnalyzeArtifact for EchoPlugin {
                 });
                 ctx.results().push(PluginResult::json("echo", &report)?)
             }
-            "error" => Err(SdkError::Plugin("boom".into())),
+            "error" => Err(SdkError::failed(FailureCode::Unavailable, "boom")),
             "sleep" => {
                 let marker = dir()?.join(format!("sleep-{}.pid", std::process::id()));
                 std::fs::write(marker, std::process::id().to_string())?;
