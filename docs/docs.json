@@ -8,7 +8,7 @@
     "dark": "#4a66f9"
   },
   "banner": {
-    "content": "Documentation is still a work-in-progress! Some parts may be missing or incomplete.",
+    "content": "Malbox is in alpha (pre-release). Features may change, and some documentation pages may be missing or incomplete. 🚧",
     "dismissible": true
   },
   "icons": {
