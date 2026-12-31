@@ -7,11 +7,12 @@ use async_trait::async_trait;
 use futures::executor::block_on;
 use malbox_machinery::provider::TomlValue;
 use malbox_machinery::{
-    CaptureError, CaptureSession, Introspection, IntrospectionError, IntrospectionSession,
-    IntrospectionTarget, Machine, MachineId, PacketCapture, XenDomainId, create_provider,
-    register_provider,
+    CaptureError, CaptureSession, ControlChannel, Introspection, IntrospectionError,
+    IntrospectionSession, IntrospectionTarget, Machine, MachineId, PacketCapture, XenDomainId,
+    create_provider, register_provider,
 };
 use provider::Provider;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -28,6 +29,7 @@ impl PacketCapture for Provider {
         &self,
         _machine: &Machine,
         _output: &Path,
+        _control: &ControlChannel,
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
         Err(CaptureError::Disabled)
     }
@@ -160,8 +162,12 @@ fn advertised_packet_capture_is_listed_last() {
     assert!(handle.introspection().is_none());
     let capture = handle.packet_capture().expect("advertised packet capture");
     let machine = Machine::new(MachineId::from("vm"));
+    let control = ControlChannel {
+        host: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        ports: Vec::new(),
+    };
     assert!(matches!(
-        block_on(capture.start_capture(&machine, Path::new("x.pcap"))),
+        block_on(capture.start_capture(&machine, Path::new("x.pcap"), &control)),
         Err(CaptureError::Disabled)
     ));
 }

@@ -43,6 +43,7 @@ mod ingest;
 mod interest;
 mod jobctx;
 mod live;
+mod network;
 pub mod package;
 mod params;
 mod plan;

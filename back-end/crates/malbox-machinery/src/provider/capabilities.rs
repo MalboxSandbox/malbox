@@ -26,5 +26,7 @@ pub use introspection::{
 };
 pub use migrate::Migrate;
 pub use network_control::{Exposure, LinkInfo, LinkMode, NetworkControl, NetworkError};
-pub use packet_capture::{CaptureError, CaptureSession, CaptureStats, PacketCapture};
+pub use packet_capture::{
+    CaptureError, CaptureSession, CaptureStats, ControlChannel, PacketCapture,
+};
 pub use snapshot::{Snapshot, SnapshotId, SnapshotInfo};

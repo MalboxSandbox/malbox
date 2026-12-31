@@ -2,12 +2,23 @@
 
 use crate::machine::{Machine, MachineId};
 use async_trait::async_trait;
+use std::net::IpAddr;
 use std::path::Path;
+
+/// The daemon's own traffic with a guest, which captures leave out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControlChannel {
+    /// Address the daemon connects to the guest from.
+    pub host: IpAddr,
+    /// Guest TCP ports the daemon connects to. Empty excludes nothing.
+    pub ports: Vec<u16>,
+}
 
 /// Capture of a running machine's network traffic into a pcap file.
 #[async_trait]
 pub trait PacketCapture: Send + Sync {
-    /// Start capturing the machine's network traffic into `output` (pcap).
+    /// Start capturing the machine's network traffic into `output` (pcap),
+    /// except the daemon's own connections described by `control`.
     ///
     /// # Errors
     ///
@@ -19,6 +30,7 @@ pub trait PacketCapture: Send + Sync {
         &self,
         machine: &Machine,
         output: &Path,
+        control: &ControlChannel,
     ) -> Result<Box<dyn CaptureSession>, CaptureError>;
 }
 

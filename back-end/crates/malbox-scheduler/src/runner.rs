@@ -19,8 +19,8 @@ use malbox_file_identification::Identify;
 use malbox_guest::build::VariantStore;
 use malbox_guest::launch::{LaunchOutcome, LaunchSpec};
 use malbox_machinery::{
-    CaptureError, CaptureSession, CaptureStats, Machine as RuntimeMachine, MachineEndpoint,
-    MachineId, MachineState, Platform,
+    CaptureError, CaptureSession, CaptureStats, ControlChannel, Machine as RuntimeMachine,
+    MachineEndpoint, MachineId, MachineState, Platform,
 };
 use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
 use malbox_plugin_core::jobs::PluginJob;
@@ -43,6 +43,7 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::live::ProgressReporter;
+use crate::network;
 use crate::package::{self, LaunchPlan};
 use crate::params::{SubmissionParams, resolve_params};
 use crate::plan::DetonationRequest;
@@ -1626,7 +1627,9 @@ impl MachineDetonationRunner {
         let host_tasks =
             self.start_participants(&req, &params, seats, plan.as_ref().ok(), &inbox, &dismiss);
 
-        let (capture, not_captured) = self.start_capture(&machine).await;
+        let ports = plugins.iter().map(|(_, port)| *port).collect();
+        let control = network::control_channel(guest.ip, ports);
+        let (capture, not_captured) = self.start_capture(&machine, &control).await;
         let result = session::run(SessionInputs {
             task_id: req.task.id,
             channel: staged.channel(),
@@ -1663,9 +1666,13 @@ impl MachineDetonationRunner {
 }
 
 impl MachineDetonationRunner {
-    /// Start capturing the machine's traffic if the provider can; otherwise
-    /// what there is to say about the capture.
-    async fn start_capture(&self, machine: &DbMachine) -> (Option<RunningCapture>, Captured) {
+    /// Start capturing the machine's traffic, except the daemon's own, if the
+    /// provider can; otherwise what there is to say about the capture.
+    async fn start_capture(
+        &self,
+        machine: &DbMachine,
+        control: &ControlChannel,
+    ) -> (Option<RunningCapture>, Captured) {
         let Some(cap) = self.pool.packet_capture() else {
             return (None, Captured::default());
         };
@@ -1674,7 +1681,7 @@ impl MachineDetonationRunner {
             Err(e) => return (None, Captured::failed(&e.to_string())),
         };
         match cap
-            .start_capture(&runtime_machine(machine), &file.path)
+            .start_capture(&runtime_machine(machine), &file.path, control)
             .await
         {
             Ok(session) => (Some(RunningCapture { file, session }), Captured::default()),

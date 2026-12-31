@@ -4,7 +4,9 @@ mod pcap;
 
 use crate::{LibvirtProvider, domain_xml::Domain as XmlDomain};
 use async_trait::async_trait;
-use malbox_machinery::{CaptureError, CaptureSession, CaptureStats, Machine, PacketCapture};
+use malbox_machinery::{
+    CaptureError, CaptureSession, CaptureStats, ControlChannel, Machine, PacketCapture,
+};
 use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -54,6 +56,7 @@ impl PacketCapture for LibvirtProvider {
         &self,
         machine: &Machine,
         output: &Path,
+        control: &ControlChannel,
     ) -> Result<Box<dyn CaptureSession>, CaptureError> {
         let capture = &self.config.capture;
         if !capture.enabled {
@@ -75,10 +78,29 @@ impl PacketCapture for LibvirtProvider {
         })
         .await
         .map_err(provider_error)??;
-        let session =
-            Tcpdump::start(&capture.tcpdump, interface, output, capture.max_bytes).await?;
+        let session = Tcpdump::start(
+            &capture.tcpdump,
+            interface,
+            output,
+            capture.max_bytes,
+            exclusion(control),
+        )
+        .await?;
         Ok(Box::new(session))
     }
+}
+
+/// Filter expression leaving out the daemon's own connections to the guest,
+/// which would otherwise fill the capture; `None` when it makes none.
+fn exclusion(control: &ControlChannel) -> Option<String> {
+    let ports: Vec<String> = control.ports.iter().map(|p| format!("port {p}")).collect();
+    (!ports.is_empty()).then(|| {
+        format!(
+            "not (tcp and host {} and ({}))",
+            control.host,
+            ports.join(" or ")
+        )
+    })
 }
 
 /// Dropping the sender asks the supervisor to kill and reap its child. Neither
@@ -94,6 +116,7 @@ impl Tcpdump {
         interface: String,
         output: &Path,
         max_bytes: u64,
+        filter: Option<String>,
     ) -> Result<Self, CaptureError> {
         if max_bytes < pcap::HEADER_BYTES {
             return Err(provider_error(io::Error::new(
@@ -106,6 +129,7 @@ impl Tcpdump {
             .map_err(provider_error)?;
         let mut child = Command::new(tcpdump)
             .args(["-i", &interface, "-w", "-", "-U", "-n", "-s", "0"])
+            .args(filter)
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -339,6 +363,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_control_channel_is_excluded_by_one_filter_argument() {
+        let dir = tempfile::tempdir().unwrap();
+        // Fails with the last argument, so the filter must be one argument.
+        let bin = fake_tcpdump(
+            dir.path(),
+            "for last; do :; done; echo \"[$last]\" >&2; exit 1",
+        );
+        let control = ControlChannel {
+            host: "192.168.161.1".parse().unwrap(),
+            ports: vec![50051, 50052],
+        };
+        let error = Tcpdump::start(
+            &bin,
+            "vnet7".into(),
+            &dir.path().join("c.pcap"),
+            100,
+            exclusion(&control),
+        )
+        .await
+        .err()
+        .expect("start fails");
+        let cause = error.source().unwrap().to_string();
+        assert!(
+            cause.contains("[not (tcp and host 192.168.161.1 and (port 50051 or port 50052))]"),
+            "{cause}"
+        );
+
+        let silent = ControlChannel {
+            ports: Vec::new(),
+            ..control
+        };
+        assert_eq!(exclusion(&silent), None);
+    }
+
+    #[tokio::test]
     async fn stop_terminates_tcpdump_and_reports_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let data = packets(dir.path());
@@ -347,7 +406,7 @@ mod tests {
             "cat \"$0.pcap\"; echo \"listening on $2\" >&2; exec sleep 60",
         );
         let out = dir.path().join("capture.pcap");
-        let session = Tcpdump::start(&bin, "vnet7".into(), &out, 1 << 20)
+        let session = Tcpdump::start(&bin, "vnet7".into(), &out, 1 << 20, None)
             .await
             .expect("listening");
         let stats = Box::new(session).stop().await.expect("stopped");
@@ -369,7 +428,7 @@ mod tests {
             dir.path(),
             "echo \"tcpdump: $2: You don't have permission to perform this capture\" >&2; exit 7",
         );
-        let error = Tcpdump::start(&bin, "vnet7".into(), &dir.path().join("c.pcap"), 100)
+        let error = Tcpdump::start(&bin, "vnet7".into(), &dir.path().join("c.pcap"), 100, None)
             .await
             .err()
             .expect("start fails");
@@ -389,6 +448,7 @@ mod tests {
             "vnet7".into(),
             &dir.path().join("c.pcap"),
             100,
+            None,
         )
         .await
         .err()
@@ -412,7 +472,7 @@ mod tests {
             "trap '' TERM; cat \"$0.pcap\"; echo \"listening on $2\" >&2; echo 'interface disappeared' >&2; exit 42",
         );
         let out = dir.path().join("capture.pcap");
-        let session = Tcpdump::start(&bin, "vnet7".into(), &out, 100)
+        let session = Tcpdump::start(&bin, "vnet7".into(), &out, 100, None)
             .await
             .expect("listening");
         let error = Box::new(session).stop().await.unwrap_err();
@@ -430,7 +490,7 @@ mod tests {
             "cat \"$0.pcap\"; echo \"listening on $2\" >&2; exec sleep 60",
         );
         let out = dir.path().join("capture.pcap");
-        let session = Tcpdump::start(&bin, "vnet7".into(), &out, 63)
+        let session = Tcpdump::start(&bin, "vnet7".into(), &out, 63, None)
             .await
             .expect("listening");
         let stats = timeout(Duration::from_secs(2), session.task)
