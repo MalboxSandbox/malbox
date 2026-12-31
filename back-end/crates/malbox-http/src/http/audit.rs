@@ -75,8 +75,9 @@ struct AuditEventDto {
     /// `registration.requested`, `registration.approved`,
     /// `registration.rejected`, `task.visibility_changed`,
     /// `registry.refreshed`, `plugin.installed`, `plugin.install_failed`,
-    /// `plugin.updated`, `plugin.update_failed`, `plugin.removed` or
-    /// `plugin.remove_failed`.
+    /// `plugin.updated`, `plugin.update_failed`, `plugin.removed`,
+    /// `plugin.remove_failed`, `hunt.create`, `hunt.version`, `hunt.update`,
+    /// `hunt.delete`, `hunt.run` or `hunt.run_cancel`.
     action: String,
     /// What the action applied to, as `<kind>:<id>` (for example
     /// `user:<uuid>`, `api_key:<uuid>`, `registration:<uuid>`); `null` when the

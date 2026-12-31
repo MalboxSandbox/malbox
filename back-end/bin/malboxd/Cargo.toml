@@ -15,6 +15,7 @@ malbox-auth = { workspace = true }
 malbox-database = { workspace = true }
 malbox-utils = { workspace = true, features = ["blob", "telemetry"] }
 malbox-file-identification = { workspace = true }
+malbox-hunt = { workspace = true }
 malbox-config = { workspace = true }
 malbox-scheduler = { workspace = true }
 malbox-search = { workspace = true }
@@ -51,6 +52,10 @@ clap = { version = "4.6.1", features = ["derive"] }
 malbox-installer = { workspace = true }
 toml = { workspace = true }
 tempfile = { workspace = true }
+sqlx = { workspace = true }
+uuid = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
 
 [lints]
 workspace = true

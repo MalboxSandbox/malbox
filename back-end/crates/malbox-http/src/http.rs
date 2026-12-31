@@ -8,6 +8,7 @@ use malbox_config::{Config as MalboxConfig, DefaultVisibility, core::HttpConfig}
 use malbox_database::PgPool;
 use malbox_database::repositories::tasks::TaskVisibility;
 use malbox_file_identification::Identifier;
+use malbox_hunt::HuntHandle;
 use malbox_plugin_manager::discovery::PluginRegistry;
 use malbox_resources::MachinePool;
 use malbox_scheduler::OrchestratorHandle;
@@ -28,11 +29,13 @@ use self::auth::authenticate::authenticate;
 use self::auth::routes::{Access, Routes};
 use self::auth::{AuthSettings, AuthState};
 
+mod alerts;
 mod audit;
 mod auth;
 mod dto;
 mod error;
 mod events;
+mod hunts;
 mod identify;
 mod images;
 mod indicators;
@@ -74,6 +77,8 @@ struct AppState {
     ops: Arc<marketplace::ops::Ops>,
     /// Per-user limit of indicator lookups and refreshes.
     lookups: Arc<indicators::LookupThrottle>,
+    /// Hunt runs, livehunts and rule checks.
+    hunts: HuntHandle,
 }
 
 /// Run the HTTP API server until `shutdown_token` is cancelled.
@@ -100,6 +105,7 @@ pub async fn serve(
     search: Arc<SearchService>,
     shutdown_token: CancellationToken,
     identifier: Arc<Identifier>,
+    hunts: HuntHandle,
 ) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Ahead of the first login of an unknown user, which would otherwise pay
     // for it and stand out by its latency.
@@ -118,6 +124,7 @@ pub async fn serve(
         identifier,
         ops: Arc::default(),
         lookups: Arc::default(),
+        hunts,
     };
 
     let http_conf = &shared_state.config.http;
@@ -326,6 +333,8 @@ fn api_router(max_upload_size: usize) -> Routes {
         .merge(transforms::delete::routes())
         .merge(search::routes())
         .merge(indicators::routes())
+        .merge(hunts::routes())
+        .merge(alerts::routes())
         .merge(events::routes())
         .merge(identify::routes(max_upload_size))
 }

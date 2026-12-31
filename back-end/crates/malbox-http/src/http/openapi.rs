@@ -27,7 +27,8 @@ use utoipa::openapi::{Components, Content, OpenApiVersion, Ref, RefOr};
 use utoipa::{OpenApi, PartialSchema, ToSchema};
 
 use super::auth::routes::{Access, RouteAccess, Routes};
-use super::{api_router, audit, auth, events, identify, images, indicators, machines, marketplace};
+use super::{alerts, api_router, audit, auth, events, hunts, identify, images, indicators};
+use super::{machines, marketplace};
 use super::{plugins, recipes};
 use super::{registrations, samples, search, tasks, transforms, users};
 
@@ -108,6 +109,8 @@ impl ToSchema for UnprocessableBody {}
         (name = "events", description = "Live server-sent events of task progress."),
         (name = "search", description = "Search, facets and histograms over analysis results."),
         (name = "indicators", description = "Indicators of compromise, what the indicator connectors answered about them, where they were seen, and manual lookups."),
+        (name = "hunts", description = "Saved YARA rules, their runs over stored files, and their matches."),
+        (name = "alerts", description = "Your inbox of livehunt matches."),
         (name = "machines", description = "Analysis machines and their provisioning."),
         (name = "snapshots", description = "Machine snapshots."),
         (name = "images", description = "Machine images."),
@@ -162,6 +165,8 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         .merge_from(events::ApiDoc::openapi())
         .merge_from(search::ApiDoc::openapi())
         .merge_from(indicators::ApiDoc::openapi())
+        .merge_from(hunts::ApiDoc::openapi())
+        .merge_from(alerts::ApiDoc::openapi())
         .merge_from(machines::ApiDoc::openapi())
         .merge_from(images::ApiDoc::openapi())
         .merge_from(plugins::ApiDoc::openapi())

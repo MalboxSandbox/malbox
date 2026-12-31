@@ -7,6 +7,7 @@ use malbox_database::{PgPool, init_database};
 use malbox_file_identification::{Identifier, Reload, SourcesWatcher};
 use malbox_guest::pki::GuestPki;
 use malbox_http::http;
+use malbox_hunt::{HuntCore, HuntHandle, WorkerCommand};
 use malbox_machinery::ProviderHandle;
 use malbox_machinery::provider::{create_provider, list_providers};
 use malbox_plugin_manager::discovery::PluginRegistry;
@@ -65,6 +66,32 @@ async fn start_search(
         })
 }
 
+/// Spawn the IPC reactor thread.
+fn start_ipc_reactor() -> error::Result<(IpcReactorHandle, std::thread::JoinHandle<()>)> {
+    let _span = info_span!("init.ipc_reactor").entered();
+    IpcReactor::spawn()
+        .map_err(|e| DaemonError::Internal(format!("Failed to start IPC reactor: {e}")))
+}
+
+/// Start executing hunt runs and livehunts, in worker processes of this program.
+async fn start_hunts(
+    config: &Config,
+    db: &PgPool,
+    blobs: &Arc<BlobStore>,
+    shutdown_token: &CancellationToken,
+) -> error::Result<(HuntHandle, JoinHandle<()>)> {
+    let core = HuntCore {
+        db: db.clone(),
+        blobs: Arc::clone(blobs),
+        settings: Arc::new(config.hunts.clone()),
+        worker: WorkerCommand::this_program()
+            .map_err(|e| DaemonError::Internal(format!("Cannot find this program: {e}")))?,
+    };
+    malbox_hunt::start(core, shutdown_token.child_token())
+        .await
+        .map_err(|e| DaemonError::Internal(format!("Failed to start hunts: {e}")))
+}
+
 /// Boots every daemon subsystem, serves HTTP until `shutdown_token` fires, then tears down.
 ///
 /// # Errors
@@ -103,11 +130,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
 
     // Spawn the IPC reactor thread (owns all daemon-side iceoryx2 state)
     // and initialize the plugin manager.
-    let (ipc, ipc_join) = {
-        let _span = info_span!("init.ipc_reactor").entered();
-        IpcReactor::spawn()
-            .map_err(|e| DaemonError::Internal(format!("Failed to start IPC reactor: {e}")))?
-    };
+    let (ipc, ipc_join) = start_ipc_reactor()?;
 
     // Register signal handlers AFTER iceoryx2 init. iceoryx2 overwrites
     // process-wide sigaction handlers during shared memory setup; any
@@ -122,19 +145,12 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
     let blobs = init_blob_store(config).await?;
 
     let (search, search_join) = start_search(config, &db, &shutdown_token).await?;
+    let (hunts, hunts_join) = start_hunts(config, &db, &blobs, &shutdown_token).await?;
 
     let (orchestrator, orchestrator_join) = {
         let _span = info_span!("init.orchestrator").entered();
-        let core = OrchestratorCore {
-            db: db.clone(),
-            blobs: Arc::clone(&blobs),
-            settings: Arc::new(config.orchestration.clone()),
-            identifier: Arc::<Identifier>::clone(&identifier),
-            events: Arc::new(plugin_manager.emitter().clone()),
-            guest: Arc::new(config.guest.clone()),
-        };
         malbox_scheduler::start(
-            core,
+            orchestrator_core(config, &db, &blobs, &identifier, &plugin_manager),
             Arc::clone(&plugin_manager),
             Arc::clone(&machine_pool),
             transport,
@@ -165,6 +181,7 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
         search,
         shutdown_token.child_token(),
         identifier,
+        hunts,
     )
     .await
     .map_err(|e| DaemonError::Internal(e.to_string()))?;
@@ -178,6 +195,9 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
         }
         if search_join.await.is_err() {
             warn!("Search indexer task panicked during shutdown");
+        }
+        if hunts_join.await.is_err() {
+            warn!("Hunt service task panicked during shutdown");
         }
         join_reload_task(plugin_reload_join, "Plugin reload").await;
         join_reload_task(identify_reload_join, "Identification sources reload").await;
@@ -203,6 +223,24 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
     }
 
     Ok(())
+}
+
+/// What the orchestrator shares with the rest of the daemon.
+fn orchestrator_core(
+    config: &Config,
+    db: &PgPool,
+    blobs: &Arc<BlobStore>,
+    identifier: &Arc<Identifier>,
+    plugin_manager: &PluginManager,
+) -> OrchestratorCore {
+    OrchestratorCore {
+        db: db.clone(),
+        blobs: Arc::clone(blobs),
+        settings: Arc::new(config.orchestration.clone()),
+        identifier: Arc::<Identifier>::clone(identifier),
+        events: Arc::new(plugin_manager.emitter().clone()),
+        guest: Arc::new(config.guest.clone()),
+    }
 }
 
 /// Build the configured blob store for uploads and job outputs and check it is reachable.
@@ -260,6 +298,8 @@ fn validate_config(config: &Config) -> error::Result<()> {
         .map_err(|e| DaemonError::Configuration(format!("Invalid auth config: {e}")))?;
     malbox_config::validate_plugins(&config.plugins)
         .map_err(|e| DaemonError::Configuration(format!("Invalid plugins config: {e}")))?;
+    malbox_config::validate_hunts(&config.hunts)
+        .map_err(|e| DaemonError::Configuration(format!("Invalid hunts config: {e}")))?;
     Ok(())
 }
 

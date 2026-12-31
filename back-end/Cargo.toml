@@ -102,6 +102,7 @@ malbox-database = { path = "crates/malbox-database" }
 malbox-file-identification = { path = "crates/malbox-file-identification" }
 malbox-guest = { path = "crates/malbox-guest" }
 malbox-http = { path = "crates/malbox-http" }
+malbox-hunt = { path = "crates/malbox-hunt" }
 malbox-installer = { path = "crates/malbox-installer" }
 malbox-machinery = { path = "crates/malbox-machinery" }
 

@@ -4588,13 +4588,13 @@
           "events"
         ],
         "summary": "Stream task events",
-        "description": "Opens a [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html)\nstream of live changes to the tasks you can see. With `task_id`, the\nstream carries every event of that task, which must be visible to you\nwhen you connect. Without it, it carries the status changes of all tasks\nvisible to you, the indicators of those tasks whose verdict got worse,\nplus identification reloads.\n\nDelivery:\n\n- Events are sent after the change is saved, so a request made in\n  response to an event sees the new state.\n- Events are not replayed. When you connect, when you receive `resync`,\n  and when you reconnect after the connection dropped, fetch the current\n  state (for example `GET /v1/tasks/{id}/tree`) and apply events from there.\n- `resync` means the stream fell more than 1024 events behind and\n  dropped some.\n- Progress events are limited to four per second per job and plugin. The\n  latest update is still delivered, and a plugin's final `1.0` is sent at\n  once. Values outside `0.0` to `1.0` are clamped, non-numeric values are\n  dropped, messages are cut to 512 bytes, and progress reported after a job\n  stops running is discarded.\n- Idle streams carry a keep-alive comment every 15 seconds.\n- A stream ends after 15 minutes, and when the daemon shuts down.\n  Reconnect to continue: the new connection is authenticated, and task\n  visibility checked, again. `EventSource` clients reconnect on their own.",
+        "description": "Opens a [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html)\nstream of live changes to the tasks you can see. With `task_id`, the\nstream carries every event of that task, which must be visible to you\nwhen you connect. Without it, it carries the status changes of all tasks\nvisible to you, the indicators of those tasks whose verdict got worse,\nidentification reloads, the progress of the hunt runs you started, and the\nalerts of your livehunts.\n\nDelivery:\n\n- Events are sent after the change is saved, so a request made in\n  response to an event sees the new state.\n- Events are not replayed. When you connect, when you receive `resync`,\n  and when you reconnect after the connection dropped, fetch the current\n  state (for example `GET /v1/tasks/{id}/tree`) and apply events from there.\n- `resync` means the stream fell more than 1024 events behind and\n  dropped some.\n- Progress events are limited to four per second per job and plugin. The\n  latest update is still delivered, and a plugin's final `1.0` is sent at\n  once. Values outside `0.0` to `1.0` are clamped, non-numeric values are\n  dropped, messages are cut to 512 bytes, and progress reported after a job\n  stops running is discarded.\n- Idle streams carry a keep-alive comment every 15 seconds.\n- A stream ends after 15 minutes, and when the daemon shuts down.\n  Reconnect to continue: the new connection is authenticated, and task\n  visibility checked, again. `EventSource` clients reconnect on their own.",
         "operationId": "stream_events",
         "parameters": [
           {
             "name": "task_id",
             "in": "query",
-            "description": "Stream every event of this task: `task`, `artifact`, `job`, `progress`,\n`indicator` and `resync`. Without it, the stream carries `task` and\n`indicator` events of every task you can see, `identify` events, and\n`resync`.",
+            "description": "Stream every event of this task: `task`, `artifact`, `job`, `progress`,\n`indicator` and `resync`. Without it, the stream carries `task` and\n`indicator` events of every task you can see, `identify` events,\n`hunt_run` events of the hunt runs you started, `alert` events of your\nlivehunts, and `resync`.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -5904,6 +5904,1704 @@
         "x-mint": {
           "metadata": {
             "og:title": "Malbox - Forget an indicator lookup"
+          }
+        }
+      }
+    },
+    "/v1/hunts": {
+      "get": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "List hunts",
+        "description": "Returns your hunts and the shared ones, or every hunt with `hunt:manage`,\nnewest first.",
+        "operationId": "list_hunts",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Cursor: only items with a lower id, from `next_cursor`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200. Defaults to 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of hunts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `task:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`limit` out of range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "task:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "task:read"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List hunts"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "Create a hunt",
+        "description": "Saves YARA rules as version 1 of a new hunt that you own. A `personal` hunt\nis visible to you and to users with `hunt:manage`; a `shared` one to every\nuser with `task:read`, rules included. Matches only ever show files the\nreader can see.\n\nWith `live`, every file stored from now on that you can see is scanned, and\na match raises an alert. Start a run to scan the files stored so far.",
+        "operationId": "create_hunt",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateHuntRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The created hunt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `hunt:write`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You already have the most livehunts allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds 8 MiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name is blank or too long, or the rules do not compile, exceed 1 MiB, or are all private.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "hunt:write"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "hunt:write"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Create a hunt"
+          }
+        }
+      }
+    },
+    "/v1/hunts/validate": {
+      "post": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "Validate YARA rules",
+        "description": "Compiles rules without saving them, and returns the rules found and every\nerror and warning. Rules with errors are a successful validation: check\n`errors`.",
+        "operationId": "validate_hunt_rules",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleSourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the compiler says about the rules.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleCheck"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `hunt:write`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds 8 MiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The rules are blank, exceed 1 MiB, or broke the compiler.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "hunt:write"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "hunt:write"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Validate YARA rules"
+          }
+        }
+      }
+    },
+    "/v1/hunts/estimate": {
+      "post": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "Estimate a hunt run",
+        "description": "Counts the stored files you can see that a run with this filter would scan\nnow. A run reads all of them; with S3 storage it downloads them.",
+        "operationId": "estimate_hunt_run",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunFilter"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Number and size of the files.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntRunEstimate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `hunt:write`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The filter is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "hunt:write"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "hunt:write"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Estimate a hunt run"
+          }
+        }
+      }
+    },
+    "/v1/hunts/{id}": {
+      "get": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "Get a hunt",
+        "description": "Returns a hunt with the rules of its current version.",
+        "operationId": "get_hunt",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Hunt id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The hunt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `task:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No hunt with this id is visible to you (`Hunt not found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "task:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "task:read"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a hunt"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "Delete a hunt",
+        "description": "Deletes the hunt with all its versions, runs, matches and alerts, and stops\nits unfinished runs. You can delete your own hunts; with `hunt:manage` you\ncan delete any.",
+        "operationId": "delete_hunt",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Hunt id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The hunt is deleted."
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The hunt is shared but not yours, and you lack `hunt:manage`. Also forbidden when the credential lacks `hunt:write`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No hunt with this id is visible to you (`Hunt not found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "hunt:write"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "hunt:write"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Delete a hunt"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "Update a hunt",
+        "description": "Changes the fields you send and keeps the others. You can change your own\nhunts; with `hunt:manage` you can change any. Save new rules with `POST\n/v1/hunts/{id}/versions`.",
+        "operationId": "update_hunt",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Hunt id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateHuntRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The updated hunt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The hunt is shared but not yours, and you lack `hunt:manage`. Also forbidden when the credential lacks `hunt:write`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No hunt with this id is visible to you (`Hunt not found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The hunt's owner already has the most livehunts allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name is blank or too long, or a value is unknown.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "hunt:write"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "hunt:write"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Update a hunt"
+          }
+        }
+      }
+    },
+    "/v1/hunts/{id}/versions": {
+      "get": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "List hunt versions",
+        "description": "Returns every version of the hunt's rules, newest first.",
+        "operationId": "list_hunt_versions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Hunt id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The versions, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HuntVersion"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `task:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No hunt with this id is visible to you (`Hunt not found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "task:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "task:read"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List hunt versions"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "Change a hunt's rules",
+        "description": "Saves rules as the hunt's next version, which new runs and the livehunt use\nfrom then on. Earlier versions, their matches and running runs stay as they\nare. The livehunt does not raise a second alert for a file the hunt already\nraised one for.",
+        "operationId": "create_hunt_version",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Hunt id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleSourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The new version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntVersion"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The hunt is shared but not yours, and you lack `hunt:manage`. Also forbidden when the credential lacks `hunt:write`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No hunt with this id is visible to you (`Hunt not found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The rules are identical to the current version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds 8 MiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The rules do not compile, exceed 1 MiB, or are all private.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "hunt:write"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "hunt:write"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Change a hunt's rules"
+          }
+        }
+      }
+    },
+    "/v1/hunts/{id}/runs": {
+      "get": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "List hunt runs",
+        "description": "Returns the runs of the hunt that you started, or every run with\n`hunt:manage`, newest first.",
+        "operationId": "list_hunt_runs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Hunt id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Cursor: only items with a lower id, from `next_cursor`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200. Defaults to 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntRunPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `task:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No hunt with this id is visible to you (`Hunt not found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`limit` out of range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "task:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "task:read"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List hunt runs"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "Run a hunt",
+        "description": "Queues a scan of the stored files with the hunt's current version. You can\nrun every hunt you can see. The run scans only files that you can see: a\nfile in tasks hidden from you is never read, and one that becomes visible\nto you later needs another run. Files stored after the run was queued are\nnot scanned. Send `{}` to scan everything else.\n\nFollow it with `GET /v1/hunts/{id}/runs/{run_id}` or the `hunt_run` events\nof `GET /v1/events`.",
+        "operationId": "start_hunt_run",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Hunt id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunFilter"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The queued run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntRun"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `hunt:write`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No hunt with this id is visible to you (`Hunt not found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You already have the most unfinished runs allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The filter is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "hunt:write"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "hunt:write"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Run a hunt"
+          }
+        }
+      }
+    },
+    "/v1/hunts/{id}/runs/{run_id}": {
+      "get": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "Get a hunt run",
+        "description": "Returns the status and counters of a run that you started, or of any run\nwith `hunt:manage`.",
+        "operationId": "get_hunt_run",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Hunt id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "description": "Run id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntRun"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `task:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No hunt with this id is visible to you (`Hunt not found`), or it has no such run, or another user started it and you lack `hunt:manage` (`Run not found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "task:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "task:read"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Get a hunt run"
+          }
+        }
+      }
+    },
+    "/v1/hunts/{id}/runs/{run_id}/cancel": {
+      "post": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "Cancel a hunt run",
+        "description": "Stops a queued or running run that you started, or any with `hunt:manage`.\nMatches found so far are kept.",
+        "operationId": "cancel_hunt_run",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Hunt id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "description": "Run id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The canceled run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntRun"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `hunt:write`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No hunt with this id is visible to you (`Hunt not found`), or it has no such run, or another user started it and you lack `hunt:manage` (`Run not found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run already finished.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "hunt:write"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "hunt:write"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Cancel a hunt run"
+          }
+        }
+      }
+    },
+    "/v1/hunts/{id}/matches": {
+      "get": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "List hunt matches",
+        "description": "Returns what the hunt's runs and its livehunt matched, newest first,\nlimited to files in tasks you can see.",
+        "operationId": "list_hunt_matches",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Hunt id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Only matches of the version with this number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "rule",
+            "in": "query",
+            "description": "Only matches of the rule with this name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "query",
+            "description": "Only matches that this run found first.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Cursor: only matches with a lower id, from `next_cursor`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200. Defaults to 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of matches.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntMatchPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `task:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No hunt with this id is visible to you (`Hunt not found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`limit` out of range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "task:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "task:read"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List hunt matches"
+          }
+        }
+      }
+    },
+    "/v1/hunts/{id}/skips": {
+      "get": {
+        "tags": [
+          "hunts"
+        ],
+        "summary": "List skipped files",
+        "description": "Returns the files that a run, or without `run_id` the livehunt, could not\nscan, newest first, limited to files in tasks you can see.",
+        "operationId": "list_hunt_skips",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Hunt id.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "query",
+            "description": "Files this run skipped. Without it, those the livehunt skipped.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Cursor: only skips with a lower id, from `next_cursor`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200. Defaults to 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of skipped files.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntSkipPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `task:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No hunt with this id is visible to you (`Hunt not found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`limit` out of range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "task:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "task:read"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List skipped files"
+          }
+        }
+      }
+    },
+    "/v1/alerts": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "List your alerts",
+        "description": "Returns the alerts of your livehunts, newest first. A hunt raises one alert\nper file. Alerts about files that are no longer in a task you can see are\nleft out.",
+        "operationId": "list_alerts",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Only alerts in this state.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AlertState"
+            }
+          },
+          {
+            "name": "hunt_id",
+            "in": "query",
+            "description": "Only alerts of this hunt.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Cursor: only alerts with a lower id, from `next_cursor`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200. Defaults to 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of alerts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`state` is not `new`, `acknowledged` or `dismissed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `task:read`; the account must change its password first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`limit` out of range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "task:read"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "task:read"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - List your alerts"
+          }
+        }
+      }
+    },
+    "/v1/alerts/state": {
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Change alert states",
+        "description": "Sets the state of your alerts among `ids`. Ids that are not yours are\nignored.",
+        "operationId": "set_alert_state",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertStateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The states are changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertStateResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the credential lacks `hunt:write`; the account must change its password first; a session-cookie request came from another origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No or over 500 ids, or an unknown state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "hunt:write"
+            ]
+          },
+          {
+            "sessionCookie": [
+              "hunt:write"
+            ]
+          }
+        ],
+        "x-mint": {
+          "metadata": {
+            "og:title": "Malbox - Change alert states"
           }
         }
       }
@@ -9713,6 +11411,175 @@
           }
         }
       },
+      "Alert": {
+        "type": "object",
+        "description": "A new file that one of your livehunts matched.",
+        "required": [
+          "id",
+          "hunt_id",
+          "hunt_name",
+          "version",
+          "sha256",
+          "file",
+          "rules",
+          "state",
+          "created_on"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Alert id."
+          },
+          "hunt_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The hunt."
+          },
+          "hunt_name": {
+            "type": "string",
+            "description": "Name of the hunt."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of the version that matched."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "SHA-256 of the file."
+          },
+          "file": {
+            "$ref": "#/components/schemas/HuntFile"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of the rules that matched."
+          },
+          "state": {
+            "$ref": "#/components/schemas/AlertState"
+          },
+          "created_on": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was raised (RFC 3339)."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its state last changed (RFC 3339)."
+          }
+        }
+      },
+      "AlertPage": {
+        "type": "object",
+        "description": "A page of alerts, newest first.",
+        "required": [
+          "items",
+          "new_count"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`before` of the next page; `null` on the last page."
+          },
+          "new_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Your alerts in state `new`, whatever the filter."
+          }
+        }
+      },
+      "AlertRaised": {
+        "type": "object",
+        "description": "A livehunt matched a new file and raised an alert.",
+        "required": [
+          "alert_id",
+          "hunt_id",
+          "hunt_name"
+        ],
+        "properties": {
+          "alert_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The alert."
+          },
+          "hunt_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its hunt."
+          },
+          "hunt_name": {
+            "type": "string",
+            "description": "Name of the hunt."
+          }
+        }
+      },
+      "AlertState": {
+        "type": "string",
+        "description": "What a user did with an alert.",
+        "enum": [
+          "new",
+          "acknowledged",
+          "dismissed"
+        ]
+      },
+      "AlertStateRequest": {
+        "type": "object",
+        "description": "A state for some of your alerts.",
+        "required": [
+          "ids",
+          "state"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Alert ids, 1 to 500.",
+            "maxItems": 500,
+            "minItems": 1
+          },
+          "state": {
+            "$ref": "#/components/schemas/AlertState",
+            "description": "Their new state."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AlertStateResponse": {
+        "type": "object",
+        "description": "How many alerts now have the state.",
+        "required": [
+          "updated"
+        ],
+        "properties": {
+          "updated": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Your alerts among `ids`.",
+            "minimum": 0
+          }
+        }
+      },
       "ApiKey": {
         "type": "object",
         "description": "API key metadata. Never contains the token.",
@@ -10302,7 +12169,7 @@
           },
           "action": {
             "type": "string",
-            "description": "What happened: `auth.login`, `auth.login_failed`, `auth.logout`,\n`auth.password_changed`, `api_key.created`, `api_key.revoked`,\n`session.revoked`, `user.created`, `user.updated`, `user.password_reset`,\n`registration.requested`, `registration.approved`,\n`registration.rejected`, `task.visibility_changed`,\n`registry.refreshed`, `plugin.installed`, `plugin.install_failed`,\n`plugin.updated`, `plugin.update_failed`, `plugin.removed` or\n`plugin.remove_failed`."
+            "description": "What happened: `auth.login`, `auth.login_failed`, `auth.logout`,\n`auth.password_changed`, `api_key.created`, `api_key.revoked`,\n`session.revoked`, `user.created`, `user.updated`, `user.password_reset`,\n`registration.requested`, `registration.approved`,\n`registration.rejected`, `task.visibility_changed`,\n`registry.refreshed`, `plugin.installed`, `plugin.install_failed`,\n`plugin.updated`, `plugin.update_failed`, `plugin.removed`,\n`plugin.remove_failed`, `hunt.create`, `hunt.version`, `hunt.update`,\n`hunt.delete`, `hunt.run` or `hunt.run_cancel`."
           },
           "target": {
             "type": [
@@ -10634,6 +12501,41 @@
           }
         }
       },
+      "CreateHuntRequest": {
+        "type": "object",
+        "description": "A new hunt.",
+        "required": [
+          "name",
+          "scope",
+          "source"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Display name, 1 to 200 characters."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free-form description."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/HuntScope",
+            "description": "Who can see the hunt."
+          },
+          "source": {
+            "type": "string",
+            "description": "YARA rules, at most 1 MiB. `include` is not supported."
+          },
+          "live": {
+            "type": "boolean",
+            "description": "Whether to scan newly stored files. Defaults to `false`."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateRecipeRequest": {
         "type": "object",
         "description": "A new recipe.",
@@ -10954,6 +12856,29 @@
           }
         },
         "additionalProperties": false
+      },
+      "Diagnostic": {
+        "type": "object",
+        "description": "A compiler error or warning.",
+        "required": [
+          "code",
+          "title",
+          "report"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Error or warning code, such as `E001` or `slow_pattern`."
+          },
+          "title": {
+            "type": "string",
+            "description": "One-line summary."
+          },
+          "report": {
+            "type": "string",
+            "description": "The full message with the source lines it is about."
+          }
+        }
       },
       "Draft": {
         "type": "object",
@@ -11386,6 +13311,616 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "HuntDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/HuntSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "source",
+              "matched_files"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "description": "YARA source of the current version."
+              },
+              "matched_files": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Files you can see that the current version matched."
+              }
+            }
+          }
+        ],
+        "description": "A hunt with its current rules."
+      },
+      "HuntFile": {
+        "type": "object",
+        "description": "Where you find a file: the newest artifact with its content in a task you\ncan see.",
+        "required": [
+          "task_id",
+          "artifact_id",
+          "artifact_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "artifact_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sample_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its sample; `null` for a file that was stored but not analysed."
+          },
+          "artifact_type": {
+            "type": "string",
+            "description": "Detected artifact type."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "HuntLive": {
+        "type": "string",
+        "description": "Whether a hunt scans newly stored files.",
+        "enum": [
+          "off",
+          "on",
+          "muted"
+        ]
+      },
+      "HuntMatch": {
+        "type": "object",
+        "description": "A rule that matched a file. Kept once per version, file and rule.",
+        "required": [
+          "id",
+          "version",
+          "sha256",
+          "file",
+          "rule",
+          "tags",
+          "strings",
+          "matched_on"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Match id."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of the version that matched."
+          },
+          "run_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The run that found it first; `null` for the livehunt."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "SHA-256 of the file."
+          },
+          "file": {
+            "$ref": "#/components/schemas/HuntFile"
+          },
+          "rule": {
+            "type": "string",
+            "description": "Name of the rule."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags of the rule."
+          },
+          "strings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StringMatch"
+            },
+            "description": "Some of the matching strings: at most 20, and 3 per pattern."
+          },
+          "matched_on": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was found (RFC 3339)."
+          }
+        }
+      },
+      "HuntMatchPage": {
+        "type": "object",
+        "description": "A page of matches, newest first.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HuntMatch"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`before` of the next page; `null` on the last page."
+          }
+        }
+      },
+      "HuntPage": {
+        "type": "object",
+        "description": "A page of hunts, newest first.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HuntSummary"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`before` of the next page; `null` on the last page."
+          }
+        }
+      },
+      "HuntRun": {
+        "type": "object",
+        "description": "One scan of a hunt version over the stored files.",
+        "required": [
+          "id",
+          "hunt_id",
+          "version",
+          "started_by",
+          "filter",
+          "status",
+          "files_scanned",
+          "bytes_scanned",
+          "files_skipped",
+          "matches",
+          "truncated",
+          "created_on"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Run id."
+          },
+          "hunt_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The hunt."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of the version it scans with."
+          },
+          "started_by": {
+            "type": "string",
+            "description": "Username of who started it. It scans only files this user can see."
+          },
+          "filter": {
+            "$ref": "#/components/schemas/RunFilter",
+            "description": "Which files it scans."
+          },
+          "status": {
+            "$ref": "#/components/schemas/HuntRunStatus"
+          },
+          "files_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Files to scan; `null` until they are counted. Files of tasks deleted\nor hidden since are not scanned."
+          },
+          "bytes_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Their total size in bytes."
+          },
+          "files_scanned": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files scanned so far."
+          },
+          "bytes_scanned": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes scanned so far."
+          },
+          "files_skipped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files that could not be scanned; see `GET /v1/hunts/{id}/skips`."
+          },
+          "matches": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Matches so far, one per file and rule, including those an earlier run\nor the livehunt had already found."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Whether the run stopped at the match limit, leaving files unscanned."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the run failed."
+          },
+          "created_on": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was queued (RFC 3339)."
+          },
+          "started_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it started scanning (RFC 3339)."
+          },
+          "completed_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it ended (RFC 3339)."
+          }
+        }
+      },
+      "HuntRunChanged": {
+        "type": "object",
+        "description": "A hunt run made progress or changed its status.",
+        "required": [
+          "run_id",
+          "hunt_id",
+          "status",
+          "files_scanned",
+          "files_skipped",
+          "matches"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The run."
+          },
+          "hunt_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its hunt."
+          },
+          "status": {
+            "$ref": "#/components/schemas/HuntRunStatus",
+            "description": "Status after the change."
+          },
+          "files_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Files to scan; `null` until they are counted."
+          },
+          "files_scanned": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files scanned so far."
+          },
+          "files_skipped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files skipped so far."
+          },
+          "matches": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Matches so far, one per file and rule."
+          }
+        }
+      },
+      "HuntRunEstimate": {
+        "type": "object",
+        "description": "How much a run would scan.",
+        "required": [
+          "files",
+          "bytes"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Distinct files."
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Their total size in bytes."
+          }
+        }
+      },
+      "HuntRunPage": {
+        "type": "object",
+        "description": "A page of hunt runs, newest first.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HuntRun"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`before` of the next page; `null` on the last page."
+          }
+        }
+      },
+      "HuntRunStatus": {
+        "type": "string",
+        "description": "Progress of a hunt run.",
+        "enum": [
+          "queued",
+          "running",
+          "completed",
+          "failed",
+          "canceled"
+        ]
+      },
+      "HuntScope": {
+        "type": "string",
+        "description": "Who can see a hunt.",
+        "enum": [
+          "personal",
+          "shared"
+        ]
+      },
+      "HuntSkip": {
+        "type": "object",
+        "description": "A file that was not scanned.",
+        "required": [
+          "id",
+          "version",
+          "sha256",
+          "file",
+          "reason",
+          "skipped_on"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Skip id."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of the version."
+          },
+          "run_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The run; `null` for the livehunt."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "SHA-256 of the file."
+          },
+          "file": {
+            "$ref": "#/components/schemas/HuntFile"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/HuntSkipReason",
+            "description": "`too_large`, `missing` (from the blob store), `timeout` or `failed`."
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong in detail."
+          },
+          "skipped_on": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When (RFC 3339)."
+          }
+        }
+      },
+      "HuntSkipPage": {
+        "type": "object",
+        "description": "A page of skipped files, newest first.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HuntSkip"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`before` of the next page; `null` on the last page."
+          }
+        }
+      },
+      "HuntSkipReason": {
+        "type": "string",
+        "description": "Why a hunt did not scan a file.",
+        "enum": [
+          "too_large",
+          "missing",
+          "timeout",
+          "failed"
+        ]
+      },
+      "HuntSummary": {
+        "type": "object",
+        "description": "A hunt.",
+        "required": [
+          "id",
+          "name",
+          "owner",
+          "scope",
+          "live",
+          "version",
+          "rules",
+          "created_on"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Hunt id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free-form description."
+          },
+          "owner": {
+            "type": "string",
+            "description": "Username of the owner."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/HuntScope",
+            "description": "Who can see the hunt."
+          },
+          "live": {
+            "$ref": "#/components/schemas/HuntLive",
+            "description": "Whether it scans newly stored files."
+          },
+          "live_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why Malbox changed `live`: `alert_limit` (muted: too many alerts in 24\nhours), `scan_failures` (off: the rules could not cope with several\nfiles in a row) or `invalid_rules` (off: they no longer compile).\n`null` when a user set it."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of the current version."
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of its rules that are not private."
+          },
+          "created_on": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the hunt was created (RFC 3339)."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its settings last changed (RFC 3339)."
+          }
+        }
+      },
+      "HuntVersion": {
+        "type": "object",
+        "description": "One saved version of a hunt's rules.",
+        "required": [
+          "number",
+          "source",
+          "rules",
+          "created_by",
+          "created_on"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 for the first version, then counting up."
+          },
+          "source": {
+            "type": "string",
+            "description": "YARA source."
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of the rules that are not private."
+          },
+          "created_by": {
+            "type": "string",
+            "description": "Username of who saved it."
+          },
+          "created_on": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was saved (RFC 3339)."
           }
         }
       },
@@ -14539,6 +17074,73 @@
           }
         }
       },
+      "RuleCheck": {
+        "type": "object",
+        "description": "Result of compiling YARA rules.",
+        "required": [
+          "rules",
+          "errors",
+          "warnings"
+        ],
+        "properties": {
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuleInfo"
+            },
+            "description": "The rules that are not private; empty when there are errors."
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Diagnostic"
+            },
+            "description": "Why the rules do not compile; at most 50."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Diagnostic"
+            },
+            "description": "Problems that do not keep the rules from running; at most 50."
+          }
+        }
+      },
+      "RuleInfo": {
+        "type": "object",
+        "description": "A compiled rule.",
+        "required": [
+          "name",
+          "tags"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Rule name."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Rule tags."
+          }
+        }
+      },
+      "RuleSourceRequest": {
+        "type": "object",
+        "description": "YARA rules.",
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "YARA rules, at most 1 MiB. `include` is not supported."
+          }
+        },
+        "additionalProperties": false
+      },
       "RuleSummary": {
         "type": "object",
         "description": "One loaded YARA rule.",
@@ -14586,6 +17188,49 @@
             "description": "`false` for stock rules listed in `disabled_stock_rules`."
           }
         }
+      },
+      "RunFilter": {
+        "type": "object",
+        "description": "Which stored files a run scans. Without fields, every file you can see.",
+        "properties": {
+          "types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only files whose artifact type matches one of these patterns, where\n`*` stands for any characters: `executable/*`. At most 20 patterns of\n1 to 128 characters.",
+            "default": []
+          },
+          "max_size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only files of at most this many bytes.",
+            "default": null,
+            "minimum": 1
+          },
+          "stored_after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Only files stored at or after this time (RFC 3339).",
+            "default": null
+          },
+          "stored_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Only files stored before this time (RFC 3339).",
+            "default": null
+          }
+        },
+        "additionalProperties": false
       },
       "SampleAppearance": {
         "type": "object",
@@ -15192,6 +17837,90 @@
           },
           {
             "type": "object",
+            "title": "hunt_run",
+            "description": "A hunt run you started made progress or changed its status. Only on streams without `task_id`.",
+            "required": [
+              "event",
+              "data"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "enum": [
+                  "hunt_run"
+                ]
+              },
+              "data": {
+                "type": "string",
+                "contentMediaType": "application/json",
+                "contentSchema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/HuntRunChanged"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "kind"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "hunt_run"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "title": "alert",
+            "description": "One of your livehunts matched a new file. Only on streams without `task_id`.",
+            "required": [
+              "event",
+              "data"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "enum": [
+                  "alert"
+                ]
+              },
+              "data": {
+                "type": "string",
+                "contentMediaType": "application/json",
+                "contentSchema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/AlertRaised"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "kind"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "alert"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
             "title": "resync",
             "description": "The stream fell behind and dropped events. Fetch the current state again.",
             "required": [
@@ -15611,6 +18340,38 @@
           }
         ],
         "description": "A list of names: one comma-separated string, or an array of strings.\nBlank entries are dropped and the rest trimmed."
+      },
+      "StringMatch": {
+        "type": "object",
+        "description": "A place in a file where a pattern matched.",
+        "required": [
+          "id",
+          "offset",
+          "length",
+          "preview_hex"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Pattern identifier, such as `$a`."
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Offset of the match in the file.",
+            "minimum": 0
+          },
+          "length": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Length of the match in bytes.",
+            "minimum": 0
+          },
+          "preview_hex": {
+            "type": "string",
+            "description": "The first 64 bytes of the match, in hexadecimal."
+          }
+        }
       },
       "SubmissionParams": {
         "type": "object",
@@ -16915,6 +19676,49 @@
           }
         ]
       },
+      "UpdateHuntRequest": {
+        "type": "object",
+        "description": "Changes to a hunt. Omitted or `null` fields keep their current value.",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New display name, 1 to 200 characters."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New description. Send an empty one to clear it."
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HuntScope",
+                "description": "Who can see the hunt."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "live": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HuntLive",
+                "description": "Whether to scan newly stored files: `off`, `on`, or `muted` to store\nmatches without raising alerts. Clears `live_reason`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "UpdatePluginRequest": {
         "type": "object",
         "description": "What to update.",
@@ -17285,6 +20089,14 @@
     {
       "name": "indicators",
       "description": "Indicators of compromise, what the indicator connectors answered about them, where they were seen, and manual lookups."
+    },
+    {
+      "name": "hunts",
+      "description": "Saved YARA rules, their runs over stored files, and their matches."
+    },
+    {
+      "name": "alerts",
+      "description": "Your inbox of livehunt matches."
     },
     {
       "name": "machines",

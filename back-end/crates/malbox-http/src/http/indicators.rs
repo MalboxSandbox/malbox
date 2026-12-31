@@ -133,7 +133,7 @@ pub(crate) fn routes() -> Routes {
 }
 
 /// `limit`, defaulting to 50; 422 outside 1..=200.
-fn page_limit(limit: Option<u32>) -> Result<i64> {
+pub(super) fn page_limit(limit: Option<u32>) -> Result<i64> {
     match limit.unwrap_or(DEFAULT_LIMIT) {
         n @ 1..=MAX_LIMIT => Ok(i64::from(n)),
         _ => Err(Error::unprocessable_entity([(

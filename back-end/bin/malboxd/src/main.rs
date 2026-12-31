@@ -1,5 +1,7 @@
 //! `malboxd`: the malbox analysis daemon entry point.
 
+use std::process::ExitCode;
+
 use clap::Parser;
 use color_eyre::Result;
 use malbox_utils::telemetry::{init_tracing, parse_log_level};
@@ -15,7 +17,16 @@ struct Args {
     log_level: LevelFilter,
 }
 
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
+    // The daemon starts itself as its scan workers. Ahead of everything else:
+    // a worker's stdout carries its replies, and must carry no logs.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == malbox_hunt::WORKER_ARG)
+    {
+        return Ok(malbox_hunt::worker_main());
+    }
+
     color_eyre::install()?;
 
     let args = Args::parse();
@@ -38,5 +49,6 @@ fn main() -> Result<()> {
         malboxd::run(config, shutdown_token)
             .await
             .map_err(|e| color_eyre::eyre::eyre!("{}", e))
-    })
+    })?;
+    Ok(ExitCode::SUCCESS)
 }

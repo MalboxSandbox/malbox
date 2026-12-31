@@ -12,6 +12,7 @@ malbox-auth = { workspace = true }
 malbox-database = { workspace = true }
 malbox-utils = { workspace = true, features = ["blob", "hashing"] }
 malbox-file-identification = { workspace = true }
+malbox-hunt = { workspace = true }
 malbox-config = { workspace = true }
 malbox-resources = { workspace = true }
 malbox-plugin-manager = { workspace = true }

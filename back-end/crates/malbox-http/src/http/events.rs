@@ -1,4 +1,4 @@
-//! Live analysis and identification events over Server-Sent Events
+//! Live analysis, identification and hunt events over Server-Sent Events
 //! (`GET /v1/events`).
 
 use std::collections::HashMap;
@@ -14,6 +14,7 @@ use malbox_auth::Permission;
 use malbox_database::repositories::tasks::is_task_visible;
 use malbox_database::{PgPool, Viewer};
 use malbox_file_identification::IdentifyEvent;
+use malbox_hunt::{AlertRaised, HuntEvent, HuntRunChanged};
 use malbox_scheduler::{
     ArtifactChanged, IndicatorChanged, JobChanged, JobProgress, LiveEvent, TaskChanged,
 };
@@ -25,6 +26,7 @@ use tracing::warn;
 use utoipa::openapi::schema::{AllOfBuilder, ObjectBuilder, OneOfBuilder, Schema, Type};
 use utoipa::openapi::{Ref, RefOr};
 use utoipa::{PartialSchema, ToSchema};
+use uuid::Uuid;
 
 use super::AppState;
 use super::auth::principal::Principal;
@@ -62,8 +64,9 @@ pub(crate) fn routes() -> Routes {
 struct EventsQuery {
     /// Stream every event of this task: `task`, `artifact`, `job`, `progress`,
     /// `indicator` and `resync`. Without it, the stream carries `task` and
-    /// `indicator` events of every task you can see, `identify` events, and
-    /// `resync`.
+    /// `indicator` events of every task you can see, `identify` events,
+    /// `hunt_run` events of the hunt runs you started, `alert` events of your
+    /// livehunts, and `resync`.
     task_id: Option<i32>,
 }
 
@@ -74,7 +77,7 @@ struct ServerEvent;
 
 /// `(event name, data schema name, when it is sent)` of every event carrying a
 /// payload type; the data repeats the name in a `kind` property.
-const PAYLOAD_EVENTS: [(&str, &str, &str); 6] = [
+const PAYLOAD_EVENTS: [(&str, &str, &str); 8] = [
     (
         "task",
         "TaskChanged",
@@ -106,6 +109,17 @@ const PAYLOAD_EVENTS: [(&str, &str, &str); 6] = [
         "IdentifyEvent",
         "Identification sources were applied, or a reload of them failed. Only on \
          streams without `task_id`.",
+    ),
+    (
+        "hunt_run",
+        "HuntRunChanged",
+        "A hunt run you started made progress or changed its status. Only on streams \
+         without `task_id`.",
+    ),
+    (
+        "alert",
+        "AlertRaised",
+        "One of your livehunts matched a new file. Only on streams without `task_id`.",
     ),
 ];
 
@@ -181,6 +195,11 @@ impl ToSchema for ServerEvent {
                 IndicatorChanged::schema(),
             ),
             (IdentifyEvent::name().into_owned(), IdentifyEvent::schema()),
+            (
+                HuntRunChanged::name().into_owned(),
+                HuntRunChanged::schema(),
+            ),
+            (AlertRaised::name().into_owned(), AlertRaised::schema()),
         ]);
     }
 }
@@ -190,7 +209,8 @@ impl ToSchema for ServerEvent {
 enum Scope {
     /// Every event of one task.
     Task(i32),
-    /// Task-level and indicator events of all tasks, plus identification events.
+    /// Task-level and indicator events of all tasks, plus identification events
+    /// and the user's hunt events.
     Global,
 }
 
@@ -209,6 +229,8 @@ enum Outgoing {
     Live(LiveEvent),
     /// Identification sources were applied or failed to reload.
     Identify(IdentifyEvent),
+    /// A hunt run of the user made progress, or a livehunt raised an alert.
+    Hunt(HuntEvent),
     /// The subscriber lagged behind and missed events.
     Resync,
 }
@@ -276,7 +298,8 @@ impl Audience {
 /// stream carries every event of that task, which must be visible to you
 /// when you connect. Without it, it carries the status changes of all tasks
 /// visible to you, the indicators of those tasks whose verdict got worse,
-/// plus identification reloads.
+/// identification reloads, the progress of the hunt runs you started, and the
+/// alerts of your livehunts.
 ///
 /// Delivery:
 ///
@@ -343,9 +366,13 @@ async fn events(
         Scope::Global => Audience::of(&state.pool, viewer),
     };
     let stream = outgoing(
-        state.orchestrator.subscribe(),
-        state.identifier.subscribe(),
+        Buses {
+            live: state.orchestrator.subscribe(),
+            identify: Some(state.identifier.subscribe()),
+            hunts: Some(state.hunts.subscribe()),
+        },
         scope,
+        principal.user_id,
         audience,
         Instant::now() + MAX_STREAM_LIFETIME,
         state.shutdown,
@@ -354,27 +381,37 @@ async fn events(
     Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(KEEP_ALIVE)))
 }
 
-/// Events of `scope` from `rx` that `audience` admits (and, in global scope,
-/// identification events from `identify`), a resync marker after a lag,
-/// ending at `deadline`, when `shutdown` fires, or when the orchestrator's
-/// bus closes.
+/// Where a stream's events come from. A closed optional bus becomes `None`.
+struct Buses {
+    live: broadcast::Receiver<LiveEvent>,
+    identify: Option<broadcast::Receiver<IdentifyEvent>>,
+    hunts: Option<broadcast::Receiver<HuntEvent>>,
+}
+
+/// Live events of `scope` that `audience` admits, and in global scope also
+/// identification events and the hunt events meant for `user`; a resync marker
+/// after a lag. Ends at `deadline`, when `shutdown` fires, or when the
+/// orchestrator's bus closes.
 fn outgoing(
-    rx: broadcast::Receiver<LiveEvent>,
-    identify: broadcast::Receiver<IdentifyEvent>,
+    mut buses: Buses,
     scope: Scope,
+    user: Uuid,
     audience: Audience,
     deadline: Instant,
     shutdown: CancellationToken,
 ) -> impl Stream<Item = Outgoing> {
-    let identify = (scope == Scope::Global).then_some(identify);
+    if scope != Scope::Global {
+        buses.identify = None;
+        buses.hunts = None;
+    }
     futures::stream::unfold(
-        (rx, identify, audience, shutdown),
-        move |(mut rx, mut identify, mut audience, shutdown)| async move {
+        (buses, audience, shutdown),
+        move |(mut buses, mut audience, shutdown)| async move {
             loop {
                 let out = tokio::select! {
                     () = shutdown.cancelled() => return None,
                     () = tokio::time::sleep_until(deadline) => return None,
-                    next = rx.recv() => match next {
+                    next = buses.live.recv() => match next {
                         Ok(event) if scope.matches(&event) => {
                             if !audience.admits(event.task_id()).await {
                                 continue;
@@ -382,34 +419,40 @@ fn outgoing(
                             Outgoing::Live(event)
                         }
                         Ok(_) => continue,
-                        Err(RecvError::Lagged(_)) => {
-                            audience.forget();
-                            Outgoing::Resync
-                        }
+                        Err(RecvError::Lagged(_)) => Outgoing::Resync,
                         Err(RecvError::Closed) => return None,
                     },
-                    next = recv_identify(&mut identify), if identify.is_some() => match next {
+                    next = recv(&mut buses.identify), if buses.identify.is_some() => match next {
                         Ok(event) => Outgoing::Identify(event),
-                        Err(RecvError::Lagged(_)) => {
-                            audience.forget();
-                            Outgoing::Resync
-                        }
+                        Err(RecvError::Lagged(_)) => Outgoing::Resync,
                         Err(RecvError::Closed) => {
-                            identify = None;
+                            buses.identify = None;
+                            continue;
+                        }
+                    },
+                    next = recv(&mut buses.hunts), if buses.hunts.is_some() => match next {
+                        // Whatever tasks the user sees: a hunt event is
+                        // personal, and names no file.
+                        Ok(event) if event.user_id() == user => Outgoing::Hunt(event),
+                        Ok(_) => continue,
+                        Err(RecvError::Lagged(_)) => Outgoing::Resync,
+                        Err(RecvError::Closed) => {
+                            buses.hunts = None;
                             continue;
                         }
                     },
                 };
-                return Some((out, (rx, identify, audience, shutdown)));
+                if out == Outgoing::Resync {
+                    audience.forget();
+                }
+                return Some((out, (buses, audience, shutdown)));
             }
         },
     )
 }
 
-/// Next identification event; only polled while `rx` is `Some`.
-async fn recv_identify(
-    rx: &mut Option<broadcast::Receiver<IdentifyEvent>>,
-) -> Result<IdentifyEvent, RecvError> {
+/// Next event of an optional bus; only polled while `rx` is `Some`.
+async fn recv<T: Clone>(rx: &mut Option<broadcast::Receiver<T>>) -> Result<T, RecvError> {
     match rx {
         Some(rx) => rx.recv().await,
         None => std::future::pending().await,
@@ -434,6 +477,13 @@ fn sse_event(out: &Outgoing) -> Event {
                 warn!(error = %e, "failed to encode identify event; asking client to resync");
                 resync()
             }),
+        Outgoing::Hunt(event) => Event::default()
+            .event(event.kind())
+            .json_data(event)
+            .unwrap_or_else(|e| {
+                warn!(error = %e, "failed to encode hunt event; asking client to resync");
+                resync()
+            }),
         Outgoing::Resync => resync(),
     }
 }
@@ -442,12 +492,25 @@ fn sse_event(out: &Outgoing) -> Event {
 mod tests {
     use super::*;
     use crate::http::auth::testdb::TestDb;
+    use malbox_database::repositories::hunts::HuntRunStatus;
     use malbox_database::repositories::users::{self, NewUser};
     use malbox_scheduler::{JobChanged, JobProgress, TaskChanged};
 
     /// A deadline no test reaches.
     fn far() -> Instant {
         Instant::now() + Duration::from_secs(3600)
+    }
+
+    /// The live and identify buses, without one for hunts.
+    fn buses(
+        live: broadcast::Receiver<LiveEvent>,
+        identify: broadcast::Receiver<IdentifyEvent>,
+    ) -> Buses {
+        Buses {
+            live,
+            identify: Some(identify),
+            hunts: None,
+        }
     }
 
     fn task(task_id: i32) -> LiveEvent {
@@ -525,9 +588,9 @@ mod tests {
         let (id_tx, id_rx) = broadcast::channel(16);
         let shutdown = CancellationToken::new();
         let mut stream = Box::pin(outgoing(
-            rx,
-            id_rx,
+            buses(rx, id_rx),
             Scope::Task(1),
+            Uuid::nil(),
             Audience::All,
             far(),
             shutdown.clone(),
@@ -549,9 +612,9 @@ mod tests {
         let (tx, rx) = broadcast::channel(16);
         let (id_tx, id_rx) = broadcast::channel(16);
         let mut stream = Box::pin(outgoing(
-            rx,
-            id_rx,
+            buses(rx, id_rx),
             Scope::Global,
+            Uuid::nil(),
             Audience::All,
             far(),
             CancellationToken::new(),
@@ -570,14 +633,84 @@ mod tests {
         );
     }
 
+    fn hunt_run(user_id: Uuid) -> HuntEvent {
+        HuntEvent::HuntRun(HuntRunChanged {
+            run_id: 1,
+            hunt_id: 2,
+            status: HuntRunStatus::Running,
+            files_total: Some(3),
+            files_scanned: 1,
+            files_skipped: 0,
+            matches: 0,
+            user_id,
+        })
+    }
+
+    fn alert(user_id: Uuid) -> HuntEvent {
+        HuntEvent::Alert(AlertRaised {
+            alert_id: 1,
+            hunt_id: 2,
+            hunt_name: "h".into(),
+            user_id,
+        })
+    }
+
+    #[tokio::test]
+    async fn hunt_events_reach_only_their_user_in_global_scope() {
+        let (alice, bob) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let (tx, _) = broadcast::channel(16);
+        let (id_tx, _) = broadcast::channel(16);
+        let (hunt_tx, _) = broadcast::channel(16);
+        let open = |scope, user| {
+            let buses = Buses {
+                live: tx.subscribe(),
+                identify: Some(id_tx.subscribe()),
+                hunts: Some(hunt_tx.subscribe()),
+            };
+            // `All`: seeing every task does not widen who gets hunt events.
+            Box::pin(outgoing(
+                buses,
+                scope,
+                user,
+                Audience::All,
+                far(),
+                CancellationToken::new(),
+            ))
+        };
+        let mut for_alice = open(Scope::Global, alice);
+        let mut for_bob = open(Scope::Global, bob);
+        let mut of_task = open(Scope::Task(1), alice);
+
+        for event in [hunt_run(alice), alert(alice)] {
+            hunt_tx.send(event.clone()).unwrap();
+            assert_eq!(for_alice.next().await, Some(Outgoing::Hunt(event)));
+        }
+        hunt_tx.send(alert(bob)).unwrap();
+        assert_eq!(
+            for_bob.next().await,
+            Some(Outgoing::Hunt(alert(bob))),
+            "alice's events are passed over"
+        );
+
+        drop(hunt_tx);
+        tx.send(task(1)).unwrap();
+        for stream in [&mut for_bob, &mut for_alice, &mut of_task] {
+            assert_eq!(
+                stream.next().await,
+                Some(Outgoing::Live(task(1))),
+                "no hunt event of others, none in task scope, and a closed bus is ignored"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn lagging_subscriber_gets_resync() {
         let (tx, rx) = broadcast::channel(2);
         let (_id_tx, id_rx) = broadcast::channel(2);
         let mut stream = Box::pin(outgoing(
-            rx,
-            id_rx,
+            buses(rx, id_rx),
             Scope::Global,
+            Uuid::nil(),
             Audience::All,
             far(),
             CancellationToken::new(),
@@ -598,9 +731,9 @@ mod tests {
         let (_id_tx, id_rx) = broadcast::channel(16);
         let opened = Instant::now();
         let mut stream = Box::pin(outgoing(
-            rx,
-            id_rx,
+            buses(rx, id_rx),
             Scope::Global,
+            Uuid::nil(),
             Audience::All,
             opened + MAX_STREAM_LIFETIME,
             CancellationToken::new(),
@@ -690,9 +823,9 @@ mod tests {
             .await
             .unwrap();
         let mut stream = Box::pin(outgoing(
-            rx,
-            id_rx,
+            buses(rx, id_rx),
             Scope::Global,
+            Uuid::nil(),
             Audience::of(&pool, Viewer::User(bob)),
             far(),
             CancellationToken::new(),
