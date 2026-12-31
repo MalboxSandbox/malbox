@@ -48,6 +48,9 @@ service GuestAgentService {
   rpc ResumeProcess(ProcessRequest) returns (ProcessResponse);
   rpc WaitProcess(WaitProcessRequest) returns (WaitProcessResponse);
   rpc KillProcess(ProcessRequest) returns (ProcessResponse);
+  // The guest's running processes. Unimplemented in agents older than
+  // plugin API 3.7.
+  rpc ListProcesses(ListProcessesRequest) returns (ListProcessesResponse);
 
   // Delete one file (never a directory tree).
   rpc RemoveFile(RemoveFileRequest) returns (FileTransferResponse);
@@ -312,6 +315,27 @@ message WaitProcessRequest {
 message WaitProcessResponse {
   bool exited = 1;
   optional int32 exit_code = 2;
+}
+
+message ListProcessesRequest {}
+
+message ListProcessesResponse {
+  repeated ProcessEntry processes = 1;
+}
+
+message ProcessEntry {
+  uint32 pid = 1;
+  // The process that created it; it may have exited, and its pid may name
+  // another process since.
+  uint32 ppid = 2;
+  // Creation time in the platform's own unit: with the pid it identifies the
+  // process, and later processes never have a smaller one.
+  uint64 start_time = 3;
+  // File name of the program.
+  string name = 4;
+  // Full path of the program in the platform's own form; empty when it
+  // cannot be read.
+  string path = 5;
 }
 
 message RemoveFileRequest {

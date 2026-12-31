@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::{LaunchError, LaunchOutcome, PreparedLaunch, WaitOutcome};
+use super::{LaunchError, LaunchOutcome, PreparedLaunch, ProcessEntry, WaitOutcome};
 
 /// Environment variable names are case-sensitive.
 pub(super) const ENV_NAMES: super::NameCase = super::NameCase::Sensitive;
@@ -320,29 +320,24 @@ pub(super) fn resume(pid: u32) -> Result<(), LaunchError> {
     send(pid, libc::SIGCONT).map_err(|e| signal_error("resume", pid, &e))
 }
 
-/// Whether `pid` names a process that has not ended (a zombie has).
+/// Whether `pid` names a process that has not ended.
 fn is_running(pid: libc::pid_t) -> bool {
     // SAFETY: `kill` takes plain integers; signal 0 only checks existence.
     let exists = unsafe { libc::kill(pid, 0) } == 0
         || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
-    exists && !is_zombie(pid)
+    exists && !awaits_reaping(pid)
 }
 
-/// Whether `/proc/<pid>/stat` reports state `Z`. The state follows the
-/// command name, which is parenthesised and may itself contain `)`.
+/// Whether process `pid` has ended and only waits for its parent to collect
+/// it.
 #[cfg(target_os = "linux")]
-fn is_zombie(pid: libc::pid_t) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()
-        .and_then(|stat| {
-            let (_, rest) = stat.rsplit_once(')')?;
-            rest.trim_start().chars().next()
-        })
-        == Some('Z')
+fn awaits_reaping(pid: libc::pid_t) -> bool {
+    std::fs::read(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| Stat::parse(&String::from_utf8_lossy(&stat)).is_some_and(|s| s.ended()))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn is_zombie(_pid: libc::pid_t) -> bool {
+fn awaits_reaping(_pid: libc::pid_t) -> bool {
     false
 }
 
@@ -376,4 +371,168 @@ pub(super) fn kill(pid: u32) -> Result<(), LaunchError> {
         other => other,
     }
     .map_err(|e| signal_error("kill", pid, &e))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn processes() -> Result<Vec<ProcessEntry>, LaunchError> {
+    let table = std::fs::read_dir("/proc")
+        .map_err(|e| LaunchError::Os(format!("cannot read /proc: {e}")))?
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        // A process that exits meanwhile is simply not in the table.
+        .filter_map(|pid| {
+            let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+            let stat = String::from_utf8_lossy(&stat);
+            let stat = Stat::parse(&stat).filter(|stat| !stat.ended())?;
+            Some(ProcessEntry {
+                pid: stat.pid,
+                ppid: stat.ppid,
+                start_time: stat.start_time,
+                name: stat.name.to_owned(),
+                path: std::fs::read_link(format!("/proc/{pid}/exe")).map_or_else(
+                    |_| String::new(),
+                    |path| path.to_string_lossy().into_owned(),
+                ),
+            })
+        })
+        .collect();
+    Ok(table)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn processes() -> Result<Vec<ProcessEntry>, LaunchError> {
+    Err(LaunchError::Os(
+        "the process table cannot be read on this platform".into(),
+    ))
+}
+
+/// The used fields of a `/proc/<pid>/stat` line.
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+struct Stat<'line> {
+    pid: u32,
+    name: &'line str,
+    /// State of the main thread.
+    state: &'line str,
+    ppid: u32,
+    threads: u32,
+    start_time: u64,
+}
+
+#[cfg(target_os = "linux")]
+impl<'line> Stat<'line> {
+    /// The command name is parenthesised and may itself contain spaces and
+    /// `)`.
+    fn parse(line: &'line str) -> Option<Self> {
+        /// Fields between the parent pid (4) and the thread count (20).
+        const PPID_TO_THREADS: usize = 15;
+
+        let (head, rest) = line.rsplit_once(')')?;
+        let (pid, name) = head.split_once('(')?;
+        let mut fields = rest.split_ascii_whitespace();
+        Some(Self {
+            pid: pid.trim().parse().ok()?,
+            name,
+            state: fields.next()?,
+            ppid: fields.next()?.parse().ok()?,
+            threads: fields.nth(PPID_TO_THREADS)?.parse().ok()?,
+            // Field 22, after one that is always 0.
+            start_time: fields.nth(1)?.parse().ok()?,
+        })
+    }
+
+    /// Whether the whole process has ended. A main thread that exited alone
+    /// (`pthread_exit`) is a zombie too, while the other threads run on.
+    fn ended(&self) -> bool {
+        match self.state {
+            "Z" => self.threads <= 1,
+            "X" | "x" => true,
+            _ => false,
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stat_lines_with_odd_names_parse() {
+        let line = "77 (a) R (b) S 12 77 77 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 1 0 98765 1 2";
+        assert_eq!(
+            Stat::parse(line),
+            Some(Stat {
+                pid: 77,
+                name: "a) R (b",
+                state: "S",
+                ppid: 12,
+                threads: 1,
+                start_time: 98765,
+            })
+        );
+        assert_eq!(Stat::parse("77 (sh"), None);
+    }
+
+    /// A forked child starts a second thread and ends its main one, as
+    /// `pthread_exit` in `main` does.
+    #[test]
+    fn a_process_whose_main_thread_left_is_still_running() {
+        extern "C" fn linger(_: *mut libc::c_void) -> *mut libc::c_void {
+            // SAFETY: `pause` only waits for a signal.
+            unsafe { libc::pause() };
+            std::ptr::null_mut()
+        }
+
+        // SAFETY: the child only calls the C library and never returns.
+        let pid = unsafe { libc::fork() };
+        assert_ne!(pid, -1, "fork failed");
+        if pid == 0 {
+            let mut thread = 0;
+            // SAFETY: `thread` is a valid out pointer; no attributes, no argument.
+            unsafe {
+                libc::pthread_create(
+                    &raw mut thread,
+                    std::ptr::null(),
+                    linger,
+                    std::ptr::null_mut(),
+                )
+            };
+            // SAFETY: exits only the calling thread, the only one after `fork`.
+            unsafe { libc::syscall(libc::SYS_exit, 0) };
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let state = loop {
+            let line = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("stat");
+            let state = Stat::parse(&line).expect("a stat line").state.to_owned();
+            if state == "Z" || Instant::now() >= deadline {
+                break state;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let running = is_running(pid);
+        let listed =
+            processes().map(|table| table.iter().any(|p| i64::from(p.pid) == i64::from(pid)));
+        send(pid, libc::SIGKILL).expect("kill the child");
+        let mut status = 0;
+        // SAFETY: `status` is a valid out pointer; `pid` is our child.
+        unsafe { libc::waitpid(pid, &raw mut status, 0) };
+
+        assert_eq!(state, "Z", "the main thread exited");
+        assert!(running, "the other thread still runs");
+        assert!(listed.expect("process table"), "it is in the table");
+        assert!(!is_running(pid), "killed and reaped");
+    }
+
+    #[test]
+    fn a_process_ends_with_its_last_thread() {
+        let ended = |state: &str, threads: u32| {
+            let line = format!("7 (a) {state} 1 7 7 0 -1 0 0 0 0 0 0 0 0 0 20 0 {threads} 0 9");
+            Stat::parse(&line).expect("a stat line").ended()
+        };
+        assert!(!ended("S", 1));
+        assert!(ended("Z", 1));
+        assert!(!ended("Z", 2), "only the main thread exited");
+        assert!(ended("X", 1));
+    }
 }

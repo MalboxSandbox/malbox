@@ -13,7 +13,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::{LaunchOutcome, LaunchSpec, WaitOutcome};
+use super::{LaunchOutcome, LaunchSpec, ProcessEntry, WaitOutcome};
 
 /// A [`LaunchSpec`] interpreted for this guest by [`prepare`]:
 /// what to run, with which arguments, environment and working directory.
@@ -200,6 +200,18 @@ pub fn wait(pid: u32, timeout: Duration) -> Result<WaitOutcome, LaunchError> {
 /// [`LaunchError::Os`] when the process cannot be killed.
 pub fn kill(pid: u32) -> Result<(), LaunchError> {
     imp::kill(pid)
+}
+
+/// The processes running now, in no particular order. A process that has
+/// exited is left out even while its parent or an open handle keeps its
+/// record alive.
+///
+/// # Errors
+///
+/// [`LaunchError::Os`] when the process table cannot be read or the platform
+/// has none this can read.
+pub fn processes() -> Result<Vec<ProcessEntry>, LaunchError> {
+    imp::processes()
 }
 
 /// Refuse NULs anywhere and unusable environment variable names.

@@ -10,7 +10,7 @@ use crate::grpc::proto::guest_agent_service_client::GuestAgentServiceClient;
 use crate::grpc::proto::plugin_service_client::PluginServiceClient;
 use crate::grpc::{MAX_MESSAGE_BYTES, conversions, proto};
 use crate::messages::events::Event;
-use malbox_guest::launch::{LaunchOutcome, LaunchSpec, WaitOutcome};
+use malbox_guest::launch::{LaunchOutcome, LaunchSpec, ProcessEntry, WaitOutcome};
 use malbox_plugin_core::api::PLUGIN_API;
 use std::collections::{BTreeMap, HashMap};
 #[cfg(feature = "grpc-tls")]
@@ -516,6 +516,37 @@ impl GrpcClient {
             .await
             .map_err(TransportError::GrpcStatus)?;
         Ok(())
+    }
+
+    /// The guest's running processes, or `None` when the agent is too old to
+    /// report them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError::GrpcStatus`] if the RPC fails.
+    pub async fn list_processes(&mut self) -> Result<Option<Vec<ProcessEntry>>> {
+        match self
+            .agent
+            .list_processes(proto::ListProcessesRequest {})
+            .await
+        {
+            Ok(response) => Ok(Some(
+                response
+                    .into_inner()
+                    .processes
+                    .into_iter()
+                    .map(|p| ProcessEntry {
+                        pid: p.pid,
+                        ppid: p.ppid,
+                        start_time: p.start_time,
+                        name: p.name,
+                        path: p.path,
+                    })
+                    .collect(),
+            )),
+            Err(status) if status.code() == tonic::Code::Unimplemented => Ok(None),
+            Err(status) => Err(TransportError::GrpcStatus(status)),
+        }
     }
 
     /// Remove one guest file; `prune_parent` then removes its parent

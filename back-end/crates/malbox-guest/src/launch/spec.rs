@@ -65,3 +65,23 @@ pub struct WaitOutcome {
     /// Exit code, where the platform can still read it.
     pub exit_code: Option<i32>,
 }
+
+/// One running process of the guest.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProcessEntry {
+    /// Process id.
+    pub pid: u32,
+    /// Id of the process that created it. That process may have exited, and
+    /// the id may name another process since.
+    pub ppid: u32,
+    /// Creation time in the platform's own unit (clock ticks since boot on
+    /// Linux, 100 ns intervals on Windows). With the pid it identifies the
+    /// process, and later processes never have a smaller one.
+    pub start_time: u64,
+    /// File name of the program.
+    pub name: String,
+    /// Full path of the program in the platform's own form
+    /// (`/usr/bin/sh`, `\Device\HarddiskVolume2\Windows\explorer.exe`);
+    /// empty when it cannot be read.
+    pub path: String,
+}

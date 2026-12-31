@@ -1,5 +1,5 @@
 //! Windows process control: `CreateProcessW` from a prepared launch,
-//! Toolhelp thread enumeration.
+//! Toolhelp thread enumeration, the kernel's process table.
 
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -7,9 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use windows_sys::Wdk::System::SystemInformation::{
+    NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS, SystemProcessInformation,
+};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
-    SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    STATUS_INFO_LENGTH_MISMATCH, SetHandleInformation, UNICODE_STRING, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -27,14 +30,28 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, ResumeThread, STARTF_USESTDHANDLES,
     STARTUPINFOW, THREAD_SUSPEND_RESUME, WaitForSingleObject,
 };
+use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
 
-use super::{LaunchError, LaunchOutcome, PreparedLaunch, WaitOutcome};
+use super::{LaunchError, LaunchOutcome, PreparedLaunch, ProcessEntry, WaitOutcome};
 use crate::launch::windows_args;
 
 /// Environment variable names are case-insensitive.
 pub(super) const ENV_NAMES: super::NameCase = super::NameCase::Insensitive;
 /// `ResumeThread`'s failure value.
 const RESUME_FAILED: u32 = u32::MAX;
+/// `SystemProcessIdInformation`: the image path of a process by its id,
+/// without opening the process.
+const SYSTEM_PROCESS_ID_INFORMATION: SYSTEM_INFORMATION_CLASS = 88;
+/// Bytes to start with for the process table; it grows as needed.
+const TABLE_BYTES: usize = 512 << 10;
+/// Tries to read the process table while it outgrows its buffer.
+const TABLE_ATTEMPTS: u32 = 8;
+/// Longest image path read, in UTF-16 units.
+const MAX_PATH_UNITS: u16 = 2048;
+/// Offset of `CreateTime` in `SYSTEM_PROCESS_INFORMATION::Reserved1`, after
+/// `WorkingSetPrivateSize` (8 bytes), `HardFaultCount` (4),
+/// `NumberOfThreadsHighWatermark` (4) and `CycleTime` (8).
+const CREATE_TIME: usize = 24;
 
 /// Closes the handle when dropped.
 struct Handle(HANDLE);
@@ -358,4 +375,160 @@ pub(super) fn kill(pid: u32) -> Result<(), LaunchError> {
         "taskkill failed for process {pid}: {}",
         String::from_utf8_lossy(&output.stderr).trim()
     )))
+}
+
+/// Every process in one consistent table, with creation times. Unlike a
+/// Toolhelp snapshot, this needs no handle to any process, so processes the
+/// agent may not open are complete too.
+pub(super) fn processes() -> Result<Vec<ProcessEntry>, LaunchError> {
+    let buffer = process_information()?;
+    let bytes = buffer.len() * size_of::<u64>();
+    let mut table = Vec::new();
+    let mut path = vec![0u16; usize::from(MAX_PATH_UNITS)];
+    let mut offset = 0usize;
+    while offset + size_of::<SYSTEM_PROCESS_INFORMATION>() <= bytes {
+        let record = buffer
+            .as_ptr()
+            .cast::<u8>()
+            .wrapping_add(offset)
+            .cast::<SYSTEM_PROCESS_INFORMATION>();
+        // SAFETY: the kernel wrote a chain of records linked by
+        // `NextEntryOffset` into `buffer`, and the whole record lies inside
+        // it. Unaligned, so nothing is assumed about the offsets.
+        let record = unsafe { record.read_unaligned() };
+        let pid = handle_pid(record.UniqueProcessId);
+        // Pid 0 is the idle process, which has no name either.
+        if pid != 0 {
+            let mut created = [0u8; 8];
+            created.copy_from_slice(&record.Reserved1[CREATE_TIME..CREATE_TIME + 8]);
+            table.push(ProcessEntry {
+                pid,
+                ppid: handle_pid(record.Reserved2),
+                start_time: u64::from_ne_bytes(created),
+                // SAFETY: the name's buffer points into `buffer`, which is
+                // still alive.
+                name: unsafe { text(&record.ImageName) },
+                path: image_path(pid, &mut path),
+            });
+        }
+        if record.NextEntryOffset == 0 {
+            break;
+        }
+        offset += usize::try_from(record.NextEntryOffset).expect("u32 fits usize on Windows");
+    }
+    Ok(table)
+}
+
+/// The records of `SystemProcessInformation`, in a buffer aligned for them.
+fn process_information() -> Result<Vec<u64>, LaunchError> {
+    let mut size = TABLE_BYTES;
+    for _ in 0..TABLE_ATTEMPTS {
+        let mut buffer = vec![0u64; size.div_ceil(size_of::<u64>())];
+        let mut needed = 0u32;
+        // SAFETY: `buffer` is writable for the length passed, `needed` is a
+        // valid out pointer.
+        let status = unsafe {
+            NtQuerySystemInformation(
+                SystemProcessInformation,
+                buffer.as_mut_ptr().cast(),
+                u32::try_from(buffer.len() * size_of::<u64>()).unwrap_or(u32::MAX),
+                &raw mut needed,
+            )
+        };
+        if status >= 0 {
+            return Ok(buffer);
+        }
+        if status != STATUS_INFO_LENGTH_MISMATCH {
+            return Err(LaunchError::Os(format!(
+                "NtQuerySystemInformation failed: {status:#x}"
+            )));
+        }
+        // Room for processes started before the next try.
+        size = usize::try_from(needed).unwrap_or(0).max(size) + (64 << 10);
+    }
+    Err(LaunchError::Os(
+        "the process table kept outgrowing its buffer".into(),
+    ))
+}
+
+/// A pid the kernel reports in a handle-sized field.
+fn handle_pid(handle: HANDLE) -> u32 {
+    u32::try_from(handle.addr()).unwrap_or(0)
+}
+
+/// `value` as text; empty when it has no buffer.
+///
+/// # Safety
+///
+/// A non-null `Buffer` is valid for reads of `Length` bytes.
+unsafe fn text(value: &UNICODE_STRING) -> String {
+    if value.Buffer.is_null() {
+        return String::new();
+    }
+    // SAFETY: guaranteed by the caller; UTF-16 strings are 2-byte aligned.
+    let units = unsafe { std::slice::from_raw_parts(value.Buffer, usize::from(value.Length / 2)) };
+    String::from_utf16_lossy(units)
+}
+
+/// `SYSTEM_PROCESS_ID_INFORMATION`.
+#[repr(C)]
+struct ProcessIdInformation {
+    process_id: HANDLE,
+    image_name: UNICODE_STRING,
+}
+
+/// The NT path of the program of process `pid`, read into `buffer`; empty
+/// when the kernel does not report one.
+fn image_path(pid: u32, buffer: &mut [u16]) -> String {
+    let mut query = ProcessIdInformation {
+        process_id: std::ptr::without_provenance_mut(
+            usize::try_from(pid).expect("u32 fits usize on Windows"),
+        ),
+        image_name: UNICODE_STRING {
+            Length: 0,
+            MaximumLength: u16::try_from(buffer.len() * 2).unwrap_or(u16::MAX - 1),
+            Buffer: buffer.as_mut_ptr(),
+        },
+    };
+    // SAFETY: `query` is a valid structure of the size passed whose string
+    // buffer is writable for `MaximumLength` bytes; the length is optional.
+    let status = unsafe {
+        NtQuerySystemInformation(
+            SYSTEM_PROCESS_ID_INFORMATION,
+            (&raw mut query).cast(),
+            u32::try_from(size_of::<ProcessIdInformation>()).expect("the structure is small"),
+            std::ptr::null_mut(),
+        )
+    };
+    if status < 0 {
+        return String::new();
+    }
+    // SAFETY: on success the kernel wrote `Length` bytes into `buffer`.
+    unsafe { text(&query.image_name) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_lists_this_process() {
+        let table = processes().expect("the process table is readable");
+        let own = table
+            .iter()
+            .find(|p| p.pid == std::process::id())
+            .expect("this process is listed");
+        // 100 ns intervals since 1601.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("the clock is set")
+            .as_secs()
+            + 11_644_473_600;
+        let created = own.start_time / 10_000_000;
+        assert!(
+            (now - 600..=now + 1).contains(&created),
+            "created at {created}, now {now}"
+        );
+        assert!(own.path.ends_with(&own.name), "{own:?}");
+    }
 }

@@ -249,6 +249,7 @@ proto: rpc CreateProcess(CreateProcessRequest) returns (LaunchResponse);
 proto: rpc ResumeProcess(ProcessRequest) returns (ProcessResponse);
 proto: rpc WaitProcess(WaitProcessRequest) returns (WaitProcessResponse);
 proto: rpc KillProcess(ProcessRequest) returns (ProcessResponse);
+proto: rpc ListProcesses(ListProcessesRequest) returns (ListProcessesResponse);
 proto: rpc RemoveFile(RemoveFileRequest) returns (FileTransferResponse);
 proto: rpc GetFolders(GetFoldersRequest) returns (GetFoldersResponse);
 proto: }
@@ -440,6 +441,17 @@ proto: }
 proto: message WaitProcessResponse {
 proto: bool exited = 1;
 proto: optional int32 exit_code = 2;
+proto: }
+proto: message ListProcessesRequest {}
+proto: message ListProcessesResponse {
+proto: repeated ProcessEntry processes = 1;
+proto: }
+proto: message ProcessEntry {
+proto: uint32 pid = 1;
+proto: uint32 ppid = 2;
+proto: uint64 start_time = 3;
+proto: string name = 4;
+proto: string path = 5;
 proto: }
 proto: message RemoveFileRequest {
 proto: string path = 1;

@@ -366,6 +366,13 @@ impl GuestAgentService for TestHandler {
     ) -> Result<Response<proto::GetFoldersResponse>, Status> {
         Ok(Response::new(proto::GetFoldersResponse::default()))
     }
+
+    async fn list_processes(
+        &self,
+        _request: Request<proto::ListProcessesRequest>,
+    ) -> Result<Response<proto::ListProcessesResponse>, Status> {
+        Ok(Response::new(proto::ListProcessesResponse::default()))
+    }
 }
 
 /// A guest CA in a temporary directory.

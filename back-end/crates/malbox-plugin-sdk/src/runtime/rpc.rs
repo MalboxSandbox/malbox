@@ -824,6 +824,24 @@ mod agent {
             Ok(Response::new(proto::ProcessResponse {}))
         }
 
+        async fn list_processes(
+            &self,
+            _request: Request<proto::ListProcessesRequest>,
+        ) -> std::result::Result<Response<proto::ListProcessesResponse>, Status> {
+            let processes = blocking(platform::processes)
+                .await?
+                .into_iter()
+                .map(|p| proto::ProcessEntry {
+                    pid: p.pid,
+                    ppid: p.ppid,
+                    start_time: p.start_time,
+                    name: p.name,
+                    path: p.path,
+                })
+                .collect();
+            Ok(Response::new(proto::ListProcessesResponse { processes }))
+        }
+
         // -- Files and folders --------------------------------------------
 
         async fn remove_file(
@@ -974,6 +992,72 @@ mod agent {
             assert!(
                 wait(&agent, created.pid, 5_000).await,
                 "killed process is gone"
+            );
+        }
+
+        #[cfg(target_os = "linux")]
+        #[tokio::test]
+        async fn process_table_follows_a_real_process_tree() {
+            async fn table(agent: &GuestAgentImpl) -> Vec<proto::ProcessEntry> {
+                agent
+                    .list_processes(Request::new(proto::ListProcessesRequest {}))
+                    .await
+                    .expect("the table is readable")
+                    .into_inner()
+                    .processes
+            }
+
+            let dir = tempfile::tempdir().unwrap();
+            let agent = agent(dir.path());
+            // The shell waits for its child, so both run.
+            let mut spec = LaunchSpec::new(vec!["sh".into(), "-c".into(), "sleep 30; :".into()]);
+            spec.suspended = true;
+            let root = agent
+                .create_process(Request::new(proto::CreateProcessRequest {
+                    spec_json: serde_json::to_string(&spec).unwrap(),
+                }))
+                .await
+                .unwrap()
+                .into_inner()
+                .pid;
+            let before = table(&agent).await;
+            let created = before
+                .iter()
+                .find(|p| p.pid == root)
+                .expect("a stopped process is listed");
+            assert_eq!(created.ppid, std::process::id());
+
+            agent
+                .resume_process(Request::new(proto::ProcessRequest { pid: root }))
+                .await
+                .unwrap();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            let child = loop {
+                let child = table(&agent)
+                    .await
+                    .into_iter()
+                    .find(|p| p.ppid == root && p.name == "sleep");
+                if let Some(child) = child {
+                    break child;
+                }
+                assert!(tokio::time::Instant::now() < deadline, "no child appeared");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            };
+            assert!(child.start_time >= created.start_time);
+            assert!(child.path.starts_with('/'), "{child:?}");
+
+            agent
+                .kill_process(Request::new(proto::ProcessRequest { pid: root }))
+                .await
+                .unwrap();
+            assert!(wait(&agent, root, 5_000).await);
+            assert!(wait(&agent, child.pid, 5_000).await);
+            assert!(
+                table(&agent)
+                    .await
+                    .iter()
+                    .all(|p| p.pid != root && p.pid != child.pid),
+                "exited processes are not listed"
             );
         }
 

@@ -15,4 +15,4 @@ mod windows_args;
 
 #[cfg(feature = "process")]
 pub use platform::{LaunchError, PreparedLaunch};
-pub use spec::{LaunchOutcome, LaunchSpec, WaitOutcome};
+pub use spec::{LaunchOutcome, LaunchSpec, ProcessEntry, WaitOutcome};
