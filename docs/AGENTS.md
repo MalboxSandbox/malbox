@@ -17,6 +17,8 @@
 - Keep sentences concise but informative
 - Never use marketing language ("powerful", "seamless", "robust")
 
+Follow the audience, content type, and terminology rules in `.mintlify/AGENTS.md` too. Mintlify's agent reads that file.
+
 ## Simplified Technical English
 
 Use the `asd-ste100` skill whenever you write or edit prose in an MDX page.

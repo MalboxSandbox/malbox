@@ -34,7 +34,9 @@
 - Include both basic and advanced use cases
 - Language tags on all code blocks
 - Alt text on all images
-- Relative paths for internal links
+- Root-relative paths for internal links (`/plugins/overview`)
+
+Follow the audience, content type, and terminology rules in `.mintlify/AGENTS.md` too. Mintlify's agent reads that file.
 
 ## Simplified Technical English
 
