@@ -2,8 +2,8 @@ use crate::{
     Environment, LogLevel, PathConfig, auth::AuthConfig, blob_storage::StorageConfig,
     guest::GuestConfig, guest_access::GuestAccessConfig, hunts::HuntsConfig,
     identify::IdentifyConfig, images::ImagesConfig, machinery::MachineryConfig,
-    machines::MachineConfig, orchestration::OrchestrationConfig, plugins::PluginsConfig,
-    providers::ProvidersConfig, search::SearchConfig,
+    machines::MachineConfig, network::NetworkConfig, orchestration::OrchestrationConfig,
+    plugins::PluginsConfig, providers::ProvidersConfig, search::SearchConfig,
 };
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +39,9 @@ pub struct Config {
     #[serde(default)]
     /// Task orchestration limits and detonation profiles.
     pub orchestration: OrchestrationConfig,
+    #[serde(default)]
+    /// Network routes of detonations.
+    pub network: NetworkConfig,
     #[serde(default)]
     /// Guest profiles, build presets and the variant store.
     pub guest: GuestConfig,
@@ -96,6 +99,7 @@ impl Config {
             guest_access: None,
             plugins: PluginsConfig::default(),
             orchestration: OrchestrationConfig::default(),
+            network: NetworkConfig::default(),
             guest: GuestConfig::default(),
             identify: IdentifyConfig::default(),
             hunts: HuntsConfig::default(),

@@ -137,6 +137,10 @@ pub struct DetonationProfileConfig {
     /// creates the sample process.
     #[serde(default)]
     pub plugins: Vec<String>,
+    /// Network route of this profile's detonations; `None` uses
+    /// `[network] default_route`.
+    #[serde(default)]
+    pub route: Option<String>,
 }
 
 fn default_packages_dir() -> PathBuf {
@@ -231,6 +235,7 @@ mod tests {
             guest_plugins: vec![],
             timeout_secs: 300,
             plugins: vec![],
+            route: None,
         }
     }
 

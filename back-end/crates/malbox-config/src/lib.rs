@@ -28,6 +28,8 @@ pub mod images;
 pub mod machinery;
 /// Declarative analysis machine definitions and their validation.
 pub mod machines;
+/// Network routes of detonations and the gateway (`[network]`).
+pub mod network;
 /// Task orchestration limits and detonation profiles.
 pub mod orchestration;
 /// Plugin directory and plugin registry settings.
@@ -55,6 +57,7 @@ pub use identify::IdentifyConfig;
 pub use images::ImagesConfig;
 pub use machinery::MachineryConfig;
 pub use machines::{Arch, MachineConfig, validate_machine_configs};
+pub use network::{GatewayConfig, NetworkConfig, Route, RouteConfig, validate_network};
 pub use orchestration::{
     DetonationProfileConfig, OrchestrationConfig, SUBMISSION_PROFILE, UNMATCHED_PROFILE,
     validate_orchestration,

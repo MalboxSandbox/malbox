@@ -90,6 +90,49 @@ uri = "qemu:///system"
 # internal = false                         # true = no egress
 # runtime = "runsc"                        # optional default OCI runtime
 
+# -----------------------------------------------------------------------------
+# Network
+# -----------------------------------------------------------------------------
+# What a detonated sample can reach: its route. "drop" (nothing, the default)
+# and "open" (the provider's normal network, usually the internet) are built
+# in. Every other route needs the malbox-gateway daemon; its files are names in
+# the gateway's own /etc/malbox/gateway.
+
+# [network]
+# default_route = "drop"
+
+# [network.gateway]
+# socket = "/run/malbox-gateway/gateway.sock"
+# exit_ip_url = "https://api.ipify.org"    # asked through each live exit; "" = never
+# blocked_ports = [25, 135, 139, 445, 465, 587]   # on live exits
+# max_upload_mb = 256                      # per detonation
+# max_connections_per_sec = 50             # on live exits
+
+# [network.routes.fakenet]                 # simulated internet
+# kind = "simulator"
+# backend = "fakenet-ng"
+# config = "fakenet.ini"                   # optional; replaces the backend's own
+# dns_response = "23.192.228.80"
+
+# [network.routes.lab]                     # your own INetSim or REMnux machine
+# kind = "external"
+# address = "10.20.0.5"
+
+# [network.routes.vpn-de]
+# kind = "wireguard"
+# config = "vpn-de.conf"                   # wg-quick file
+# country = "DE"                           # shown in reports
+
+# [network.routes.residential]
+# kind = "socks5"
+# address = "proxy.example:1080"
+# credentials = "residential.txt"          # optional; one line user:password
+# dns = "1.1.1.1"                          # asked over TCP through the proxy
+# country = "US"
+
+# [network.routes.tor]
+# kind = "tor"
+
 [machinery]
 
 # All fields are required (no defaults). Remove a machine from this list
@@ -259,6 +302,7 @@ uri = "qemu:///system"
 # tags = []
 # guest_plugins = []                   # empty = every guest plugin in the snapshot
 # timeout_secs = 300
+# route = "drop"                       # default: [network] default_route
 # plugins = []   # host plugins taking part; helper plugins or malbox.agent/malbox.exec to choose who creates the process
 #
 # Dynamic-analysis profiles (research/dynamic-analysis-options.md). Both keep
