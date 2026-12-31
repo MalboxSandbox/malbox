@@ -3475,3 +3475,121 @@ async fn detonation_end_is_stored_with_the_outcome() {
     }
     env.finish(run).await;
 }
+
+impl Env {
+    /// The labels in the stored report of the root of `task_id`, read from
+    /// the row and from the file it points to, and the file's path.
+    async fn stored_report(&self, task_id: i32) -> Option<(Vec<String>, String, String)> {
+        let reports = plugin_reports::fetch_plugin_reports_for_task(self.pool(), task_id)
+            .await
+            .unwrap();
+        let row = reports.into_iter().next()?;
+        let file = self.core.blobs.get_report(&row.report_path).await.unwrap();
+        let file: serde_json::Value = serde_json::from_slice(&file.expect("stored")).unwrap();
+        let label = file["verdict"]["labels"][0].as_str().unwrap().to_owned();
+        Some((row.labels, label, row.report_path))
+    }
+
+    /// Rescan the root of `task_id` with every plugin.
+    async fn rescan(&self, run: &Running, task_id: i32, cache: CacheUse) {
+        let root = self.artifacts(task_id).await["root"].clone();
+        run.handle
+            .rescan_artifact(task_id, root.id, vec![], cache)
+            .await
+            .expect("rescan");
+        self.wait_terminal(task_id).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rescan_leaves_the_reports_replayed_from_it_alone() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|_, _, n| Reply::Outputs(vec![report("pe", &[&n.to_string()])]));
+    let pe = routing(vec![spec("pe", Stage::Static, "executable/.*")], vec![]);
+    let run = env.start(pe, host, FakeDetonationRunner::none()).await;
+    let mut tasks = Vec::new();
+    for _ in 0..2 {
+        let id = env
+            .submit(&run, b"MZ r", "r.exe", SubmissionParams::default())
+            .await;
+        env.wait_terminal(id).await;
+        tasks.push(id);
+    }
+    let (source, replayed) = (tasks[0], tasks[1]);
+    assert_eq!(env.jobs(replayed).await[0].state, "cached");
+    let first = env.stored_report(source).await.unwrap();
+    assert_eq!(env.stored_report(replayed).await.unwrap(), first);
+
+    env.rescan(&run, source, CacheUse::Bypass).await;
+    let (labels, label, second_path) = env.stored_report(source).await.unwrap();
+    assert_eq!((labels[0].as_str(), label.as_str()), ("1", "1"));
+    assert_eq!(
+        env.stored_report(replayed).await.unwrap(),
+        first,
+        "the other task's result does not change"
+    );
+
+    // Nobody points to the first report anymore: its file goes.
+    env.rescan(&run, replayed, CacheUse::Bypass).await;
+    let (labels, label, _) = env.stored_report(replayed).await.unwrap();
+    assert_eq!((labels[0].as_str(), label.as_str()), ("2", "2"));
+    assert!(!env.core.blobs.report_exists(&first.2).await.unwrap());
+    assert!(env.core.blobs.report_exists(&second_path).await.unwrap());
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn report_of_an_interrupted_attempt_is_not_the_retrys() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    // Only the first run of all reports something.
+    let host = FakeHostRunner::new(|_, _, n| {
+        Reply::Outputs(if n == 0 {
+            vec![report("pe", &["stale"])]
+        } else {
+            vec![]
+        })
+    });
+    let pe = || routing(vec![spec("pe", Stage::Static, "executable/.*")], vec![]);
+    let run = env
+        .start(pe(), Arc::clone(&host), FakeDetonationRunner::none())
+        .await;
+    let submit = async |run: &Running| {
+        let id = env
+            .submit(run, b"MZ r", "r.exe", SubmissionParams::default())
+            .await;
+        env.wait_terminal(id).await;
+        id
+    };
+    let first = submit(&run).await;
+    let (_, _, stale_path) = env.stored_report(first).await.unwrap();
+    run.token.cancel();
+    run.join.await.expect("orchestrator join");
+
+    // As if the daemon had died between storing the report and completing
+    // the job.
+    for sql in [
+        "update jobs set state = 'running', completed_on = null",
+        "update task_artifacts set state = 'running'",
+        "update tasks set status = 'running'",
+        "delete from result_cache",
+    ] {
+        sqlx::query(sql).execute(env.pool()).await.unwrap();
+    }
+    let run = env
+        .start(pe(), Arc::clone(&host), FakeDetonationRunner::none())
+        .await;
+    env.wait_terminal(first).await;
+    assert_eq!(host.calls("pe", "r.exe"), 2);
+    assert_eq!(env.jobs(first).await[0].state, "completed");
+    assert_eq!(env.stored_report(first).await, None);
+    assert!(!env.core.blobs.report_exists(&stale_path).await.unwrap());
+
+    let second = submit(&run).await;
+    assert_eq!(env.jobs(second).await[0].state, "cached");
+    assert_eq!(env.stored_report(second).await, None);
+    env.finish(run).await;
+}

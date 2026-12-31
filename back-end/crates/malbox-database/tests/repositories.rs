@@ -300,6 +300,70 @@ async fn check_plugin_report_upsert(pool: &PgPool, task_id: i32, root_id: i64, j
     .expect("second upsert");
     assert_eq!(report.id, again.id, "upsert keeps the row");
     assert_eq!(again.plugin_version, "2", "upsert replaces the columns");
+    check_replaced_reports(pool, &again).await;
+}
+
+/// Who replaces a report learns its path and waits for whoever copies it;
+/// `report` is the only one of its job.
+async fn check_replaced_reports(pool: &PgPool, report: &plugin_reports::PluginReport) {
+    let (path, name) = (report.report_path.as_str(), report.plugin_name.as_str());
+    let (artifact_id, job_id) = (report.artifact_id, report.job_id.expect("a job"));
+    let mut replacing = pool.begin().await.expect("begin");
+    let locked = plugin_reports::lock_report_path(&mut replacing, artifact_id, name)
+        .await
+        .expect("lock report");
+    assert_eq!(locked.as_deref(), Some(path), "path of the stored report");
+    let none = plugin_reports::lock_report_path(&mut replacing, artifact_id, "other")
+        .await
+        .expect("lock absent report");
+    assert_eq!(none, None, "the plugin reported nothing");
+
+    let mut copying = pool.begin().await.expect("begin copy");
+    let other: i64 = sqlx::query_scalar(
+        "insert into task_artifacts \
+         (task_id, sha256, size_bytes, \"analyze\", depth, priority, artifact_type, mime, state) \
+         values ($1, repeat('9', 64), 1, false, 1, 0, 'text/plain', 'text/plain', 'stored') \
+         returning id",
+    )
+    .bind(report.task_id)
+    .fetch_one(&mut *copying)
+    .await
+    .expect("insert artifact");
+    plugin_reports::copy_plugin_report(&mut copying, job_id, other, job_id, report.task_id)
+        .await
+        .expect("copy")
+        .expect("a report to copy");
+    sqlx::query("set local lock_timeout = '50ms'")
+        .execute(&mut *replacing)
+        .await
+        .expect("set lock timeout");
+    sqlx::query("update plugin_reports set report_path = 'new' where id = $1")
+        .bind(report.id)
+        .execute(&mut *replacing)
+        .await
+        .expect_err("the copied report is locked");
+    replacing.rollback().await.expect("rollback replacement");
+    copying.rollback().await.expect("rollback copy");
+
+    let mut tx = pool.begin().await.expect("begin delete");
+    let kept = plugin_reports::delete_outdated_reports(&mut *tx, job_id, &[name.to_owned()])
+        .await
+        .expect("delete none");
+    assert_eq!(kept, Vec::<String>::new(), "current reports stay");
+    let deleted = plugin_reports::delete_outdated_reports(&mut *tx, job_id, &[])
+        .await
+        .expect("delete all");
+    assert_eq!(deleted, [path], "the outdated report goes");
+    tx.rollback().await.expect("rollback delete");
+    for (path, used) in [(path, true), ("results/none.json", false)] {
+        assert_eq!(
+            plugin_reports::is_report_path_used(pool, path)
+                .await
+                .expect("look up path"),
+            used,
+            "{path}"
+        );
+    }
 }
 
 /// Result cache round trip, shared-data locking, and stored-byte accounting.

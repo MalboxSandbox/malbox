@@ -7,7 +7,7 @@ edition = "2024"
 default = []
 telemetry = ["dep:tracing", "dep:tracing-error", "dep:tracing-subscriber"]
 hashing = ["dep:crc32fast", "dep:md5", "dep:sha1", "dep:sha2", "dep:hex", "dep:ffuzzy"]
-blob = ["dep:malbox-config", "dep:object_store", "dep:bytes", "dep:futures", "dep:tempfile", "dep:thiserror", "dep:tokio", "dep:tracing"]
+blob = ["dep:malbox-config", "dep:object_store", "dep:bytes", "dep:futures", "dep:tempfile", "dep:thiserror", "dep:tokio", "dep:tracing", "dep:uuid"]
 
 [dependencies]
 crc32fast = { version = "1.5.0", optional = true }
@@ -27,6 +27,7 @@ malbox-config = { workspace = true, optional = true }
 object_store = { version = "0.14.2", features = ["aws"], optional = true }
 bytes = { version = "1", optional = true }
 futures = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
 uuid = { workspace = true }

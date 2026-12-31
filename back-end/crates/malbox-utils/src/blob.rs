@@ -3,7 +3,9 @@
 //! Keys are the relative paths malbox has always used under the data
 //! directory, so local installs need no migration:
 //! - samples and artifacts: `samples/{sha[0..2]}/{sha[2..4]}/{sha}`;
-//! - reports: `results/{task_id}/{artifact_id}/{plugin_name}/report.json`.
+//! - reports: `results/{task_id}/{artifact_id}/{plugin_name}/{uuid}.json`, or
+//!   `report.json` in the same place for reports of earlier releases. Read
+//!   them by the key kept in `plugin_reports.report_path` only.
 //!
 //! The live S3 test is ignored by default; run it with the
 //! `MALBOX_TEST_S3_{BUCKET,ENDPOINT,ACCESS_KEY_ID,SECRET_ACCESS_KEY}` variables
@@ -28,9 +30,6 @@ use object_store::{ObjectStore, ObjectStoreExt, PutPayload};
 
 use cache::BlobCache;
 pub use error::{Result, StorageError};
-
-/// File name of a stored plugin report.
-const REPORT_FILE: &str = "report.json";
 
 /// Top-level key prefix of samples and artifacts.
 const SAMPLES_DIR: &str = "samples";
@@ -185,9 +184,11 @@ impl BlobStore {
         Ok(format!("{JOB_LOGS_DIR}/{task_id}/{job_id}/{sha256}"))
     }
 
-    /// Key of a plugin report, the value kept in `plugin_reports.report_path`.
+    /// A new key for a plugin report, different on every call: a stored
+    /// report never changes, as cache replays point to it from other tasks.
     pub fn report_key(task_id: i32, artifact_id: i64, plugin_name: &str) -> String {
-        format!("{RESULTS_DIR}/{task_id}/{artifact_id}/{plugin_name}/{REPORT_FILE}")
+        let id = uuid::Uuid::new_v4().simple();
+        format!("{RESULTS_DIR}/{task_id}/{artifact_id}/{plugin_name}/{id}.json")
     }
 
     /// Store sample bytes and return the key. Idempotent: an existing blob is
@@ -316,7 +317,8 @@ impl BlobStore {
         cache.materialize(&*self.store, &key).await
     }
 
-    /// Store a plugin report, overwriting any previous one, and return its key.
+    /// Store a plugin report next to any previous one and return its key,
+    /// the value to keep in `plugin_reports.report_path`.
     ///
     /// # Errors
     ///
@@ -349,6 +351,22 @@ impl BlobStore {
         match self.store.get(&ObjectPath::from(key)).await {
             Ok(result) => Ok(Some(result.bytes().await?)),
             Err(object_store::Error::NotFound { .. }) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Delete the report stored under `key`, if there is one.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a backend error other than "not found".
+    pub async fn delete_report(&self, key: &str) -> Result<()> {
+        match self.store.delete(&ObjectPath::from(key)).await {
+            Ok(()) => {
+                info!(key, "report deleted");
+                Ok(())
+            }
+            Err(object_store::Error::NotFound { .. }) => Ok(()),
             Err(e) => Err(e.into()),
         }
     }
@@ -477,21 +495,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn put_report_overwrites() {
+    async fn a_stored_report_stays_until_it_is_deleted() {
         let dir = tempfile::tempdir().unwrap();
         let store = BlobStore::local(dir.path()).unwrap();
-        let key = store
+        let first = store
             .put_report(1, 3, "test-plugin", Bytes::from_static(b"{\"ok\":true}"))
             .await
             .unwrap();
-        assert_eq!(key, "results/1/3/test-plugin/report.json");
+        assert!(first.starts_with("results/1/3/test-plugin/"), "{first}");
+        let second = store
+            .put_report(1, 3, "test-plugin", Bytes::from_static(b"{}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get_report(&first).await.unwrap().unwrap(),
+            &b"{\"ok\":true}"[..]
+        );
+        assert_eq!(std::fs::read(dir.path().join(&second)).unwrap(), b"{}");
+
+        store.delete_report(&first).await.unwrap();
+        assert!(!store.report_exists(&first).await.unwrap());
+        assert!(store.report_exists(&second).await.unwrap());
+        store.delete_report(&first).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn reports_of_earlier_releases_are_read_by_their_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = BlobStore::local(dir.path()).unwrap();
+        let key = "results/1/3/test-plugin/report.json";
+        let path = dir.path().join(key);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"{\"old\":1}").unwrap();
         store
             .put_report(1, 3, "test-plugin", Bytes::from_static(b"{}"))
             .await
             .unwrap();
-        assert_eq!(store.get_report(&key).await.unwrap().unwrap(), &b"{}"[..]);
-        assert!(store.report_exists(&key).await.unwrap());
-        assert_eq!(std::fs::read(dir.path().join(&key)).unwrap(), b"{}");
+        assert_eq!(
+            store.get_report(key).await.unwrap().unwrap(),
+            &b"{\"old\":1}"[..]
+        );
     }
 
     #[tokio::test]

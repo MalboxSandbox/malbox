@@ -11,8 +11,8 @@ use malbox_database::PgConnection;
 use malbox_database::outcome::{ErrorCode, JobGap, SkipReason, StopReason};
 use malbox_database::repositories::artifacts::{self, TaskArtifact};
 use malbox_database::repositories::jobs::{self, Job, JobEnd};
-use malbox_database::repositories::result_cache;
 use malbox_database::repositories::tasks::{self, Task};
+use malbox_database::repositories::{plugin_reports, result_cache};
 use malbox_plugin_core::report::{Gap, GapCode};
 use malbox_plugin_manager::manager::handle::OutputFormat;
 use tokio::sync::Notify;
@@ -25,8 +25,8 @@ use crate::config::{secs_from_now, to_i64};
 use crate::coordinator::Command;
 use crate::error::{Result, SchedulerError};
 use crate::ingest::{
-    IngestContext, IngestSummary, LogBudget, LogInput, ingest_log, ingest_outputs, is_report,
-    stored_gap,
+    IngestContext, IngestSummary, LogBudget, LogInput, discard_reports, ingest_log, ingest_outputs,
+    is_report, stored_gap,
 };
 use crate::live::LiveEvent;
 use crate::plan::JobKindPlan;
@@ -166,15 +166,20 @@ async fn end_job(shared: &Shared, job: &Job, end: JobEnd, message: Option<&str>)
     Ok(())
 }
 
-/// Close a job that ran to its end, recording what it is missing.
+/// Close a job that ran to its end, recording what it is missing. Reports
+/// that only an earlier run of the job wrote, e.g. one a restart cut short,
+/// are not results of this one and are deleted.
 async fn complete_job(shared: &Shared, job: &Job, summary: &IngestSummary) -> Result<()> {
     let end = JobEnd::Completed;
     let gaps = summary.gaps.clone();
     let mut tx = shared.core.db.begin().await?;
+    let outdated =
+        plugin_reports::delete_outdated_reports(&mut *tx, job.id, &summary.reported).await?;
     jobs::set_job_gaps(&mut *tx, job.id, &gaps).await?;
     jobs::end_job(&mut *tx, job.id, end, None).await?;
     record_detonation_end(&mut tx, job).await?;
     tx.commit().await?;
+    discard_reports(&shared.core, outdated).await;
     shared
         .live
         .publish(LiveEvent::job_ended(job, end, None, gaps));
@@ -424,7 +429,7 @@ async fn store_cache_entry(
         && !summary.task_dependent
         && summary.gaps.is_empty()
     {
-        let empty = !summary.had_report && summary.new_artifacts.is_empty();
+        let empty = summary.reported.is_empty() && summary.new_artifacts.is_empty();
         let ttl = if empty {
             core.settings.empty_result_cache_ttl_secs
         } else {

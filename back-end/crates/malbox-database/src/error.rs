@@ -460,6 +460,24 @@ pub enum PluginReportError {
         #[source]
         source: sqlx::Error,
     },
+    /// Deleting the reports a job's last run did not write failed.
+    #[error("Failed to delete outdated plugin reports of job {job_id}: {source}")]
+    DeleteOutdatedFailed {
+        /// Database id of the job the operation addressed.
+        job_id: i64,
+        /// Underlying driver error.
+        #[source]
+        source: sqlx::Error,
+    },
+    /// Looking for rows pointing to a stored report failed.
+    #[error("Failed to look up uses of plugin report {report_path}: {source}")]
+    FetchUsesFailed {
+        /// Path of the report, as rows keep it.
+        report_path: String,
+        /// Underlying driver error.
+        #[source]
+        source: sqlx::Error,
+    },
 }
 
 /// Failures of operations on the `sample_verdicts` table.

@@ -6,10 +6,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use malbox_database::PgConnection;
 use malbox_database::outcome::{CancelCause, DropReason, ErrorCode, SkipReason};
 use malbox_database::repositories::artifacts::{self, ArtifactEdge, TaskArtifact};
 use malbox_database::repositories::jobs::{self, Job, JobEnd, NewJob};
-use malbox_database::repositories::plugin_reports;
+use malbox_database::repositories::plugin_reports::{self, PluginReport};
 use malbox_database::repositories::result_cache;
 use malbox_database::repositories::tasks::{self, Task, TaskFinalization, TaskState};
 use malbox_plugin_core::manifest::Stage;
@@ -24,7 +25,7 @@ use crate::config::{EffectiveLimits, secs_from_now};
 use crate::coordinator::Command;
 use crate::error::{Result, SchedulerError};
 use crate::gaps::task_gaps;
-use crate::ingest::{Blob, IngestSummary, NewChild, record_child};
+use crate::ingest::{Blob, IngestSummary, NewChild, discard_reports, record_child};
 use crate::interest::{Candidate, interest_class, order_candidates};
 use crate::live::LiveEvent;
 use crate::params::{ArtifactRule, ChildDetonate, SubmissionParams};
@@ -983,10 +984,11 @@ impl TaskActor {
                 return Ok(false);
             }
         }
-        if report.is_some() {
-            crate::enrichment::replay_report(&mut tx, source.id, &art, job.id, self.task.id)
-                .await?;
-        }
+        let Some(outdated) =
+            Self::replay_report(&mut tx, report.as_ref(), source.id, &art, job).await?
+        else {
+            return Ok(false);
+        };
         let mut replayed = Vec::new();
         for (edge, child) in &children {
             let decision = self.policy.decide(&ArtifactFacts {
@@ -1036,6 +1038,7 @@ impl TaskActor {
         }
         jobs::mark_cached(&mut *tx, job.id, source.id).await?;
         tx.commit().await?;
+        discard_reports(&core, outdated).await;
 
         info!(
             task_id = self.task.id,
@@ -1051,6 +1054,27 @@ impl TaskActor {
         }
         self.after_outputs(job.id, &replayed, &[]).await?;
         Ok(true)
+    }
+
+    /// Give `job` on `art` the cached `report` of job `source_id`, or none
+    /// when that job wrote none. Returns the paths of the reports this
+    /// replaces, or `None` when a rescan replaced the cached one meanwhile.
+    async fn replay_report(
+        tx: &mut PgConnection,
+        report: Option<&PluginReport>,
+        source_id: i64,
+        art: &TaskArtifact,
+        job: &Job,
+    ) -> Result<Option<Vec<String>>> {
+        let Some(report) = report else {
+            // What this job wrote before it was rescanned.
+            let outdated = plugin_reports::delete_outdated_reports(tx, job.id, &[]).await?;
+            return Ok(Some(outdated));
+        };
+        let replaced = plugin_reports::lock_report_path(tx, art.id, &report.plugin_name).await?;
+        let copied =
+            crate::enrichment::replay_report(tx, source_id, art, job.id, job.task_id).await?;
+        Ok((copied.as_ref() == Some(&report.report_path)).then(|| replaced.into_iter().collect()))
     }
 
     /// Whether the cached report blob at `key` exists; a backend failure is

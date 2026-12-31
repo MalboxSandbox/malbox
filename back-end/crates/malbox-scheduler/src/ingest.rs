@@ -48,7 +48,8 @@ pub(crate) struct IngestContext {
 pub(crate) struct IngestSummary {
     /// Artifacts created, or whose analysis was newly requested.
     pub(crate) new_artifacts: Vec<i64>,
-    pub(crate) had_report: bool,
+    /// Plugins whose report was stored.
+    pub(crate) reported: Vec<String>,
     pub(crate) changed_shared_keys: Vec<String>,
     pub(crate) drop_requested: bool,
     /// What the plugins' results are missing.
@@ -67,7 +68,7 @@ impl IngestSummary {
                 self.new_artifacts.push(id);
             }
         }
-        self.had_report |= other.had_report;
+        self.reported.extend(other.reported);
         for k in other.changed_shared_keys {
             if !self.changed_shared_keys.contains(&k) {
                 self.changed_shared_keys.push(k);
@@ -520,6 +521,56 @@ async fn ingest_report(
         .put_report(ctx.task.id, ctx.artifact.id, plugin_name, stored)
         .await?;
 
+    match record_report(
+        core,
+        ctx,
+        plugin_name,
+        &report,
+        &report_path,
+        artifact_count,
+    )
+    .await
+    {
+        Ok(replaced) => discard_reports(core, replaced).await,
+        Err(e) => {
+            discard_reports(core, [report_path]).await;
+            return Err(e);
+        }
+    }
+    summary.reported.push(plugin_name.to_owned());
+    // A plugin's last report replaces its earlier ones.
+    summary.gaps = report_gaps(plugin_name, &report);
+    Ok(())
+}
+
+/// Delete the stored reports at `paths` that no row points to anymore.
+/// Failures leave the files behind.
+pub(crate) async fn discard_reports(
+    core: &OrchestratorCore,
+    paths: impl IntoIterator<Item = String>,
+) {
+    for path in paths {
+        let deleted = match plugin_reports::is_report_path_used(&core.db, &path).await {
+            Ok(true) => continue,
+            Ok(false) => core.blobs.delete_report(&path).await.map_err(Into::into),
+            Err(e) => Err(SchedulerError::from(e)),
+        };
+        if let Err(e) = deleted {
+            warn!(path, error = %e, "failed to delete a replaced report");
+        }
+    }
+}
+
+/// Store the row and the sightings of `report`, whose file is at
+/// `report_path`. Returns the path of the report it replaced.
+async fn record_report(
+    core: &OrchestratorCore,
+    ctx: &IngestContext,
+    plugin_name: &str,
+    report: &Report,
+    report_path: &str,
+    artifact_count: usize,
+) -> Result<Option<String>> {
     let labels: Vec<String> = report
         .verdict
         .as_ref()
@@ -529,13 +580,14 @@ async fn ingest_report(
     let ttps = serde_json::to_value(&report.ttps).unwrap_or_default();
     // The report and its sightings commit together.
     let mut tx = core.db.begin().await?;
+    let replaced = plugin_reports::lock_report_path(&mut tx, ctx.artifact.id, plugin_name).await?;
     let stored_report = plugin_reports::upsert_plugin_report(
         &mut *tx,
         &InsertPluginReport {
             task_id: ctx.task.id,
             artifact_id: ctx.artifact.id,
             job_id: Some(ctx.job.id),
-            report_path: &report_path,
+            report_path,
             plugin_name,
             display_name: report.plugin.display_name.as_deref(),
             plugin_version: &report.plugin.version,
@@ -567,10 +619,7 @@ async fn ingest_report(
     )
     .await?;
     tx.commit().await?;
-    summary.had_report = true;
-    // A plugin's last report replaces its earlier ones.
-    summary.gaps = report_gaps(plugin_name, &report);
-    Ok(())
+    Ok(replaced)
 }
 
 /// `data`, a report that decoded as [`Report`], without its top-level
@@ -854,7 +903,7 @@ mod tests {
         };
         a.merge(IngestSummary {
             new_artifacts: vec![1, 2],
-            had_report: true,
+            reported: vec!["b".into()],
             changed_shared_keys: vec!["k".into()],
             drop_requested: true,
             gaps: vec![gap("b")],
@@ -862,7 +911,8 @@ mod tests {
             task_dependent: true,
         });
         assert_eq!(a.new_artifacts, vec![1, 2]);
-        assert!(a.had_report && a.drop_requested && a.task_dependent);
+        assert!(a.drop_requested && a.task_dependent);
+        assert_eq!(a.reported, ["b"]);
         assert_eq!(a.gaps, [gap("a"), gap("b")]);
         assert_eq!(a.invalid_report.as_deref(), Some("bad"));
     }

@@ -59,19 +59,20 @@ pub(crate) async fn record_sightings(
 /// Copy the report of job `from_job_id` onto artifact `artifact` and job
 /// `to_job_id` of task `to_task_id` (cache replay), with sightings from the
 /// copy's own indicators: the source's may not be backfilled yet.
-/// Unreadable indicators are skipped, as by the backfill.
+/// Unreadable indicators are skipped, as by the backfill. Returns the stored
+/// path of the copied report, or `None` when the job has none.
 pub(crate) async fn replay_report(
     conn: &mut PgConnection,
     from_job_id: i64,
     artifact: &TaskArtifact,
     to_job_id: i64,
     to_task_id: i32,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let Some(copy) =
         plugin_reports::copy_plugin_report(conn, from_job_id, artifact.id, to_job_id, to_task_id)
             .await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     let found: Vec<Indicator> = serde_json::from_value(copy.indicators).unwrap_or_default();
     record_sightings(
@@ -82,7 +83,8 @@ pub(crate) async fn replay_report(
         &found,
         OffsetDateTime::now_utc(),
     )
-    .await
+    .await?;
+    Ok(Some(copy.report_path))
 }
 
 /// `(ttl_secs, ttl_missing_secs)` of an indicator connector; zero for

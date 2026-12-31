@@ -222,8 +222,87 @@ pub async fn upsert_plugin_report(
         })
 }
 
+/// Hold the report of `plugin_name` on `artifact_id` against other writers
+/// until the transaction ends, and return the path it has now, if there is
+/// one: the caller is about to replace it.
+///
+/// # Errors
+///
+/// Returns [`PluginReportError::FetchForArtifactFailed`] when a query fails.
+pub async fn lock_report_path(
+    conn: &mut PgConnection,
+    artifact_id: i64,
+    plugin_name: &str,
+) -> Result<Option<String>> {
+    let fetch_failed = |source| PluginReportError::FetchForArtifactFailed {
+        artifact_id,
+        source,
+    };
+    // A row lock would not hold back the first writers of a report.
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("plugin_report:{artifact_id}:{plugin_name}"))
+        .execute(&mut *conn)
+        .await
+        .map_err(fetch_failed)?;
+    let path = sqlx::query_scalar::<_, String>(
+        "select report_path from plugin_reports where artifact_id = $1 and plugin_name = $2",
+    )
+    .bind(artifact_id)
+    .bind(plugin_name)
+    .fetch_optional(conn)
+    .await
+    .map_err(fetch_failed)?;
+    Ok(path)
+}
+
+/// Delete the reports of job `job_id` by other plugins than `current`: its
+/// last run did not write them, an earlier one did. Returns their paths.
+///
+/// # Errors
+///
+/// Returns [`PluginReportError::DeleteOutdatedFailed`] when the delete fails.
+pub async fn delete_outdated_reports(
+    executor: impl sqlx::PgExecutor<'_>,
+    job_id: i64,
+    current: &[String],
+) -> Result<Vec<String>> {
+    sqlx::query_scalar::<_, String>(
+        "delete from plugin_reports where job_id = $1 and plugin_name <> all($2) \
+         returning report_path",
+    )
+    .bind(job_id)
+    .bind(current)
+    .fetch_all(executor)
+    .await
+    .map_err(|source| PluginReportError::DeleteOutdatedFailed { job_id, source }.into())
+}
+
+/// Whether any report row points to `report_path`; those of cache replays
+/// share the path of the report they copied.
+///
+/// # Errors
+///
+/// Returns [`PluginReportError::FetchUsesFailed`] when the query fails.
+pub async fn is_report_path_used(pool: &PgPool, report_path: &str) -> Result<bool> {
+    sqlx::query_scalar::<_, bool>(
+        "select exists (select 1 from plugin_reports where report_path = $1)",
+    )
+    .bind(report_path)
+    .fetch_one(pool)
+    .await
+    .map_err(|source| {
+        PluginReportError::FetchUsesFailed {
+            report_path: report_path.to_owned(),
+            source,
+        }
+        .into()
+    })
+}
+
 /// Copy the report produced by `from_job_id` onto another artifact/job/task
 /// (cache replay). Returns `None` when the source job produced no report.
+/// The source stays locked until the transaction ends, so that whoever
+/// replaces it sees the copy and keeps the file both point to.
 /// The caller records the copy's sightings from its `indicators`: the
 /// source's may not be backfilled yet.
 ///
@@ -243,7 +322,7 @@ pub async fn copy_plugin_report(
          ttps, summary, section_count, artifact_count) \
          select $4, $2, $3, report_path, plugin_name, display_name, plugin_version, \
          classification, score, confidence, labels, indicators, ttps, summary, section_count, \
-         artifact_count from plugin_reports where job_id = $1 \
+         artifact_count from plugin_reports where job_id = $1 for share \
          on conflict (artifact_id, plugin_name) do update set {UPSERT_SET} \
          returning {REPORT_COLUMNS}"
     );
