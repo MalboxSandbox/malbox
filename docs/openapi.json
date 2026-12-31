@@ -13118,7 +13118,7 @@
       },
       "Permission": {
         "type": "string",
-        "description": "A permission name. `task:read`: list and read tasks, samples, reports, search and the event stream. `task:create`: submit samples and change the visibility of your own tasks. `task:control`: cancel, rescan and reprioritize tasks you own. `task:all`: see and change every task regardless of owner and visibility. `artifact:download`: download artifact content. `search:admin`: administer the search index. `recipe:write`: create recipes and change your own. `recipe:manage`: read, change and delete every recipe. `transform:manage`: create, change and delete transforms. `identify:manage`: change identification sources and run test identifications. `machine:manage`: manage images, machines and snapshots. `user:manage`: administer user accounts and registration requests. `audit:read`: read the audit log. `plugin:manage`: install, update and remove plugins, which can build and run code on the daemon host. `log:read`: read the logs of a task's jobs. `indicator:lookup`: look up indicators with the indicator connectors and refresh their enrichment; sends indicator values to third-party services.",
+        "description": "A permission name. `task:read`: list and read tasks, samples, reports, search and the event stream. `task:create`: submit samples and change the visibility of your own tasks. `task:control`: cancel, rescan and reprioritize tasks you own. `task:all`: see and change every task regardless of owner and visibility. `artifact:download`: download artifact content. `search:admin`: administer the search index. `recipe:write`: create recipes and change your own. `recipe:manage`: read, change and delete every recipe. `transform:manage`: create, change and delete transforms. `identify:manage`: change identification sources and run test identifications. `machine:manage`: manage images, machines and snapshots. `user:manage`: administer user accounts and registration requests. `audit:read`: read the audit log. `plugin:manage`: install, update and remove plugins, which can build and run code on the daemon host. `log:read`: read the logs of a task's jobs. `indicator:lookup`: look up indicators with the indicator connectors and refresh their enrichment; sends indicator values to third-party services. `hunt:write`: create hunts, run them and change your own. `hunt:manage`: read, run and change every hunt.",
         "enum": [
           "task:read",
           "task:create",
@@ -13135,7 +13135,9 @@
           "audit:read",
           "plugin:manage",
           "log:read",
-          "indicator:lookup"
+          "indicator:lookup",
+          "hunt:write",
+          "hunt:manage"
         ]
       },
       "PluginInfo": {
@@ -14507,7 +14509,7 @@
       },
       "Role": {
         "type": "string",
-        "description": "A built-in role name; names are case-sensitive. Each role holds every permission of the one before it. `viewer`: `task:read`. `submitter`: adds `task:create`. `analyst`: adds `task:control`, `artifact:download` and `recipe:write`. `operator`: adds `recipe:manage`, `transform:manage`, `identify:manage`, `machine:manage` and `search:admin`. `admin`: every permission.",
+        "description": "A built-in role name; names are case-sensitive. Each role holds every permission of the one before it. `viewer`: `task:read`. `submitter`: adds `task:create`. `analyst`: adds `task:control`, `artifact:download`, `recipe:write`, `log:read`, `indicator:lookup` and `hunt:write`. `operator`: adds `recipe:manage`, `transform:manage`, `identify:manage`, `machine:manage`, `search:admin` and `hunt:manage`. `admin`: every permission.",
         "enum": [
           "viewer",
           "submitter",

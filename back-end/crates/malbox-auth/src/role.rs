@@ -11,9 +11,10 @@ use crate::permission::{Permission, PermissionSet};
     rename_all = "lowercase",
     description = "A built-in role name; names are case-sensitive. Each role holds every \
         permission of the one before it. `viewer`: `task:read`. `submitter`: adds \
-        `task:create`. `analyst`: adds `task:control`, `artifact:download` and \
-        `recipe:write`. `operator`: adds `recipe:manage`, `transform:manage`, \
-        `identify:manage`, `machine:manage` and `search:admin`. `admin`: every permission."
+        `task:create`. `analyst`: adds `task:control`, `artifact:download`, \
+        `recipe:write`, `log:read`, `indicator:lookup` and `hunt:write`. \
+        `operator`: adds `recipe:manage`, `transform:manage`, `identify:manage`, \
+        `machine:manage`, `search:admin` and `hunt:manage`. `admin`: every permission."
 )]
 #[non_exhaustive]
 pub enum Role {
@@ -21,9 +22,9 @@ pub enum Role {
     Viewer,
     /// Reads and submits tasks.
     Submitter,
-    /// Also controls tasks, downloads artifacts and writes recipes.
+    /// Also controls tasks, downloads artifacts, and writes recipes and hunts.
     Analyst,
-    /// Also manages recipes, transforms, identification, machines and search.
+    /// Also manages recipes, transforms, identification, machines, search and hunts.
     Operator,
     /// Holds every permission.
     Admin,
@@ -62,6 +63,7 @@ impl Role {
                 RecipeWrite,
                 LogRead,
                 IndicatorLookup,
+                HuntWrite,
             ],
             Role::Operator => &[
                 RecipeManage,
@@ -69,6 +71,7 @@ impl Role {
                 IdentifyManage,
                 MachineManage,
                 SearchAdmin,
+                HuntManage,
             ],
             Role::Admin => return PermissionSet::all(),
         };
@@ -150,7 +153,8 @@ mod tests {
                 ArtifactDownload,
                 RecipeWrite,
                 LogRead,
-                IndicatorLookup
+                IndicatorLookup,
+                HuntWrite
             ])
         );
         assert_eq!(
@@ -163,11 +167,13 @@ mod tests {
                 RecipeWrite,
                 LogRead,
                 IndicatorLookup,
+                HuntWrite,
                 RecipeManage,
                 TransformManage,
                 IdentifyManage,
                 MachineManage,
-                SearchAdmin
+                SearchAdmin,
+                HuntManage
             ])
         );
     }
