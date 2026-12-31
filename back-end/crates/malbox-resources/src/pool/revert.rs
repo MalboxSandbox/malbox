@@ -3,19 +3,72 @@
 use crate::error::{ResourceError, Result};
 use malbox_database::repositories::images;
 use malbox_database::repositories::machinery::{self, MachineStatusDb};
-use malbox_database::repositories::snapshots;
+use malbox_database::repositories::snapshots::{self, MachineSnapshot};
 use malbox_machinery::ProviderHandle;
 use malbox_machinery::provider::capabilities::snapshot::SnapshotId;
-use tracing::info;
+use tracing::{info, warn};
 
 use super::MachinePool;
 
+/// The snapshot that gives a machine a clean disk: its active one, else its
+/// newest. `snaps` is ordered oldest first.
+fn clean_snapshot(snaps: &[MachineSnapshot]) -> Option<&MachineSnapshot> {
+    snaps.iter().find(|s| s.is_active).or_else(|| snaps.last())
+}
+
 impl MachinePool {
-    /// Revert a machine to its active snapshot after task completion.
+    /// Bring a machine back to a clean disk by restoring its active snapshot,
+    /// or its newest when none is active, and mark it ready.
     ///
-    /// If the provider supports snapshots and the machine has an active
-    /// snapshot in the DB, restores it. Otherwise, deallocates and
-    /// re-provisions from the original image.
+    /// Its snapshots hold provisioned state that recreating the machine would
+    /// lose, so `false`, meaning it must be recreated, is only returned when
+    /// there is none left to lose: it has no snapshot, or its VM is gone.
+    pub(super) async fn restore_clean(
+        &self,
+        machine_id: i32,
+        provider_id: Option<&str>,
+    ) -> Result<bool> {
+        let Some(provider_id) = provider_id else {
+            return Ok(false);
+        };
+        let snaps = snapshots::fetch_snapshots_for_machine(&self.db, machine_id)
+            .await
+            .map_err(ResourceError::Database)?;
+        let Some(snap) = clean_snapshot(&snaps) else {
+            return Ok(false);
+        };
+        if self.provider.snapshot().is_none() {
+            return Err(ResourceError::SnapshotRestoreFailed {
+                id: machine_id,
+                reason: "the provider cannot restore snapshots".into(),
+            });
+        }
+        if !self
+            .restore_provider_snapshot(machine_id, provider_id, &snap.provider_snapshot_id)
+            .await?
+        {
+            return Ok(false);
+        }
+        machinery::update_machine_status(&self.db, machine_id, MachineStatusDb::Ready, None)
+            .await
+            .map_err(ResourceError::Database)?;
+        self.machine_available.notify_waiters();
+        if snap.is_active {
+            info!(machine_id, snapshot = %snap.name, "Machine restored from its snapshot");
+        } else {
+            warn!(
+                machine_id,
+                snapshot = %snap.name,
+                "Machine has no active snapshot, restored its newest; tasks must name a snapshot to run on it"
+            );
+        }
+        Ok(true)
+    }
+
+    /// Revert a machine to a clean state after task completion.
+    ///
+    /// Restores a snapshot ([`Self::restore_clean`]); without one, or when
+    /// the VM is gone, sets the machine up from its image again.
     pub(crate) async fn revert_machine(&self, machine_id: i32) -> Result<()> {
         let db_machine = machinery::fetch_machine(&self.db, machine_id)
             .await
@@ -24,40 +77,16 @@ impl MachinePool {
                 id: machine_id.to_string(),
             })?;
 
-        // Try snapshot-based revert first
-        if let Some(provider_id) = db_machine.provider_id.as_deref() {
-            let active_snap = snapshots::fetch_active_snapshot(&self.db, machine_id)
-                .await
-                .map_err(ResourceError::Database)?;
-
-            if let Some(snap) = active_snap
-                && self
-                    .restore_provider_snapshot(machine_id, provider_id, &snap.provider_snapshot_id)
-                    .await?
-            {
-                machinery::update_machine_status(
-                    &self.db,
-                    machine_id,
-                    MachineStatusDb::Ready,
-                    None,
-                )
-                .await
-                .map_err(ResourceError::Database)?;
-
-                self.machine_available.notify_waiters();
-                info!(
-                    machine_id,
-                    snapshot = snap.name,
-                    "Machine reverted via snapshot"
-                );
-                return Ok(());
-            }
+        if self
+            .restore_clean(machine_id, db_machine.provider_id.as_deref())
+            .await?
+        {
+            return Ok(());
         }
 
-        // Fallback: deallocate and re-provision from image
         info!(
             machine_id,
-            "No active snapshot available, re-provisioning from image"
+            "No snapshot to restore, setting the machine up from its image"
         );
 
         if let Some(ref provider_id) = db_machine.provider_id {

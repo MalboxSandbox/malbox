@@ -358,12 +358,16 @@ impl MachinePool {
             .do_provision_step(machine_id, &target, step, revert_to)
             .await;
 
-        let completed_run = self
+        let failed = result.is_err();
+        let recorded = self
             .record_provision_result(machine_id, run.id, step, result)
-            .await?;
-
-        // Always restore machine to Ready
-        self.restore_ready(machine_id).await;
+            .await;
+        if failed {
+            self.clean_up_failed_step(machine_id, &target).await;
+        } else {
+            self.restore_ready(machine_id).await;
+        }
+        let completed_run = recorded?;
 
         info!(machine_id, run_id = %completed_run.id, status = ?completed_run.status, "Provisioning step complete");
         Ok(completed_run)
@@ -382,6 +386,30 @@ impl MachinePool {
                 id: machine_id.to_string(),
             },
             Err(e) => ResourceError::Database(e),
+        }
+    }
+
+    /// Put a machine back in service after a failed step, which can leave the
+    /// VM running on a half-provisioned disk: restore a snapshot, or take the
+    /// machine out of service when that fails.
+    async fn clean_up_failed_step(&self, machine_id: i32, target: &ProvisionTarget) {
+        match self
+            .restore_clean(machine_id, Some(&target.provider_id))
+            .await
+        {
+            Ok(true) => {}
+            // Without a snapshot no detonation can use the machine anyway.
+            Ok(false) => self.restore_ready(machine_id).await,
+            Err(e) => {
+                warn!(machine_id, error = %e, "Cannot restore the machine after a failed provisioning step");
+                let _ = machinery::update_machine_status(
+                    &self.db,
+                    machine_id,
+                    MachineStatusDb::Failed,
+                    Some(&e.to_string()),
+                )
+                .await;
+            }
         }
     }
 
@@ -650,7 +678,7 @@ impl MachinePool {
         };
         let db_snaps = snapshots::fetch_snapshots_for_machine(&self.db, machine_id)
             .await
-            .unwrap_or_default();
+            .map_err(ResourceError::Database)?;
 
         if let Some(stale) = provider_snaps.iter().find(|ps| {
             ps.name == *snap_name && !db_snaps.iter().any(|ds| ds.provider_snapshot_id == ps.id.0)

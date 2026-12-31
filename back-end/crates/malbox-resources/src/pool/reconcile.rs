@@ -161,9 +161,15 @@ impl MachinePool {
             let Ok(provider_snaps) = snapshot_cap.list_snapshots(runtime_vm).await else {
                 continue;
             };
-            let db_snaps = snapshots::fetch_snapshots_for_machine(&self.db, machine_id)
-                .await
-                .unwrap_or_default();
+            // Without the tracked ones, every snapshot would look stale.
+            let db_snaps = match snapshots::fetch_snapshots_for_machine(&self.db, machine_id).await
+            {
+                Ok(snaps) => snaps,
+                Err(e) => {
+                    warn!(machine_id, error = %e, "Cannot read tracked snapshots, keeping all");
+                    continue;
+                }
+            };
 
             for ps in &provider_snaps {
                 if !db_snaps.iter().any(|ds| ds.provider_snapshot_id == ps.id.0) {
@@ -498,15 +504,34 @@ impl MachinePool {
         info!(machine_id, "Machine is ready");
     }
 
-    /// Retry a failed machine by reusing its existing DB row.
-    /// Destroys any leftover provider VM, cleans up snapshots,
-    /// resets the row to creating, and re-runs setup.
+    /// Bring a failed machine back into service, reusing its DB row: restore
+    /// a snapshot ([`Self::restore_clean`]) or, when it has none or its VM is
+    /// gone, destroy what is left and set it up from its image again.
     async fn retry_failed_machine(
         &self,
         machine_id: i32,
         db_machine: &DbMachine,
         config: &MachineConfig,
     ) {
+        match self
+            .restore_clean(machine_id, db_machine.provider_id.as_deref())
+            .await
+        {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(e) => {
+                error!(machine_id, name = %config.name, error = %e, "Could not restore failed machine; it stays out of service, its snapshots are kept");
+                let _ = machinery::update_machine_status(
+                    &self.db,
+                    machine_id,
+                    MachineStatusDb::Failed,
+                    Some(&e.to_string()),
+                )
+                .await;
+                return;
+            }
+        }
+
         // Destroy leftover provider VM if any
         if let Some(provider_id) = &db_machine.provider_id {
             let _ = destroy_by_provider_id(&self.provider, provider_id).await;
