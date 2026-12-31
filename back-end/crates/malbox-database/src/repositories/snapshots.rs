@@ -2,7 +2,7 @@
 
 use crate::error::{Result, SnapshotError};
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -76,15 +76,21 @@ pub async fn insert_snapshot(
     activation: SnapshotActivation,
 ) -> Result<MachineSnapshot> {
     let activate = activation == SnapshotActivation::Activate;
+    let insert_failed = |source| SnapshotError::InsertFailed {
+        name: name.to_string(),
+        machine_id,
+        source,
+    };
+    let mut tx = pool.begin().await.map_err(insert_failed)?;
     if activate {
-        deactivate_all(pool, machine_id).await?;
+        deactivate_all(&mut tx, machine_id).await?;
     }
 
     let plugins_val = guest_plugins
         .cloned()
         .unwrap_or_else(|| serde_json::Value::Array(vec![]));
 
-    sqlx::query_as::<_, MachineSnapshot>(
+    let snapshot = sqlx::query_as::<_, MachineSnapshot>(
         r#"
         INSERT INTO "machine_snapshots"
             (machine_id, name, provider_snapshot_id, description, tags, guest_plugins, guest_profile, is_active)
@@ -100,16 +106,11 @@ pub async fn insert_snapshot(
     .bind(plugins_val)
     .bind(guest_profile)
     .bind(activate)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await
-    .map_err(|e| {
-        SnapshotError::InsertFailed {
-            name: name.to_string(),
-            machine_id,
-            source: e,
-        }
-        .into()
-    })
+    .map_err(insert_failed)?;
+    tx.commit().await.map_err(insert_failed)?;
+    Ok(snapshot)
 }
 
 /// Fetch the active snapshot for a machine.
@@ -164,16 +165,22 @@ pub async fn fetch_snapshots_for_machine(
 /// cannot be read, and [`SnapshotError::UpdateFailed`] when changing the
 /// active flags fails.
 pub async fn activate_snapshot(pool: &PgPool, snapshot_id: Uuid) -> Result<MachineSnapshot> {
+    let update_failed = |source| SnapshotError::UpdateFailed {
+        message: "failed to activate snapshot".to_string(),
+        source,
+    };
+    // One transaction: a machine must not end up without an active snapshot.
+    let mut tx = pool.begin().await.map_err(update_failed)?;
     let snapshot =
         sqlx::query_as::<_, MachineSnapshot>(r#"SELECT * FROM "machine_snapshots" WHERE id = $1"#)
             .bind(snapshot_id)
-            .fetch_one(pool)
+            .fetch_one(&mut *tx)
             .await
             .map_err(|e| SnapshotError::FetchFailed { source: e })?;
 
-    deactivate_all(pool, snapshot.machine_id).await?;
+    deactivate_all(&mut tx, snapshot.machine_id).await?;
 
-    sqlx::query_as::<_, MachineSnapshot>(
+    let snapshot = sqlx::query_as::<_, MachineSnapshot>(
         r#"
         UPDATE "machine_snapshots"
         SET is_active = true
@@ -182,19 +189,15 @@ pub async fn activate_snapshot(pool: &PgPool, snapshot_id: Uuid) -> Result<Machi
         "#,
     )
     .bind(snapshot_id)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await
-    .map_err(|e| {
-        SnapshotError::UpdateFailed {
-            message: "failed to activate snapshot".to_string(),
-            source: e,
-        }
-        .into()
-    })
+    .map_err(update_failed)?;
+    tx.commit().await.map_err(update_failed)?;
+    Ok(snapshot)
 }
 
 /// Deactivate all snapshots for a machine.
-async fn deactivate_all(pool: &PgPool, machine_id: i32) -> Result<()> {
+async fn deactivate_all(conn: &mut PgConnection, machine_id: i32) -> Result<()> {
     sqlx::query(
         r#"
         UPDATE "machine_snapshots"
@@ -203,7 +206,7 @@ async fn deactivate_all(pool: &PgPool, machine_id: i32) -> Result<()> {
         "#,
     )
     .bind(machine_id)
-    .execute(pool)
+    .execute(conn)
     .await
     .map_err(|e| SnapshotError::UpdateFailed {
         message: "failed to deactivate snapshots".to_string(),
