@@ -1,0 +1,41 @@
+---
+title: "Hunt limits"
+"og:title": "Malbox - Hunt limits"
+sidebarTitle: "Hunts"
+description: "Reference for the [hunts] section of malbox.toml: limit concurrent YARA hunt runs, livehunts per user, scan time, file size, matches, alerts and worker memory."
+keywords: ["hunts", "yara", "retrohunt", "livehunt", "alerts", "malbox.toml"]
+icon: "crosshair"
+---
+
+The `[hunts]` section of `malbox.toml` sets the limits of hunts: saved YARA rules that Malbox scans over stored files. A run scans the files already stored, and a hunt that is `on` scans each new file as it is stored and raises alerts. You manage hunts through the [hunts API](/reference/api/hunts/start-hunt-run), and creating them needs the [`hunt:write` permission](/reference/configuration/auth).
+
+The whole section is optional, and so is every key in it. Malbox compiles and scans the rules in worker processes, never in the daemon itself, so rules that hang or use too much memory cannot take the daemon down.
+
+## `[hunts]`
+
+```toml
+[hunts]
+max_concurrent_runs = 2
+max_active_runs_per_user = 2
+max_live_hunts_per_user = 20
+scan_timeout_secs = 30
+max_file_bytes = 268435456
+max_matches_per_run = 10000
+alert_limit_per_day = 500
+worker_memory_bytes = 2147483648
+```
+
+The values above are the defaults.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `max_concurrent_runs` | `integer` | `2` | Runs scanned at the same time, each in its own worker process. Further runs wait in the queue. Must be between 1 and 32. |
+| `max_active_runs_per_user` | `integer` | `2` | Queued and running runs one user may have. Starting another answers 409. Must be between 1 and 100. |
+| `max_live_hunts_per_user` | `integer` | `20` | Hunts one owner may have scanning new files. Turning on another answers 409. Must be between 1 and 1000. |
+| `scan_timeout_secs` | `integer` | `30` | Longest scan of one file with one hunt's rules, in seconds. Must be between 1 and 600. |
+| `max_file_bytes` | `integer` | `268435456` (256 MiB) | Larger files are not scanned and are listed as skipped. Must be between 1 and 1073741824 (1 GiB). |
+| `max_matches_per_run` | `integer` | `10000` | A run stops at this many matches and is marked as truncated. Must be between 1 and 1000000. |
+| `alert_limit_per_day` | `integer` | `500` | Alerts one hunt may raise in 24 hours. When it reaches the limit, Malbox mutes it: the hunt keeps storing matches but raises no more alerts, and its `live_reason` is `alert_limit`. Turn it back `on` to raise alerts again. Must be between 1 and 100000. |
+| `worker_memory_bytes` | `integer` | `2147483648` (2 GiB) | Malbox kills a worker that uses more memory than this. Linux only. Must be at least 256 MiB and at least twice `max_file_bytes`, since the worker holds the whole file next to its rules. |
+
+The daemon refuses to start when a value is outside its range or the section has an unknown key.
