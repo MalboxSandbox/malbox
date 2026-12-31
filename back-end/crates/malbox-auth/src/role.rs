@@ -12,9 +12,10 @@ use crate::permission::{Permission, PermissionSet};
     description = "A built-in role name; names are case-sensitive. Each role holds every \
         permission of the one before it. `viewer`: `task:read`. `submitter`: adds \
         `task:create`. `analyst`: adds `task:control`, `artifact:download`, \
-        `recipe:write`, `log:read`, `indicator:lookup` and `hunt:write`. \
-        `operator`: adds `recipe:manage`, `transform:manage`, `identify:manage`, \
-        `machine:manage`, `search:admin` and `hunt:manage`. `admin`: every permission."
+        `recipe:write`, `log:read`, `indicator:lookup`, `hunt:write` and `network:live`. \
+        `operator`: adds \
+        `recipe:manage`, `transform:manage`, `identify:manage`, `machine:manage`, \
+        `search:admin` and `hunt:manage`. `admin`: every permission."
 )]
 #[non_exhaustive]
 pub enum Role {
@@ -22,7 +23,8 @@ pub enum Role {
     Viewer,
     /// Reads and submits tasks.
     Submitter,
-    /// Also controls tasks, downloads artifacts, and writes recipes and hunts.
+    /// Also controls tasks, downloads artifacts, writes recipes and hunts, and
+    /// detonates with internet access.
     Analyst,
     /// Also manages recipes, transforms, identification, machines, search and hunts.
     Operator,
@@ -64,6 +66,7 @@ impl Role {
                 LogRead,
                 IndicatorLookup,
                 HuntWrite,
+                NetworkLive,
             ],
             Role::Operator => &[
                 RecipeManage,
@@ -154,7 +157,8 @@ mod tests {
                 RecipeWrite,
                 LogRead,
                 IndicatorLookup,
-                HuntWrite
+                HuntWrite,
+                NetworkLive
             ])
         );
         assert_eq!(
@@ -168,6 +172,7 @@ mod tests {
                 LogRead,
                 IndicatorLookup,
                 HuntWrite,
+                NetworkLive,
                 RecipeManage,
                 TransformManage,
                 IdentifyManage,

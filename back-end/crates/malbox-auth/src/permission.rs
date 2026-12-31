@@ -23,7 +23,8 @@ use std::str::FromStr;
     `log:read`: read the logs of a task's jobs. \
     `indicator:lookup`: look up indicators with the indicator connectors and refresh their enrichment; sends indicator values to third-party services. \
     `hunt:write`: create hunts, run them and change your own. \
-    `hunt:manage`: read, run and change every hunt.")]
+    `hunt:manage`: read, run and change every hunt. \
+    `network:live`: submit samples on network routes that reach the internet.")]
 #[non_exhaustive]
 pub enum Permission {
     /// List and read tasks, samples, reports and search results.
@@ -81,11 +82,14 @@ pub enum Permission {
     /// Read, run and change every hunt.
     #[schema(rename = "hunt:manage")]
     HuntManage,
+    /// Submit samples on network routes that reach the internet.
+    #[schema(rename = "network:live")]
+    NetworkLive,
 }
 
 impl Permission {
     /// Every permission, in declaration order.
-    pub const ALL: [Permission; 18] = [
+    pub const ALL: [Permission; 19] = [
         Permission::TaskRead,
         Permission::TaskCreate,
         Permission::TaskControl,
@@ -104,6 +108,7 @@ impl Permission {
         Permission::IndicatorLookup,
         Permission::HuntWrite,
         Permission::HuntManage,
+        Permission::NetworkLive,
     ];
 
     /// The wire string of the permission, e.g. `task:read`.
@@ -127,6 +132,7 @@ impl Permission {
             Permission::IndicatorLookup => "indicator:lookup",
             Permission::HuntWrite => "hunt:write",
             Permission::HuntManage => "hunt:manage",
+            Permission::NetworkLive => "network:live",
         }
     }
 
