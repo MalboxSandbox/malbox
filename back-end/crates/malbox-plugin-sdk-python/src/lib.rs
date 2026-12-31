@@ -1,6 +1,7 @@
 //! Native Python extension module (`malbox_plugin_sdk._native`) exposing the
 //! malbox plugin SDK to plugins written in Python.
 
+use malbox_plugin_sdk::FailureCode;
 use pyo3::prelude::*;
 
 mod log;
@@ -17,6 +18,13 @@ fn native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add(
         "PLUGIN_API",
         malbox_plugin_sdk::plugin_info::embedded_api().to_string(),
+    )?;
+    m.add(
+        "_FAILURE_CODES",
+        FailureCode::ALL
+            .iter()
+            .map(|code| code.as_str())
+            .collect::<Vec<_>>(),
     )?;
     m.add_class::<plugin::PyPlugin>()?;
     m.add_function(wrap_pyfunction!(runtime::run, m)?)?;

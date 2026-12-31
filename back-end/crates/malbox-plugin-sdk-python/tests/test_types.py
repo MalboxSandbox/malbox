@@ -315,3 +315,14 @@ def test_report_builder_views_and_nested_sections():
         children=[malbox.Section("dns-a", "A records", [], children=[leaf])],
     )
     assert report.build() is not None
+
+
+def test_gap():
+    import pytest
+
+    gap = malbox.Gap("event_limit", "4 events were not evaluated", count=4, setting="max_events")
+    assert (gap.code, gap.message, gap.count) == ("event_limit", "4 events were not evaluated", 4)
+    assert (gap.setting, gap.source, gap.section) == ("max_events", None, None)
+    assert malbox.ReportBuilder("p", "1").gap(gap).build() is not None
+    with pytest.raises(ValueError, match="unknown gap code 'nope'"):
+        malbox.Gap("nope", "x")

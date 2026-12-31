@@ -6,9 +6,9 @@
 use pyo3::prelude::*;
 
 use malbox_plugin_sdk::report::{
-    ArtifactRef, Block, CalloutLevel, Classification, Column, Confidence, GraphEdge, GraphNode,
-    Indicator, IndicatorKind, KvPair, ReportSource, ReportView, Section, TimelineEvent, TreeNode,
-    TreeStyle, Ttp, Verdict,
+    ArtifactRef, Block, CalloutLevel, Classification, Column, Confidence, Gap, GapCode, GraphEdge,
+    GraphNode, Indicator, IndicatorKind, KvPair, ReportSource, ReportView, Section, TimelineEvent,
+    TreeNode, TreeStyle, Ttp, Verdict,
 };
 
 /// The enum value whose serde wire string is `label`.
@@ -610,6 +610,81 @@ impl PyReportView {
     #[getter]
     fn icon(&self) -> Option<&str> {
         self.inner.icon.as_deref()
+    }
+}
+
+// ─── Gap ─────────────────────────────────────────────────────────────────────
+
+#[pyclass(name = "Gap", module = "malbox_plugin_sdk", from_py_object)]
+#[derive(Debug, Clone)]
+pub(crate) struct PyGap {
+    pub(crate) inner: Gap,
+}
+
+#[pymethods]
+impl PyGap {
+    #[new]
+    #[pyo3(signature = (code, message, count=None, setting=None, source=None, section=None))]
+    fn new(
+        code: &str,
+        message: String,
+        count: Option<u64>,
+        setting: Option<String>,
+        source: Option<String>,
+        section: Option<String>,
+    ) -> PyResult<Self> {
+        // Not by serde, which reads any string as a code.
+        let code = GapCode::ALL
+            .iter()
+            .copied()
+            .find(|known| known.as_str() == code)
+            .ok_or_else(|| {
+                let known: Vec<&str> = GapCode::ALL.iter().map(|c| c.as_str()).collect();
+                pyo3::exceptions::PyValueError::new_err(format!(
+                    "unknown gap code '{code}'; expected one of: {}",
+                    known.join(", ")
+                ))
+            })?;
+        Ok(Self {
+            inner: Gap {
+                code,
+                message,
+                count,
+                setting,
+                source,
+                section,
+            },
+        })
+    }
+
+    #[getter]
+    fn code(&self) -> &str {
+        self.inner.code.as_str()
+    }
+
+    #[getter]
+    fn message(&self) -> &str {
+        &self.inner.message
+    }
+
+    #[getter]
+    fn count(&self) -> Option<u64> {
+        self.inner.count
+    }
+
+    #[getter]
+    fn setting(&self) -> Option<&str> {
+        self.inner.setting.as_deref()
+    }
+
+    #[getter]
+    fn source(&self) -> Option<&str> {
+        self.inner.source.as_deref()
+    }
+
+    #[getter]
+    fn section(&self) -> Option<&str> {
+        self.inner.section.as_deref()
     }
 }
 

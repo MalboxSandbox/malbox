@@ -1,5 +1,5 @@
 use malbox_plugin_sdk::context::Context;
-use malbox_plugin_sdk::error::{Result, SdkError};
+use malbox_plugin_sdk::error::{FailureCode, Result, SdkError};
 use malbox_plugin_sdk::health::HealthStatus;
 use malbox_plugin_sdk::plugin::host::{
     AnalyzeArtifact, CreateProcess, HostJobs, HostPlugin, RunDetonation,
@@ -149,8 +149,27 @@ fn resolve<'py>(py: Python<'py>, result: Bound<'py, PyAny>) -> PyResult<Bound<'p
     run_result
 }
 
+/// The error a Python exception fails the task with: the code and message of
+/// a `malbox_plugin_sdk.TaskError`, a plugin error for any other exception.
 fn py_err(e: &PyErr) -> SdkError {
-    SdkError::Plugin(Box::new(PythonError(e.to_string())))
+    Python::attach(|py| task_error(py, e))
+        .unwrap_or_else(|_| SdkError::Plugin(Box::new(PythonError(e.to_string()))))
+}
+
+/// `e` as the task failure it describes.
+///
+/// # Errors
+///
+/// When `e` is not a `TaskError` with a string code and message.
+fn task_error(py: Python<'_>, e: &PyErr) -> PyResult<SdkError> {
+    let class = py.import("malbox_plugin_sdk")?.getattr("TaskError")?;
+    let value = e.value(py);
+    if !value.is_instance(&class)? {
+        return Err(pyo3::exceptions::PyTypeError::new_err("not a TaskError"));
+    }
+    let code: String = value.getattr("code")?.extract()?;
+    let message = value.str()?.extract::<String>()?;
+    Ok(SdkError::failed(FailureCode::from_wire(&code), message))
 }
 
 impl HostPlugin for PythonPlugin {
@@ -295,3 +314,52 @@ impl std::fmt::Display for PythonError {
 }
 
 impl std::error::Error for PythonError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Import the `malbox_plugin_sdk` package from the source tree, with this
+    /// build of the extension module as its `_native`.
+    fn import_package(py: Python<'_>) {
+        let sys = py.import("sys").expect("sys");
+        let native = pyo3::wrap_pymodule!(crate::native)(py);
+        sys.getattr("modules")
+            .and_then(|modules| modules.set_item("malbox_plugin_sdk._native", native))
+            .expect("register _native");
+        let source = concat!(env!("CARGO_MANIFEST_DIR"), "/python");
+        sys.getattr("path")
+            .and_then(|path| path.call_method1("insert", (0, source)))
+            .expect("extend sys.path");
+        py.import("malbox_plugin_sdk").expect("import the package");
+    }
+
+    /// The task error that raising `raised` in a handler becomes.
+    fn raise(py: Python<'_>, raised: &std::ffi::CStr) -> SdkError {
+        let err = py
+            .run(raised, None, None)
+            .expect_err("the snippet raises an exception");
+        py_err(&err)
+    }
+
+    #[test]
+    fn a_task_error_keeps_its_code_and_other_exceptions_are_plugin_errors() {
+        Python::initialize();
+        Python::attach(|py| {
+            import_package(py);
+            let err = raise(
+                py,
+                c"import malbox_plugin_sdk as m; raise m.TaskError('unavailable', 'API is down')",
+            );
+            assert_eq!(err.failure_code(), FailureCode::Unavailable);
+            assert_eq!(err.to_string(), "API is down");
+
+            let err = raise(py, c"raise ValueError('empty sample')");
+            assert_eq!(err.failure_code(), FailureCode::PluginError);
+            assert!(
+                err.to_string().ends_with("ValueError: empty sample"),
+                "{err}"
+            );
+        });
+    }
+}

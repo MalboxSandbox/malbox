@@ -66,7 +66,9 @@ class ConfigExtractorPlugin(malbox.HostPlugin):
 
     def analyze_artifact(self, ctx: malbox.Context):
         if self.cx is None:
-            raise RuntimeError(f"no parsers loaded: {self.load_error}")
+            raise malbox.TaskError(
+                "configuration", f"no parsers loaded: {self.load_error}"
+            )
 
         ctx.progress(0.0, "running parsers")
         results = self.cx.run_parsers(

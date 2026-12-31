@@ -328,5 +328,5 @@ def test_unloaded_plugin_fails_task_with_reason(tmp_path, monkeypatch):
     status = plugin.health_check()
     assert not status.is_ready
     assert PARSER_DIRS_ENV in status.reason
-    with pytest.raises(RuntimeError, match=PARSER_DIRS_ENV):
+    with pytest.raises(malbox.TaskError, match=PARSER_DIRS_ENV):
         plugin.analyze_artifact(FakeContext(malbox, tmp_path / "unused"))

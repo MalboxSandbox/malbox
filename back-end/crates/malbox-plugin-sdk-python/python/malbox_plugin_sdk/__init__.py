@@ -1,3 +1,4 @@
+from malbox_plugin_sdk._errors import TaskError
 from malbox_plugin_sdk._native import (
     PLUGIN_API,
     ArtifactLimitError,
@@ -10,6 +11,7 @@ from malbox_plugin_sdk._native import (
     Detonation,
     Event,
     ExecOutput,
+    Gap,
     GraphEdge,
     GraphNode,
     HealthStatus,
@@ -52,6 +54,7 @@ __all__ = [
     "Detonation",
     "Event",
     "ExecOutput",
+    "Gap",
     "GraphEdge",
     "GraphNode",
     "HealthStatus",
@@ -67,6 +70,7 @@ __all__ = [
     "SampleProcess",
     "Section",
     "SectionBuilder",
+    "TaskError",
     "TaskInfo",
     "TimelineEvent",
     "TreeNode",

@@ -6,6 +6,8 @@ from ._catalogue import CalloutLevel as CalloutLevel
 from ._catalogue import Classification as Classification
 from ._catalogue import Confidence as Confidence
 from ._catalogue import EventKind as EventKind
+from ._catalogue import FailureCode as FailureCode
+from ._catalogue import GapCode as GapCode
 from ._catalogue import TreeStyle as TreeStyle
 
 ColumnType: TypeAlias = Literal["string", "number", "bool", "datetime", "mono", "hex", "link"]
@@ -44,6 +46,16 @@ class TaskInfo:
     def report(self, report_id: int) -> dict[str, Any]: ...
 
 class ArtifactLimitError(RuntimeError): ...
+
+class TaskError(Exception):
+    """Raise it in a handler to fail the task with a failure code, shown to the
+    user next to the message. ``unavailable`` runs the job again. Any other
+    exception fails the task with ``plugin_error``. An unknown code raises
+    ``ValueError``."""
+
+    code: FailureCode
+    message: str
+    def __init__(self, code: FailureCode, message: str) -> None: ...
 
 def _validate_artifact_args(data: bytes | None, path: str | Path | None, relation: str) -> None: ...
 
@@ -334,6 +346,36 @@ class ReportView:
     @property
     def icon(self) -> str | None: ...
 
+class Gap:
+    """One thing missing from an otherwise completed analysis, e.g.
+    ``Gap("event_limit", "4 events were not evaluated", count=4)``. Any gap marks
+    the task as incomplete, so declare one only when results a user would expect are
+    missing, and only where the data was lost. ``setting`` names the setting or
+    parameter that raises the limit, ``source`` and ``section`` the ids of the
+    ``ReportSource`` and section concerned. An unknown code raises ``ValueError``."""
+
+    def __init__(
+        self,
+        code: GapCode,
+        message: str,
+        count: int | None = None,
+        setting: str | None = None,
+        source: str | None = None,
+        section: str | None = None,
+    ) -> None: ...
+    @property
+    def code(self) -> GapCode: ...
+    @property
+    def message(self) -> str: ...
+    @property
+    def count(self) -> int | None: ...
+    @property
+    def setting(self) -> str | None: ...
+    @property
+    def source(self) -> str | None: ...
+    @property
+    def section(self) -> str | None: ...
+
 class Section:
     """A nested sub-section, passed as ``children`` to ``ReportBuilder.section`` or
     another ``Section``; rendered after its parent's blocks. It inherits the
@@ -373,6 +415,8 @@ class ReportBuilder:
     def source(self, source: ReportSource) -> ReportBuilder: ...
     def view(self, view: ReportView) -> ReportBuilder:
         """Add a top-level page tab; sections join it with ``section(..., view=id)``."""
+    def gap(self, gap: Gap) -> ReportBuilder:
+        """Declare something the analysis is missing; marks the task as incomplete."""
     def section(
         self,
         id: str,

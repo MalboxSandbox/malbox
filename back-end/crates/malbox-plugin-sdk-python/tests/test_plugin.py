@@ -1,3 +1,5 @@
+import pickle
+
 import malbox_plugin_sdk as malbox
 import pytest
 
@@ -106,3 +108,16 @@ def test_run_rejects_create_process_without_resume_process():
 
     with pytest.raises(TypeError, match="resume_process"):
         malbox.run(OnlyCreates(), name="t")
+
+
+def test_task_error_carries_code_and_message():
+    err = malbox.TaskError("configuration", "api_key is not set")
+    assert err.code == "configuration"
+    assert err.message == str(err) == "api_key is not set"
+    copy = pickle.loads(pickle.dumps(err))
+    assert (copy.code, copy.message) == (err.code, err.message)
+
+
+def test_task_error_rejects_an_unknown_code():
+    with pytest.raises(ValueError, match="unknown failure code 'nope'"):
+        malbox.TaskError("nope", "x")

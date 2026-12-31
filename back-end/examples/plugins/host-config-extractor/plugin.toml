@@ -5,8 +5,8 @@ description = "Extracts malware configurations with MACO, MWCP and CAPE parsers 
 authors = ["Malbox Team"]
 type = "host"
 binary = "main.py"
-# [runtime.python] needs plugin API 1.1.
-api = "3.0"
+# malbox.TaskError needs plugin API 3.7.
+api = "3.7"
 
 [runtime]
 # Loading parsers is slow: load them once and keep the process.

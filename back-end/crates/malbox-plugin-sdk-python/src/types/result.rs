@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use super::context::py_to_json;
 use super::report::{
-    PyArtifactRef, PyBlock, PyClassification, PyConfidence, PyIndicator, PyReportSource,
+    PyArtifactRef, PyBlock, PyClassification, PyConfidence, PyGap, PyIndicator, PyReportSource,
     PyReportView, PySection, PyTtp,
 };
 
@@ -155,6 +155,11 @@ impl PyReportBuilder {
 
     fn view(mut slf: PyRefMut<'_, Self>, view: PyReportView) -> PyRefMut<'_, Self> {
         slf.inner.views.push(view.inner);
+        slf
+    }
+
+    fn gap(mut slf: PyRefMut<'_, Self>, gap: PyGap) -> PyRefMut<'_, Self> {
+        slf.inner.gaps.push(gap.inner);
         slf
     }
 

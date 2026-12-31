@@ -40,6 +40,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<report::PyGraphEdge>()?;
     m.add_class::<report::PyReportSource>()?;
     m.add_class::<report::PyReportView>()?;
+    m.add_class::<report::PyGap>()?;
     m.add_class::<report::PySection>()?;
     Ok(())
 }
