@@ -11,6 +11,7 @@ mod auth;
 mod completion;
 mod daemon;
 mod dev;
+mod identify;
 mod image;
 mod index;
 mod indicator;
@@ -119,6 +120,8 @@ pub(crate) enum Commands {
     Recipe(recipe::RecipeCommand),
     /// Manage transforms
     Transform(transform::TransformCommand),
+    /// Test and edit file type identification
+    Identify(identify::IdentifyCommand),
     /// Inspect and rebuild the search index
     Index(index::IndexCommand),
 
@@ -173,6 +176,7 @@ const GROUPS: [(&str, &[&str]); 4] = [
             "plugin",
             "recipe",
             "transform",
+            "identify",
             "index",
         ],
     ),
@@ -215,6 +219,7 @@ impl Command for Cli {
             Commands::Plugin(cmd) => cmd.execute(ctx).await,
             Commands::Recipe(cmd) => cmd.execute(ctx).await,
             Commands::Transform(cmd) => cmd.execute(ctx).await,
+            Commands::Identify(cmd) => cmd.execute(ctx).await,
             Commands::Index(cmd) => cmd.execute(ctx).await,
             Commands::Auth(cmd) => cmd.execute(ctx).await,
             Commands::Key(cmd) => cmd.execute(ctx).await,

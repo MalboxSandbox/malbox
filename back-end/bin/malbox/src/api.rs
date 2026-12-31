@@ -227,6 +227,24 @@ impl ApiClient {
         self.send(Method::DELETE, path, None).await
     }
 
+    /// Like [`Self::send`], with an `If-Match` header.
+    pub(crate) async fn send_if_match(
+        &self,
+        method: Method,
+        path: &[&str],
+        body: Option<&Value>,
+        etag: Option<&str>,
+    ) -> Result<Value> {
+        let mut request = self.request(method, self.endpoint(path))?;
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        if let Some(etag) = etag {
+            request = request.header(reqwest::header::IF_MATCH, etag);
+        }
+        read_json(self.execute(request).await?).await
+    }
+
     /// `POST /v1/<path>` with a multipart form.
     pub(crate) async fn upload(&self, path: &[&str], form: multipart::Form) -> Result<Value> {
         let request = self
