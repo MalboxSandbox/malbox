@@ -23,6 +23,27 @@
           guest_profile is missing. Deploy guest plugins with
           `malbox machine provision <machine> --plugins ...`.
 
+    # Malbox's libvirt domains keep the RTC in UTC (<clock offset='utc'>).
+    # Windows reads the RTC as local time unless told otherwise, and would run
+    # its time-zone offset behind: every timestamp the guest records would be
+    # skewed. Read when the kernel boots.
+    - name: Read the hardware clock as UTC
+      win_regedit:
+        path: HKLM:\SYSTEM\CurrentControlSet\Control\TimeZoneInformation
+        name: RealTimeIsUniversal
+        data: 1
+        type: qword
+
+    # With Fast Startup, the shutdown before the snapshot hibernates the
+    # kernel, and every detonation resumes that kernel instead of booting one:
+    # settings read at boot, like the one above, never apply.
+    - name: Turn off Fast Startup
+      win_regedit:
+        path: HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power
+        name: HiberbootEnabled
+        data: 0
+        type: dword
+
     - name: Create guest profile directories
       win_file:
         path: "{{ item }}"
