@@ -17,6 +17,7 @@ mod indicator;
 mod key;
 mod machine;
 mod plugin;
+mod recipe;
 mod report;
 mod sample;
 mod search;
@@ -24,6 +25,7 @@ mod snapshot;
 mod status;
 mod submit;
 mod task;
+mod transform;
 mod user;
 
 pub(crate) use crate::command::Command;
@@ -113,6 +115,10 @@ pub(crate) enum Commands {
     Image(image::ImageCommand),
     /// Browse the marketplace and manage plugins
     Plugin(Box<plugin::PluginCommand>),
+    /// Manage recipes
+    Recipe(recipe::RecipeCommand),
+    /// Manage transforms
+    Transform(transform::TransformCommand),
     /// Inspect and rebuild the search index
     Index(index::IndexCommand),
 
@@ -160,7 +166,15 @@ const GROUPS: [(&str, &[&str]); 4] = [
     ),
     (
         "Configure",
-        &["machine", "snapshot", "image", "plugin", "index"],
+        &[
+            "machine",
+            "snapshot",
+            "image",
+            "plugin",
+            "recipe",
+            "transform",
+            "index",
+        ],
     ),
     ("Accounts", &["auth", "key", "user"]),
     ("System", &["status", "daemon", "dev", "completion"]),
@@ -199,6 +213,8 @@ impl Command for Cli {
             Commands::Snapshot(cmd) => cmd.execute(ctx).await,
             Commands::Image(cmd) => cmd.execute(ctx).await,
             Commands::Plugin(cmd) => cmd.execute(ctx).await,
+            Commands::Recipe(cmd) => cmd.execute(ctx).await,
+            Commands::Transform(cmd) => cmd.execute(ctx).await,
             Commands::Index(cmd) => cmd.execute(ctx).await,
             Commands::Auth(cmd) => cmd.execute(ctx).await,
             Commands::Key(cmd) => cmd.execute(ctx).await,
