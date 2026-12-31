@@ -3,6 +3,8 @@
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
 
+use crate::repositories::tasks::TaskVisibility;
+
 /// Whose eyes a read runs with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -31,6 +33,15 @@ impl Viewer {
                 qb.push_bind(*id);
                 qb.push(")");
             }
+        }
+    }
+
+    /// Whether this viewer sees a task with this visibility and owner; the
+    /// in-memory twin of [`Self::push_task_predicate`].
+    pub fn sees_task(&self, visibility: TaskVisibility, owner_id: Option<Uuid>) -> bool {
+        match self {
+            Self::All => true,
+            Self::User(id) => visibility == TaskVisibility::Instance || owner_id == Some(*id),
         }
     }
 
@@ -135,6 +146,17 @@ mod tests {
             "EXISTS (SELECT 1 FROM indicator_sightings vs JOIN tasks vt ON vt.id = vs.task_id \
              WHERE vs.indicator_id = i.id AND (vt.visibility = 'instance' OR vt.owner_id = $1))"
         );
+    }
+
+    #[test]
+    fn sees_task_agrees_with_the_task_predicate() {
+        let (me, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let viewer = Viewer::User(me);
+        assert!(viewer.sees_task(TaskVisibility::Private, Some(me)));
+        assert!(!viewer.sees_task(TaskVisibility::Private, Some(other)));
+        assert!(viewer.sees_task(TaskVisibility::Instance, Some(other)));
+        assert!(viewer.sees_task(TaskVisibility::Instance, None));
+        assert!(Viewer::All.sees_task(TaskVisibility::Private, Some(other)));
     }
 
     #[test]

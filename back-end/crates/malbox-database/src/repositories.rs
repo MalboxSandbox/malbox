@@ -8,6 +8,8 @@ pub mod artifacts;
 pub mod audit;
 /// User-defined transforms applied to plugin output.
 pub mod custom_transforms;
+/// Hunts: saved YARA rules, their runs, livehunts, matches and alerts.
+pub mod hunts;
 /// Base VM images that machines and snapshots are built from.
 pub mod images;
 /// Indicators of compromise, their sightings, stored enrichments and lookups.
