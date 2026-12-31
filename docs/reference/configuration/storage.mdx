@@ -29,10 +29,12 @@ Both backends use the same object keys:
 | Blob | Key |
 |------|-----|
 | Samples and artifacts | `samples/{sha256[0..2]}/{sha256[2..4]}/{sha256}` |
-| Full plugin reports | `results/{task_id}/{artifact_id}/{plugin_name}/report.json` |
+| Full plugin reports | `results/{task_id}/{artifact_id}/{plugin_name}/{uuid}.json` |
 | Job logs | `job-logs/{task_id}/{job_id}/{sha256}` |
 
-With `local`, the keys are paths relative to the data directory, which is the layout earlier releases used. Existing data needs no migration.
+With `local`, the keys are paths relative to the data directory. Existing data needs no migration: reports stored by earlier releases stay at `results/{task_id}/{artifact_id}/{plugin_name}/report.json`.
+
+A rescan stores a new report. Malbox deletes the replaced one once no task shows it anymore.
 
 ## `[storage.s3]`
 
@@ -75,14 +77,15 @@ The credentials need these actions:
 | `s3:ListBucket` | The bucket (`arn:aws:s3:::malbox`) | Existence checks. Without it, AWS answers `403` instead of `404` for a missing key, so the startup reachability check and sample uploads fail. |
 | `s3:GetObject` | Objects in the bucket (`arn:aws:s3:::malbox/*`) | Reading samples, artifacts, reports, and job logs. |
 | `s3:PutObject` | Objects in the bucket (`arn:aws:s3:::malbox/*`) | Storing samples, artifacts, reports, and job logs. |
+| `s3:DeleteObject` | Reports in the bucket (`arn:aws:s3:::malbox/results/*`) | Deleting reports a rescan or retry replaced. Without it, they stay in the bucket and the daemon logs a warning. |
 
-Malbox never deletes objects from the bucket, so `s3:DeleteObject` is not needed.
+With a `prefix`, put it in front of `results/*`. Malbox deletes no other objects.
 
 ### Local cache
 
 Plugins and VMs need samples as local files. With S3, Malbox downloads a blob to `{cache_dir}/blobs/` the first time it needs a local copy, where `cache_dir` is `[paths] cache_dir` (by default `~/.cache/malbox`). When the cache grows past `cache_max_bytes`, the least recently used files are deleted.
 
-If a job cannot fetch a sample from S3 because of a network or store error, the job fails as recoverable and is retried.
+If a job cannot fetch a sample from S3 because of a network or store error, the job fails and is [retried](/reference/orchestration/jobs#retries).
 
 ## Choosing a backend
 
