@@ -89,6 +89,9 @@ pub(crate) async fn run(
             }
             match runner.acquire(&request, job.task_id).await {
                 AcquireResult::Busy => {}
+                AcquireResult::OutOfService(m) => {
+                    fail_unstarted(&shared, &job, ErrorCode::MachineUnavailable, m).await;
+                }
                 AcquireResult::Unserviceable(m) => {
                     fail_unstarted(&shared, &job, ErrorCode::NoMachine, m).await;
                 }

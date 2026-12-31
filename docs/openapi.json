@@ -13133,6 +13133,7 @@
           "invalid_report",
           "params_changed",
           "no_machine",
+          "machine_unavailable",
           "no_profile",
           "snapshot_invalid",
           "machine_lost",

@@ -262,6 +262,9 @@ pub enum AcquireResult {
     Acquired(Lease),
     /// No matching machine is free right now; try again later.
     Busy,
+    /// Every machine that can serve the request is out of service; the
+    /// message says why.
+    OutOfService(String),
     /// No configured machine can ever serve the request; the message says why.
     Unserviceable(String),
 }
@@ -1505,6 +1508,7 @@ impl DetonationRunner for MachineDetonationRunner {
                 }
             }
             Ok(AcquireOutcome::Busy) => AcquireResult::Busy,
+            Ok(AcquireOutcome::OutOfService(m)) => AcquireResult::OutOfService(m),
             Ok(AcquireOutcome::Unserviceable(m)) => AcquireResult::Unserviceable(m),
             Err(e) => {
                 warn!(task_id, error = %e, "machine acquisition failed, will retry");

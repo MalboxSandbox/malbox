@@ -102,5 +102,35 @@ async fn acquire_machine_for_matches_tags_and_guest_plugins() {
         AcquireRow::Unserviceable
     );
 
+    sqlx::query("update machines set status = 'failed', error_message = 'no boot' where id = $1")
+        .bind(win)
+        .execute(&pool)
+        .await
+        .expect("fail machine");
+    assert_eq!(
+        acquire_machine_for(&pool, &office, task)
+            .await
+            .expect("acquire"),
+        AcquireRow::OutOfService {
+            name: "win".into(),
+            reason: Some("no boot".into())
+        }
+    );
+
+    // A working match counts over a failed one.
+    let spare = seed_machine(&pool, "spare", "windows", Some(&["office"])).await;
+    seed_snapshot(&pool, spare, "s1", serde_json::json!(["mon"])).await;
+    sqlx::query("update machines set status = 'assigned' where id = $1")
+        .bind(spare)
+        .execute(&pool)
+        .await
+        .expect("assign spare");
+    assert_eq!(
+        acquire_machine_for(&pool, &office, task)
+            .await
+            .expect("acquire"),
+        AcquireRow::Busy
+    );
+
     db.drop().await;
 }

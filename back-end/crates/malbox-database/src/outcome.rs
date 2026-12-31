@@ -86,6 +86,8 @@ outcome_enum! {
         ParamsChanged => "params_changed",
         /// No configured machine can run the detonation.
         NoMachine => "no_machine",
+        /// Every machine that can run the detonation is out of service.
+        MachineUnavailable => "machine_unavailable",
         /// No detonation profile matches the artifact.
         NoProfile => "no_profile",
         /// The machine's snapshot lacks what the detonation needs.
@@ -126,6 +128,7 @@ impl ErrorCode {
             | Self::InvalidReport
             | Self::ParamsChanged
             | Self::NoMachine
+            | Self::MachineUnavailable
             | Self::NoProfile
             | Self::SnapshotInvalid
             | Self::LaunchFailed => false,

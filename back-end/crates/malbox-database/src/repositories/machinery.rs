@@ -273,6 +273,13 @@ pub enum AcquireRow {
     },
     /// A matching machine exists but none is `ready` right now.
     Busy,
+    /// Machines match, but all of them are `failed`.
+    OutOfService {
+        /// One of the failed machines.
+        name: String,
+        /// Why it failed, when recorded.
+        reason: Option<String>,
+    },
     /// No machine could ever satisfy the filter.
     Unserviceable,
 }
@@ -293,9 +300,9 @@ const ACQUIRE_PREDICATE: &str = r"
 /// Atomically assign a `ready` machine matching `f` to `task_id`.
 ///
 /// Prefers exact-arch matches, then the least recently used machine. When
-/// nothing is ready, reports whether a usable match exists at all (`Busy`)
-/// or not (`Unserviceable`); `failed` machines only come back at startup
-/// reconcile, so they don't count.
+/// nothing is ready, reports whether a usable match exists (`Busy`), only
+/// `failed` ones do (`OutOfService`; they only come back at startup
+/// reconcile), or none does (`Unserviceable`).
 ///
 /// # Errors
 ///
@@ -350,12 +357,13 @@ pub async fn acquire_machine_for(
     }
     tx.rollback().await.map_err(update_err)?;
 
-    let exists_sql = format!(
-        "select exists(select 1 from machines m \
+    let match_sql = format!(
+        "select m.status = 'failed', m.name, m.error_message from machines m \
          join machine_snapshots s on s.machine_id = m.id \
-         where m.status <> 'failed' and {ACQUIRE_PREDICATE})"
+         where {ACQUIRE_PREDICATE} \
+         order by m.status = 'failed', m.updated_at desc limit 1"
     );
-    let exists: bool = sqlx::query_scalar(AssertSqlSafe(exists_sql))
+    let found: Option<(bool, String, Option<String>)> = sqlx::query_as(AssertSqlSafe(match_sql))
         .bind(f.platform.clone())
         .bind(f.arch.clone())
         .bind(f.machine_id)
@@ -363,14 +371,14 @@ pub async fn acquire_machine_for(
         .bind(f.snapshot_name.as_deref())
         .bind(&f.tags)
         .bind(&f.required_guest_plugins)
-        .fetch_one(pool)
+        .fetch_optional(pool)
         .await
         .map_err(|e| MachineError::FetchFailed { source: e })?;
 
-    Ok(if exists {
-        AcquireRow::Busy
-    } else {
-        AcquireRow::Unserviceable
+    Ok(match found {
+        Some((false, ..)) => AcquireRow::Busy,
+        Some((true, name, reason)) => AcquireRow::OutOfService { name, reason },
+        None => AcquireRow::Unserviceable,
     })
 }
 

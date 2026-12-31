@@ -49,6 +49,9 @@ pub enum AcquireOutcome {
     },
     /// A matching machine exists but none is ready.
     Busy,
+    /// Every matching machine is out of service; the message names one and
+    /// why.
+    OutOfService(String),
     /// No machine can serve the request.
     Unserviceable(String),
 }
@@ -94,6 +97,12 @@ impl MachinePool {
 
         match row {
             AcquireRow::Busy => Ok(AcquireOutcome::Busy),
+            AcquireRow::OutOfService { name, reason } => {
+                let reason = reason.as_deref().unwrap_or("no reason recorded");
+                Ok(AcquireOutcome::OutOfService(format!(
+                    "machine {name} is out of service until the daemon restarts: {reason}"
+                )))
+            }
             AcquireRow::Unserviceable => {
                 Ok(AcquireOutcome::Unserviceable(req.unserviceable_message()))
             }
