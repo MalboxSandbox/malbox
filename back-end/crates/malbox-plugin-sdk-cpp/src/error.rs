@@ -8,19 +8,25 @@
 //! `last_error_string` are for internal use by the other modules in this
 //! crate.
 
-use std::cell::RefCell;
-use std::ffi::{CString, c_char};
+use std::cell::{Cell, RefCell};
+use std::ffi::{CStr, CString, c_char};
+
+use malbox_plugin_sdk::FailureCode;
 
 thread_local! {
     static LAST_ERROR: RefCell<Option<CString>> = const { RefCell::new(None) };
+    /// The failure code stored along with [`LAST_ERROR`]; `None` for an
+    /// error without one.
+    static LAST_FAILURE_CODE: Cell<Option<FailureCode>> = const { Cell::new(None) };
 }
 
 /// Store `msg` as the current thread-local error message.
 ///
-/// Any previously stored message is overwritten.  The string is converted to a
+/// Any previously stored message and failure code are overwritten.  The string is converted to a
 /// `CString`; if it contains a null byte the message `"(error contained null
 /// byte)"` is stored instead.
 pub(crate) fn set_last_error(msg: &str) {
+    LAST_FAILURE_CODE.set(None);
     LAST_ERROR.with(|cell| {
         *cell.borrow_mut() = Some(CString::new(msg).unwrap_or_else(|_| {
             CString::new("(error contained null byte)")
@@ -33,6 +39,7 @@ pub(crate) fn set_last_error(msg: &str) {
 ///
 /// After this call [`malbox_last_error`] will return `-1` (no error).
 pub(crate) fn clear_last_error() {
+    LAST_FAILURE_CODE.set(None);
     LAST_ERROR.with(|cell| {
         *cell.borrow_mut() = None;
     });
@@ -60,6 +67,11 @@ pub(crate) fn last_error_string() -> Option<String> {
             .and_then(|cs| cs.to_str().ok())
             .map(std::borrow::ToOwned::to_owned)
     })
+}
+
+/// The failure code stored with the last error, if it has one.
+pub(crate) fn last_failure_code() -> Option<FailureCode> {
+    LAST_FAILURE_CODE.get()
 }
 
 /// Retrieve the last error message set on the current thread.
@@ -115,8 +127,33 @@ pub unsafe extern "C" fn malbox_set_last_error(message: *const c_char) {
     }
     // SAFETY: the caller guarantees a non-null `message` is a NUL-terminated
     // string readable for the duration of this call.
-    let msg = unsafe { std::ffi::CStr::from_ptr(message) };
+    let msg = unsafe { CStr::from_ptr(message) };
     set_last_error(&msg.to_string_lossy());
+}
+
+/// Store `message` as the current thread's last error together with the
+/// failure code `code` (a wire name such as `configuration`), so a callback
+/// that returns a non-zero code can say which kind of failure it is.
+///
+/// A null or unknown `code` stores `plugin_error`; `message` is handled as in
+/// [`malbox_set_last_error`].
+///
+/// # Safety
+///
+/// `code` and `message`, if non-null, must point to NUL-terminated strings
+/// valid for reads for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn malbox_set_last_failure(code: *const c_char, message: *const c_char) {
+    let code = if code.is_null() {
+        FailureCode::default()
+    } else {
+        // SAFETY: the caller guarantees a non-null `code` is a NUL-terminated
+        // string readable for the duration of this call.
+        FailureCode::from_wire(&unsafe { CStr::from_ptr(code) }.to_string_lossy())
+    };
+    // SAFETY: the caller's guarantee on `message` is the one required here.
+    unsafe { malbox_set_last_error(message) };
+    LAST_FAILURE_CODE.set(Some(code));
 }
 
 #[cfg(test)]
@@ -132,6 +169,19 @@ mod tests {
         // SAFETY: null is explicitly allowed.
         unsafe { malbox_set_last_error(std::ptr::null()) };
         assert_eq!(last_error_string().as_deref(), Some("unknown error"));
+    }
+
+    #[test]
+    fn a_failure_code_lasts_until_the_next_error() {
+        // SAFETY: both arguments are NUL-terminated literals.
+        unsafe { malbox_set_last_failure(c"tool_timeout".as_ptr(), c"capa hung".as_ptr()) };
+        assert_eq!(last_error_string().as_deref(), Some("capa hung"));
+        assert_eq!(last_failure_code(), Some(FailureCode::ToolTimeout));
+        // SAFETY: null is explicitly allowed for `code`.
+        unsafe { malbox_set_last_failure(std::ptr::null(), c"boom".as_ptr()) };
+        assert_eq!(last_failure_code(), Some(FailureCode::PluginError));
+        set_last_error("other");
+        assert_eq!(last_failure_code(), None);
     }
 
     #[test]

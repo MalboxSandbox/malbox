@@ -17,7 +17,7 @@ use malbox_plugin_sdk::event::Event;
 use malbox_plugin_sdk::health::HealthStatus;
 use malbox_plugin_sdk::plugin::host::{AnalyzeArtifact, HostJobs, HostPlugin};
 
-use crate::error::last_error_string;
+use crate::error::{last_error_string, last_failure_code};
 use crate::ffi_events::{MalboxEvent, rust_event_to_c};
 use crate::ffi_result::ResultBuilder;
 use crate::ffi_types::{MalboxContext, MalboxHealthStatus, MalboxResultBuilder};
@@ -70,10 +70,13 @@ impl std::error::Error for PluginCallbackError {}
 /// The error a callback that returned `rc` reported through the last-error slot.
 pub(crate) fn callback_error(rc: i32) -> SdkError {
     let msg = last_error_string().unwrap_or_else(|| format!("plugin callback failed (rc={rc})"));
-    SdkError::Plugin(Box::new(PluginCallbackError(msg)))
+    match last_failure_code() {
+        Some(code) => SdkError::failed(code, msg),
+        None => SdkError::Plugin(Box::new(PluginCallbackError(msg))),
+    }
 }
 
-/// Convert a non-zero callback return code to `SdkError::Plugin`.
+/// Convert a non-zero callback return code to the error it reported.
 pub(crate) fn check_rc(rc: i32) -> Result<()> {
     if rc == 0 {
         Ok(())
@@ -248,8 +251,8 @@ mod tests {
     use super::*;
     use crate::ffi_events::MalboxEventTag;
     use crate::ffi_types::{MalboxContext, MalboxPluginVtable, MalboxResultBuilder};
-    use malbox_plugin_sdk::PluginJob;
     use malbox_plugin_sdk::event::SampleProcess;
+    use malbox_plugin_sdk::{FailureCode, PluginJob};
     use std::ffi::CString;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -476,6 +479,34 @@ mod tests {
             msg.contains("stop failed intentionally"),
             "unexpected error: {msg}"
         );
+    }
+
+    unsafe extern "C" fn failing_analyze_artifact(
+        _plugin: *mut std::ffi::c_void,
+        _ctx: *const MalboxContext,
+        _builder: *mut MalboxResultBuilder,
+    ) -> i32 {
+        // SAFETY: both arguments are NUL-terminated literals.
+        unsafe {
+            crate::error::malbox_set_last_failure(
+                c"configuration".as_ptr(),
+                c"rules directory is empty".as_ptr(),
+            );
+        }
+        -1
+    }
+
+    #[test]
+    fn a_coded_callback_failure_keeps_its_code() {
+        let plugin = VtablePlugin::new(MalboxPluginVtable {
+            analyze_artifact: Some(failing_analyze_artifact),
+            ..noop_vtable()
+        });
+        let err = plugin
+            .analyze_artifact(&Context::test_new(noop_emitter()))
+            .expect_err("callback failed");
+        assert_eq!(err.failure_code(), FailureCode::Configuration);
+        assert_eq!(err.to_string(), "rules directory is empty");
     }
 
     unsafe extern "C" fn mock_on_stop_error_silent(_plugin: *mut std::ffi::c_void) -> i32 {

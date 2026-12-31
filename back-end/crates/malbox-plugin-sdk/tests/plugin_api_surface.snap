@@ -171,6 +171,7 @@ malbox-plugin-core/src/report/enrichment.rs: # [derive (Debug , Clone , PartialE
 malbox-plugin-core/src/report/enrichment.rs: # [derive (Debug , Clone , PartialEq , Eq , Serialize , Deserialize)] pub struct AnswerRetry { pub after_secs : u32 , pub reason : String , }
 malbox-plugin-sdk-cpp/src/error.rs: pub unsafe extern "C" fn malbox_last_error (out_message : * mut * const c_char) -> i32
 malbox-plugin-sdk-cpp/src/error.rs: pub unsafe extern "C" fn malbox_set_last_error (message : * const c_char)
+malbox-plugin-sdk-cpp/src/error.rs: pub unsafe extern "C" fn malbox_set_last_failure (code : * const c_char , message : * const c_char)
 malbox-plugin-sdk-cpp/src/ffi_callbacks.rs: pub (crate) type OnStartFn = unsafe extern "C" fn (* mut c_void , * const * const c_char , * const * const c_char , usize) -> i32 ;
 malbox-plugin-sdk-cpp/src/ffi_callbacks.rs: pub (crate) type OnEventFn = unsafe extern "C" fn (* mut c_void , * const MalboxContext , * const MalboxEvent) -> i32 ;
 malbox-plugin-sdk-cpp/src/ffi_callbacks.rs: pub (crate) type HealthCheckFn = unsafe extern "C" fn (* mut c_void , * mut MalboxHealthStatus) -> i32 ;

@@ -622,6 +622,21 @@ int32_t malbox_last_error(const char **out_message);
 void malbox_set_last_error(const char *message);
 
 /**
+ * Store `message` as the current thread's last error together with the
+ * failure code `code` (a wire name such as `configuration`), so a callback
+ * that returns a non-zero code can say which kind of failure it is.
+ *
+ * A null or unknown `code` stores `plugin_error`; `message` is handled as in
+ * [`malbox_set_last_error`].
+ *
+ * # Safety
+ *
+ * `code` and `message`, if non-null, must point to NUL-terminated strings
+ * valid for reads for the duration of the call.
+ */
+void malbox_set_last_failure(const char *code, const char *message);
+
+/**
  * Clone a Context, incrementing its internal Arc refcount.
  *
  * Returns a heap-allocated `Context` that the caller owns. The caller must

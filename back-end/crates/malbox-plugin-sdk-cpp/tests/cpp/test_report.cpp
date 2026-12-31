@@ -107,6 +107,24 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    Report incomplete = ReportBuilder("p", "1")
+        .gap(Gap(GapCode::EventLimit, "4 events were not evaluated")
+                 .with_count(4)
+                 .with_setting("max_events")
+                 .with_source("sigma")
+                 .with_section("events"))
+        .gap(Gap(GapCode::StoppedEarly, "emulation stopped"))
+        .build();
+    if (!expect_json("gaps", to_json(incomplete),
+                     "{\"schema_version\":3,\"plugin\":{\"id\":\"p\",\"version\":\"1\"},"
+                     "\"gaps\":[{\"code\":\"event_limit\","
+                     "\"message\":\"4 events were not evaluated\",\"count\":4,"
+                     "\"setting\":\"max_events\",\"source\":\"sigma\","
+                     "\"section\":\"events\"},"
+                     "{\"code\":\"stopped_early\",\"message\":\"emulation stopped\"}]}")) {
+        return 1;
+    }
+
     // Also verify the helper that packages the JSON into a PluginResult.
     malbox::PluginResult pr = into_plugin_result(r);
     assert(pr.tag() == malbox::PluginResult::Tag::Json);

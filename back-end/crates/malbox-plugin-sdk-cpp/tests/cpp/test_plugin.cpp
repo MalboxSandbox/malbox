@@ -55,6 +55,14 @@ public:
 // A plugin that only receives events.
 class Listener : public malbox::HostPlugin {};
 
+// A plugin that fails its task with a code.
+class Failing : public malbox::HostPlugin, public malbox::AnalyzeArtifact {
+public:
+    void analyze_artifact(const malbox::Context&) override {
+        throw malbox::Failure{malbox::FailureCode::Configuration, "no rules installed"};
+    }
+};
+
 int main() {
     // The analyze_artifact slot follows the AnalyzeArtifact mixin.
     TestPlugin analyzer;
@@ -78,6 +86,15 @@ int main() {
 
     // A plugin without jobs runs the same lifecycle.
     malbox::test_run_plugin(std::make_unique<Listener>(), 1, "/tmp/sample.bin");
+
+    // A thrown Failure fails the task with its own message.
+    bool failed = false;
+    try {
+        malbox::test_run_plugin(std::make_unique<Failing>(), 1, "/tmp/sample.bin");
+    } catch (const malbox::Error& e) {
+        failed = std::string{e.what()} == "analyze_artifact failed: no rules installed";
+    }
+    assert(failed);
 
     std::printf("test_plugin: all assertions passed\n");
     return 0;

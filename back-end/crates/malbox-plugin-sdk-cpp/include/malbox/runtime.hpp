@@ -52,10 +52,13 @@ struct RuntimeConfig {
 namespace detail {
 
 /// Report a caught exception as a callback return code, recording its
-/// message as the last error so the runtime can report why the callback failed.
+/// message, and the code of a malbox::Failure, as the last error so the runtime can report why the callback failed.
 inline int32_t exception_rc() noexcept {
     try {
         throw;
+    } catch (const malbox::Failure& e) {
+        malbox_set_last_failure(to_snake(e.code()), e.what());
+        return -1;
     } catch (const malbox::Error& e) {
         malbox_set_last_error(e.what());
         return e.code();

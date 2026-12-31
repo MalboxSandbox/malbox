@@ -4,9 +4,12 @@
 #include <stdexcept>
 #include <string>
 
+#include <malbox/catalogue.hpp>
+
 extern "C" {
 int32_t malbox_last_error(const char** out_message);
 void malbox_set_last_error(const char* message);
+void malbox_set_last_failure(const char* code, const char* message);
 }
 
 namespace malbox {
@@ -35,6 +38,22 @@ public:
 
 private:
     ErrorKind kind_;
+};
+
+/// Thrown by a plugin method to fail the task with a failure code, shown to
+/// the user next to the message. The code decides whether the job runs again.
+///
+/// `throw malbox::Failure{malbox::FailureCode::Configuration, "api_key is not set"};`
+class Failure : public std::runtime_error {
+public:
+    Failure(FailureCode code, const std::string& message)
+        : std::runtime_error(message), code_(code) {}
+
+    /// Why the task fails.
+    [[nodiscard]] FailureCode code() const noexcept { return code_; }
+
+private:
+    FailureCode code_;
 };
 
 namespace detail {

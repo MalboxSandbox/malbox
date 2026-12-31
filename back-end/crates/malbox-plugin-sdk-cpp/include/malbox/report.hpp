@@ -79,6 +79,29 @@ struct ReportView {
     ReportView& with_icon(std::string name) { icon = std::move(name); return *this; }
 };
 
+/// One thing missing from an otherwise completed analysis. Any gap marks the
+/// task as incomplete, so declare one only when results a user would expect
+/// are missing, and only where the data was lost.
+struct Gap {
+    GapCode code;
+    /// What is missing, for the user: "3 uploads were truncated".
+    std::string message;
+    /// How many items (events, files, runs) are affected, when known.
+    std::optional<uint64_t> count;
+    /// The setting or plugin parameter that raises the limit, when one does.
+    std::optional<std::string> setting;
+    /// Id of the `ReportSource` it concerns.
+    std::optional<std::string> source;
+    /// Id of the `Section` the data is missing from.
+    std::optional<std::string> section;
+
+    Gap(GapCode c, std::string m) : code(c), message(std::move(m)) {}
+    Gap& with_count(uint64_t n) { count = n; return *this; }
+    Gap& with_setting(std::string s) { setting = std::move(s); return *this; }
+    Gap& with_source(std::string id) { source = std::move(id); return *this; }
+    Gap& with_section(std::string id) { section = std::move(id); return *this; }
+};
+
 struct Indicator {
     /// Dotted wire kind (e.g. "hash.sha256" or "custom.<name>").
     std::string kind;
@@ -236,6 +259,7 @@ struct Report {
     std::vector<Section> sections;
     std::vector<ReportSource> sources;
     std::vector<ReportView> views;
+    std::vector<Gap> gaps;
     /// Already-encoded JSON (or empty). Empty → omitted.
     std::string raw_json;
 };
@@ -532,6 +556,18 @@ inline void write_report_view(Writer& w, const ReportView& v) {
     w.end_obj();
 }
 
+inline void write_gap(Writer& w, const Gap& g) {
+    w.begin_obj();
+    Sep s(w);
+    s.key("code");    w.str(to_snake(g.code));
+    s.key("message"); w.str(g.message);
+    if (g.count)   { s.key("count");   w.number(*g.count); }
+    if (g.setting) { s.key("setting"); w.str(*g.setting); }
+    if (g.source)  { s.key("source");  w.str(*g.source); }
+    if (g.section) { s.key("section"); w.str(*g.section); }
+    w.end_obj();
+}
+
 } // namespace detail
 
 inline std::string to_json(const Report& r) {
@@ -548,6 +584,7 @@ inline std::string to_json(const Report& r) {
     if (!r.sections.empty())   { s.key("sections");   detail::write_arr(w, r.sections, detail::write_section); }
     if (!r.sources.empty())    { s.key("sources");    detail::write_arr(w, r.sources, detail::write_report_source); }
     if (!r.views.empty())      { s.key("views");      detail::write_arr(w, r.views, detail::write_report_view); }
+    if (!r.gaps.empty())       { s.key("gaps");       detail::write_arr(w, r.gaps, detail::write_gap); }
     if (!r.raw_json.empty())   { s.key("raw");        w.raw(r.raw_json); }
     w.end_obj();
     return std::move(w.out);
@@ -660,6 +697,9 @@ public:
     ReportBuilder& source(ReportSource s) { report_.sources.push_back(std::move(s)); return *this; }
     /// Add a plugin-defined top-level view (page tab).
     ReportBuilder& view(ReportView v)     { report_.views.push_back(std::move(v)); return *this; }
+
+    /// Declare something the analysis is missing; see `Gap`.
+    ReportBuilder& gap(Gap g)             { report_.gaps.push_back(std::move(g)); return *this; }
 
     ReportBuilder& section(SectionBuilder sb) {
         report_.sections.push_back(sb.build());
