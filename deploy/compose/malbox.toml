@@ -38,6 +38,17 @@ uri = "qemu:///system"
 # [providers.container]
 # socket = "unix:///var/run/docker.sock"   # Podman: unix:///run/podman/podman.sock
 
+# Detonated samples reach nothing by default. "open" is the provider's normal
+# network; simulators, VPN, SOCKS5 and Tor need compose.gateway.yaml.
+# [network]
+# default_route = "drop"
+#
+# [network.gateway]
+#
+# [network.routes.fakenet]
+# kind = "simulator"
+# backend = "fakenet-ng"
+
 [images]
 store_path = "/var/lib/malbox/images"
 

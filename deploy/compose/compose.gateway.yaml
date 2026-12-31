@@ -1,0 +1,37 @@
+# Network gateway: simulators, VPN, SOCKS5 and Tor routes of detonations. Needed
+# by every [network.routes.*] in malbox.toml.
+#
+# Tunnels, credentials and simulator settings go to /etc/malbox/gateway on the
+# host. Guests on the gateway's interfaces stay blocked while it is stopped.
+services:
+  malboxd:
+    volumes:
+      - /run/malbox-gateway:/run/malbox-gateway
+
+  gateway:
+    image: ghcr.io/malboxsandbox/malbox-gateway:${MALBOX_VERSION:-nightly}
+    restart: unless-stopped
+    network_mode: host            # steers traffic between guest bridges and its namespaces
+    cap_drop: ["ALL"]
+    cap_add:
+      - NET_ADMIN
+      - SYS_ADMIN                 # network namespaces
+      - NET_RAW
+      - NET_BIND_SERVICE
+      - SETUID
+      - SETGID
+      - SETPCAP
+      - CHOWN
+      - DAC_OVERRIDE
+      - KILL
+    # Tools are confined by their namespace, capabilities and no_new_privs.
+    security_opt: ["apparmor=unconfined", "label=disable"]
+    devices:
+      - /dev/net/tun
+    volumes:
+      - /run/malbox-gateway:/run/malbox-gateway
+      - /etc/malbox/gateway:/etc/malbox/gateway:ro
+      - malbox-gateway:/var/lib/malbox-gateway
+
+volumes:
+  malbox-gateway:

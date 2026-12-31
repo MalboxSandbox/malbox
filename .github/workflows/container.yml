@@ -32,6 +32,9 @@ jobs:
         nix build --impure .#malbox-image --out-link malbox-image
         nix build --impure .#malbox-toolchain-image --out-link malbox-toolchain-image
 
+    - name: Build gateway image
+      run: docker build -f deploy/gateway/Dockerfile -t malbox-gateway .
+
     - name: Log in to GHCR
       if: github.ref_type == 'tag'
       uses: docker/login-action@v4
@@ -54,4 +57,8 @@ jobs:
             docker tag "${loaded}" "ghcr.io/malboxsandbox/${image}:${tag}"
             docker push "ghcr.io/malboxsandbox/${image}:${tag}"
           done
+        done
+        for tag in ${TAGS}; do
+          docker tag malbox-gateway "ghcr.io/malboxsandbox/malbox-gateway:${tag}"
+          docker push "ghcr.io/malboxsandbox/malbox-gateway:${tag}"
         done

@@ -1,0 +1,7 @@
+# Only the Rust workspace and the FakeNet-NG patch are needed.
+*
+!back-end
+!deploy/gateway/fakenet-proxy-tls.patch
+back-end/target
+back-end/.data
+back-end/**/node_modules
