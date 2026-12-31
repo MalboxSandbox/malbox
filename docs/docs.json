@@ -29,7 +29,7 @@
             ]
           },
           {
-            "group": "Orchestration",
+            "group": "Analysis Orchestration",
             "icon": "workflow",
             "pages": [
               "orchestration/overview",
@@ -45,7 +45,7 @@
             ]
           },
           {
-            "group": "Artifacts and search",
+            "group": "Read and search results",
             "icon": "folder-search",
             "pages": [
               "results/artifacts",
@@ -55,7 +55,7 @@
             ]
           },
           {
-            "group": "Plugins",
+            "group": "Extend with plugins",
             "icon": "puzzle",
             "pages": [
               "plugins/overview",
@@ -87,7 +87,7 @@
             ]
           },
           {
-            "group": "Machinery",
+            "group": "Set up analysis machines",
             "icon": "server",
             "pages": [
               "machines/providers",
@@ -96,7 +96,7 @@
             ]
           },
           {
-            "group": "Authentication",
+            "group": "Manage access",
             "icon": "lock",
             "pages": [
               "authentication/overview",
@@ -111,7 +111,7 @@
         "tab": "Guides",
         "groups": [
           {
-            "group": "Installation",
+            "group": "Install Malbox",
             "icon": "download",
             "pages": [
               "installation/automatic",
@@ -120,14 +120,14 @@
             ]
           },
           {
-            "group": "Machinery",
+            "group": "Build machine images",
             "icon": "cpu",
             "pages": [
               "machines/base-images"
             ]
           },
           {
-            "group": "Plugin development",
+            "group": "Write plugins",
             "icon": "code",
             "pages": [
               "plugin-guides/creating-a-rust-plugin",
