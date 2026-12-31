@@ -16,6 +16,7 @@ use malbox_guest::pki::GuestPki;
 use malbox_guest::profile::ProfileStore;
 use malbox_machinery::ProviderHandle;
 use malbox_machinery::machine::MachineEndpoint;
+use malbox_machinery::provider::capabilities::Allocate;
 use malbox_machinery::{Machine as RuntimeMachine, MachineId, Platform};
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -209,40 +210,22 @@ impl MachinePool {
     }
 
     /// Start an acquired machine's VM and wait for guest plugin gRPC `port`
-    /// to become reachable.
+    /// to become reachable, returning the machine with the address it
+    /// answered on.
     ///
     /// After a snapshot revert the VM is stopped. Workers must call this before
-    /// attempting to connect to guest plugins.
+    /// attempting to connect to guest plugins, and connect to the returned
+    /// machine's address: a boot can change it (a new DHCP lease), and the
+    /// change is recorded.
     ///
     /// # Errors
     ///
-    /// Fails if the machine lacks a provider ID or valid IP, the provider
-    /// cannot start it, or the port is unreachable within two minutes.
-    pub async fn start_and_wait(&self, db_machine: &DbMachine, port: u16) -> Result<()> {
-        let provider_id = db_machine
-            .provider_id
-            .as_deref()
-            .ok_or_else(|| ResourceError::Internal("Machine has no provider_id".into()))?;
-
-        let ip: IpAddr = db_machine
-            .ip
-            .as_deref()
-            .ok_or_else(|| ResourceError::Internal("Machine has no IP".into()))?
-            .parse()
-            .map_err(|e| ResourceError::Internal(format!("Invalid IP: {e}")))?;
-
-        let platform = match db_machine.platform {
-            MachinePlatform::Windows => Platform::Windows,
-            MachinePlatform::Linux => Platform::Linux,
-        };
-
-        // Build a runtime machine so the provider can look up the domain.
-        let mut runtime_machine = RuntimeMachine::new(MachineId(provider_id.to_string()));
-        runtime_machine.set_endpoint(Some(MachineEndpoint {
-            address: ip,
-            id: provider_id.to_string(),
-            platform,
-        }));
+    /// Fails if the machine lacks a provider ID or its recorded IP is invalid,
+    /// the provider cannot start it, or the port is unreachable within two
+    /// minutes.
+    pub async fn start_and_wait(&self, db_machine: &DbMachine, port: u16) -> Result<DbMachine> {
+        let runtime_machine = runtime_machine(db_machine)?;
+        let known = runtime_machine.endpoint().map(|e| e.address);
 
         // Start the VM (idempotent if already running).
         let allocate = self.provider.allocate();
@@ -253,45 +236,229 @@ impl MachinePool {
 
         info!(
             machine_id = db_machine.id,
-            %ip,
+            ip = ?known,
             "VM started, waiting for guest plugin port"
         );
 
-        // Wait for the guest plugin gRPC port to become reachable.
-        let addr = std::net::SocketAddr::new(ip, port);
-        let start = std::time::Instant::now();
-        let timeout = std::time::Duration::from_mins(2);
-        let connect_timeout = std::time::Duration::from_secs(5);
-        let mut interval = std::time::Duration::from_millis(200);
-        let max_interval = std::time::Duration::from_secs(10);
+        let ip = wait_for_port(
+            allocate.as_ref(),
+            &runtime_machine,
+            known,
+            port,
+            std::time::Duration::from_mins(2),
+            "Guest plugin",
+        )
+        .await?;
+        self.record_ip(db_machine, ip).await
+    }
 
-        loop {
+    /// `db_machine` with `ip` as its address, recorded when it changed.
+    pub(crate) async fn record_ip(&self, db_machine: &DbMachine, ip: IpAddr) -> Result<DbMachine> {
+        let ip = ip.to_string();
+        if db_machine.ip.as_deref() == Some(ip.as_str()) {
+            return Ok(db_machine.clone());
+        }
+        info!(
+            machine_id = db_machine.id,
+            old = ?db_machine.ip,
+            new = %ip,
+            "Machine address changed"
+        );
+        let id = db_machine
+            .id
+            .ok_or_else(|| ResourceError::Internal("Machine has no id".into()))?;
+        machinery::set_machine_ip(&self.db, id, &ip)
+            .await
+            .map_err(ResourceError::Database)
+    }
+}
+
+/// The provider's view of `db_machine`, at its recorded address.
+fn runtime_machine(db_machine: &DbMachine) -> Result<RuntimeMachine> {
+    let provider_id = db_machine
+        .provider_id
+        .as_deref()
+        .ok_or_else(|| ResourceError::Internal("Machine has no provider_id".into()))?;
+    let known: Option<IpAddr> = db_machine
+        .ip
+        .as_deref()
+        .map(str::parse)
+        .transpose()
+        .map_err(|e| ResourceError::Internal(format!("Invalid IP: {e}")))?;
+    let platform = match db_machine.platform {
+        MachinePlatform::Windows => Platform::Windows,
+        MachinePlatform::Linux => Platform::Linux,
+    };
+    let mut machine = RuntimeMachine::new(MachineId(provider_id.to_string()));
+    machine.set_endpoint(known.map(|address| MachineEndpoint {
+        address,
+        id: provider_id.to_string(),
+        platform,
+    }));
+    Ok(machine)
+}
+
+/// Wait until `port` on `machine` accepts TCP connections, for at most
+/// `timeout`, and return the address that accepted.
+///
+/// Starts from `known`, the address recorded for the machine, and switches
+/// to the one the provider reports as soon as it reports one: a boot can
+/// change a machine's address. `what` names the service in the timeout
+/// error.
+pub(crate) async fn wait_for_port(
+    allocate: &dyn Allocate,
+    machine: &RuntimeMachine,
+    known: Option<IpAddr>,
+    port: u16,
+    timeout: std::time::Duration,
+    what: &str,
+) -> Result<IpAddr> {
+    let start = std::time::Instant::now();
+    let connect_timeout = std::time::Duration::from_secs(5);
+    let mut interval = std::time::Duration::from_millis(200);
+    let max_interval = std::time::Duration::from_secs(10);
+    let mut ip = known;
+
+    loop {
+        match allocate.resolve_endpoint(machine).await {
+            Ok(Some(endpoint)) => ip = Some(endpoint.address),
+            Ok(None) => {}
+            Err(e) => {
+                debug!(machine_id = %machine.id(), error = %e, "Resolving the address failed");
+            }
+        }
+        if let Some(ip) = ip {
+            let addr = std::net::SocketAddr::new(ip, port);
             if let Ok(Ok(_)) =
                 tokio::time::timeout(connect_timeout, tokio::net::TcpStream::connect(addr)).await
             {
-                info!(
-                    %addr,
-                    elapsed_secs = start.elapsed().as_secs(),
-                    "Guest plugin port reachable"
-                );
-                return Ok(());
+                info!(%addr, elapsed_secs = start.elapsed().as_secs(), "{what} port reachable");
+                return Ok(ip);
             }
-
-            if start.elapsed() >= timeout {
-                return Err(ResourceError::Timeout(format!(
-                    "Guest plugin at {} not reachable within {}s",
-                    addr,
-                    timeout.as_secs(),
-                )));
-            }
-
-            debug!(
-                %addr,
-                elapsed_secs = start.elapsed().as_secs(),
-                "Waiting for guest plugin..."
-            );
-            tokio::time::sleep(interval).await;
-            interval = (interval * 2).min(max_interval);
         }
+
+        if start.elapsed() >= timeout {
+            let at = ip.map_or_else(|| "no address".to_string(), |ip| format!("{ip}:{port}"));
+            return Err(ResourceError::Timeout(format!(
+                "{what} at {at} not reachable within {}s",
+                timeout.as_secs(),
+            )));
+        }
+
+        debug!(
+            ip = ?ip,
+            port,
+            elapsed_secs = start.elapsed().as_secs(),
+            "Waiting for {what}..."
+        );
+        tokio::time::sleep(interval).await;
+        interval = (interval * 2).min(max_interval);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use malbox_machinery::machine::CreateMachineParams;
+    use malbox_machinery::provider::capabilities::StopMode;
+    use std::error::Error;
+
+    type Res<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+
+    /// A provider that reports `address` for every machine, or nothing.
+    struct Reports(Option<IpAddr>);
+
+    #[async_trait::async_trait]
+    impl Allocate for Reports {
+        async fn create(&self, _: &CreateMachineParams) -> Res<RuntimeMachine> {
+            unimplemented!()
+        }
+        async fn destroy(&self, _: &RuntimeMachine) -> Res<()> {
+            unimplemented!()
+        }
+        async fn start(&self, _: &RuntimeMachine) -> Res<()> {
+            Ok(())
+        }
+        async fn stop(&self, _: &RuntimeMachine, _: StopMode) -> Res<()> {
+            unimplemented!()
+        }
+        async fn list(&self) -> Res<Vec<RuntimeMachine>> {
+            unimplemented!()
+        }
+        async fn resolve_endpoint(&self, m: &RuntimeMachine) -> Res<Option<MachineEndpoint>> {
+            Ok(self.0.map(|address| MachineEndpoint {
+                address,
+                id: m.id().to_string(),
+                platform: Platform::Windows,
+            }))
+        }
+    }
+
+    async fn listener(ip: &str) -> (tokio::net::TcpListener, u16) {
+        let l = tokio::net::TcpListener::bind((ip, 0)).await.expect("bind");
+        let port = l.local_addr().expect("addr").port();
+        (l, port)
+    }
+
+    #[tokio::test]
+    async fn a_boot_on_another_address_is_followed() {
+        let (_guest, port) = listener("127.0.0.2").await;
+        let machine = RuntimeMachine::new(MachineId("vm".into()));
+        let stale = "127.0.0.3".parse().ok();
+        let fresh: IpAddr = "127.0.0.2".parse().expect("ip");
+
+        let ip = wait_for_port(
+            &Reports(Some(fresh)),
+            &machine,
+            stale,
+            port,
+            std::time::Duration::from_secs(5),
+            "Guest plugin",
+        )
+        .await
+        .expect("reachable on the reported address");
+
+        assert_eq!(ip, fresh);
+    }
+
+    #[tokio::test]
+    async fn the_recorded_address_serves_providers_that_report_none() {
+        let (_guest, port) = listener("127.0.0.1").await;
+        let machine = RuntimeMachine::new(MachineId("vm".into()));
+        let known: IpAddr = "127.0.0.1".parse().expect("ip");
+
+        let ip = wait_for_port(
+            &Reports(None),
+            &machine,
+            Some(known),
+            port,
+            std::time::Duration::from_secs(5),
+            "Guest plugin",
+        )
+        .await
+        .expect("reachable on the recorded address");
+
+        assert_eq!(ip, known);
+    }
+
+    #[tokio::test]
+    async fn timing_out_names_the_address_tried() {
+        let machine = RuntimeMachine::new(MachineId("vm".into()));
+        let err = wait_for_port(
+            &Reports(None),
+            &machine,
+            None,
+            9,
+            std::time::Duration::from_millis(300),
+            "Management service",
+        )
+        .await
+        .expect_err("no address to try");
+
+        assert!(
+            err.to_string()
+                .contains("Management service at no address not reachable"),
+            "{err}"
+        );
     }
 }

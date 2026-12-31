@@ -1283,11 +1283,15 @@ impl MachineDetonationRunner {
             .acquire()
             .await
             .map_err(|e| internal("machine boot limit", e))?;
-        if let Err(e) = self.pool.start_and_wait(&machine, port).await {
-            let reason = format!("machine failed to start: {e}");
-            self.mark_failed(guard, &reason).await;
-            return Err(JobRunError::failed(ErrorCode::MachineLost, reason));
-        }
+        // The boot may have given the machine another address.
+        let machine = match self.pool.start_and_wait(&machine, port).await {
+            Ok(machine) => machine,
+            Err(e) => {
+                let reason = format!("machine failed to start: {e}");
+                self.mark_failed(guard, &reason).await;
+                return Err(JobRunError::failed(ErrorCode::MachineLost, reason));
+            }
+        };
         Ok((machine, snapshot, profile))
     }
 

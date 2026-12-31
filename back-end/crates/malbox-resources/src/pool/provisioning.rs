@@ -15,8 +15,7 @@ use malbox_machinery::provisioner::{
 
 use super::guest_embed;
 use sha2::{Digest, Sha256};
-use std::net::{IpAddr, SocketAddr};
-use tokio::net::TcpStream;
+use std::net::IpAddr;
 use tokio::time::Instant;
 use tracing::{info, instrument, warn};
 
@@ -444,11 +443,10 @@ impl MachinePool {
     ) -> Result<()> {
         let ProvisionTarget {
             provider_id,
-            ip,
             platform,
             ..
         } = target;
-        let (ip, platform) = (*ip, *platform);
+        let platform = *platform;
         let allocate = self.provider.allocate();
         let provider_vms = allocate
             .list()
@@ -477,14 +475,6 @@ impl MachinePool {
             )
             .await?;
         let profile = self.profile_for_step(target, base.as_ref(), step)?;
-        // Configured binaries live here until the provisioner has copied them.
-        let embed_dir = tempfile::Builder::new()
-            .prefix("malbox-guest-")
-            .tempdir()
-            .map_err(|e| ResourceError::Internal(format!("cannot create embed dir: {e}")))?;
-        let guest_plugins = self
-            .embed_guest_plugins(target, step, &profile, embed_dir.path())
-            .await?;
 
         self.delete_stale_step_snapshot(machine_id, runtime_vm, step)
             .await?;
@@ -495,26 +485,19 @@ impl MachinePool {
             .await
             .map_err(|e| ResourceError::Provider(format!("Failed to start VM: {e}")))?;
 
-        // Wait for the management service, unless the provider reaches the
-        // machine some other way (e.g. container engine exec).
         let access = allocate.management_access(runtime_vm, platform);
-        match access {
-            ManagementAccess::Network { port } => {
-                info!(
-                    machine_id,
-                    %ip, port,
-                    "Waiting for management service"
-                );
+        let ip = self
+            .management_ip(machine_id, runtime_vm, target, &access)
+            .await?;
 
-                wait_for_connectivity(ip, port, std::time::Duration::from_mins(3)).await?;
-            }
-            ManagementAccess::ContainerEngine { .. } => {
-                info!(
-                    machine_id,
-                    "Management via container engine, skipping TCP wait"
-                );
-            }
-        }
+        // Configured binaries live here until the provisioner has copied them.
+        let embed_dir = tempfile::Builder::new()
+            .prefix("malbox-guest-")
+            .tempdir()
+            .map_err(|e| ResourceError::Internal(format!("cannot create embed dir: {e}")))?;
+        let guest_plugins = self
+            .embed_guest_plugins(target, ip, step, &profile, embed_dir.path())
+            .await?;
 
         let context = ProvisionContext {
             endpoint: malbox_machinery::machine::MachineEndpoint {
@@ -557,6 +540,53 @@ impl MachinePool {
 
         self.snapshot_after_provisioning(machine_id, runtime_vm, step, &profile)
             .await
+    }
+
+    /// The address of the booted `runtime_vm`, once its management service
+    /// answers there, recorded when the boot changed it.
+    ///
+    /// Machines managed through the container engine are not waited for.
+    async fn management_ip(
+        &self,
+        machine_id: i32,
+        runtime_vm: &Machine,
+        target: &ProvisionTarget,
+        access: &ManagementAccess,
+    ) -> Result<IpAddr> {
+        let allocate = self.provider.allocate();
+        let ip = if let ManagementAccess::Network { port } = *access {
+            info!(
+                machine_id,
+                recorded = %target.ip, port,
+                "Waiting for management service"
+            );
+            super::wait_for_port(
+                allocate.as_ref(),
+                runtime_vm,
+                Some(target.ip),
+                port,
+                std::time::Duration::from_mins(3),
+                "Management service",
+            )
+            .await?
+        } else {
+            info!(
+                machine_id,
+                "Management via container engine, skipping TCP wait"
+            );
+            allocate
+                .resolve_endpoint(runtime_vm)
+                .await
+                .map_err(|e| ResourceError::Provider(e.to_string()))?
+                .map_or(target.ip, |endpoint| endpoint.address)
+        };
+        if ip != target.ip {
+            info!(machine_id, old = %target.ip, new = %ip, "Machine address changed");
+            machinery::set_machine_ip(&self.db, machine_id, &ip.to_string())
+                .await
+                .map_err(ResourceError::Database)?;
+        }
+        Ok(ip)
     }
 
     /// Restore the DB-tracked snapshot `revert_name` so provisioning starts
@@ -788,6 +818,7 @@ impl MachinePool {
     async fn embed_guest_plugins(
         &self,
         target: &ProvisionTarget,
+        machine_ip: IpAddr,
         step: &malbox_config::provisioning::ProvisionStep,
         profile: &ProfileInstance,
         out_dir: &std::path::Path,
@@ -852,7 +883,7 @@ impl MachinePool {
                 profile,
                 slots,
                 &source,
-                target.ip,
+                machine_ip,
                 &tls,
                 out_dir,
                 step.guest_assets.get(name).map(std::path::PathBuf::as_path),
@@ -885,7 +916,7 @@ struct ProvisionTarget {
     /// Machine name; guest plugin certificates are issued for it.
     name: String,
     provider_id: String,
-    /// Management IP.
+    /// Management IP recorded before the boot; the boot may change it.
     ip: IpAddr,
     platform: malbox_machinery::Platform,
 }
@@ -971,54 +1002,6 @@ async fn wait_for_endpoint(
                 timeout.as_secs(),
             )));
         }
-
-        tokio::time::sleep(interval).await;
-        interval = (interval * 2).min(max_interval);
-    }
-}
-
-/// Wait until a TCP connection can be established to the given address and port.
-///
-/// Used to verify that the VM's management service (WinRM/SSH) is reachable
-/// before running a provisioner. Retries with exponential backoff.
-async fn wait_for_connectivity(ip: IpAddr, port: u16, timeout: std::time::Duration) -> Result<()> {
-    let addr = SocketAddr::new(ip, port);
-    let start = Instant::now();
-    let mut interval = std::time::Duration::from_secs(5);
-    let max_interval = std::time::Duration::from_secs(10);
-    let connect_timeout = std::time::Duration::from_secs(10);
-
-    loop {
-        match tokio::time::timeout(connect_timeout, TcpStream::connect(addr)).await {
-            Ok(Ok(_stream)) => {
-                info!(
-                    %addr,
-                    elapsed_secs = start.elapsed().as_secs(),
-                    "Management service is reachable"
-                );
-                return Ok(());
-            }
-            Ok(Err(e)) => {
-                warn!(%addr, error = %e, "TCP connect failed");
-            }
-            Err(_) => {
-                warn!(%addr, "TCP connect timed out");
-            }
-        }
-
-        if start.elapsed() >= timeout {
-            return Err(ResourceError::Timeout(format!(
-                "Management service at {} not reachable within {}s",
-                addr,
-                timeout.as_secs(),
-            )));
-        }
-
-        info!(
-            %addr,
-            elapsed_secs = start.elapsed().as_secs(),
-            "Waiting for management service..."
-        );
 
         tokio::time::sleep(interval).await;
         interval = (interval * 2).min(max_interval);

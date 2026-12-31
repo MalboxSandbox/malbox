@@ -479,6 +479,36 @@ pub async fn set_machine_provider_info(
     })
 }
 
+/// Record the address a machine got on its latest boot.
+///
+/// # Errors
+///
+/// Returns [`MachineError::UpdateFailed`] when the update fails or the
+/// machine does not exist.
+pub async fn set_machine_ip(pool: &PgPool, machine_id: i32, ip: &str) -> Result<Machine> {
+    sqlx::query_as::<_, Machine>(
+        r#"
+        UPDATE "machines"
+        SET ip = $1,
+            last_seen = NOW(),
+            updated_at = NOW()
+        WHERE id = $2
+        RETURNING *
+        "#,
+    )
+    .bind(ip)
+    .bind(machine_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| {
+        MachineError::UpdateFailed {
+            message: "failed to set machine ip".to_string(),
+            source: e,
+        }
+        .into()
+    })
+}
+
 /// Fetch a single machine by ID.
 ///
 /// # Errors
