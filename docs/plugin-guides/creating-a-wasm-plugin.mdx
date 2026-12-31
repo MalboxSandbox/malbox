@@ -92,7 +92,7 @@ malbox_wasm_sdk::export_plugin!(Echo);
 ```bash
 cargo build --release --target wasm32-wasip2
 cp target/wasm32-wasip2/release/wasm_echo.wasm .
-malbox daemon plugin install ./
+malbox plugin install ./
 ```
 
 Installing a local WASM plugin never runs a build: Malbox copies the directory as is, so build the component first. The install grants the plugin's capabilities and shows them in a `Granting capabilities` step. With [`watch = true`](/reference/plugins/loading), copying the directory into the plugins directory works too.

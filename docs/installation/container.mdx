@@ -99,16 +99,16 @@ The daemon hard-links or copies the file into `/var/lib/malbox/images`, at a pat
 Prebuilt and Python plugins install in the running daemon container:
 
 ```bash
-docker compose exec malboxd malbox daemon plugin install <name>
+docker compose exec malboxd malbox plugin install <name>
 ```
 
 Source builds need cargo and the C toolchains, which only the toolchain image has:
 
 ```bash
-docker compose run --rm toolchain malbox daemon plugin install <name> --source
+docker compose run --rm toolchain malbox plugin install <name> --source --local
 ```
 
-The same applies to a Python plugin whose dependencies have no wheel for its Python version and compile a C extension at install time. The daemon image has no C compiler, so install such a plugin with `docker compose run --rm toolchain malbox daemon plugin install <name>`.
+The same applies to a Python plugin whose dependencies have no wheel for its Python version and compile a C extension at install time. The daemon image has no C compiler, so install such a plugin with `docker compose run --rm toolchain malbox plugin install <name> --local`.
 
 Both write to `/var/lib/malbox/plugins`, which the daemon reads. Python plugins get their interpreter under `/var/lib/malbox/uv/python`, so it survives image upgrades.
 
@@ -140,7 +140,7 @@ docker compose up -d && docker compose restart malboxd
 The daemon logs indexer retries until OpenSearch answers, then reindexes existing samples into it; searches return partial results until it finishes. Follow progress with:
 
 ```bash
-docker compose exec malboxd malbox daemon search status
+docker compose exec malboxd malbox index status
 ```
 
 ### Ansible

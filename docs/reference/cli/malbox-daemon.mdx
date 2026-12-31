@@ -7,14 +7,14 @@ keywords: ["malbox daemon", "cli", "install", "systemd", "postgresql", "daemon a
 icon: "square-terminal"
 ---
 
-The `malbox daemon` subcommands manage the host-local daemon installation: installing and upgrading Malbox, generating configuration, controlling which virtualization providers are compiled in, and installing plugins from the registry.
+The `malbox daemon` subcommands manage the host-local daemon installation: installing and upgrading Malbox, generating configuration, controlling which virtualization providers are compiled in, and building guest plugin variants.
 
-Run these commands on the analysis host where the daemon is (or will be) installed. For analysis operations against a running daemon, use the top-level [`malbox`](/reference/cli/malbox) commands (`task`, `machine`, `image`, `plugin`).
+Run these commands on the analysis host where the daemon is (or will be) installed. For everything a running daemon does, including installing plugins, use the other [`malbox`](/reference/cli/malbox) commands.
 
 In the Malbox container images, `install`, `upgrade` and `start` refuse to run, as do `provider install`, `provider uninstall` and `provider rebuild`. Compose runs the daemon, and the image tag selects its version. See [Container installation](/installation/container).
 
 <Note>
-  Earlier releases shipped a separate `malboxctl` binary for these commands. It has been consolidated into `malbox daemon`. The standalone daemon process is now called [`malboxd`](/reference/cli/malboxd).
+  Plugin commands moved from `malbox daemon plugin` to [`malbox plugin`](/reference/cli/malbox#plugin) and [`malbox dev`](/reference/cli/malbox#dev), and search index commands to [`malbox index`](/reference/cli/malbox#index). The standalone daemon process is called [`malboxd`](/reference/cli/malboxd).
 </Note>
 
 ## Global flags
@@ -31,7 +31,7 @@ malbox daemon install [options]
 
 | Flag | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--yes` | - | No | `false` | Skip prompts and install with defaults (nightly channel, default features, prebuilt binaries when available, managed PostgreSQL, systemd unit, PostgreSQL search, local blob storage). The managed PostgreSQL is installed natively when `initdb` and `psql` are present, otherwise in a container when podman or docker is present; with neither, the command fails before downloading anything. |
+| `-y`, `--yes` | - | No | `false` | Skip prompts and install with defaults (nightly channel, default features, prebuilt binaries when available, managed PostgreSQL, systemd unit, PostgreSQL search, local blob storage). The managed PostgreSQL is installed natively when `initdb` and `psql` are present, otherwise in a container when podman or docker is present; with neither, the command fails before downloading anything. |
 
 The wizard walks you through:
 
@@ -195,41 +195,10 @@ malbox daemon config init [options]
 
 | Flag | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `-f`, `--force` | - | No | `false` | Overwrite an existing configuration file |
+| `-f`, `--force` | - | No | `false` | Replace existing configuration files without asking |
 | `-o`, `--output` | `path` | No | `~/.config/malbox/malbox.toml` | Path to write the configuration file |
 
 This command also writes a `cli.toml` alongside the daemon configuration so the [`malbox`](/reference/cli/malbox) client CLI can find the API URL.
-
-## search
-
-Inspect and rebuild the search index of a running daemon. These commands call the daemon's HTTP API, so the daemon must be running. See [Search](/results/search) for the query language and API.
-
-### search status
-
-Show the search backend and indexer state.
-
-```bash
-malbox daemon search status
-```
-
-| Field | Description |
-| --- | --- |
-| Backend | `postgres` or `opensearch` |
-| State | `ready`, `reindexing` (a full reindex is running; searches may be incomplete), or `degraded` (the indexer's last attempt failed) |
-| Pending updates | Changes waiting to be indexed |
-| Facet window (days) | PostgreSQL only: how many recent days facet counts and histograms cover |
-| Trigram index | PostgreSQL only: whether the `pg_trgm` extension is installed |
-| Last error | The indexer's last error, shown only when set |
-
-### search reindex
-
-Queue a full rebuild of the search index. The command returns immediately; run `malbox daemon search status` until the state is `ready` again.
-
-```bash
-malbox daemon search reindex
-```
-
-You rarely need this: the daemon reindexes on its own after a backend change or an upgrade that changes the index layout.
 
 ## provider
 
@@ -277,296 +246,6 @@ Rebuild the daemon with the providers currently listed in the configuration. Use
 
 ```bash
 malbox daemon provider rebuild
-```
-
-## plugin
-
-Manage host-local plugin installations, package plugins and maintain registries. These commands use the registries configured under [`[[plugins.registries]]`](/reference/plugins/loading#registries) in the daemon config (see [`malbox plugin`](/reference/cli/malbox#plugin) to query plugins on a running daemon). Commands that read registries first fetch those older than `registry_refresh_secs`. Install, update and remove wait while another plugin operation, from the CLI or the daemon, is running.
-
-### plugin install
-
-Install a plugin from the registry, directly from a GitHub repository, or from a local directory.
-
-```bash
-malbox daemon plugin install <plugin> [options]
-```
-
-| Argument / Flag | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `plugin` | `string` | Yes | - | `name`, `name@version`, `owner/repo`, or a local directory path |
-| `--release <VERSION>` | `string` | No | - | Install a specific published release (for example, `1.2.3`) |
-| `--branch <NAME>` | `string` | No | - | Build from source at the latest commit on a branch |
-| `--rev <SHA>` | `string` | No | - | Build from source at a specific commit. Requires the full 40-character commit SHA. |
-| `--source` | - | No | `false` | Force build from source (skip prebuilt asset search) |
-| `--prebuilt` | - | No | `false` | Only use prebuilt assets; error if none available |
-| `--force` | - | No | `false` | Reinstall over an existing installation without prompting |
-| `--pre` | - | No | `false` | Let the latest release be a pre-release (for example, `1.3.0-rc.1`). By default, only stable releases are picked. |
-| `--ignore-api` | - | No | `false` | Install even if the plugin targets a plugin API this Malbox doesn't support |
-| `--registry <NAME>` | `string` | No | - | Registry to look the plugin up in, when several list it. Only for registry plugin names |
-| `--offline` | - | No | `false` | Use the registries as last fetched; never fetch them. Not allowed with `owner/repo` |
-| `--path <DIR>` | `string` | No | - | Subdirectory of the repository holding the plugin. `owner/repo` installs only; the plugin is named after the directory. |
-
-Flag rules:
-
-- `--release`, `--branch`, and `--rev` are mutually exclusive.
-- `--branch` and `--rev` always build from source, so you can't combine them with `--prebuilt`.
-- `--source` and `--prebuilt` are mutually exclusive.
-- Pass the version either as `name@version` or with `--release`, not both.
-- `--path` only applies to `owner/repo`.
-- Installing from `owner/repo` fails when [`allow_direct`](/reference/plugins/loading#settings) is `false`.
-
-A registry install downloads the release's archives and checks each against the SHA-256 and size the registry lists. For a guest plugin, it installs the Linux and Windows binaries the release provides into one directory; the daemon deploys the one matching the snapshot's platform. Yanked releases are never picked, and installing one by version fails with the reason. With [`require_verified_build`](/reference/plugins/loading#settings), releases not built by the shared release workflow are refused.
-
-```bash
-# Install the latest release from the registry
-malbox daemon plugin install yara-scanner
-
-# Pin a specific release
-malbox daemon plugin install yara-scanner@1.2.0
-malbox daemon plugin install yara-scanner --release 1.2.0
-
-# Build from the latest commit on a branch
-malbox daemon plugin install yara-scanner --branch main
-
-# Build from an exact commit
-malbox daemon plugin install yara-scanner --rev 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b
-
-# Install directly from a GitHub repository
-malbox daemon plugin install acme-corp/custom-plugin
-
-# Install a plugin from a subdirectory of a repository
-malbox daemon plugin install acme-corp/plugins --path plugins/custom --branch main
-
-# Pick the registry when several list the plugin
-malbox daemon plugin install yara-scanner --registry official
-
-# Install from a local directory
-malbox daemon plugin install ./my-plugin
-```
-
-For host plugins, `install` also downloads and checks the datasets declared in [`[data.<name>]`](/reference/plugins/manifest#data-%3Cname%3E) and records their hashes in `malbox-pins.json` in the plugin directory. Reinstall the plugin to pick up a new dataset.
-
-For a [WASM plugin](/host-plugins/wasm#capabilities), installing grants the capabilities its manifest declares in [`[capabilities]`](/reference/plugins/manifest#capabilities), without a prompt. `install` shows them in a `Granting capabilities` step, for example `egress: mb-api.abuse.ch:443; secrets: auth_key; sample: no; rate: 30/min`.
-
-#### Release selection and plugin API compatibility
-
-Without a version, `install` picks the newest stable release. Releases whose version has a pre-release suffix (`1.3.0-rc.1`) are skipped unless you pass `--pre`.
-
-Each plugin is built against a plugin API version (`MAJOR.MINOR`), and Malbox only runs plugins whose API it supports. Malbox checks this at two points:
-
-- **Before downloading**: the registry lists the plugin API of each release, and `install` picks the newest release this Malbox supports, skipping newer ones that need a newer Malbox. If no release fits, or the release you asked for with `name@version` doesn't fit, `install` fails and names the newest release and the API it needs.
-- **After fetching**: before the plugin replaces anything in the plugins directory, Malbox reads the plugin API from the binary (or from `[plugin] api` in `plugin.toml` for Python plugins) and checks it. Malbox also checks that a release's tag matches the `version` in its `plugin.toml`. If a check fails, any existing installation stays as it was.
-
-These checks apply to every install source: the registry, GitHub repositories, local directories, prebuilt assets, and source builds. Pass `--ignore-api` to skip the API checks (the release tag check still applies). The daemon still won't load an incompatible plugin.
-
-```bash
-# Allow a pre-release
-malbox daemon plugin install yara-scanner --pre
-
-# Install a plugin built for another plugin API anyway
-malbox daemon plugin install yara-scanner@2.0.0 --ignore-api
-```
-
-#### Install from a local directory
-
-Use a local path to install a plugin you're developing or one you've already built. Malbox treats the argument as a local path when it starts with `/`, `./`, `../`, or `~`.
-
-- The directory must contain a `plugin.toml`. Malbox reads the plugin's canonical name from that manifest, not from the directory name.
-- If Malbox detects a build system in the directory, it builds the plugin in place and installs the result. Otherwise, Malbox copies the directory as an already-built plugin.
-- A WASM plugin directory (one whose manifest sets `[plugin] component`) is copied as is when the component file exists. Otherwise Malbox builds it with Cargo for `wasm32-wasip2`.
-- `--release`, `--branch`, `--rev`, `--source`, `--prebuilt`, and `--pre` don't apply to local paths. Malbox rejects the command if you pass any of them.
-
-#### Reinstalling
-
-If the plugin is already installed, `install` asks you to confirm the reinstall. The prompt defaults to No. In a non-interactive run (no terminal attached), Malbox skips the reinstall unless you pass `--force` or the [global](/reference/cli/malbox#global-flags) `-y` flag.
-
-```bash
-# Reinstall without prompting
-malbox daemon plugin install yara-scanner --force
-```
-
-### plugin update
-
-Update an installed plugin, or update everything. What counts as an update depends on how you installed the plugin:
-
-| Installed from | Update behavior |
-| --- | --- |
-| A release (default, `name@version`, or `--release`) | Installs the newest stable release this Malbox supports, if it's newer. With `--pre`, pre-releases count too. |
-| `--branch` | Rebuilds if the branch has new commits since the last install |
-| `--rev` | Stays on the pinned commit. Only `--force` (or confirming the reinstall prompt) rebuilds it. |
-| A local path | Skipped. Run `malbox daemon plugin install <path>` again to pick up changes. |
-
-```bash
-malbox daemon plugin update [name] [options]
-```
-
-| Argument / Flag | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `name` | `string` | No | - | Plugin to update. If omitted, all installed plugins are updated. |
-| `--force` | - | No | `false` | Reinstall even if already up to date, without prompting |
-| `--pre` | - | No | `false` | Let release-pinned plugins move to a pre-release |
-| `--ignore-api` | - | No | `false` | Update even to a release that targets a plugin API this Malbox doesn't support |
-| `--offline` | - | No | `false` | Use the registries as last fetched; never fetch them |
-
-A plugin installed from a registry is updated from the same registry. Updates run the same plugin API and release checks as [`install`](#release-selection-and-plugin-api-compatibility). A failed check leaves the installed version in place.
-
-When you update a single plugin that's already up to date, `update` offers to reinstall it. For a plugin pinned with `--rev`, the prompt offers to rebuild the same commit. The prompt defaults to No, and non-interactive runs skip the reinstall unless you pass `--force` or `-y`. When you update all plugins, Malbox doesn't prompt and reports up-to-date plugins as such.
-
-An update installs the capabilities the new version of a [WASM plugin](/host-plugins/wasm#capabilities) declares. When they differ from the installed version's, `update` prints the new grants under the plugin's line, or `capabilities removed`.
-
-```bash
-# Update every installed plugin
-malbox daemon plugin update
-
-# Update one plugin, reinstalling without a prompt if it's already current
-malbox daemon plugin update yara-scanner -y
-```
-
-### plugin remove
-
-Uninstall a plugin.
-
-```bash
-malbox daemon plugin remove <name>
-```
-
-| Argument | Type | Required | Description |
-| --- | --- | --- | --- |
-| `name` | `string` | Yes | Plugin name to remove |
-
-### plugin list
-
-List plugins installed on this host. The version column shows what each plugin is pinned to: a release (`v1.2.3`), a branch (`branch main`), a commit (`commit 1a2b3c4d5e6f`), or `local`. The API column shows the plugin API recorded at install time. It's marked `(incompatible)` when this Malbox can't load the plugin, or shows `unknown` when the plugin was installed with `--ignore-api` and its API couldn't be read. The source column shows where the plugin came from, including `local` for plugins installed from a local directory.
-
-```bash
-malbox daemon plugin list
-```
-
-### plugin search
-
-Search every configured registry. Matches against name, description, categories and keywords. The output lists each match with its newest stable release, type and registry.
-
-```bash
-malbox daemon plugin search <query> [--offline]
-```
-
-| Argument / Flag | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `query` | `string` | Yes | - | Search query |
-| `--offline` | - | No | `false` | Use the registries as last fetched; never fetch them |
-
-### plugin info
-
-Show detailed information about a plugin (version, description, categories, dependencies). Dependencies that aren't installed, or whose installed version doesn't satisfy the requirement, are marked with the reason. `info` shows the registry (and its revision), whether the plugin is official, and each release with the plugin API it targets, its runtime, its build provenance and, when yanked, why. For installed plugins, the `Installed` line shows the pin (release, branch, commit, or `local`), and `Plugin API` shows the API recorded at install time. A `Commit` line shows the exact commit when Malbox built the plugin from source. For an installed WASM plugin, a `Capabilities` line shows the granted capabilities.
-
-```bash
-malbox daemon plugin info <name> [--registry <NAME>] [--offline]
-```
-
-| Argument / Flag | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `name` | `string` | Yes | - | Plugin name |
-| `--registry <NAME>` | `string` | No | - | Registry to look the plugin up in, when several list it. Defaults to the registry an installed plugin came from |
-| `--offline` | - | No | `false` | Use the registries as last fetched; never fetch them |
-
-### plugin verify
-
-Check a plugin directory or a release tarball against this Malbox without installing it. Plugin authors run it before publishing, and the plugin registry's CI runs it on every release asset.
-
-```bash
-malbox daemon plugin verify <path>
-```
-
-| Argument / Flag | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `path` | `path` | Yes | - | A plugin directory, or a release archive named `<plugin>-<version>-<target>.tar.gz` |
-
-`verify` checks that:
-
-- `plugin.toml` is valid.
-- The plugin API can be determined and this Malbox supports it. `verify` reads the API from the binary built with the plugin SDK, or from `[plugin] api` for Python plugins and for binaries without an embedded API (such as `quiet` builds).
-- For an archive, the file name matches the `name` and `version` in `plugin.toml`, and the target is `any`, `linux-x64` or `windows-x64`.
-
-The command exits with a non-zero status if it finds any problem. With the global `--format json` flag, it prints:
-
-```json
-{
-  "name": "yara-scanner",
-  "version": "1.2.0",
-  "type": "guest",
-  "api": "3.0",
-  "api_source": "binary",
-  "compatible": true,
-  "problems": []
-}
-```
-
-`api_source` is `binary` when the API came from the plugin binary and `manifest` when it came from `plugin.toml`. Fields that couldn't be determined are `null`.
-
-### plugin package
-
-Build a plugin and pack it into release archives, one per target, plus a release draft. This is the command plugin authors, CI and source installs use. It doesn't read the daemon configuration.
-
-```bash
-malbox daemon plugin package [path] [options]
-```
-
-| Argument / Flag | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `path` | `path` | No | `.` | Plugin source directory, with its `plugin.toml` |
-| `--out <DIR>` | `path` | No | `dist` | Directory the archives and the release draft are written to |
-| `--target <TARGET>` | `any` \| `linux-x64` \| `windows-x64` | No | all of the plugin's targets | Package only this target. Repeat for several. |
-| `--artifact <TARGET=FILE>` | `string` | No | - | Package an already-built binary or WASM component for a target instead of building it. Repeatable. |
-| `--cpp-sdk <TARGET=DIR>` | `string` | No | - | Installed Malbox C++ SDK to build a CMake plugin against. Required for C++ guest targets. Repeatable. |
-| `--commit <SHA>` | `string` | No | `HEAD` of `path` | Source commit recorded in the release draft |
-| `--expect-tag <TAG>` | `string` | No | - | Fail unless the tag is `v<version>` or `<name>-v<version>` for the manifest's version |
-| `--list-targets` | - | No | `false` | Print the plugin's name, version, kind and targets without building |
-
-The targets follow the plugin kind: WASM and Python plugins produce one `any` archive, Rust and C++ host plugins `linux-x64`, and guest plugins `linux-x64` and `windows-x64` (or the [`[build] platforms`](/reference/plugins/manifest#build) they declare). Archives are named `<name>-<version>-<target>.tar.gz` and are byte-for-byte reproducible from the same files. Each archive is checked like [`plugin verify`](#plugin-verify) before it's written. The draft, `<name>-<version>.release.json`, holds the version, plugin API, commit, runtime and each archive's SHA-256 and size; [`registry add-release`](#plugin-registry) turns it into a registry entry.
-
-```bash
-malbox daemon plugin package ./yara-scanner --out dist
-# dist/yara-scanner-1.2.0-linux-x64.tar.gz
-# dist/yara-scanner-1.2.0-windows-x64.tar.gz
-# dist/yara-scanner-1.2.0.release.json
-```
-
-Python requirements that carry `--hash=` entries are installed with hash checking.
-
-#### Release workflow
-
-Plugin repositories on GitHub can publish releases with the shared workflow `MalboxSandbox/malbox/.github/workflows/plugin-release.yml`. Call it from a tag-triggered workflow with `tag` (and `plugin-path` for a plugin in a subdirectory). It runs `plugin package --expect-tag`, attests the archives' build provenance, and creates a GitHub release with the archives and the draft. With the `registry-token` secret, it asks the registry to publish the release; the registry verifies the attestation and opens a pull request adding the release file.
-
-```yaml
-on:
-  push:
-    tags: ['v*']
-jobs:
-  release:
-    permissions: { contents: write, id-token: write, attestations: write }
-    uses: MalboxSandbox/malbox/.github/workflows/plugin-release.yml@dev
-    with:
-      tag: ${{ github.ref_name }}
-```
-
-### plugin registry
-
-List and fetch the configured registries, and maintain a registry repository.
-
-| Command | Description |
-| --- | --- |
-| `registry list` | List the configured registries as last fetched: name, source, revision, fetch time and plugin count. Registries that failed to load are printed as warnings. |
-| `registry update [name] [--reset]` | Fetch the configured git registries, or only `name`. Prints the old and new revision of each. `--reset` accepts a registry whose branch no longer contains the revision fetched before (see [rollback protection](/reference/plugins/loading#fetching-and-rollback-protection)). |
-| `registry check <dir> [--base <REV>] [--download]` | Check a registry repository. `--base` fails if a published release file was changed or removed since that git revision (setting `yanked` is allowed). `--download` downloads and verifies the release archives, only those added since `--base` when given. |
-| `registry add-release <dir> --draft <FILE> --url-base <URL> [--provenance <P>]` | Add a release from a draft written by [`plugin package`](#plugin-package). Archive URLs are `<URL>/<file>`. `--provenance` is `malbox-release-workflow` or `none` (default). Prints the new file's `path` and `sensitive_change`, which is `true` for a plugin's first release or when its capabilities changed. |
-| `registry mirror <dir> [--all-versions]` | Download the archives of the newest release, and of the newest stable release when that is older, of every plugin in every configured registry into `dir`, named by SHA-256, for use as [`asset_mirror`](/reference/plugins/loading#settings). `--all-versions` mirrors every release. |
-
-`check` and `add-release` print JSON with the global `--format json` flag. `update` and `check` exit with a non-zero status on any error or problem.
-
-```bash
-malbox daemon plugin registry update
-malbox daemon plugin registry check ./malbox-plugin-registry --base origin/main --download
-malbox daemon plugin registry mirror /srv/malbox/mirror
 ```
 
 ## guest

@@ -160,16 +160,16 @@ The fetch runs within the request, bounded by each connector's `[routing] timeou
 
 ## Test locally
 
-[`malbox connector test`](/reference/cli/malbox#connector-test) runs a connector through the same runtime as the daemon, with `--redirect` sending a granted host to a local mock server:
+[`malbox dev connector`](/reference/cli/malbox#dev-connector) runs a connector through the same runtime as the daemon, with `--redirect` sending a granted host to a local mock server:
 
 ```bash
 cargo build --release --target wasm32-wasip2
 cp target/wasm32-wasip2/release/intel_lookup.wasm .
-malbox connector test . --indicator network.domain=evil.example \
+malbox dev connector . --indicator network.domain=evil.example \
     --secrets-dir ./secrets --redirect intel.example.com=http://127.0.0.1:8080
 ```
 
-Install it like any WASM plugin: `malbox daemon plugin install ./`.
+Install it like any WASM plugin: `malbox plugin install ./`.
 
 ## Interface
 

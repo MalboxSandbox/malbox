@@ -192,7 +192,7 @@ Rules are only supported for `artifacts`, not `external_logs`.
 
 ### `[runtime.python]`
 
-Host plugins written in Python. With this table, `malbox daemon plugin install` uses [uv](https://docs.astral.sh/uv/) to create a virtual environment in the plugin's `.venv` directory and installs the Malbox Python SDK and the plugin's requirements into it. The daemon then runs the entry point with that environment's interpreter. The daemon's own Python and environment variables (`PYTHONPATH`, `PYTHONHOME`) play no part.
+Host plugins written in Python. With this table, `malbox plugin install` uses [uv](https://docs.astral.sh/uv/) to create a virtual environment in the plugin's `.venv` directory and installs the Malbox Python SDK and the plugin's requirements into it. The daemon then runs the entry point with that environment's interpreter. The daemon's own Python and environment variables (`PYTHONPATH`, `PYTHONHOME`) play no part.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -241,7 +241,7 @@ Each `[parameters.<name>]` table declares a parameter of a host or guest plugin.
 | `description` | `string` | No | Human-readable description. |
 | `scope` | `string` | No | Who may set the value: `"task"` (default) or `"admin"`. Added in plugin API 3.2. |
 
-A submission sets a `task` parameter through `params.plugin_params.<plugin>.<name>`, or `malbox task submit --param <plugin>.<name>=<value>`; a list value replaces the whole list. `GET /v1/plugins` and `malbox plugin info <plugin>` list a plugin's `task` parameters with their types, defaults and descriptions.
+A submission sets a `task` parameter through `params.plugin_params.<plugin>.<name>`, or `malbox submit --param <plugin>.<name>=<value>`; a list value replaces the whole list. `GET /v1/plugins` and `malbox plugin show <plugin>` list a plugin's `task` parameters with their types, defaults and descriptions.
 
 Only the operator sets an `admin` parameter, in [`[plugins.overrides.<plugin>.parameters]`](/reference/host-plugins/settings#per-plugin-overrides); without one the plugin gets the manifest default. Submissions cannot set or see `admin` parameters. Use `admin` for paths, credentials, targets and other operator policy. Launch-helper guest plugins and fetch connectors receive no task, so submissions cannot set their parameters.
 
@@ -296,7 +296,7 @@ If the guest profile names a build preset, the daemon stages a [helper variant](
 
 ## `[build]`
 
-Optional. Tells [`malbox daemon plugin package`](/reference/cli/malbox-daemon#plugin-package), source installs and [`malbox daemon guest build`](/reference/guest-plugins/build-presets#building-variants) how to build the plugin. Without it, every default below applies.
+Optional. Tells [`malbox dev package`](/reference/cli/malbox#dev-package), source installs and [`malbox daemon guest build`](/reference/guest-plugins/build-presets#building-variants) how to build the plugin. Without it, every default below applies.
 
 ```toml
 [build]
@@ -319,7 +319,7 @@ A non-guest plugin that sets `platforms` is rejected with `[build] platforms is 
 
 A guest plugin that needs more than its executable, such as a tool it runs or a configuration file, declares a directory with `[build] assets`. Unless the plugin has an [`assets.lock`](#pinned-asset-downloads), the directory must exist. It may contain only regular files and directories. Neither the path to the directory nor anything inside it may be a symbolic link.
 
-- `malbox daemon plugin package` and source installs preserve the declared relative path and all its contents, including subdirectories named `dist` or `target`. For `assets = "tools/data"`, the installed path is `<plugins.directory>/<name>/tools/data/`. With an [`assets.lock`](#pinned-asset-downloads), the directory is downloaded instead. Without either, the build fails with `assets directory <assets> not found and no assets.lock to fetch it from`.
+- `malbox dev package` and source installs preserve the declared relative path and all its contents, including subdirectories named `dist` or `target`. For `assets = "tools/data"`, the installed path is `<plugins.directory>/<name>/tools/data/`. With an [`assets.lock`](#pinned-asset-downloads), the directory is downloaded instead. Without either, the build fails with `assets directory <assets> not found and no assets.lock to fetch it from`.
 - Provisioning checks the installed assets before starting the run. If they are missing or unsafe, the request returns `400 Bad Request`. Reinstall the plugin with its complete asset directory before retrying.
 - Provisioning copies the directory into the guest as `assets\` (Windows) or `assets/` (Linux) next to the plugin executable. This also applies when a [build preset](/reference/guest-plugins/build-presets) deploys a variant of the executable.
 - At runtime, the Rust SDK's `malbox::guest_assets_dir()` returns that directory, or `None` when it is absent.
@@ -332,7 +332,7 @@ The daemon rejects an `assets` value with these errors:
 
 #### Pinned asset downloads
 
-To keep third-party binaries out of your repository, list them in an `assets.lock` file next to `plugin.toml`. `malbox daemon plugin package`, local installs and installs from source then build the assets directory from the lock file, ignoring any copy in the plugin directory. Each line has five tab-separated fields, `kind url sha256 member dest`, and lines starting with `#` are comments:
+To keep third-party binaries out of your repository, list them in an `assets.lock` file next to `plugin.toml`. `malbox dev package`, local installs and installs from source then build the assets directory from the lock file, ignoring any copy in the plugin directory. Each line has five tab-separated fields, `kind url sha256 member dest`, and lines starting with `#` are comments:
 
 | `kind` | Action |
 |--------|--------|
@@ -410,7 +410,7 @@ Keys of another trigger are rejected.
 
 ## `[data.<name>]`
 
-Native host plugins only; a WASM plugin has no filesystem to read a dataset from. Each table declares a dataset, such as a rule set or model, that `malbox daemon plugin install` downloads, checks and unpacks into `malbox-data/<name>/` in the plugin directory. The name may only contain `A-Z`, `a-z`, `0-9`, `_` and `-`.
+Native host plugins only; a WASM plugin has no filesystem to read a dataset from. Each table declares a dataset, such as a rule set or model, that `malbox plugin install` downloads, checks and unpacks into `malbox-data/<name>/` in the plugin directory. The name may only contain `A-Z`, `a-z`, `0-9`, `_` and `-`.
 
 ```toml
 [data.rules]

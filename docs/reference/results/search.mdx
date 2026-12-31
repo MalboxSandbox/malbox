@@ -37,7 +37,7 @@ facet_window_days = 90
 |-------|------|---------|-------------|
 | `facet_window_days` | `integer` | `90` | Facet counts and histograms only cover items created in the last this-many days, which keeps them fast on large databases. Search results and totals are not limited. Must be between 1 and 3650. |
 
-Wildcard and regular-expression queries are faster when the PostgreSQL `pg_trgm` extension is available. The database migration creates trigram indexes when it can and skips them otherwise; some distributions (for example Fedora and RHEL) ship `pg_trgm` in a separate `postgresql-contrib` package. `malbox daemon search status` shows whether the trigram index is in use.
+Wildcard and regular-expression queries are faster when the PostgreSQL `pg_trgm` extension is available. The database migration creates trigram indexes when it can and skips them otherwise; some distributions (for example Fedora and RHEL) ship `pg_trgm` in a separate `postgresql-contrib` package. `malbox index status` shows whether the trigram index is in use.
 
 ## `[search.opensearch]`
 
@@ -70,7 +70,7 @@ replicas = 0
 The daemon reads `password_file` and `ca_cert` at startup and refuses to start if either cannot be read. It does not wait for the cluster: if OpenSearch is unreachable, the daemon starts anyway, searches return HTTP 503, and the indexer keeps retrying in the background. New samples and reports are indexed once the cluster is back.
 
 <Note>
-  `malbox daemon install` can run a managed single-node OpenSearch for you, either installed natively from the official tarball or in a podman or docker container, with or without systemd. It listens on `http://127.0.0.1:9200` with the security plugin disabled, so it needs no `username`, `password_file`, or `ca_cert`. See [Search backend](/reference/cli/malbox-daemon#search-backend). The container installation runs the same instance from an overlay; see [Search with OpenSearch](/installation/container#search-with-opensearch).
+  `malbox daemon install` can run a managed single-node OpenSearch for you, either installed natively from the official tarball or in a podman or docker container, with or without systemd. It listens on `http://127.0.0.1:9200` with the security plugin disabled, so it needs no `username`, `password_file`, or `ca_cert`. See [Search backend](/reference/cli/malbox#index). The container installation runs the same instance from an overlay; see [Search with OpenSearch](/installation/container#search-with-opensearch).
 </Note>
 
 ## Switching backend
@@ -78,7 +78,7 @@ The daemon reads `password_file` and `ca_cert` at startup and refuses to start i
 1. Change `backend` (and add `[search.opensearch]` if needed).
 2. Restart the daemon.
 
-The daemon sees that the stored index was built for the other backend and starts a full reindex. Until it finishes, searches return partial results and the search page shows a banner. Run `malbox daemon search status` to follow progress.
+The daemon sees that the stored index was built for the other backend and starts a full reindex. Until it finishes, searches return partial results and the search page shows a banner. Run `malbox index status` to follow progress.
 
 `malbox daemon upgrade --reconfigure` also offers a search backend choice and updates this section for you.
 

@@ -7,7 +7,7 @@ keywords: ["plugin loading", "plugin registry", "hot reload", "plugin installati
 icon: "refresh-cw"
 ---
 
-Malbox loads plugins from the daemon's configured directory. The `[plugins]` table controls discovery and watching, and `[[plugins.registries]]` lists the registries used by [`malbox daemon plugin`](/reference/cli/malbox-daemon#plugin) and the web marketplace.
+Malbox loads plugins from the daemon's configured directory. The `[plugins]` table controls discovery and watching, and `[[plugins.registries]]` lists the registries used by [`malbox plugin`](/reference/cli/malbox#plugin) and the web marketplace.
 
 ## Directory and watching
 
@@ -78,10 +78,10 @@ Set exactly one of `git` and `path`. A `path` registry is read as it is on disk 
 | --- | --- | --- | --- |
 | `registries` | `array` | the official registry | Registries in lookup order. See [Registry fields](#registry-fields). |
 | `registry_cache_dir` | `path` | Platform cache dir under `malbox/registry` | Where fetched copies of git registries are kept. |
-| `registry_refresh_secs` | `integer` | `21600` | Fetch a git registry again when its copy is older than this. The daemon also refreshes them on this interval. `0` fetches only a registry never fetched, or on `malbox daemon plugin registry update`. |
+| `registry_refresh_secs` | `integer` | `21600` | Fetch a git registry again when its copy is older than this. The daemon also refreshes them on this interval. `0` fetches only a registry never fetched, or on `malbox plugin registry refresh`. |
 | `allow_direct` | `bool` | `true` | Allow installing straight from a GitHub `owner/repo`, outside any registry. |
 | `require_verified_build` | `bool` | `false` | Only install registry releases built and attested by the shared Malbox release workflow. |
-| `asset_mirror` | `string` | - | Absolute directory path or `http(s)://` base URL where archives are looked up as `<sha256>` before their own URL. Fill one with [`malbox daemon plugin registry mirror`](/reference/cli/malbox-daemon#plugin-registry). |
+| `asset_mirror` | `string` | - | Absolute directory path or `http(s)://` base URL where archives are looked up as `<sha256>` before their own URL. Fill one with [`malbox plugin registry mirror`](/reference/cli/malbox#plugin-registry). |
 
 ### Fetching and rollback protection
 
@@ -90,7 +90,7 @@ Commands that read registries fetch stale git registries first; pass `--offline`
 A branch registry may only move forward. If the branch no longer contains the commit fetched before (for example after a force-push), the fetch fails with a rollback error and the previous copy stays in use. After checking that the change is intended, accept it with:
 
 ```bash
-malbox daemon plugin registry update <name> --reset
+malbox plugin registry refresh <name> --reset
 ```
 
 ### Plugins in several registries
@@ -98,5 +98,5 @@ malbox daemon plugin registry update <name> --reset
 Each install records the registry it came from, and updates stay on it. When more than one registry lists a plugin name, `install` and `info` fail until you choose one with `--registry <name>`:
 
 ```bash
-malbox daemon plugin install yara-scanner --registry acme
+malbox plugin install yara-scanner --registry acme
 ```

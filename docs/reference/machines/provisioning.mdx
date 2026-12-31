@@ -39,7 +39,7 @@ See the [CLI reference](/reference/cli/malbox#machine-provision) for all argumen
 - `--guest-profile`: [guest profile](/reference/guest-plugins/guest-profiles) template for the snapshot. Without it, the starting snapshot's guest profile is kept, or `[guest] default_profile` is used when the starting snapshot has none.
 - `--snapshot`: snapshot to create after success. The name must not already exist for the machine.
 
-Inspect the outcome with `malbox machine provision-history win10-dev` and the saved snapshots with `malbox machine snapshot list win10-dev`.
+Inspect the outcome with `malbox machine runs win10-dev` and the saved snapshots with `malbox snapshot list win10-dev`.
 
 ### Step lifecycle
 
@@ -68,7 +68,7 @@ malbox machine provision win10-dev \
 
 Then run the [deployment step above](#running-a-step) with `--revert-to configured` and `--snapshot ready`. The `configured` snapshot records the guest profile of the first step, so the deployment step reuses the same sandbox account. Name a guest profile with `--guest-profile` on the first step only.
 
-To rebuild an existing `ready` snapshot, delete it with `malbox machine snapshot delete win10-dev ready` before repeating the deployment step. Deletion also removes its associated provisioning records.
+To rebuild an existing `ready` snapshot, delete it with `malbox snapshot delete win10-dev ready` before repeating the deployment step. Deletion also removes its associated provisioning records.
 
 ## Ansible configuration
 

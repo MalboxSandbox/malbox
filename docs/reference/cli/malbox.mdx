@@ -2,31 +2,90 @@
 title: "malbox CLI reference"
 "og:title": "Malbox - malbox CLI reference"
 sidebarTitle: "malbox"
-description: "CLI reference for the malbox command-line tool: log in, use a remote daemon, manage users and API keys, and submit, list and inspect analysis tasks."
-keywords: ["malbox cli", "cli", "authentication", "api keys", "users", "whoami", "tasks", "submit sample"]
+description: "CLI reference for malbox: submit samples and follow their analysis, read reports, search results, browse the plugin marketplace, and manage machines and users."
+keywords: ["malbox cli", "cli", "submit sample", "plugin marketplace", "api keys", "json output", "exit codes"]
 icon: "square-terminal"
 ---
 
-The `malbox` CLI is the unified entry point for Malbox. Use it to submit samples, manage analysis tasks and machines, register VM images, and administer the daemon.
+The `malbox` CLI submits samples, follows their analysis, reads reports and administers a daemon. Every command talks to a daemon over HTTP, except the host-local [`malbox daemon`](/reference/cli/malbox-daemon), [`malbox dev`](#dev) and [`--local`](#plugin) plugin commands.
 
-This page covers the analysis commands that talk to a running daemon over HTTP. For host-local daemon administration (install, upgrade, config, providers, plugin installs), see [`malbox daemon`](/reference/cli/malbox-daemon).
-
-<Note>
-Earlier releases shipped a separate `malboxctl` binary for daemon administration. Those commands now live under `malbox daemon`.
-</Note>
+`malbox --help` lists the commands by topic, and `malbox <command> --help` shows every option with examples.
 
 ## Global flags
 
 These flags are available on every subcommand.
 
-| Flag | Type | Default | Description |
-|------|------|---------|-------------|
-| `--format` | `text` \| `json` | `text` | Output format |
-| `--api-url` | `string` | From `cli.toml` | Override the API base URL. Only `MALBOX_TOKEN` is sent to it (see [Authentication](#authentication)) |
-| `-v`, `--verbose` | - | `false` | Enable verbose output (sets log level to DEBUG) |
-| `-y`, `--yes` | - | `false` | Skip confirmation prompts |
+| Flag | Description |
+|------|-------------|
+| `--format` `text` \| `json` | Output format. Default: `text`. |
+| `--json` | Same as `--format json` |
+| `--api-url` | Daemon URL, instead of the one in `cli.toml`. Only `MALBOX_TOKEN` is sent to it (see [Authentication](#authentication)). |
+| `-y`, `--yes` | Answer confirmation prompts with yes. Without a terminal to ask on, a command that needs confirmation fails unless you pass it. |
+| `-v`, `--verbose` | Log what the CLI does to stderr |
 
 The API URL defaults to the value in `~/.config/malbox/cli.toml`. If no config file exists, it falls back to `http://127.0.0.1:8080`.
+
+## Output and exit codes
+
+Tables fit the terminal and are printed in full when piped. Hints, totals and warnings go to stderr, so a pipe or a file receives only the data. Times are shown in your time zone. Set `NO_COLOR` to turn colors off.
+
+With `--json`, commands print the daemon's response, including fields the text output leaves out. Paged lists print one array, and [`task watch`](#task) prints one event per line. A command without data to return prints nothing on stdout.
+
+Lists show 50 entries. Use `-n`, `--limit` for more or fewer, or `--all`.
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | Success |
+| 1 | The command failed, or you answered no to its question |
+| 2 | Wrong arguments, or a confirmation was needed and there was no terminal |
+| 3 | Not signed in, or the account lacks the permission |
+| 4 | Not found, or not visible to your account |
+| 5 | No daemon answered |
+| 10 | [`submit --fail-on`](#submit) matched the verdict |
+
+## Interactive lists
+
+`malbox plugin`, `malbox task`, `malbox artifact`, `malbox sample` and `malbox indicator` open an interactive list when you give no subcommand. The list is drawn below your prompt, not over the whole screen, and leaves a short record of what you changed when you quit.
+
+```text
+$ malbox plugin
+
+  Plugins   [All 5]  Installed 2  Updates 1                        fetched 10m ago
+  ❯  ↑  cape-monitor      guest  0.1.0 → 0.2.0
+     ○  config-extractor  host   unreleased
+     ●  yara              guest  2.0.0
+  ────────────────────────────────────────────────────────────────────────────────
+  cape-monitor  official, MIT, analysis
+  CAPEv2 analyzer and capemon attached to the sample
+  Permissions  runs inside the analysis machine
+  Source       MalboxSandbox/malbox-official-plugins
+  ────────────────────────────────────────────────────────────────────────────────
+  u update  x remove  enter details  tab next tab  / filter  ? keys  q quit
+```
+
+| List | What you can do |
+|------|-----------------|
+| `malbox plugin` | Browse the marketplace, and install, update and remove plugins. You see what a plugin may do before you confirm. Mark several with space. |
+| `malbox task` | Follow tasks live, read reports and logs, and cancel tasks |
+| `malbox artifact [task]` | Explore what a task extracted, and download, rescan or analyse a file as a new task. Without a task ID, you pick the task first. |
+| `malbox sample` | Search samples, read reports, see the tasks a sample was found in, and analyse it again |
+| `malbox indicator` | Search indicators, see sightings and history, and ask your connectors |
+
+These keys work in every list. The last line names the others, and `?` lists all of them.
+
+| Key | Action |
+|-----|--------|
+| Up, Down, `j`, `k` | Move |
+| Page Up, Page Down, `g`, `G` | Move by a page, or to the first or last row |
+| Enter | Open the report, log or details |
+| Tab | Show the next tab |
+| `/` | Filter the rows. In the sample and indicator lists, edit a [search query](/results/search). |
+| Esc | Clear the filter or the marks, then go back |
+| `q`, Ctrl-C | Quit |
+
+Plugin operations run on the daemon: when you quit during one, it continues, and the record names the [`plugin operations`](#plugin) command to follow it.
+
+Without a terminal, or with `--json`, these commands need a subcommand and exit with code 2 if you give none.
 
 ## Authentication
 
@@ -48,7 +107,16 @@ Prerequisites: an account on the remote daemon and an HTTPS URL for it. Complete
   <Step title="Create your API key">
     Sign in to the remote web UI, open **Automation**, and select **Create key**. Give the key a name and, optionally, an expiry and permission restrictions. Copy the token when it appears; it is shown only once.
   </Step>
-  <Step title="Supply the key to the CLI">
+  <Step title="Save the key">
+    Run `malbox auth login` and paste the token. The CLI checks it, stores it in `~/.config/malbox/secrets/api-key`, readable only by you, and uses this daemon from then on:
+
+    ```bash
+    malbox auth login --url https://malbox.example.com
+    ```
+
+    In a script, pipe the token in with `--with-token`. `malbox auth logout` forgets the key again.
+  </Step>
+  <Step title="Or supply the key yourself">
     Save the token in a file readable only by you (`chmod 600`). For a one-off URL override, load that file into `MALBOX_TOKEN`:
 
     ```bash
@@ -75,144 +143,182 @@ Prerequisites: an account on the remote daemon and an HTTPS URL for it. Complete
 Do not copy the daemon's bootstrap administrator key to other users or hosts. Create a key for your own account instead. Use HTTPS for remote connections so your API key does not travel in clear text.
 </Warning>
 
-## task
-
-Manage analysis tasks.
-
-### task submit
+## submit
 
 Submit a file for analysis.
 
 ```bash
-malbox task submit <file> [options]
+malbox submit <file>... [options]
+malbox submit --hash <hash> [options]
+malbox submit
 ```
 
-| Argument / Flag | Type | Required | Default | Description |
-|-----------------|------|----------|---------|-------------|
-| `file` | `string` | Yes | - | Path to the file to analyse |
-| `--timeout` | `integer` | No | `300` | Detonation timeout in seconds, used when the submission names a platform, snapshot, or machine |
-| `--priority` | `integer` | No | `1` | Task priority (higher = more urgent) |
-| `--tags` | `string[]` | No | - | Tags for the task (accepts multiple values) |
-| `--visibility` | `private` \| `instance` | No | daemon default | Who besides you sees the task. See [Task visibility](/reference/configuration/auth#task-visibility). |
-| `--platform` | `linux` \| `windows` | No | - | Detonate on a machine of this platform |
-| `--snapshot-id` | `uuid` | No | - | Detonate on this machine snapshot |
-| `--machine-id` | `integer` | No | - | Detonate on this machine |
-| `--plugins` | `string[]` | No | all | Plugins to run (accepts multiple values) |
-| `--exclude-plugin` | `string` | No | - | Plugin to skip (repeatable) |
-| `--target-filename` | `string` | No | file name | Sample file name inside the guest |
-| `--no-detonate` | - | No | `false` | Never detonate; host analysis only |
-| `--artifact-rules` | `path` | No | - | JSON file holding an array of [artifact rules](/reference/orchestration/submission-parameters#artifact-rules). They come before the rules `--pick` and `--detonate-children` add. |
-| `--detonate-children` | `extracted` \| `none` \| `all` | No | `extracted` | Shortcut for a final catch-all artifact rule: `none` adds `{"match": {}, "detonate": "never"}`, `all` adds `{"match": {}, "detonate": "profile"}`. Cannot be combined with `--pick`. |
-| `--max-detonations` | `integer` | No | config value | Maximum detonations for this task (cannot exceed `max_detonations` in the daemon config) |
-| `--deep-scan` | - | No | `false` | Ask plugins for a deeper, slower scan |
-| `--ignore-cache` | - | No | `false` | Do not reuse cached host plugin results |
-| `--password` | `string` | No | - | Password to try on encrypted content (repeatable) |
-| `--pick` | `string` | No | - | Detonate only artifacts whose name matches, as a glob matched against the full path or file name (repeatable). Adds a `detonate = "submission"` artifact rule for the globs and a final rule detonating nothing else. See [Picking archive members](/reference/orchestration/detonation#picking-archive-members). |
-| `--detonate-alone` | - | No | `false` | Detonate files without copying their [archive siblings](/reference/orchestration/detonation#archive-siblings) into the guest |
-| `--continue-after-extract` | - | No | `false` | Keep running later stages on an archive after `host-archive-extractor` extracted files from it, which it otherwise skips. Sets the plugin's `continue_after_extract` parameter; a `--param` for the same key wins. |
-| `--param` | `plugin.key=value` | No | - | Plugin parameter override (repeatable). The value is parsed as JSON, or used as a plain string if it is not valid JSON. [`malbox plugin info <plugin>`](#plugin-info) lists a plugin's parameters. |
+Without a file or a hash, `malbox submit` asks for the sample, the machine to run it on and an archive password, then prints the command that does the same without questions.
 
-If you pass `--platform`, `--snapshot-id`, or `--machine-id`, the sample is detonated on a matching machine. Otherwise, it is detonated only if a [detonation profile](/reference/orchestration/settings#detonation-profiles) matches its type. Host plugins run on the sample and on every analysed child artifact. See [Orchestration](/orchestration/overview) for how artifacts and jobs work, and [Submission parameters](/reference/orchestration/submission-parameters) for what the flags set.
+Each file becomes one task. `--hash` analyses a stored sample, or one a fetch connector can get, by MD5, SHA-1 or SHA-256.
+
+| Flag | Description |
+|------|-------------|
+| `-w`, `--watch` | Follow the analysis in the terminal until it finishes. One sample only. |
+| `--wait` | Wait for the analysis and print its report |
+| `--fail-on` `suspicious` \| `malicious` | Wait, and exit with code 10 if a verdict is at least this bad. A task that fails or is canceled exits with 1, so an analysis that did not finish never passes. |
+| `--timeout` | Detonation timeout in seconds, used when the submission names a platform, snapshot, or machine. Default: `300`. |
+| `--priority` | Task priority (higher = more urgent). Default: `1`. |
+| `--tags` | Tags for the task (comma-separated or repeated) |
+| `--visibility` `private` \| `instance` | Who besides you sees the task. See [Task visibility](/reference/configuration/auth#task-visibility). Default: daemon default. |
+| `--platform` `linux` \| `windows` | Detonate on a machine of this platform |
+| `--snapshot` | Detonate on this machine snapshot, by name or UUID. Add `--machine` when several machines have a snapshot of that name. |
+| `--machine` | Detonate on this machine, by name or ID |
+| `--plugins` | Plugins to run (comma-separated or repeated). Default: all. |
+| `--exclude-plugin` | Plugin to skip (repeatable) |
+| `--target-filename` | Sample file name inside the guest. Default: file name. |
+| `--no-detonate` | Never detonate; host analysis only |
+| `--artifact-rules` | JSON file holding an array of [artifact rules](/reference/orchestration/submission-parameters#artifact-rules). They come before the rules `--pick` and `--detonate-children` add. |
+| `--detonate-children` | Shortcut for a final catch-all artifact rule: `none` adds `{"match": {}, "detonate": "never"}`, `all` adds `{"match": {}, "detonate": "profile"}`. Cannot be combined with `--pick`. Default: `extracted`. |
+| `--max-detonations` | Maximum detonations for this task (cannot exceed `max_detonations` in the daemon config). Default: config value. |
+| `--deep-scan` | Ask plugins for a deeper, slower scan |
+| `--ignore-cache` | Do not reuse cached host plugin results |
+| `--password` | Password to try on encrypted content (repeatable) |
+| `--pick` | Detonate only artifacts whose name matches, as a glob matched against the full path or file name (repeatable). Adds a `detonate = "submission"` artifact rule for the globs and a final rule detonating nothing else. See [Picking archive members](/reference/orchestration/detonation#picking-archive-members). |
+| `--detonate-alone` | Detonate files without copying their [archive siblings](/reference/orchestration/detonation#archive-siblings) into the guest |
+| `--route <NAME>` | [Network route](/reference/orchestration/network-routes) of the detonation, such as `drop` or a route the daemon configures |
+| `--full-window` | Watch every detonation until its timeout, even after every process of the sample has exited |
+| `--continue-after-extract` | Keep running later stages on an archive after `host-archive-extractor` extracted files from it, which it otherwise skips. Sets the plugin's `continue_after_extract` parameter; a `--param` for the same key wins. |
+| `--param` | Plugin parameter override (repeatable). The value is parsed as JSON, or used as a plain string if it is not valid JSON. [`malbox plugin show <plugin>`](#plugin-show) lists a plugin's parameters. |
+
+If you pass `--platform`, `--snapshot`, or `--machine`, the sample is detonated on a matching machine. Otherwise, it is detonated only if a [detonation profile](/reference/orchestration/settings#detonation-profiles) matches its type. Host plugins run on the sample and on every analysed child artifact. See [Orchestration](/orchestration/overview) for how artifacts and jobs work, and [Submission parameters](/reference/orchestration/submission-parameters) for what the flags set.
 
 ```bash
-malbox task submit archive.zip --password infected --param host-archive-extractor.passwords='["x"]'
-malbox task submit kit.zip --pick '*.exe'
+malbox submit archive.zip --password infected --param host-archive-extractor.passwords='["x"]'
+malbox submit kit.zip --pick '*.exe'
 ```
 
-### task list
-
-List all tasks with their status, artifact count, and error count. Partially analysed tasks are marked `(partial)`.
+Use it as a gate in CI:
 
 ```bash
-malbox task list
+malbox submit build/app.exe --fail-on suspicious
 ```
 
-### task get
+`--json` prints the daemon's answer with the `task_id`, or the finished task with `--wait`, `--watch` or `--fail-on`. For several files it prints an array.
 
-Get details of a task and a table of its artifacts.
+## task
 
-```bash
-malbox task get [id] [options]
-```
+List, follow and control analysis tasks. Commands that take one task show a list to pick from when you leave out its ID.
 
-| Argument / Flag | Type | Required | Default | Description |
-|-----------------|------|----------|---------|-------------|
-| `id` | `integer` | No | - | Task ID. If omitted, an interactive fuzzy-select menu is shown. |
-| `--artifact` | `integer` | No | - | Print the content of an artifact by its ID. JSON artifacts are pretty-printed to a terminal and written raw when piped; binary artifacts are written raw when piped and refused on a terminal. |
-
-```bash
-malbox task get 7 --artifact 12 > output.bin
-```
-
-### task tree
-
-Show a task's artifact tree with the jobs of each artifact.
-
-```bash
-malbox task tree <id>
-```
-
-Each artifact is printed once, under the parent that produced it first, as `relation name [type] state`, followed by its verdict and drop reason when present. Its jobs are listed below it as `- #id analyzer state`, followed by `(N logs)` when the job has logs and the error message when there is one. Pass the job ID to [`task logs`](#task-logs).
+| Command | Description |
+|---------|-------------|
+| `task list` | List tasks, newest first. Filter with `--status`, `--platform`, `--owner`, `--tag`, `--since` and `--until`, which take an age (`2h`, `7d`) or a date. |
+| `task count` | Count tasks per status, with the same filters |
+| `task show [id]` | Show a task, what its results are missing, how its detonations ended, and its artifacts |
+| `task report [id]` | Show the verdict, each plugin's result, ATT&CK techniques and indicators. The plugin table covers the submitted file, or the artifact given with `--artifact`. `--plugin <name>` prints one plugin's whole report and `--full` every plugin's. |
+| `task indicators [id]` | List the indicators with their current verdicts, and what changed since the analysis |
+| `task tree [id]` | Show the artifact tree with the jobs of each artifact |
+| `task watch [id]` | Follow a task until it finishes. `--all` follows every task you can see. |
+| `task logs <id> [job]` | List the jobs that have logs, or the logs of one job. See [task logs](#task-logs). |
+| `task cancel <id>...` | Cancel tasks, or with `--job` one job of a task |
+| `task visibility <id> <private or instance>` | Set who may see a task besides its owner |
 
 ```text
-root sample.zip [archive/zip] done
-  - #10 host-archive-extractor completed
-  extracted test-sample.sh [code/shell] done
-    - #11 linux-dev completed (3 logs)
+sample.zip  archive/zip  #1
+├─ ✓ host-archive-extractor  job 10
+└─ test-sample.sh  code/shell  extracted  #2
+   └─ ✓ linux-dev  detonation  job 11, 3 logs
 ```
+
+`#2` is the artifact ID for [`malbox artifact`](#artifact), and `job 11` the job ID for `task logs`.
 
 ### task logs
 
 List a job's [logs](/reference/plugins/results#job-logs) or print one. Requires `log:read`.
 
 ```bash
-malbox task logs <id> <job> [--log <log-id>]
-```
-
-| Argument / Flag | Type | Required | Default | Description |
-|-----------------|------|----------|---------|-------------|
-| `id` | `integer` | Yes | - | Task ID. |
-| `job` | `integer` | Yes | - | Job ID, as shown by `malbox task tree`. |
-| `--log` | `integer` | No | - | Print the content of this log. JSON logs are pretty-printed to a terminal. Text logs and piped output are written raw. Binary logs are refused on a terminal. |
-
-Without `--log`, each log is listed as `id plugin name format size`, marked `(truncated)` when it was cut.
-
-```bash
+malbox task logs 7
 malbox task logs 7 42
-malbox task logs 7 42 --log 3
+malbox task logs 7 42 --log 3 --output guest.log
 ```
 
-### task cancel
+JSON logs are indented on a terminal. Binary logs are refused there; save them with `--output` or pipe them.
 
-Cancel a task and all of its unfinished jobs.
+## artifact
+
+Download, rescan and control files a task produced. `malbox task tree` shows the artifact IDs.
+
+| Command | Description |
+|---------|-------------|
+| `artifact get <task> <artifact>` | Print an artifact, or save it with `--output`. Binary content is never printed to a terminal. |
+| `artifact rescan <task> <artifact>` | Run plugins again within the task. `--plugins` limits which; `--use-cache` accepts cached results. |
+| `artifact promote <task> <artifact>` | Analyse the artifact as a new task |
+| `artifact priority <task> <artifact> <priority>` | Change how soon its jobs run. `--subtree` includes what was extracted from it. |
+| `artifact cancel <task> <artifact>` | Stop analysing it and what was extracted from it. `--keep-descendants` keeps the latter. |
+
+<Warning>
+Artifacts may be live malware. `artifact get --output` writes the original bytes to your disk.
+</Warning>
+
+## sample
+
+Look samples up by MD5, SHA-1, SHA-256 or SHA-512.
+
+| Command | Description |
+|---------|-------------|
+| `sample show <hash>` | Show hashes, the worst verdict, and the tasks and archives the sample appeared in |
+| `sample report <hash>` | Show the latest report of every plugin. Takes `--plugin` and `--full` like `task report`. |
+
+## indicator
+
+Name an indicator by its ID or as `KIND=VALUE`, such as `network.domain=example.com`.
+
+| Command | Description |
+|---------|-------------|
+| `indicator list` | List indicators. Filter with `--kind`, `--verdict` and `--mine`. |
+| `indicator show <indicator>` | Show an indicator with every connector's answer |
+| `indicator sightings <indicator>` | List where it was seen |
+| `indicator history <indicator>` | List how the connectors' answers changed |
+| `indicator lookup <KIND=VALUE>` | Ask the indicator connectors about a value. Requires `indicator:lookup`. |
+| `indicator refresh <indicator>` | Ask the connectors again |
+| `indicator forget <indicator>` | Remove it from the ones you looked up |
+
+<Note>
+`lookup` and `refresh` send the value to the third-party services of your connectors. `--connectors` limits which are asked.
+</Note>
+
+## search
+
+Search with the [query language](/results/search) of the web UI.
 
 ```bash
-malbox task cancel <id>
+malbox search 'verdict:malicious AND type:executable*'
+malbox search 'network.domain:*.example.com' --in results
+malbox search --facet verdict,plugin
+malbox search 'verdict:malicious' --in tasks --histogram week
 ```
+
+| Flag | Description |
+|------|-------------|
+| `--in` `samples` \| `tasks` \| `results` \| `indicators` | What to search. Default: `samples`. |
+| `--facet` | Count the values of up to five fields instead of listing matches |
+| `--histogram` `day` \| `week` \| `month` | Count matches over time instead of listing them |
+
+## index
+
+| Command | Description |
+|---------|-------------|
+| `index status` | Show the search backend, its state, waiting updates and the last error |
+| `index fields [index]` | List the fields searches can use |
+| `index rebuild` | Queue a full rebuild. Requires `search:admin`. |
+
+The state is `ready`, `reindexing` (searches may miss results) or `degraded` (the indexer's last attempt failed). You rarely need `rebuild`: the daemon reindexes on its own after a backend change or an upgrade that changes the index layout.
 
 ## machine
 
-Manage analysis machines.
+Name a machine by its name or ID.
 
-### machine list
-
-List all machines.
-
-```bash
-malbox machine list
-```
-
-### machine get
-
-Get details of a specific machine.
-
-```bash
-malbox machine get [machine]
-```
-
-| Argument | Type | Required | Default | Description |
-|----------|------|----------|---------|-------------|
-| `machine` | `string` | No | - | Machine name or ID. If omitted, an interactive fuzzy-select menu is shown. |
+| Command | Description |
+|---------|-------------|
+| `machine list` | List machines with their status and current task |
+| `machine show [machine]` | Show a machine |
+| `machine provision [machine]` | Run a provisioning step. See [machine provision](#machine-provision). |
+| `machine runs [machine]` | List past provisioning runs |
 
 ### machine provision
 
@@ -229,53 +335,30 @@ malbox machine provision [machine] --provisioner <type> [options]
 | `--snapshot` | `string` | No | - | Snapshot name to create after provisioning |
 | `--revert-to` | `string` | No | `base` | Snapshot to revert to before provisioning |
 | `--config` | `string` | No | - | Provisioner config as JSON (for example, `'{"playbook": "setup.yml"}'`) |
-| `--plugins` | `string[]` | No | - | Guest plugin names to deploy (resolved from the daemon's plugin registry). The daemon writes each plugin's port, directories and the machine's TLS credentials into the binary it deploys; see [Guest plugin authentication](/machines/provisioning#guest-plugin-authentication) |
+| `--plugins` | `string[]` | No | - | Guest plugins to deploy, comma-separated or repeated (resolved from the daemon's plugin registry). The daemon writes each plugin's port, directories and the machine's TLS credentials into the binary it deploys; see [Guest plugin authentication](/machines/provisioning#guest-plugin-authentication) |
 | `--guest-profile` | `string` | No | starting snapshot's, else `[guest] default_profile` | [Guest profile](/reference/guest-plugins/guest-profiles) template that names the guest's account, directories, files, tasks and ports. A starting snapshot that already has a guest profile cannot switch to another one; see [Guest profiles](/reference/machines/provisioning#guest-profiles) |
 
-### machine provision-history
+The command waits for the step, which can take minutes, and exits with 1 if it fails.
 
-List provision run history for a machine.
+## snapshot
 
-```bash
-malbox machine provision-history [machine]
-```
-
-| Argument | Type | Required | Default | Description |
-|----------|------|----------|---------|-------------|
-| `machine` | `string` | No | - | Machine name or ID. If omitted, an interactive fuzzy-select menu is shown. |
-
-### machine snapshot list
-
-List snapshots for a machine.
-
-```bash
-malbox machine snapshot list [machine]
-```
-
-| Argument | Type | Required | Default | Description |
-|----------|------|----------|---------|-------------|
-| `machine` | `string` | No | - | Machine name or ID. If omitted, an interactive fuzzy-select menu is shown. |
-
-### machine snapshot delete
-
-Delete a snapshot and its associated provision runs.
-
-```bash
-malbox machine snapshot delete [machine] [snapshot_name]
-```
-
-| Argument | Type | Required | Default | Description |
-|----------|------|----------|---------|-------------|
-| `machine` | `string` | No | - | Machine name or ID. If omitted, an interactive fuzzy-select menu is shown. |
-| `snapshot_name` | `string` | No | - | Snapshot name. If omitted, an interactive fuzzy-select menu is shown. |
+| Command | Description |
+|---------|-------------|
+| `snapshot list [machine]` | List the snapshots of a machine, or of every machine. Filter with `--platform`. |
+| `snapshot delete [machine] [name]` | Delete a snapshot and the provisioning runs that created it |
 
 ## image
 
-Manage VM images.
+| Command | Description |
+|---------|-------------|
+| `image list` | List registered images |
+| `image show <name>` | Show an image |
+| `image register` | Register an image. See [image register](#image-register). |
+| `image delete <name>` | Delete an image |
 
 ### image register
 
-Register a new VM image.
+Register an image file that is on the daemon's host.
 
 ```bash
 malbox image register --name <name> --platform <platform> --arch <arch> --path <path> [options]
@@ -290,145 +373,418 @@ malbox image register --name <name> --platform <platform> --arch <arch> --path <
 | `--image-format` | `string` | No | - | Image format (for example, `qcow2` or `vmdk`) |
 | `--description` | `string` | No | - | Image description |
 
-### image list
+## plugin
 
-List all registered images.
+Browse the marketplace and manage plugins. The commands ask the daemon, wherever it runs, and changes need the `plugin:manage` permission. With `--local`, they work on this host's plugins directory and [registries](/reference/plugins/loading#registries) instead, without a daemon; with `--offline` as well, they use the registries as last fetched.
 
-```bash
-malbox image list
-```
+| Command | Description |
+|---------|-------------|
+| `plugin browse [query]` | List every plugin of the marketplace, or those matching a query. See [plugin browse](#plugin-browse). |
+| `plugin list` | List installed plugins. Filter with `--type`. `--platform` lists what a task on that platform can use, with the number of snapshots each guest plugin is deployed in. |
+| `plugin show <name>` | Show a plugin. See [plugin show](#plugin-show). |
+| `plugin install <plugin>` | Install a plugin. See [plugin install](#plugin-install). |
+| `plugin update [name]...` | Update plugins. See [plugin update](#plugin-update). |
+| `plugin remove <name>...` | Remove plugins |
+| `plugin operations [id]` | List the daemon's recent installs, updates and removals, or follow one |
+| `plugin registry` | List, refresh and mirror registries. See [plugin registry](#plugin-registry). |
 
-### image get
-
-Get details of a specific image.
-
-```bash
-malbox image get <name>
-```
-
-| Argument | Type | Required | Description |
-|----------|------|----------|-------------|
-| `name` | `string` | Yes | Image name |
-
-### image delete
-
-Delete an image.
+### plugin browse
 
 ```bash
-malbox image delete <name>
+malbox plugin browse
+malbox plugin browse unpack --type host
+malbox plugin browse --updates
 ```
 
-| Argument | Type | Required | Description |
-|----------|------|----------|-------------|
-| `name` | `string` | Yes | Image name |
+A query matches name, description, categories and keywords. For each plugin, the list shows its newest stable release and how it is installed. `unreleased` plugins install from a branch.
+
+| Flag | Description |
+|------|-------------|
+| `--type` `host` \| `guest` | Only this type |
+| `--registry` | Only this registry |
+| `--updates` | Only plugins with a newer release than the installed one |
+| `--not-installed` | Only plugins that are not installed |
+
+### plugin show
+
+Show a plugin's summary, install state, permissions, releases and the plugins it works with. For an installed plugin, it also lists the parameters a task may set with `--param`: name, type, default (as JSON) and description.
+
+```bash
+malbox plugin show guest-exec-checker
+malbox submit sample.elf --param guest-exec-checker.include_process_listing=false
+```
+
+With `--json`, `installed` is the plugin as the daemon loaded it, or `null`, and `marketplace` holds one entry per registry that lists it.
+
+### plugin install
+
+Install a plugin from a registry, directly from a GitHub repository, or from a directory on this host. The daemon installs it and the command shows its progress; stopping the command does not stop the installation. A directory, or any plugin with `--local`, is installed into this host's plugins directory without the daemon.
+
+```bash
+malbox plugin install <plugin> [options]
+```
+
+| Argument / Flag | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `plugin` | `string` | Yes | - | `name`, `name@version`, `owner/repo`, or a local directory path |
+| `--release <VERSION>` | `string` | No | - | Install a specific published release (for example, `1.2.3`) |
+| `--branch <NAME>` | `string` | No | - | Build from source at the latest commit on a branch |
+| `--rev <SHA>` | `string` | No | - | Build from source at a specific commit. Requires the full 40-character commit SHA. |
+| `--source` | - | No | `false` | Force build from source (skip prebuilt asset search) |
+| `--prebuilt` | - | No | `false` | Only use prebuilt assets; error if none available |
+| `--force` | - | No | `false` | Reinstall over an existing installation without prompting |
+| `--pre` | - | No | `false` | Let the latest release be a pre-release (for example, `1.3.0-rc.1`). By default, only stable releases are picked. |
+| `--ignore-api` | - | No | `false` | Install even if the plugin targets a plugin API this Malbox doesn't support |
+| `--registry <NAME>` | `string` | No | - | Registry to look the plugin up in, when several list it. Only for registry plugin names |
+| `--local` | - | No | `false` | Install into this host's plugins directory, without a daemon |
+| `--offline` | - | No | `false` | With `--local`: use the registries as last fetched. Not allowed with `owner/repo` |
+| `--path <DIR>` | `string` | No | - | Subdirectory of the repository holding the plugin. `owner/repo` installs only; the plugin is named after the directory. |
+
+Flag rules:
+
+- `--release`, `--branch`, and `--rev` are mutually exclusive.
+- `--branch` and `--rev` always build from source, so you can't combine them with `--prebuilt`.
+- `--source` and `--prebuilt` are mutually exclusive.
+- Pass the version either as `name@version` or with `--release`, not both.
+- `--path` only applies to `owner/repo`.
+- Installing from `owner/repo` fails when [`allow_direct`](/reference/plugins/loading#settings) is `false`.
+
+A registry install downloads the release's archives and checks each against the SHA-256 and size the registry lists. For a guest plugin, it installs the Linux and Windows binaries the release provides into one directory; the daemon deploys the one matching the snapshot's platform. Yanked releases are never picked, and installing one by version fails with the reason. With [`require_verified_build`](/reference/plugins/loading#settings), releases not built by the shared release workflow are refused.
+
+```bash
+# Install the latest release from the registry
+malbox plugin install yara-scanner
+
+# Pin a specific release
+malbox plugin install yara-scanner@1.2.0
+malbox plugin install yara-scanner --release 1.2.0
+
+# Build from the latest commit on a branch
+malbox plugin install yara-scanner --branch main
+
+# Build from an exact commit
+malbox plugin install yara-scanner --rev 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b
+
+# Install directly from a GitHub repository
+malbox plugin install acme-corp/custom-plugin
+
+# Install a plugin from a subdirectory of a repository
+malbox plugin install acme-corp/plugins --path plugins/custom --branch main
+
+# Pick the registry when several list the plugin
+malbox plugin install yara-scanner --registry official
+
+# Install from a local directory
+malbox plugin install ./my-plugin
+```
+
+For host plugins, `install` also downloads and checks the datasets declared in [`[data.<name>]`](/reference/plugins/manifest#data-%3Cname%3E) and records their hashes in `malbox-pins.json` in the plugin directory. Reinstall the plugin to pick up a new dataset.
+
+For a [WASM plugin](/host-plugins/wasm#capabilities), installing grants the capabilities its manifest declares in [`[capabilities]`](/reference/plugins/manifest#capabilities), without a prompt. `install` shows them in a `Granting capabilities` step, for example `egress: mb-api.abuse.ch:443; secrets: auth_key; sample: no; rate: 30/min`.
+
+#### Release selection and plugin API compatibility
+
+Without a version, `install` picks the newest stable release. Releases whose version has a pre-release suffix (`1.3.0-rc.1`) are skipped unless you pass `--pre`.
+
+Each plugin is built against a plugin API version (`MAJOR.MINOR`), and Malbox only runs plugins whose API it supports. Malbox checks this at two points:
+
+- **Before downloading**: the registry lists the plugin API of each release, and `install` picks the newest release this Malbox supports, skipping newer ones that need a newer Malbox. If no release fits, or the release you asked for with `name@version` doesn't fit, `install` fails and names the newest release and the API it needs.
+- **After fetching**: before the plugin replaces anything in the plugins directory, Malbox reads the plugin API from the binary (or from `[plugin] api` in `plugin.toml` for Python plugins) and checks it. Malbox also checks that a release's tag matches the `version` in its `plugin.toml`. If a check fails, any existing installation stays as it was.
+
+These checks apply to every install source: the registry, GitHub repositories, local directories, prebuilt assets, and source builds. Pass `--ignore-api` to skip the API checks (the release tag check still applies). The daemon still won't load an incompatible plugin.
+
+```bash
+# Allow a pre-release
+malbox plugin install yara-scanner --pre
+
+# Install a plugin built for another plugin API anyway
+malbox plugin install yara-scanner@2.0.0 --ignore-api
+```
+
+#### Install from a local directory
+
+Use a local path to install a plugin you're developing or one you've already built. Malbox treats the argument as a local path when it starts with `/`, `./`, `../`, or `~`.
+
+- The directory must contain a `plugin.toml`. Malbox reads the plugin's canonical name from that manifest, not from the directory name.
+- If Malbox detects a build system in the directory, it builds the plugin in place and installs the result. Otherwise, Malbox copies the directory as an already-built plugin.
+- A WASM plugin directory (one whose manifest sets `[plugin] component`) is copied as is when the component file exists. Otherwise Malbox builds it with Cargo for `wasm32-wasip2`.
+- `--release`, `--branch`, `--rev`, `--source`, `--prebuilt`, and `--pre` don't apply to local paths. Malbox rejects the command if you pass any of them.
+
+#### Reinstalling
+
+If the plugin is already installed, `install` asks you to confirm the reinstall. Without a terminal it exits with code 2 unless you pass `--force` or `-y`. With `--local` and without a terminal, it leaves the installed plugin as it is.
+
+```bash
+# Reinstall without prompting
+malbox plugin install yara-scanner --force
+```
+
+### plugin update
+
+Update an installed plugin, or update everything. What counts as an update depends on how you installed the plugin:
+
+| Installed from | Update behavior |
+| --- | --- |
+| A release (default, `name@version`, or `--release`) | Installs the newest stable release this Malbox supports, if it's newer. With `--pre`, pre-releases count too. |
+| `--branch` | Rebuilds if the branch has new commits since the last install |
+| `--rev` | Stays on the pinned commit. Only `--force` (or confirming the reinstall prompt) rebuilds it. |
+| A directory | Skipped. Run `malbox plugin install <path>` again to pick up changes. |
+
+```bash
+malbox plugin update [name]... [options]
+```
+
+| Argument / Flag | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `name` | `string` | No | - | Plugins to update. If omitted, all plugins from a registry are updated; the command names the ones it skips. |
+| `--force` | - | No | `false` | Reinstall even if already up to date, without prompting |
+| `--pre` | - | No | `false` | Let release-pinned plugins move to a pre-release |
+| `--ignore-api` | - | No | `false` | Update even to a release that targets a plugin API this Malbox doesn't support |
+| `--local` | - | No | `false` | Update this host's plugins directory, without a daemon |
+| `--offline` | - | No | `false` | With `--local`: use the registries as last fetched |
+
+A plugin installed from a registry is updated from the same registry. Updates run the same plugin API and release checks as [`install`](#release-selection-and-plugin-api-compatibility). A failed check leaves the installed version in place.
+
+When you update a single plugin with `--local` and it's already up to date, `update` offers to reinstall it. For a plugin pinned with `--rev`, the prompt offers to rebuild the same commit. The prompt defaults to No, and non-interactive runs skip the reinstall unless you pass `--force` or `-y`. When you update all plugins, Malbox doesn't prompt and reports up-to-date plugins as such.
+
+An update installs the capabilities the new version of a [WASM plugin](/host-plugins/wasm#capabilities) declares. When they differ from the installed version's, `update` prints the new grants under the plugin's line, or `capabilities removed`.
+
+```bash
+# Update every installed plugin
+malbox plugin update
+
+# Update one plugin, reinstalling without a prompt if it's already current
+malbox plugin update yara-scanner -y
+```
+
+### plugin registry
+
+| Command | Description |
+|---------|-------------|
+| `plugin registry list` | List the configured registries as last fetched, and why any did not load |
+| `plugin registry refresh [name]` | Fetch the git registries now. `--reset` accepts a registry whose branch no longer contains the revision fetched before (see [rollback protection](/reference/plugins/loading#fetching-and-rollback-protection)). Exits with 1 if one fails. |
+| `plugin registry mirror <dir>` | Download the archives of the newest release, and of the newest stable release when that is older, of every plugin into `dir` on this host, named by SHA-256, for use as [`asset_mirror`](/reference/plugins/loading#settings). `--all-versions` mirrors every release. |
+
+## recipe
+
+Name a recipe by its name or ID. `--steps` takes a JSON or YAML file; `-` reads stdin.
+
+| Command | Description |
+|---------|-------------|
+| `recipe list` | List the recipes you can see. Filter with one of `--scope`, `--author` and `--tag`. |
+| `recipe show <recipe>` | Show a recipe and its steps |
+| `recipe create --name <name> --steps <file>` | Create a recipe. Set `--description`, `--scope` (default `personal`) and `--tags`. |
+| `recipe update <recipe>` | Change the given fields |
+| `recipe delete <recipe>` | Delete a recipe |
+
+## transform
+
+Name a transform by its transform ID. `--content` takes a file; `-` reads stdin.
+
+| Command | Description |
+|---------|-------------|
+| `transform list` | List custom transforms |
+| `transform show <id>` | Show a transform and its source |
+| `transform create <id>` | Create a transform from `--name`, `--category`, `--kind` and `--content` |
+| `transform update <id>` | Change the given fields |
+| `transform enable <id>` | Let the web UI load it |
+| `transform disable <id>` | Stop the web UI from loading it |
+| `transform delete <id>` | Delete a transform |
+
+## identify
+
+Test and edit [file type identification](/reference/results/identification). Changes need the `identify:manage` permission.
+
+| Command | Description |
+|---------|-------------|
+| `identify status` | Show what is loaded and whether the last reload worked |
+| `identify test <file>` | Show which type a file is identified as, and why. `--hash` tests a stored sample and `--with` also applies unsaved files. |
+| `identify types [filter]` | List the known artifact types |
+| `identify sources` | List the rule and magic files |
+| `identify show <file>` | Print a rule or magic file. `--stock` prints the built-in one. |
+| `identify validate <file>...` | Check `.yar`, `.yara` and `.magic` files without saving them |
+| `identify put <file>` | Save a file under its name on the daemon and load it |
+| `identify delete <file>` | Delete a file |
+| `identify config` | Print the settings as JSON. `--set` replaces them. |
+| `identify stock` | Print the built-in tables as JSON |
 
 ## auth
 
-### auth whoami
+Commands marked with (password) ask for your password: the daemon does not let an API key manage passwords, keys or sessions. They sign in, do their work and sign out again. Pass `--username` when the CLI has no key yet.
 
-Show the username, optional display name, roles and credential the CLI authenticates with. The output also reports when a password change is required. This command uses the same [token selection](#authentication) as other API commands; it does not sign you in or change the saved key.
+| Command | Description |
+|---------|-------------|
+| `auth login` | Check an API key and save it. `--url` also switches to that daemon. |
+| `auth logout` | Forget the saved key. If the daemon was remote, the CLI goes back to the local one. |
+| `auth whoami` | Show the account, its roles and permissions, and the credential in use |
+| `auth password` | Change your password (password) |
+| `auth sessions` | List your web sessions (password) |
+| `auth end-session <id>` | End one of them (password) |
+| `auth register <username>` | Request an account |
+
+## key
+
+Manage your [API keys](/authentication/api-keys). These commands ask for your password.
 
 ```bash
-malbox auth whoami
+malbox key create ci --permissions task:read,task:create --expires-in-days 90
+malbox key list
+malbox key revoke ci
 ```
+
+`key create` prints the token on stdout, once.
 
 ## user
 
 Administer accounts. These commands need the `user:manage` permission. See [Roles and permissions](/reference/configuration/auth#roles-and-permissions).
 
-### user list
-
-List users with their roles and state.
-
-```bash
-malbox user list
-```
+| Command | Description |
+|---------|-------------|
+| `user list` | List accounts with their roles and state |
+| `user show <username>` | Show an account |
+| `user create <username> --role <role>` | Create an account. See [user create](#user-create). |
+| `user update <username>` | Replace the roles with `--role`, or the name with `--display-name` |
+| `user disable <username>` | Disable an account. Its sessions end and its API keys stop working. |
+| `user enable <username>` | Re-enable a disabled account |
+| `user reset-password <username>` | Set a temporary password. See [user reset-password](#user-reset-password). |
+| `user end-sessions <username>` | End every web session of an account |
+| `user keys <username>` | List an account's API keys |
+| `user revoke-key <username> <key>` | Revoke one of them |
+| `user roles` | List what each role may do |
+| `user requests` | List account requests |
+| `user approve <username> --role <role>` | Approve a request |
+| `user reject <username>` | Reject a request |
 
 ### user create
 
-Create a user. The command prompts for the password twice; use 12 to 128 characters. Give the temporary password to the user securely. They must sign in to the web UI and change it before continuing.
+The command prompts for a temporary password twice; use 12 to 128 characters. Give it to the user securely. They must sign in to the web UI and change it before continuing. A login name has 2 to 32 lowercase letters, digits, `.`, `_` or `-`, starting with a letter or digit. Roles are `viewer`, `submitter`, `analyst`, `operator` and `admin`; separate several with commas.
 
 ```bash
-malbox user create <username> --role <role> [--role <role>...] [--display-name <name>]
-```
-
-| Argument / Flag | Type | Required | Description |
-|-----------------|------|----------|-------------|
-| `username` | `string` | Yes | Login name: 2 to 32 lowercase letters, digits, `.`, `_` or `-`, starting with a letter or digit |
-| `--role` | `viewer` \| `submitter` \| `analyst` \| `operator` \| `admin` | Yes | Role to grant (repeatable) |
-| `--display-name` | `string` | No | Name shown in the web UI |
-
-### user set-roles
-
-Replace a user's roles.
-
-```bash
-malbox user set-roles <username> --role <role> [--role <role>...]
-```
-
-### user disable
-
-Disable a user. Their sessions end and their API keys stop working.
-
-```bash
-malbox user disable <username>
-```
-
-### user enable
-
-Re-enable a disabled user.
-
-```bash
-malbox user enable <username>
+malbox user create alice --role analyst --display-name "Alice A."
 ```
 
 ### user reset-password
 
-Set a new password for a user. The command prompts for it twice. The user's sessions end, their API keys are revoked, and they must change the password at the next login.
+The command prompts for the password twice. The user's sessions end, their API keys are revoked, and they must change the password at the next login.
+
+## audit
+
+Read the audit log, newest entries first. Requires `audit:read`. `--actor` filters by username and `--action` by the start of the action, such as `plugin.`.
 
 ```bash
-malbox user reset-password <username>
+malbox audit --action plugin. -n 10
 ```
 
-## plugin
+## status
 
-View analysis plugins registered with the running daemon. To install, update, or remove plugins on the host, use [`malbox daemon plugin`](/reference/cli/malbox-daemon#plugin).
-
-### plugin list
-
-List registered plugins.
+Show whether the daemon answers, which account you use, and the state of its tasks, machines, plugins and search index. Exits with 5 if no daemon answers.
 
 ```bash
-malbox plugin list [options]
+malbox status
 ```
 
-| Flag | Type | Required | Default | Description |
-|------|------|----------|---------|-------------|
-| `--type` | `string` | No | - | Filter by plugin type (for example, `guest` or `host`) |
+## api
 
-### plugin info
-
-Show a plugin and the parameters a task may set for it with `--param`: name, type, default (as JSON) and description. `--format json` prints the plugin as JSON.
+Send any [API](/reference/api/overview) request with the CLI's credential. The method defaults to `GET`, or `POST` with a body.
 
 ```bash
-malbox plugin info <NAME>
+malbox api /v1/tasks/count
+malbox api PATCH /v1/tasks/7 --data '{"visibility":"instance"}'
+malbox api '/v1/events?task_id=7'
 ```
+
+`--input` reads the body from a file, or from stdin with `-`.
+
+## dev
+
+Develop plugins and [connectors](/plugin-guides/creating-a-connector), and maintain a plugin registry. These commands run on this host and need no daemon.
+
+### dev package
+
+Build a plugin and pack it into release archives, one per target, plus a release draft. This is the command plugin authors, CI and source installs use. It doesn't read the daemon configuration.
 
 ```bash
-malbox plugin info guest-exec-checker
-malbox task submit sample.elf --param guest-exec-checker.include_process_listing=false
+malbox dev package [path] [options]
 ```
 
-## connector
+| Argument / Flag | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `path` | `path` | No | `.` | Plugin source directory, with its `plugin.toml` |
+| `--out <DIR>` | `path` | No | `dist` | Directory the archives and the release draft are written to |
+| `--target <TARGET>` | `any` \| `linux-x64` \| `windows-x64` | No | all of the plugin's targets | Package only this target. Repeat for several. |
+| `--artifact <TARGET=FILE>` | `string` | No | - | Package an already-built binary or WASM component for a target instead of building it. Repeatable. |
+| `--cpp-sdk <TARGET=DIR>` | `string` | No | - | Installed Malbox C++ SDK to build a CMake plugin against. Required for C++ guest targets. Repeatable. |
+| `--commit <SHA>` | `string` | No | `HEAD` of `path` | Source commit recorded in the release draft |
+| `--expect-tag <TAG>` | `string` | No | - | Fail unless the tag is `v<version>` or `<name>-v<version>` for the manifest's version |
+| `--list-targets` | - | No | `false` | Print the plugin's name, version, kind and targets without building |
 
-Develop [connectors](/plugin-guides/creating-a-connector) locally.
+The targets follow the plugin kind: WASM and Python plugins produce one `any` archive, Rust and C++ host plugins `linux-x64`, and guest plugins `linux-x64` and `windows-x64` (or the [`[build] platforms`](/reference/plugins/manifest#build) they declare). Archives are named `<name>-<version>-<target>.tar.gz` and are byte-for-byte reproducible from the same files. Each archive is checked like [`dev verify`](#dev-verify) before it's written. The draft, `<name>-<version>.release.json`, holds the version, plugin API, commit, runtime and each archive's SHA-256 and size; [`dev registry add-release`](#dev-registry) turns it into a registry entry.
 
-### connector test
+```bash
+malbox dev package ./yara-scanner --out dist
+# dist/yara-scanner-1.2.0-linux-x64.tar.gz
+# dist/yara-scanner-1.2.0-windows-x64.tar.gz
+# dist/yara-scanner-1.2.0.release.json
+```
+
+Python requirements that carry `--hash=` entries are installed with hash checking.
+
+#### Release workflow
+
+Plugin repositories on GitHub can publish releases with the shared workflow `MalboxSandbox/malbox/.github/workflows/plugin-release.yml`. Call it from a tag-triggered workflow with `tag` (and `plugin-path` for a plugin in a subdirectory). It runs `malbox dev package --expect-tag`, attests the archives' build provenance, and creates a GitHub release with the archives and the draft. With the `registry-token` secret, it asks the registry to publish the release; the registry verifies the attestation and opens a pull request adding the release file.
+
+```yaml
+on:
+  push:
+    tags: ['v*']
+jobs:
+  release:
+    permissions: { contents: write, id-token: write, attestations: write }
+    uses: MalboxSandbox/malbox/.github/workflows/plugin-release.yml@dev
+    with:
+      tag: ${{ github.ref_name }}
+```
+
+### dev verify
+
+Check a plugin directory or a release tarball against this Malbox without installing it. Plugin authors run it before publishing, and the plugin registry's CI runs it on every release asset.
+
+```bash
+malbox dev verify <path>
+```
+
+| Argument / Flag | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `path` | `path` | Yes | - | A plugin directory, or a release archive named `<plugin>-<version>-<target>.tar.gz` |
+
+`verify` checks that:
+
+- `plugin.toml` is valid.
+- The plugin API can be determined and this Malbox supports it. `verify` reads the API from the binary built with the plugin SDK, or from `[plugin] api` for Python plugins and for binaries without an embedded API (such as `quiet` builds).
+- For an archive, the file name matches the `name` and `version` in `plugin.toml`, and the target is `any`, `linux-x64` or `windows-x64`.
+
+The command exits with a non-zero status if it finds any problem. With the global `--format json` flag, it prints:
+
+```json
+{
+  "name": "yara-scanner",
+  "version": "1.2.0",
+  "type": "guest",
+  "api": "3.0",
+  "api_source": "binary",
+  "compatible": true,
+  "problems": []
+}
+```
+
+`api_source` is `binary` when the API came from the plugin binary and `manifest` when it came from `plugin.toml`. Fields that couldn't be determined are `null`.
+
+### dev connector
 
 Run a connector once through the daemon's WASM runtime, without a daemon. The trigger comes from the manifest's `[connector]` table; pass its flag. The key/value store is in memory, so every run starts with an empty cache.
 
 ```bash
-malbox connector test <DIR> [options]
+malbox dev connector <DIR> [options]
 ```
 
 | Flag | Type | Required | Default | Description |
@@ -447,6 +803,13 @@ malbox connector test <DIR> [options]
 | `--timeout` | `integer` | No | `[routing] timeout`, else `60` | Seconds one run may take |
 
 It prints the report as JSON, `ok: nothing to report`, `deferred: run again in <n>s with --state '<state>'`, `ok: sample of <n> bytes, sha256 <hex>`, or an indicator connector's answers as JSON, after a line per emitted artifact. The CLI converts each `--indicator` value to its canonical form before passing it to the connector, as the daemon does. With `--format json` it prints one object with `outcome` (`report`, `nothing`, `deferred`, `sample` or `answers`). An `answers` outcome lists the connector's answers in its `answers` field. A failed run exits non-zero with `transient: ...`, `failed: ...`, `timed out after <n>s`, or `violation: ...`.
+
+### dev registry
+
+| Command | Description |
+|---------|-------------|
+| `dev registry check <dir> [--base <REV>] [--download]` | Check a registry repository. `--base` fails if a published release file was changed or removed since that git revision (setting `yanked` is allowed). `--download` downloads and verifies the release archives, only those added since `--base` when given. Exits with 1 on any problem. |
+| `dev registry add-release <dir> --draft <FILE> --url-base <URL> [--provenance <P>]` | Add a release from a draft written by [`dev package`](#dev-package). Archive URLs are `<URL>/<file>`. `--provenance` is `malbox-release-workflow` or `none` (default). Prints the new file's `path` and `sensitive_change`, which is `true` for a plugin's first release or when its capabilities changed. |
 
 ## completion
 
@@ -488,7 +851,7 @@ url = "http://127.0.0.1:8080"
 | `url` | `http://127.0.0.1:8080` | Base URL of the daemon API |
 | `token_file` | `~/.config/malbox/secrets/cli-token` | File holding the [API key](#authentication) to send. A leading `~/` expands to your home directory; a relative path is resolved against `~/.config/malbox`. Not read when `--api-url` is given. |
 
-This file is created automatically by [`malbox daemon config init`](/reference/cli/malbox-daemon#config-init).
+[`malbox daemon config init`](/reference/cli/malbox-daemon#config-init) creates this file, and [`malbox auth login`](#auth) sets both fields.
 
 ## Environment variables
 

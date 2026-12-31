@@ -132,7 +132,7 @@ To run files within an archive instead of the archive itself, give them an [arti
 }
 ```
 
-`malbox task submit --pick '*.exe'` and **Only run files matching** in the web UI add these two rules. When some rule has `detonate = "submission"`:
+`malbox submit --pick '*.exe'` and **Only run files matching** in the web UI add these two rules. When some rule has `detonate = "submission"`:
 
 - The submitted sample itself is not detonated, and archives do not pass their detonation on to their members.
 - Each artifact whose rule says `submission` receives a detonation job, with priority over other candidates in the [detonation budget](#detonation-budget). [Recursion prevention](#recursion-prevention) does not block it. If it has neither a matching detonation profile nor an explicit machine, its job fails because no machine can serve it.

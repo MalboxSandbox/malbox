@@ -124,7 +124,7 @@ Every task has an owner (the user who submitted it) and a visibility:
 - Searching sample-level indicators, labels and TTPs requires effective `task:all`, because those values combine analyses across the instance. Without it, use the **Findings** tab to search visible tasks.
 - Tasks created before accounts existed have no owner and are `instance`. They cannot be made private.
 
-Set the visibility when you submit (`visibility` form field or JSON key, or `malbox task submit --visibility`), and change it later with `PATCH /v1/tasks/{id}` or **Visibility** in the run menu on the sample page.
+Set the visibility when you submit (`visibility` form field or JSON key, or `malbox submit --visibility`), and change it later with `PATCH /v1/tasks/{id}` or **Visibility** in the run menu on the sample page.
 
 ## Recipe ownership
 
@@ -171,7 +171,7 @@ Send the token in `Authorization: Bearer <token>`. For example, with your key in
 curl -H "Authorization: Bearer $MALBOX_TOKEN" http://127.0.0.1:8080/v1/auth/me
 ```
 
-The response identifies the account, the credential (`api_key`) and the key's effective `permissions`. To inspect the account and roles from the CLI, run [`malbox auth whoami`](/reference/cli/malbox#auth-whoami).
+The response identifies the account, the credential (`api_key`) and the key's effective `permissions`. To inspect the account and roles from the CLI, run [`malbox auth whoami`](/reference/cli/malbox#auth).
 
 - A key never holds more than its owner: its effective permissions are the intersection of its restrictions and your current roles. Removing a role removes those permissions from existing keys too.
 - A key without `task:all` sees only your tasks and instance-visible tasks, even if your account has the `admin` role.

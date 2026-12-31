@@ -384,8 +384,8 @@ The daemon starts a full reindex on its own when:
 You can also queue one by hand:
 
 ```bash
-malbox daemon search reindex
-malbox daemon search status
+malbox index rebuild
+malbox index status
 ```
 
-or with `POST /v1/search/reindex`. While a reindex runs, `state` is `reindexing` and searches may return incomplete results. See [`malbox daemon search`](/reference/cli/malbox-daemon#search).
+or with `POST /v1/search/reindex`. While a reindex runs, `state` is `reindexing` and searches may return incomplete results. See [`malbox index`](/reference/cli/malbox#index).
