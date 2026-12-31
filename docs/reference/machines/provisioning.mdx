@@ -53,7 +53,7 @@ For providers with snapshot support, a step follows this sequence:
 6. After success, stop the machine and, if requested, create and activate a snapshot, which records the guest profile. VM provisioning snapshots are disk-only, so restoring one starts with a fresh boot.
 7. Record the outcome and return the machine to `ready`.
 
-A failed provisioning attempt is recorded as failed; it does not create the requested snapshot. Returning to `ready` is not a success signal. The failure path does not guarantee that the guest was stopped or its changes rolled back; the next step restores its selected starting snapshot. Providers without snapshot support skip restoration and snapshot creation.
+A failed provisioning attempt is recorded as failed; it does not create the requested snapshot. Returning to `ready` is not a success signal. After a failure, the machine is restored to its active snapshot, or to its newest when none is active, which discards what the step changed. If that fails, the machine becomes `failed` and takes no tasks until the daemon restores it on its next start. Providers without snapshot support skip restoration and snapshot creation.
 
 ### Multi-step provisioning
 
@@ -158,7 +158,7 @@ Paths below are relative to `back-end/configuration/infrastructure/ansible/playb
 |----------|---------|
 | `windows/windows.yml` | Prepare `C:\Tools` during a Packer image build. |
 | `windows/configure-autologin.yml` | Create the profile's sandbox account and configure an interactive desktop session. |
-| `windows/deploy-guest-plugin.yml` | Create the profile's directories, copy the configured plugins to their `dest`, open each plugin's port in the firewall for its executable, register a scheduled task per plugin for the profile's user at logon, and start it. |
+| `windows/deploy-guest-plugin.yml` | Make Windows read the hardware clock as UTC, as the libvirt provider's domains keep it. Turn off Fast Startup so detonations boot a fresh kernel. Keep OneDrive from running, because it would hold every detonation open until its timeout. Then create the profile's directories, copy the configured plugins to their `dest`, open each plugin's port in the firewall for its executable, register a scheduled task per plugin for the profile's user at logon, and start it. |
 | `linux/base.yml` | Base Linux configuration used by Packer. |
 | `linux/deploy-guest-plugin-container.yml` | Create the profile's user and directories, copy the configured plugins to their `dest`, and write a startup script per plugin at its `autostart` path for container startup. |
 
