@@ -203,7 +203,7 @@
 		>
 			{#if known}
 				{#if known.verdict && known.verdict !== 'unknown'}
-					<VerdictBadge classification={known.verdict} size="sm" />
+					<VerdictBadge classification={known.verdict} size="sm" incomplete={known.incomplete} />
 				{/if}
 				{#if known.lastRun}
 					<span><ClockIcon />{splitDateTime(known.lastRun).date}</span>

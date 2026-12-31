@@ -53,6 +53,12 @@ export interface Task {
 	sample?: Sample & { id: number };
 }
 
+/** One task (`GET /v1/tasks/{id}`). */
+export interface TaskDetail extends Task {
+	/** What the results are missing; `partial` is whether there is any. */
+	gaps: TaskGap[];
+}
+
 export interface PaginatedTasks {
 	items: Task[];
 	next_cursor: string | null;
@@ -95,7 +101,139 @@ export type AnalysisStage =
 	| 'post'
 	| 'review'
 	| 'final';
-export type JobErrorClass = 'recoverable' | 'nonrecoverable' | 'timeout' | 'machine_lost';
+
+// --- Outcomes (mirror malbox_database::outcome, malbox_plugin_core::report
+// --- and malbox_scheduler::gaps); in words in `lib/jobs/outcomes.ts`
+
+/** Why a job failed. */
+export type ErrorCode =
+	| 'plugin_error'
+	| 'configuration'
+	| 'invalid_input'
+	| 'unsupported_input'
+	| 'tool_failed'
+	| 'tool_timeout'
+	| 'resource_limit'
+	| 'unavailable'
+	| 'timeout'
+	| 'plugin_crashed'
+	| 'plugin_not_ready'
+	| 'plugin_missing'
+	| 'plugin_incompatible'
+	| 'protocol_violation'
+	| 'invalid_report'
+	| 'params_changed'
+	| 'no_machine'
+	| 'machine_unavailable'
+	| 'no_profile'
+	| 'snapshot_invalid'
+	| 'machine_lost'
+	| 'launch_failed'
+	| 'interrupted'
+	| 'internal';
+/** Why a job was closed without running. */
+export type SkipReason =
+	| 'dropped_by_plugin'
+	| 'members_detonated'
+	| 'detonation_budget'
+	| 'not_enough_time'
+	| 'task_incomplete'
+	| 'no_indicators';
+/** What canceled an artifact or a job. */
+export type CancelCause =
+	| 'user'
+	| 'task_canceled'
+	| 'parent_canceled'
+	| 'task_deadline'
+	| 'artifact_deadline';
+/** Why an artifact was kept without being analysed, or not stored. */
+export type DropReason =
+	| 'too_large'
+	| 'max_depth'
+	| 'max_artifacts'
+	| 'max_total_bytes'
+	| 'discarded';
+/** What a completed job's results are missing. */
+export type GapCode =
+	| 'time_limit'
+	| 'event_limit'
+	| 'events_lost'
+	| 'file_limit'
+	| 'size_limit'
+	| 'tool_failed'
+	| 'stopped_early'
+	| 'monitor_failed'
+	| 'monitor_silent'
+	| 'plugin_failed'
+	| 'capture_failed'
+	| 'log_limit'
+	| 'unknown';
+/** Why a detonation stopped observing the sample. */
+export type StopReason =
+	| 'timeout'
+	| 'sample_exited'
+	| 'rule'
+	| 'runner_ended'
+	| 'launch_failed'
+	| 'reboot_failed'
+	| 'canceled'
+	| 'failed';
+
+interface GapDetails {
+	/** What is missing, for the user. */
+	message: string;
+	/** How many items are affected. */
+	count?: number;
+	/** The setting or plugin parameter that raises the limit. */
+	setting?: string;
+	/** Id of the `Report.sources` entry it concerns. */
+	source?: string;
+	/** Id of the report section the data is missing from. */
+	section?: string;
+}
+
+/** Something a completed job's results are missing. */
+export interface JobGap extends GapDetails {
+	/** Plugin whose results are incomplete: a detonation runs several. */
+	plugin: string;
+	code: GapCode;
+}
+
+/** One thing missing from a task's results; `kind` names the vocabulary of `code`. */
+export type TaskGap = GapDetails & {
+	plugin?: string;
+	/** The artifact concerned, when it is a single one. */
+	artifact_id?: number;
+	/** The job concerned, when it is a single one. */
+	job_id?: number;
+} & (
+		| { kind: 'gap'; code: GapCode }
+		| { kind: 'job_failed'; code: ErrorCode }
+		| { kind: 'job_skipped'; code: SkipReason }
+		| { kind: 'artifact_dropped'; code: DropReason }
+		| { kind: 'canceled'; code: CancelCause }
+	);
+
+/** How a detonation's observation ended: a fact about the run, not a gap. */
+export interface DetonationEnd {
+	reason: StopReason;
+	/** 0 when the sample never started. */
+	observed_secs: number;
+	window_secs: number;
+	/** Whether a process of the sample was still running at the end; null when not known. */
+	sample_running: boolean | null;
+}
+
+/** How a job ended. */
+export interface JobOutcome {
+	error_code: ErrorCode | null;
+	skip_reason: SkipReason | null;
+	canceled_by: CancelCause | null;
+	error_message: string | null;
+	gaps: JobGap[];
+	/** Null for a job that is not a detonation, or has not ended. */
+	detonation_end: DetonationEnd | null;
+}
 
 export interface TaskArtifact {
 	id: number;
@@ -107,11 +245,11 @@ export interface TaskArtifact {
 	artifact_type: string;
 	mime: string;
 	state: ArtifactState;
-	drop_reason: string | null;
+	drop_reason: DropReason | null;
 	/** Index of the `params.artifact_rules` entry that decided the artifact. */
 	artifact_rule: number | null;
 	priority: number;
-	canceled_by: string | null;
+	canceled_by: CancelCause | null;
 	promoted_task_id: number | null;
 	name: string;
 	relation: ArtifactRelation;
@@ -130,7 +268,7 @@ export interface ArtifactEdge {
 	source_plugin: string | null;
 }
 
-export interface TaskJob {
+export interface TaskJob extends JobOutcome {
 	id: number;
 	artifact_id: number;
 	kind: JobKind;
@@ -140,8 +278,6 @@ export interface TaskJob {
 	attempts: number;
 	max_attempts: number;
 	reruns: number;
-	error_class: JobErrorClass | null;
-	error_message: string | null;
 	cached_from_job_id: number | null;
 	machine_id: number | null;
 	started_on: string | null;
@@ -180,6 +316,8 @@ export interface TaskTree {
 	artifacts: TaskArtifact[];
 	edges: ArtifactEdge[];
 	jobs: TaskJob[];
+	/** What the results are missing; empty when the analysis is complete. */
+	gaps: TaskGap[];
 }
 
 // --- Live events (GET /v1/events; mirrors malbox_scheduler::LiveEvent and
@@ -196,11 +334,11 @@ export interface ArtifactLiveEvent {
 	task_id: number;
 	artifact_id: number;
 	state: ArtifactState;
-	drop_reason: string | null;
-	canceled_by: string | null;
+	drop_reason: DropReason | null;
+	canceled_by: CancelCause | null;
 }
 
-export interface JobLiveEvent {
+export interface JobLiveEvent extends JobOutcome {
 	kind: 'job';
 	task_id: number;
 	job_id: number;
@@ -208,7 +346,6 @@ export interface JobLiveEvent {
 	plugin: string;
 	state: JobState;
 	attempt: number;
-	error_class: JobErrorClass | null;
 }
 
 export interface ProgressLiveEvent {

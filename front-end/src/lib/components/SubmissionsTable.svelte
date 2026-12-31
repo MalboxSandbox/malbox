@@ -6,6 +6,7 @@
 		isTerminalStatus,
 		truncateMiddle
 	} from '#lib/api/format.ts';
+	import IncompleteBadge from '#lib/components/ui/IncompleteBadge.svelte';
 	import PlatformLabel from '#lib/components/ui/PlatformLabel.svelte';
 	import { contextmenu } from '#lib/actions/contextmenu.ts';
 
@@ -26,7 +27,7 @@
 
 <div class="overflow-hidden rounded-xl bg-[var(--color-bg-secondary)]">
 	<div
-		class="grid grid-cols-[180px_1fr_120px_140px_200px_150px] gap-4 border-b border-[var(--color-border)] px-8 py-4"
+		class="grid grid-cols-[180px_1fr_200px_140px_160px_150px] gap-4 border-b border-[var(--color-border)] px-8 py-4"
 	>
 		<div class="text-sm font-medium text-[var(--color-text-secondary)]">Date</div>
 		<div class="text-sm font-medium text-[var(--color-text-secondary)]">Target</div>
@@ -44,7 +45,7 @@
 		{#each tasks as task (task.id)}
 			{@const dt = splitDateTime(task.created_on)}
 			<div
-				class="grid grid-cols-[180px_1fr_120px_140px_200px_150px] items-center gap-4 border-b border-[var(--color-border)] px-8 py-3 transition-colors last:border-b-0 hover:bg-[var(--color-bg-tertiary)]"
+				class="grid grid-cols-[180px_1fr_200px_140px_160px_150px] items-center gap-4 border-b border-[var(--color-border)] px-8 py-3 transition-colors last:border-b-0 hover:bg-[var(--color-bg-tertiary)]"
 				use:contextmenu={{
 					type: 'task',
 					value: task.target,
@@ -60,7 +61,7 @@
 					{truncateMiddle(task.target)}
 				</div>
 
-				<div class="flex items-center">
+				<div class="flex flex-wrap items-center gap-1.5">
 					<span
 						class="whitespace-nowrap rounded px-3 py-1 text-xs font-medium {statusClasses(
 							task.status
@@ -68,6 +69,7 @@
 					>
 						{taskStatusLabel(task.status)}
 					</span>
+					{#if task.partial}<IncompleteBadge />{/if}
 				</div>
 
 				<div class="text-sm text-[var(--color-text-primary)]">

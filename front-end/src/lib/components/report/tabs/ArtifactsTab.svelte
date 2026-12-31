@@ -37,6 +37,8 @@
 		loading: boolean;
 		error: string | null;
 		runOpen: boolean;
+		/** Files some of whose analysis is missing. */
+		incomplete: ReadonlySet<number>;
 		/** Live completion (0–1) of a file still under analysis. */
 		progress: (id: number) => number | null;
 		artifactHref: (id: number) => string;
@@ -55,6 +57,7 @@
 		loading,
 		error,
 		runOpen,
+		incomplete,
 		progress,
 		artifactHref,
 		listHref,
@@ -174,6 +177,7 @@
 	function status(v: ArtifactView): string | null {
 		if (v.verdict?.classification) return null;
 		if (v.state === 'dropped') return 'Not analysed';
+		if (v.state === 'canceled') return 'Canceled';
 		if (v.state === 'running') {
 			const p = progress(v.id);
 			return p !== null ? `Analysing ${Math.round(p * 100)}%` : 'Analysing';
@@ -396,6 +400,7 @@
 											<VerdictPill
 												classification={v.verdict.classification}
 												score={v.verdict.score ?? null}
+												incomplete={incomplete.has(v.id)}
 											/>
 										{:else if st}
 											{st}
@@ -419,6 +424,7 @@
 								highlights={highlights.get(selected.id)}
 								dimensions={dims.get(selected.id) ?? null}
 								status={status(selected)}
+								incomplete={incomplete.has(selected.id)}
 								reportHref={reportHref(selected)}
 								closeHref={listHref}
 								siblings={k === 'image' ? siblings : null}

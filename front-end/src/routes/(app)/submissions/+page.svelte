@@ -6,7 +6,8 @@
 <script lang="ts">
 	import SubmissionsTable from '#lib/components/SubmissionsTable.svelte';
 	import FiltersModal from '#lib/components/FiltersModal.svelte';
-	import { goto } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
+	import { refreshOnEvents } from '#lib/api/events.ts';
 	import {
 		activeFilterCount,
 		submissionFiltersQuery,
@@ -22,6 +23,9 @@
 	let { data }: Props = $props();
 
 	let showFilters = $state(false);
+
+	// Status changes update the listed runs, and whether each is complete.
+	$effect(() => refreshOnEvents({}, () => invalidate('malbox:tasks')));
 
 	const tabs: { label: string; statuses: TaskStatus[] }[] = [
 		{ label: 'All', statuses: [] },

@@ -1,11 +1,5 @@
-import type {
-	AnalysisStage,
-	JobErrorClass,
-	JobKind,
-	JobState,
-	TaskJob,
-	TaskTree
-} from '#lib/api/types.ts';
+import type { AnalysisStage, JobKind, JobState, TaskJob, TaskTree } from '#lib/api/types.ts';
+import { jobNote } from './outcomes.ts';
 
 /** One analysis job of a run, flattened for the Jobs list. */
 export interface JobView {
@@ -19,8 +13,8 @@ export interface JobView {
 	targetId: number;
 	attempts: number;
 	maxAttempts: number;
-	errorClass: JobErrorClass | null;
-	error: string | null;
+	/** Why it did not finish, or what its results are missing; null when there is nothing to say. */
+	note: string | null;
 	/** Wall time from start to finish; null until both are known. */
 	durationMs: number | null;
 	machineId: number | null;
@@ -48,13 +42,6 @@ export const JOB_STATE_LABEL: Record<JobState, string> = {
 	cached: 'Cached',
 	skipped: 'Skipped',
 	canceled: 'Canceled'
-};
-
-export const JOB_ERROR_LABEL: Record<JobErrorClass, string> = {
-	recoverable: 'Error',
-	nonrecoverable: 'Error',
-	timeout: 'Timed out',
-	machine_lost: 'Machine lost'
 };
 
 // Failures first, then work still in flight, then finished jobs.
@@ -104,8 +91,7 @@ export function taskJobViews(tree: TaskTree): JobView[] {
 			targetId: j.artifact_id,
 			attempts: j.attempts,
 			maxAttempts: j.max_attempts,
-			errorClass: j.error_class,
-			error: j.error_message,
+			note: jobNote(j),
 			durationMs: duration(j),
 			machineId: j.machine_id,
 			logCount: j.log_count

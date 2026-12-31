@@ -59,8 +59,12 @@ function job(id: number, artifactId: number, analyzer: string): TaskJob {
 		max_attempts: 3,
 		log_count: 0,
 		reruns: 0,
-		error_class: null,
+		error_code: null,
+		skip_reason: null,
+		canceled_by: null,
 		error_message: null,
+		gaps: [],
+		detonation_end: null,
 		cached_from_job_id: null,
 		machine_id: null,
 		started_on: null,
@@ -70,7 +74,15 @@ function job(id: number, artifactId: number, analyzer: string): TaskJob {
 }
 
 function tree(partial: Partial<TaskTree>): TaskTree {
-	return { task_id: 1, root_artifact_id: 1, artifacts: [], edges: [], jobs: [], ...partial };
+	return {
+		task_id: 1,
+		root_artifact_id: 1,
+		artifacts: [],
+		edges: [],
+		jobs: [],
+		gaps: [],
+		...partial
+	};
 }
 
 describe('buildArtifactTree', () => {

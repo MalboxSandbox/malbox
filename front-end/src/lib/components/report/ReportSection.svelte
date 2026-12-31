@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack, type Snippet } from 'svelte';
+	import IncompleteBadge from '#lib/components/ui/IncompleteBadge.svelte';
 	import SourceChip from './SourceChip.svelte';
 	import { headingClass, headingTag, setHeadingLevel } from '#lib/components/ui/heading.ts';
 
@@ -17,6 +18,8 @@
 		title: string;
 		meta?: string | null;
 		source?: string | null;
+		/** What the section's data is missing; null when nothing is. */
+		incomplete?: string | null;
 		collapsible?: boolean;
 		/** Starts collapsed; only for a `collapsible` section. */
 		collapsed?: boolean;
@@ -30,6 +33,7 @@
 		title,
 		meta = null,
 		source = null,
+		incomplete = null,
 		collapsible = false,
 		collapsed = false,
 		level = 3,
@@ -83,6 +87,9 @@
 		{/if}
 		{#if meta}
 			<span class="text-[13px] text-[var(--color-text-secondary)]">{meta}</span>
+		{/if}
+		{#if incomplete}
+			<span class="self-center"><IncompleteBadge reason={incomplete} /></span>
 		{/if}
 		{#if source || actions}
 			<span class="ml-auto flex items-center gap-3 self-center">

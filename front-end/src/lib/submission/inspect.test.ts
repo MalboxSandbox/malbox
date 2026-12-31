@@ -10,7 +10,10 @@ const found = (task_ids: number[]) => Response.json({ sample: { id: 4, sha256: '
 describe('findKnown', () => {
 	it('reports the runs, the verdict and the latest run', async () => {
 		const overview = Response.json({
-			tasks: [{ created_on: '2026-12-01T10:00:00Z' }, { created_on: '2026-12-21T10:00:00Z' }],
+			tasks: [
+				{ id: 1, partial: true, created_on: '2026-12-01T10:00:00Z' },
+				{ id: 2, partial: false, created_on: '2026-12-21T10:00:00Z' }
+			],
 			aggregate: { worst_verdict: 'malicious' }
 		});
 		expect(await findKnown(answer(found([1, 2]), overview), file)).toEqual({
@@ -18,6 +21,7 @@ describe('findKnown', () => {
 			sha256: 'ab',
 			runs: 2,
 			verdict: 'malicious',
+			incomplete: false,
 			lastRun: '2026-12-21T10:00:00Z'
 		});
 	});

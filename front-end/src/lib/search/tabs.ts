@@ -38,7 +38,7 @@ export const FIELD_LABELS: Record<string, string> = {
 	plugin_version: 'Plugin version',
 	summary: 'Summary',
 	completed: 'Completed',
-	partial: 'Partial'
+	partial: 'Incomplete'
 };
 
 /** What the main date field means on each tab. */

@@ -2,7 +2,9 @@ import type {
 	ArtifactLink,
 	ArtifactRelation,
 	ArtifactState,
+	CancelCause,
 	Classification,
+	DropReason,
 	IdentifyTrace,
 	TaskArtifact,
 	TaskTree
@@ -44,7 +46,9 @@ export interface ArtifactView {
 	parentName: string | null;
 	/** Null when only a plugin link is known (the file is stored). */
 	state: ArtifactState | null;
-	dropReason: string | null;
+	dropReason: DropReason | null;
+	/** Why a canceled file was canceled; null otherwise. */
+	canceledBy: CancelCause | null;
 	/** Index of the artifact rule that decided the file; null when none did. */
 	artifactRule: number | null;
 	verdict: { classification: Classification; score: number | null } | null;
@@ -122,6 +126,7 @@ export function fromTaskArtifact(a: TaskArtifact, parent?: ParentEdge): Artifact
 		parentName: parent?.name ?? null,
 		state: a.state,
 		dropReason: a.drop_reason,
+		canceledBy: a.canceled_by,
 		artifactRule: a.artifact_rule,
 		verdict: a.verdict ?? null,
 		analyze: a.analyze,
@@ -148,6 +153,7 @@ export function fromArtifactLink(l: ArtifactLink, producedBy: string | null = nu
 		parentName: null,
 		state: null,
 		dropReason: null,
+		canceledBy: null,
 		artifactRule: null,
 		verdict: null,
 		analyze: l.analyze,

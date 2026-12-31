@@ -43,8 +43,12 @@ function job(analyzer: string, extra: Partial<TaskJob> = {}): TaskJob {
 		max_attempts: 1,
 		log_count: 0,
 		reruns: 0,
-		error_class: null,
+		error_code: null,
+		skip_reason: null,
+		canceled_by: null,
 		error_message: null,
+		gaps: [],
+		detonation_end: null,
 		cached_from_job_id: null,
 		machine_id: null,
 		started_on: null,
@@ -55,7 +59,7 @@ function job(analyzer: string, extra: Partial<TaskJob> = {}): TaskJob {
 }
 
 function tree(jobs: TaskJob[]): TaskTree {
-	return { task_id: 1, root_artifact_id: 1, artifacts: [], edges: [], jobs };
+	return { task_id: 1, root_artifact_id: 1, artifacts: [], edges: [], jobs, gaps: [] };
 }
 
 describe('pluginStages', () => {
@@ -242,7 +246,8 @@ describe('run-data reports', () => {
 			root_artifact_id: 1,
 			artifacts: [],
 			edges: [],
-			jobs: [job('behaviour-detector', { artifact_id: 23 })]
+			jobs: [job('behaviour-detector', { artifact_id: 23 })],
+			gaps: []
 		};
 		const stages = pluginStages(views, tree, new Map([['behaviour-detector', 'host']]));
 

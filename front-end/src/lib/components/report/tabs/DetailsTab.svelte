@@ -3,6 +3,7 @@
 	import { formatBytes } from '#lib/api/format.ts';
 	import type { ScoreRow } from '#lib/report/model.ts';
 	import { contextmenu } from '#lib/actions/contextmenu.ts';
+	import IncompleteBadge from '#lib/components/ui/IncompleteBadge.svelte';
 	import CopyButton from '#lib/components/ui/CopyButton.svelte';
 	import RawFilesSection from '../RawFilesSection.svelte';
 	import ReportSection from '../ReportSection.svelte';
@@ -11,8 +12,11 @@
 	/** The facts behind the report: the file, the run, how the score was built, and its raw files. */
 	interface Props {
 		sample: SampleInfo;
-		runFacts: { label: string; value: string }[];
+		/** `incomplete` marks the run's status. */
+		runFacts: { label: string; value: string; incomplete?: boolean }[];
 		scoreRows: ScoreRow[];
+		/** Whether a report, or one source of it, is missing data, by its `pluginKey`. */
+		isIncomplete: (key: string, source?: string) => boolean;
 		/** The overall score; null when there is no verdict. */
 		score: number | null;
 		/** The run is still going and there is no verdict yet. */
@@ -25,7 +29,15 @@
 			pluginName: (name: string) => string;
 		} | null;
 	}
-	let { sample, runFacts, scoreRows, score, analyzing = false, rawFiles }: Props = $props();
+	let {
+		sample,
+		runFacts,
+		scoreRows,
+		isIncomplete,
+		score,
+		analyzing = false,
+		rawFiles
+	}: Props = $props();
 
 	const fileFacts = $derived([
 		{ label: 'Type', value: sample.file_type, copy: false },
@@ -71,7 +83,9 @@
 			{#each runFacts as f (f.label)}
 				<div class="grid min-h-10 grid-cols-[112px_minmax(0,1fr)] items-center gap-3 text-[13px]">
 					<span class="text-[var(--color-text-secondary)]">{f.label}</span>
-					<span class="min-w-0 text-[var(--color-text-primary)]">{f.value}</span>
+					<span class="flex min-w-0 flex-wrap items-center gap-2 text-[var(--color-text-primary)]"
+						>{f.value}{#if f.incomplete}<IncompleteBadge />{/if}</span
+					>
 				</div>
 			{/each}
 		</div>
@@ -94,7 +108,8 @@
 						<VerdictPill
 							classification={r.classification}
 							score={r.score}
-							label={r.failed ? 'No result' : r.classification ? undefined : 'No verdict'}
+							label={r.failed ? 'No result' : undefined}
+							incomplete={isIncomplete(r.key)}
 						/>
 					</div>
 					{#each r.sources as s (s.id)}
@@ -108,7 +123,8 @@
 							<VerdictPill
 								classification={s.classification}
 								score={s.score}
-								label={s.failed ? 'Failed' : s.classification ? undefined : 'No verdict'}
+								label={s.failed ? 'Failed' : undefined}
+								incomplete={isIncomplete(r.key, s.id)}
 							/>
 						</div>
 					{/each}

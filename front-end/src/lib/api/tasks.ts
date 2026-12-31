@@ -1,6 +1,7 @@
 import { requestJson, type FetchLike } from './client';
 import type {
 	Task,
+	TaskDetail,
 	PaginatedTasks,
 	TaskCounts,
 	TaskReport,
@@ -52,8 +53,8 @@ export async function getTaskCounts(
 	return requestJson<TaskCounts>(fetchFn, `/v1/tasks/count${qs}`);
 }
 
-export async function getTask(fetchFn: FetchLike, id: number): Promise<Task> {
-	return requestJson<Task>(fetchFn, `/v1/tasks/${id}`);
+export async function getTask(fetchFn: FetchLike, id: number): Promise<TaskDetail> {
+	return requestJson<TaskDetail>(fetchFn, `/v1/tasks/${id}`);
 }
 
 // Task report. Without `artifactId` the plugin views are the root artifact's

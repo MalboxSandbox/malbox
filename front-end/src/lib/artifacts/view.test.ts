@@ -55,7 +55,7 @@ function edge(
 }
 
 function tree(artifacts: TaskArtifact[], edges: ArtifactEdge[]): TaskTree {
-	return { task_id: 1, root_artifact_id: 1, artifacts, edges, jobs: [] };
+	return { task_id: 1, root_artifact_id: 1, artifacts, edges, jobs: [], gaps: [] };
 }
 
 describe('taskArtifactViews', () => {
@@ -132,7 +132,7 @@ describe('taskArtifactViews', () => {
 					artifact(1, 'sample.exe', 'root'),
 					artifact(2, 'readme.txt', 'dropped', {
 						state: 'dropped',
-						drop_reason: 'filtered',
+						drop_reason: 'max_depth',
 						verdict: { classification: 'malicious', score: 90 }
 					})
 				],
@@ -141,9 +141,25 @@ describe('taskArtifactViews', () => {
 		);
 		expect(v).toMatchObject({
 			state: 'dropped',
-			dropReason: 'filtered',
+			dropReason: 'max_depth',
 			verdict: { classification: 'malicious', score: 90 }
 		});
+	});
+
+	it('keeps why a canceled file was canceled', () => {
+		const [v] = taskArtifactViews(
+			tree(
+				[
+					artifact(1, 'sample.exe', 'root'),
+					artifact(2, 'dump.exe', 'unpacked', {
+						state: 'canceled',
+						canceled_by: 'artifact_deadline'
+					})
+				],
+				[]
+			)
+		);
+		expect(v).toMatchObject({ state: 'canceled', canceledBy: 'artifact_deadline' });
 	});
 });
 

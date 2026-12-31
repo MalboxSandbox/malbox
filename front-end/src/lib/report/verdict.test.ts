@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasVerdict, verdictState, verdictStateLabel } from './verdict.ts';
+import { hasVerdict, verdictLabel, verdictState, verdictStateLabel } from './verdict.ts';
 
 const idle = { running: false, failed: false };
 
@@ -42,5 +42,29 @@ describe('verdictStateLabel', () => {
 		expect(verdictStateLabel('analyzing')).toBe('Analyzing');
 		expect(verdictStateLabel('failed')).toBe('Analysis failed');
 		expect(verdictStateLabel('none')).toBe('No verdict');
+	});
+});
+
+describe('verdictLabel', () => {
+	const qualified = 'No detection (incomplete analysis)';
+
+	it('qualifies a verdict without a detection when analysis is missing', () => {
+		for (const c of ['clean', 'unknown', null, undefined]) {
+			expect(verdictLabel(c, true)).toBe(qualified);
+		}
+		expect(verdictStateLabel('scored', 'clean', true)).toBe(qualified);
+		expect(verdictStateLabel('none', 'unknown', true)).toBe(qualified);
+	});
+
+	it('never weakens a detection', () => {
+		expect(verdictLabel('malicious', true)).toBe('Malicious');
+		expect(verdictStateLabel('scored', 'suspicious', true)).toBe('Suspicious');
+		// A detection without a score is not "no detection".
+		expect(verdictStateLabel('none', 'malicious', true)).not.toBe(qualified);
+	});
+
+	it('leaves a run that is still going or failed as it is', () => {
+		expect(verdictStateLabel('analyzing', 'unknown', true)).toBe('Analyzing');
+		expect(verdictStateLabel('failed', 'unknown', true)).toBe('Analysis failed');
 	});
 });

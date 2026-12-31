@@ -70,7 +70,8 @@ function run(jobs: TaskJob[] = [job(1, 1, 2)], task_id = 1): TaskTree {
 			edge(1, 5, 'pcap', 'cape'),
 			edge(1, 6, 'dropped', 'cape')
 		],
-		jobs
+		jobs,
+		gaps: []
 	};
 }
 const upper = (name: string) => name.toUpperCase();

@@ -60,6 +60,8 @@ export interface SamplePageState {
 	classification: Classification;
 	/** The run is still going and there is no verdict yet. */
 	analyzing: boolean;
+	/** Some of the analysis is missing. */
+	incomplete: boolean;
 	views: ReportNavView[];
 }
 

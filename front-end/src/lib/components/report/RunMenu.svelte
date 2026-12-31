@@ -28,7 +28,6 @@
 	import { listJobLogs } from '#lib/api/tasks.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import {
-		JOB_ERROR_LABEL,
 		JOB_STATE_LABEL,
 		jobSubject,
 		jobSummary,
@@ -43,6 +42,7 @@
 		timeAgo,
 		type RunAlert
 	} from '#lib/report/runs.ts';
+	import IncompleteBadge from '#lib/components/ui/IncompleteBadge.svelte';
 	import Popover from '#lib/components/ui/Popover.svelte';
 	import ArtifactPreview from './ArtifactPreview.svelte';
 
@@ -67,6 +67,8 @@
 		canceling?: boolean;
 		/** The open view; null while closed. */
 		view?: RunMenuView | null;
+		/** The job the jobs view points out. */
+		job?: number | null;
 		onselect: (id: string) => void;
 		onvisibility: (visibility: TaskVisibility) => void;
 		oncancel: () => void;
@@ -81,6 +83,7 @@
 		busy = false,
 		canceling = false,
 		view = $bindable(null),
+		job = null,
 		onselect,
 		onvisibility,
 		oncancel
@@ -156,6 +159,10 @@
 		button?.focus();
 		if (id !== activeId) onselect(id);
 	}
+	/** Brings the pointed out job into view. */
+	const pointed = (when: boolean) => (node: HTMLElement) => {
+		if (when) node.scrollIntoView({ block: 'nearest' });
+	};
 	/** Moves the focus along when the row that had it is replaced. */
 	const focused = (when: boolean) => (node: HTMLElement) => {
 		if (when) node.focus({ preventScroll: true });
@@ -247,6 +254,7 @@
 								<span class={ASIDE}>
 									{@render alertIcon(mark)}
 									{#if mark}<span class="sr-only">{RUN_ALERT_LABEL[mark]}</span>{/if}
+									{#if run?.id === r.id ? run.partial : r.partial}<IncompleteBadge />{/if}
 									{timeAgo(r.created_on)}
 								</span>
 							</button>
@@ -322,35 +330,44 @@
 						{@const name = j.kind === 'detonation' ? 'Detonation' : pluginName(j.analyzer)}
 						{@const subject = tree ? jobSubject(j, tree, pluginName) : null}
 						{@const time = j.durationMs !== null ? formatDuration(j.durationMs) : null}
-						{@const why = `${j.errorClass ? JOB_ERROR_LABEL[j.errorClass] : 'Failed'}${j.error ? `: ${j.error}` : ''}`}
 						<li
-							class="flex h-8 items-center gap-2 px-2"
-							title={j.state === 'failed' ? why : (subject ?? undefined)}
+							class="rounded-lg px-2 {j.id === job ? ON : ''}"
+							title={j.note ?? subject ?? undefined}
+							{@attach pointed(j.id === job)}
 						>
-							<span class="max-w-[60%] shrink-0 truncate">{name}</span>
-							{#if subject}
-								<span class="min-w-0 truncate text-xs text-[var(--color-text-secondary)]"
-									>{subject}</span
-								>
-							{/if}
-							<span class={ASIDE}>
-								{#if j.logCount > 0 && auth.can('log:read')}
-									<button
-										type="button"
-										aria-label="Logs of {name}"
-										title="{j.logCount} logs"
-										onclick={() => openLogs(j)}
-										class="rounded px-1 text-xs underline-offset-2 hover:underline {FOCUS}"
-										>Logs</button
+							<div class="flex h-8 items-center gap-2">
+								<span class="max-w-[60%] shrink-0 truncate">{name}</span>
+								{#if subject}
+									<span class="min-w-0 truncate text-xs text-[var(--color-text-secondary)]"
+										>{subject}</span
 									>
 								{/if}
-								{#if j.state === 'failed'}
-									{@render alertIcon('failed')}<span class="sr-only">{why}</span>
-								{:else if j.state === 'running'}
-									{@render alertIcon('running')}
-								{/if}
-								{j.state === 'completed' && time ? time : JOB_STATE_LABEL[j.state]}
-							</span>
+								<span class={ASIDE}>
+									{#if j.logCount > 0 && auth.can('log:read')}
+										<button
+											type="button"
+											aria-label="Logs of {name}"
+											title="{j.logCount} logs"
+											onclick={() => openLogs(j)}
+											class="rounded px-1 text-xs underline-offset-2 hover:underline {FOCUS}"
+											>Logs</button
+										>
+									{/if}
+									{#if j.state === 'failed'}
+										{@render alertIcon('failed')}
+									{:else if j.state === 'running'}
+										{@render alertIcon('running')}
+									{/if}
+									{j.state === 'completed' && time ? time : JOB_STATE_LABEL[j.state]}
+								</span>
+							</div>
+							{#if j.note}
+								<p
+									class="-mt-1 line-clamp-2 break-words pb-1.5 text-xs text-[var(--color-text-secondary)]"
+								>
+									{j.note}
+								</p>
+							{/if}
 						</li>
 					{/each}
 				</ul>

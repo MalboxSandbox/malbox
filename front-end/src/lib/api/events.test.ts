@@ -59,7 +59,12 @@ const job = (state: JobLiveEvent['state']): JobLiveEvent => ({
 	plugin: 'pe',
 	state,
 	attempt: 1,
-	error_class: null
+	error_code: null,
+	skip_reason: null,
+	canceled_by: null,
+	error_message: null,
+	gaps: [],
+	detonation_end: null
 });
 
 const progress: ProgressLiveEvent = {

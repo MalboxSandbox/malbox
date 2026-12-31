@@ -1,6 +1,7 @@
 import type { FetchLike } from '#lib/api/client.ts';
 import { getSampleOverview } from '#lib/api/samples.ts';
 import { lookupSample } from '#lib/api/tasks.ts';
+import { combinedIncomplete } from '#lib/report/gaps.ts';
 import { KIND_HEAD_BYTES, fileKind, type FileKind } from './fileKind.ts';
 
 /** A chosen file that has been analysed before. */
@@ -9,6 +10,8 @@ export interface KnownSample {
 	sha256: string;
 	runs: number;
 	verdict: string | null;
+	/** Every run is missing some of its analysis. */
+	incomplete: boolean;
 	/** Creation time of the latest run. */
 	lastRun: string | null;
 }
@@ -36,6 +39,7 @@ export async function findKnown(fetchFn: FetchLike, file: File): Promise<KnownSa
 		return {
 			...known,
 			verdict: overview?.aggregate.worst_verdict ?? null,
+			incomplete: combinedIncomplete(overview?.tasks ?? [], new Set()),
 			lastRun: dates.at(-1) ?? null
 		};
 	} catch {

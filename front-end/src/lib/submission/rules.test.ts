@@ -127,7 +127,8 @@ describe('foundFiles', () => {
 			root_artifact_id: 1,
 			artifacts: [artifact(1, 'root', 'a.zip'), artifact(2, 'extracted', 'b.txt')],
 			edges: [edge(2, 'c.txt', 'other'), edge(2, 'b.txt', 'host-archive-extractor')],
-			jobs: []
+			jobs: [],
+			gaps: []
 		};
 		expect(foundFiles(tree)).toEqual([
 			{

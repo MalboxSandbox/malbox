@@ -3,6 +3,7 @@
 	import { ICONS } from '#lib/report/findings/icons.ts';
 	import type { FindingItem, FindingSet } from '#lib/report/findings/item.ts';
 	import { kindCounts, listRows, once, shownItems } from '#lib/report/findings/rows.ts';
+	import IncompleteBadge from '#lib/components/ui/IncompleteBadge.svelte';
 	import StrokeIcon from '../processes/StrokeIcon.svelte';
 	import Copy from './Copy.svelte';
 	import FindingDetails from './FindingDetails.svelte';
@@ -19,8 +20,10 @@
 		set: FindingSet;
 		/** Heading, with the set's count beside it. */
 		label: string;
+		/** What the findings are missing; null when nothing is. */
+		incomplete?: string | null;
 	}
-	let { set, label }: Props = $props();
+	let { set, label, incomplete = null }: Props = $props();
 
 	const view = untrack(() => new FindingState(set));
 	const links = getFindingLinks();
@@ -97,6 +100,9 @@
 		<span class="text-[13px] text-[var(--color-text-secondary)]" aria-live="polite"
 			>{set.count(shown, filtered)}</span
 		>
+		{#if incomplete}
+			<span class="self-center"><IncompleteBadge reason={incomplete} /></span>
+		{/if}
 	</div>
 	<div class="finding" class:flat={set.flat}>
 		{#if bar}

@@ -10,6 +10,7 @@
 	} from '#lib/artifacts/browse.ts';
 	import type { ArtifactView } from '#lib/artifacts/view.ts';
 	import { kindLabel } from '#lib/indicators/kinds.ts';
+	import { cancelLabel, dropLabel } from '#lib/jobs/outcomes.ts';
 	import { ICONS } from '#lib/report/findings/icons.ts';
 	import { relatedSamplesHref } from '#lib/search/query.ts';
 	import Copy from '../findings/Copy.svelte';
@@ -31,6 +32,8 @@
 		dimensions: string | null;
 		/** One line on where the file is in its analysis, or null once it has a verdict. */
 		status: string | null;
+		/** Some of the file's analysis is missing. */
+		incomplete: boolean;
 		reportHref: string | null;
 		closeHref: string;
 		/** Neighbours among the images of the same folder, for an image. */
@@ -44,6 +47,7 @@
 		highlights,
 		dimensions,
 		status,
+		incomplete,
 		reportHref,
 		closeHref,
 		siblings,
@@ -194,6 +198,7 @@
 				<VerdictPill
 					classification={file.verdict.classification}
 					score={file.verdict.score ?? null}
+					{incomplete}
 				/>
 			{:else if status}
 				{status}
@@ -201,8 +206,12 @@
 					<div class="faint">
 						{file.dropReason === 'discarded' && file.artifactRule !== null
 							? `Discarded by artifact rule ${file.artifactRule + 1}`
-							: (file.dropReason ?? 'Skipped by the file filter')}
+							: file.dropReason
+								? dropLabel(file.dropReason)
+								: 'Skipped by the file filter'}
 					</div>
+				{:else if file.state === 'canceled'}
+					{#if file.canceledBy}<div class="faint">{cancelLabel(file.canceledBy)}</div>{/if}
 				{/if}
 			{:else}
 				—

@@ -373,6 +373,7 @@
 						score={samplePage.score}
 						classification={samplePage.classification}
 						analyzing={samplePage.analyzing}
+						incomplete={samplePage.incomplete}
 						size={30}
 						showLabel={false}
 					/>

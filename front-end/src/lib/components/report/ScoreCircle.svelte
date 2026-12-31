@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Classification } from '#lib/api/types.ts';
-	import { hasVerdict } from '#lib/report/verdict.ts';
+	import { hasVerdict, isDetection, verdictLabel } from '#lib/report/verdict.ts';
 
 	/**
 	 * The score ring. It fills only for a real verdict with a score; without one
@@ -12,15 +12,25 @@
 		classification?: Classification | string | null;
 		/** The run is still going and there is no verdict yet. */
 		analyzing?: boolean;
+		/** Some of the analysis is missing: anything but a detection says so. */
+		incomplete?: boolean;
 		size?: number;
 		showLabel?: boolean;
 	}
 
-	let { score, classification, analyzing = false, size = 36, showLabel = true }: Props = $props();
+	let {
+		score,
+		classification,
+		analyzing = false,
+		incomplete = false,
+		size = 36,
+		showLabel = true
+	}: Props = $props();
 	const scored = $derived(hasVerdict(classification) && score !== null);
 	const clamped = $derived(scored ? Math.max(0, Math.min(100, score ?? 0)) : 0);
 
 	const textColor = $derived.by(() => {
+		if (incomplete && !isDetection(classification)) return 'text-[var(--color-text-secondary)]';
 		switch (classification) {
 			case 'malicious':
 				return 'text-red-400';
@@ -34,11 +44,9 @@
 	});
 
 	const label = $derived(
-		hasVerdict(classification)
-			? classification.charAt(0).toUpperCase() + classification.slice(1)
-			: analyzing
-				? 'Analyzing'
-				: 'No verdict'
+		analyzing && !hasVerdict(classification)
+			? 'Analyzing'
+			: verdictLabel(classification, incomplete)
 	);
 
 	// The ring runs from its inner edge out to the edge of the box, the same
@@ -113,7 +121,9 @@
 			? ` filter: drop-shadow(0 0 ${glowRadius} ${glowColor});`
 			: ''}"
 		role="img"
-		aria-label={scored ? `Score ${clamped} of 100` : `${label}, no score`}
+		aria-label={scored
+			? `Score ${clamped} of 100${incomplete ? ', incomplete analysis' : ''}`
+			: `${label}, no score`}
 	>
 		<svg viewBox="0 0 100 100" class="absolute inset-0 size-full" aria-hidden="true">
 			<circle cx="50" cy="50" r={R} fill="none" stroke="oklch(0.22 0.005 270)" stroke-width={SW} />

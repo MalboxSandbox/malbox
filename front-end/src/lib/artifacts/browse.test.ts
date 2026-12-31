@@ -31,6 +31,7 @@ function view(id: number, path: string, extra: Partial<ArtifactView> = {}): Arti
 		parentName: 'sample.exe',
 		state: 'done',
 		dropReason: null,
+		canceledBy: null,
 		artifactRule: null,
 		verdict: null,
 		analyze: true,

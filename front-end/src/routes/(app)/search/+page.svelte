@@ -115,6 +115,8 @@
 		when: string;
 		verdict: string | null;
 		score: number | null;
+		/** Some of the run's analysis is missing. */
+		incomplete?: boolean;
 		sha256: string | null;
 		sample: SampleHit | null;
 	}
@@ -136,12 +138,18 @@
 			return (items as TaskHit[]).map((h) => ({
 				key: `t${h.id}`,
 				title: truncateMiddle(displayName(h.target)),
-				meta: [`Run #${h.id}`, taskStatusLabel(h.status), h.platform ?? '', h.owner ?? '']
+				meta: [
+					`Run #${h.id}`,
+					`${taskStatusLabel(h.status)}${h.partial ? ' (incomplete)' : ''}`,
+					h.platform ?? '',
+					h.owner ?? ''
+				]
 					.filter(Boolean)
 					.join(' · '),
 				when: relativeTime(h.created),
 				verdict: h.verdict,
 				score: h.score,
+				incomplete: h.partial,
 				sha256: h.sha256,
 				sample: null
 			}));
@@ -467,7 +475,11 @@
 									>
 								</span>
 								<span class="flex min-w-0 items-center gap-2">
-									<VerdictPill verdict={row.verdict} score={row.score} />
+									<VerdictPill
+										verdict={row.verdict}
+										score={row.score}
+										incomplete={row.incomplete}
+									/>
 									<span class="min-w-0 truncate text-xs text-[var(--color-text-secondary)]"
 										>{row.meta}</span
 									>

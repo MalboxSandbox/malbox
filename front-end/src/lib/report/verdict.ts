@@ -29,16 +29,41 @@ export function verdictState(
 	return 'none';
 }
 
-/** The word next to the score slot. */
-export function verdictStateLabel(state: VerdictState, classification?: string | null): string {
+/** Said instead of a verdict that found nothing when some of the analysis is missing. */
+export const INCOMPLETE_VERDICT = 'No detection (incomplete analysis)';
+
+/** Whether `classification` is a detection, which holds however much is missing. */
+export function isDetection(classification: string | null | undefined): boolean {
+	return classification === 'malicious' || classification === 'suspicious';
+}
+
+/**
+ * A verdict in words. With `incomplete` results, anything but a detection
+ * says so: what was missed may be in what is missing.
+ */
+export function verdictLabel(
+	classification: string | null | undefined,
+	incomplete = false
+): string {
+	if (incomplete && !isDetection(classification)) return INCOMPLETE_VERDICT;
+	if (!hasVerdict(classification)) return 'No verdict';
+	return classification.charAt(0).toUpperCase() + classification.slice(1);
+}
+
+/** The words next to the score slot. */
+export function verdictStateLabel(
+	state: VerdictState,
+	classification?: string | null,
+	incomplete = false
+): string {
 	switch (state) {
 		case 'scored':
-			return classification ? classification.charAt(0).toUpperCase() + classification.slice(1) : '';
+			return verdictLabel(classification, incomplete);
 		case 'analyzing':
 			return 'Analyzing';
 		case 'failed':
 			return 'Analysis failed';
 		case 'none':
-			return 'No verdict';
+			return incomplete && !isDetection(classification) ? INCOMPLETE_VERDICT : 'No verdict';
 	}
 }

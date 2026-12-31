@@ -44,8 +44,12 @@ function job(
 		max_attempts: 3,
 		log_count: 0,
 		reruns: 0,
-		error_class: null,
+		error_code: null,
+		skip_reason: null,
+		canceled_by: null,
 		error_message: null,
+		gaps: [],
+		detonation_end: null,
 		cached_from_job_id: null,
 		machine_id: null,
 		started_on: null,
@@ -61,7 +65,8 @@ function tree(jobs: TaskJob[]): TaskTree {
 		root_artifact_id: 1,
 		artifacts: [artifact(1, 'sample.exe'), artifact(2, 'payload.dll')],
 		edges: [],
-		jobs
+		jobs,
+		gaps: []
 	};
 }
 
@@ -100,7 +105,7 @@ describe('taskJobViews', () => {
 		const [v] = taskJobViews(
 			tree([
 				job(1, 2, 'failed', 'static', {
-					error_class: 'timeout',
+					error_code: 'timeout',
 					error_message: 'no response after 120s',
 					attempts: 3
 				})
@@ -109,8 +114,7 @@ describe('taskJobViews', () => {
 		expect(v).toMatchObject({
 			target: 'payload.dll',
 			targetId: 2,
-			errorClass: 'timeout',
-			error: 'no response after 120s',
+			note: 'Did not finish in time: no response after 120s',
 			attempts: 3,
 			maxAttempts: 3
 		});

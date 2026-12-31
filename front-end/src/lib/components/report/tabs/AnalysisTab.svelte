@@ -5,7 +5,8 @@
 		isProcessTree,
 		sectionView,
 		type ReportSectionView,
-		type TabContent
+		type TabContent,
+		type TopicView
 	} from '#lib/report/model.ts';
 	import { buildProcessGraph, processCount } from '#lib/report/processes.ts';
 	import { summary } from '#lib/report/timeline.ts';
@@ -31,11 +32,13 @@
 		loader: SectionLoader;
 		/** The finding components of this tab, by topic id. */
 		findings: Map<string, TopicFindings>;
+		/** What a section's data is missing, by its anchor. */
+		incomplete: Map<string, string>;
 		/** What an empty tab says, e.g. while the run is still going. */
 		emptyText: string;
 		onOpenJobs: () => void;
 	}
-	let { content, loader, findings, emptyText, onOpenJobs }: Props = $props();
+	let { content, loader, findings, incomplete, emptyText, onOpenJobs }: Props = $props();
 
 	const sample = $derived(
 		[...findings.values()].find((f) => f.run)?.run?.sample ?? new Set<string>()
@@ -65,6 +68,12 @@
 
 	/** How each section with a process tree shows it. */
 	const processViews = new SvelteMap<string, ProcessViewMode>();
+
+	/** What the sections a topic's component stands for are missing. */
+	function missing(topic: TopicView, rest: ReportSectionView[]): string | null {
+		const drawn = topic.sections.filter((s) => !rest.some((r) => r.anchor === s.anchor));
+		return drawn.flatMap((s) => incomplete.get(s.anchor) ?? []).join('\n') || null;
+	}
 
 	/** Calls `onNear` once `node` comes within a screen of the scrolled area. */
 	function whenNear(node: HTMLElement, onNear: () => void) {
@@ -101,6 +110,7 @@
 		meta={count}
 		actions={tree?.nodes.length ? viewSwitch : undefined}
 		source={level === 1 ? s.source : null}
+		incomplete={incomplete.get(s.anchor)}
 		collapsible
 		collapsed={s.collapsed}
 		level={level + 3}
@@ -190,7 +200,11 @@
 					{/each}
 				{/if}
 				{#if found?.set}
-					{#key loader}<Finding set={found.set} label={topic.label} />{/key}
+					{#key loader}<Finding
+							set={found.set}
+							label={topic.label}
+							incomplete={missing(topic, found.rest)}
+						/>{/key}
 				{:else}
 					<div class="-mb-3.5 flex items-baseline gap-2">
 						<h3 class="heading-3">{topic.label}</h3>

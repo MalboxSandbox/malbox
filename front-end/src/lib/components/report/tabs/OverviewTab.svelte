@@ -30,6 +30,8 @@
 		hosts: Indicator[];
 		hostSources: Map<string, string>;
 		droppedFiles: ArtifactView[];
+		/** Files some of whose analysis is missing. */
+		incomplete: ReadonlySet<number>;
 		/** Where a section of a results tab is, by its element id. */
 		sectionHref: (anchor: string) => string;
 		/** The same with a process of its tree selected. */
@@ -47,6 +49,7 @@
 		hosts,
 		hostSources,
 		droppedFiles,
+		incomplete,
 		sectionHref,
 		processHref,
 		tabHref,
@@ -67,6 +70,12 @@
 	const tactics = $derived(groupByTactic(ttps));
 	const ttpPlugins = $derived(new Set(ttps.map((t) => ttpSources.get(t.id)).filter(Boolean)).size);
 
+	/** What a file without a verdict shows instead; undefined once its analysis is over. */
+	function unanalysed(f: ArtifactView): string | undefined {
+		if (f.state === 'done') return undefined;
+		if (f.state === 'canceled') return 'Canceled';
+		return f.state === 'dropped' ? 'Not analysed' : 'Pending';
+	}
 	function attackUrl(id: string): string {
 		return `https://attack.mitre.org/techniques/${id.replace('.', '/')}/`;
 	}
@@ -319,7 +328,8 @@
 								<VerdictPill
 									classification={f.verdict?.classification ?? null}
 									score={f.verdict?.score ?? null}
-									label={f.verdict ? undefined : 'Pending'}
+									label={f.verdict ? undefined : unanalysed(f)}
+									incomplete={incomplete.has(f.id)}
 								/>
 							</a>
 						{/each}

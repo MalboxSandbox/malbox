@@ -36,6 +36,8 @@
 	} from '#lib/submission/config.ts';
 	import { submissionError } from '#lib/submission/errors.ts';
 	import RunMenu, { type RunMenuView } from '#lib/components/report/RunMenu.svelte';
+	import DetonationNotice from '#lib/components/report/DetonationNotice.svelte';
+	import GapBanner, { type GapLinks } from '#lib/components/report/GapBanner.svelte';
 	import ScoreCircle from '#lib/components/report/ScoreCircle.svelte';
 	import CopyButton from '#lib/components/ui/CopyButton.svelte';
 	import OverviewTab from '#lib/components/report/tabs/OverviewTab.svelte';
@@ -56,9 +58,22 @@
 		kindOf,
 		placements
 	} from '#lib/artifacts/browse.ts';
+	import {
+		combinedIncomplete,
+		gapReason,
+		gapReportKey,
+		gappedArtifacts,
+		gappedSections
+	} from '#lib/report/gaps.ts';
 	import { newestFirst } from '#lib/report/runs.ts';
 	import { REPORT_TABS, TAB_ICONS, isSectionTab, parseTab, viewIcon } from '#lib/report/tabs.ts';
-	import { verdictState, verdictStateLabel, type VerdictState } from '#lib/report/verdict.ts';
+	import {
+		INCOMPLETE_VERDICT,
+		isDetection,
+		verdictState,
+		verdictStateLabel,
+		type VerdictState
+	} from '#lib/report/verdict.ts';
 	import {
 		aiSummary,
 		findBlock,
@@ -74,6 +89,7 @@
 		pluginTabs,
 		scoreRows,
 		signals,
+		sourceLabel,
 		tabContent,
 		tabSources,
 		findingTabSources,
@@ -96,6 +112,7 @@
 	import type {
 		Classification,
 		PluginType,
+		TaskGap,
 		TaskIndicator,
 		TaskReport,
 		TaskVisibility
@@ -269,6 +286,71 @@
 		}
 		return out;
 	});
+
+	// ---- what the run's results are missing ----
+	// Right after another run is opened the feed still has the last one's tree.
+	const runTree = $derived(runFeed.tree?.task_id === runTaskId ? runFeed.tree : null);
+	const gaps = $derived(runTree?.gaps ?? []);
+	const incompleteFiles = $derived(runTree ? gappedArtifacts(runTree) : new Set<number>());
+	/** The gaps of each section, by anchor; a gap goes with its section wherever that is. */
+	const sectionGaps = $derived(
+		gappedSections(
+			gaps,
+			[...contents.values()].flatMap((c) => c.topics.flatMap((t) => t.sections)),
+			runTree?.root_artifact_id ?? null
+		)
+	);
+	const incompleteSections = $derived(
+		new Map([...sectionGaps].map(([anchor, list]) => [anchor, gapReason(list)]))
+	);
+	/** The run's detonations that ended, the sample's own without a file name. */
+	const detonationEnds = $derived(
+		(runTree?.jobs ?? []).flatMap((j) =>
+			j.detonation_end
+				? [
+						{
+							id: j.id,
+							file:
+								j.artifact_id === runTree?.root_artifact_id
+									? null
+									: fileName(runTree?.artifacts.find((a) => a.id === j.artifact_id)?.name ?? ''),
+							end: j.detonation_end
+						}
+					]
+				: []
+		)
+	);
+	function gapSource(gap: TaskGap): string | null {
+		if (!gap.plugin) return null;
+		if (
+			gap.kind !== 'gap' &&
+			runTree?.jobs.some((j) => j.kind === 'detonation' && j.analyzer === gap.plugin)
+		)
+			return 'Detonation';
+		const name = labels.get(gap.plugin) ?? gap.plugin;
+		if (!gap.source) return name;
+		const source = plugins
+			.find((p) => p.plugin_name === gap.plugin)
+			?.report?.sources?.find((s) => s.id === gap.source);
+		return `${name} · ${source ? sourceLabel(source) : gap.source}`;
+	}
+	function gapLinks(gap: TaskGap): GapLinks {
+		const section = [...sectionGaps].find(([, list]) => list.includes(gap))?.[0];
+		const file = artifactViews.find((v) => v.id === gap.artifact_id);
+		return {
+			section: section === undefined ? null : sectionHref(section),
+			file: file ? { href: artifactHref(file.id), name: file.name } : null,
+			job: gap.job_id ?? null
+		};
+	}
+	/** Whether a report, or one source of it, is missing data. */
+	function reportIncomplete(key: string, source?: string): boolean {
+		const root = runTree?.root_artifact_id ?? null;
+		return gaps.some(
+			(g) => gapReportKey(g, root) === key && (source === undefined || g.source === source)
+		);
+	}
+
 	const ai = $derived(aiSummary(plugins));
 	const allSignals = $derived(signals(plugins));
 	const sources = $derived(findingSources(plugins));
@@ -309,7 +391,13 @@
 		})
 	);
 	const score = $derived(verdict === 'scored' ? (aggregate.score ?? null) : null);
-	const verdictLabel = $derived(verdictStateLabel(verdict, classification));
+	/** Some of what the shown results come from is missing. */
+	const incomplete = $derived(
+		runTask
+			? runTask.partial || gaps.length > 0
+			: combinedIncomplete(tasks, new Set(data.plugins.flatMap((p) => p.source_task_id ?? [])))
+	);
+	const verdictLabel = $derived(verdictStateLabel(verdict, classification, incomplete));
 
 	// The Indicators tab's graph: each indicator placed by the stage that reported it.
 	const indicatorGraphModel = $derived.by(() => {
@@ -539,6 +627,11 @@
 
 	// ---- actions ----
 	let runMenu = $state<RunMenuView | null>(null);
+	/** The job a gap led to, while the run menu is open for it. */
+	let gapJob = $state<number | null>(null);
+	$effect(() => {
+		if (runMenu === null) gapJob = null;
+	});
 
 	// Only the owner (or a holder of `task:all`) may change who sees a run.
 	const canSetVisibility = $derived(
@@ -612,7 +705,7 @@
 		const failed = plugins.filter((p) => p.failed).length;
 		const facts = [
 			{ label: 'Run', value: `#${runTask.id}` },
-			{ label: 'Status', value: taskStatusLabel(runTask.status) },
+			{ label: 'Status', value: taskStatusLabel(runTask.status), incomplete },
 			{ label: 'Platform', value: runTask.platform === 'linux' ? 'Linux' : 'Windows' },
 			...(runTask.machine_id !== null
 				? [{ label: 'Machine', value: String(runTask.machine_id) }]
@@ -636,8 +729,6 @@
 		return facts;
 	});
 
-	// Right after another run is opened the feed still has the last one's tree.
-	const runTree = $derived(runFeed.tree?.task_id === runTaskId ? runFeed.tree : null);
 	const showRawFiles = $derived(
 		runTaskId !== null && (auth.can('artifact:download') || auth.can('log:read'))
 	);
@@ -830,6 +921,7 @@
 			score,
 			classification,
 			analyzing: verdict === 'analyzing',
+			incomplete: incomplete && verdict !== 'failed',
 			views: navViews
 		});
 	});
@@ -852,15 +944,21 @@
 				filter: isJobFinished
 			})
 		);
-		// The runs' own status, which the run menu lists, is loaded with the sample.
-		stops.push(
-			...ids.map((taskId) =>
-				refreshOnEvents({ taskId }, () => invalidate('malbox:sample'), {
-					filter: (e) => e.kind === 'task'
-				})
-			)
-		);
 		return () => stops.forEach((stop) => stop());
+	});
+	// The runs' own status, and whether each is complete, is loaded with the
+	// sample. A finished run can change too: analysing one of its files again
+	// reopens it.
+	const runIds = $derived(tasks.map((t) => t.id).join(','));
+	$effect(() => {
+		const ids = new Set(runIds.split(',').map(Number));
+		const refresh = () => {
+			if (runTaskId !== null) void runFeed.load(runTaskId);
+			return invalidate('malbox:sample');
+		};
+		return refreshOnEvents({}, refresh, {
+			filter: (e) => e.kind === 'task' && ids.has(e.task_id)
+		});
 	});
 
 	const BUTTON =
@@ -902,6 +1000,7 @@
 			{score}
 			{classification}
 			analyzing={verdict === 'analyzing'}
+			incomplete={incomplete && verdict !== 'failed'}
 			size={64}
 			showLabel={false}
 		/>
@@ -911,9 +1010,9 @@
 					{truncateMiddle(sampleName)}
 				</h1>
 				<span
-					class="text-sm font-semibold {verdict === 'scored'
+					class="text-sm font-semibold {verdict === 'scored' && verdictLabel !== INCOMPLETE_VERDICT
 						? VERDICT_TONE[classification]
-						: STATE_TONE[verdict]}">{verdictLabel}</span
+						: STATE_TONE[verdict === 'scored' ? 'none' : verdict]}">{verdictLabel}</span
 				>
 				{#if score !== null}
 					<span class="text-[13px] text-[var(--color-text-secondary)]">{score} / 100</span>
@@ -977,6 +1076,7 @@
 				busy={settingVisibility}
 				{canceling}
 				bind:view={runMenu}
+				job={gapJob}
 				onselect={selectRun}
 				onvisibility={setVisibility}
 				oncancel={handleCancel}
@@ -1016,6 +1116,22 @@
 			/>
 		</div>
 	</header>
+
+	{#if gaps.length > 0}
+		{#key `${runTaskId}:${tab}`}
+			<GapBanner
+				{gaps}
+				compact={tab !== 'overview'}
+				detected={isDetection(classification)}
+				sourceName={gapSource}
+				links={gapLinks}
+				onOpenJob={(id) => {
+					gapJob = id;
+					runMenu = 'jobs';
+				}}
+			/>
+		{/key}
+	{/if}
 
 	<!-- Tabs: the sidebar's panel lists the views while it shows, so the page
 	     names the open one as its h2 (sample h1, view h2, topic h3); with the
@@ -1095,22 +1211,29 @@
 			{hosts}
 			hostSources={sources.indicators}
 			{droppedFiles}
+			incomplete={incompleteFiles}
 			{sectionHref}
 			{processHref}
 			tabHref={(t) => tabHref(t)}
 			{artifactHref}
 		/>
 	{:else if isSectionTab(tab)}
+		{#if tab === 'dynamic' && detonationEnds.length > 0}
+			{#key runTaskId}<DetonationNotice ends={detonationEnds} />{/key}
+		{/if}
 		<AnalysisTab
 			content={openContent}
 			{loader}
 			{findings}
+			incomplete={incompleteSections}
 			emptyText={runOpen
 				? 'Analysis in progress. Results appear here as plugins finish.'
 				: tab === 'static'
 					? 'No static analysis results for this run.'
 					: tab === 'dynamic'
-						? 'This run has no dynamic analysis results. The sample may not have been detonated.'
+						? detonationEnds.length > 0
+							? 'The detonation gave no results.'
+							: 'This run has no dynamic analysis results. The sample may not have been detonated.'
 						: 'No results in this view.'}
 			onOpenJobs={() => (runMenu = 'jobs')}
 		/>
@@ -1121,6 +1244,7 @@
 			loading={runTaskId !== null && !runFeed.tree && !runFeed.error}
 			error={runTaskId === null ? 'Pick a run to see its files.' : runFeed.error}
 			{runOpen}
+			incomplete={incompleteFiles}
 			progress={(id) => runFeed.artifactProgress(id)}
 			{artifactHref}
 			listHref={tabHref('artifacts')}
@@ -1143,6 +1267,7 @@
 			{sample}
 			{runFacts}
 			scoreRows={breakdown}
+			isIncomplete={reportIncomplete}
 			{score}
 			analyzing={verdict === 'analyzing'}
 			rawFiles={showRawFiles

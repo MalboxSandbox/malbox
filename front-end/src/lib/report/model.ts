@@ -168,6 +168,8 @@ export interface ReportSectionView {
 	source: string;
 	/** Who produced it, briefly: the source, else the plugin. */
 	by: string;
+	/** Id of the `Report.sources` entry it is from; null for a plugin's own section. */
+	sourceId: string | null;
 	/** The section starts collapsed. */
 	collapsed: boolean;
 	blocks: Block[];
@@ -206,7 +208,7 @@ export interface TabContent {
 
 type SectionOwner = Pick<
 	ReportSectionView,
-	'pluginName' | 'pluginKey' | 'source' | 'by' | 'artifacts'
+	'pluginName' | 'pluginKey' | 'source' | 'by' | 'sourceId' | 'artifacts'
 >;
 
 /**
@@ -219,6 +221,7 @@ export function sectionView(owner: SectionOwner, s: Section): ReportSectionView 
 		pluginKey: owner.pluginKey,
 		source: owner.source,
 		by: owner.by,
+		sourceId: owner.sourceId,
 		artifacts: owner.artifacts,
 		id: s.id,
 		anchor: sectionAnchor(owner.pluginKey, s.id),
@@ -290,6 +293,7 @@ export function tabContent(
 				pluginKey: key,
 				source: versioned,
 				by: label,
+				sourceId: null,
 				artifacts: p.artifacts
 			};
 			add('summary', topicLabel('summary'), {
@@ -307,6 +311,7 @@ export function tabContent(
 				pluginKey: key,
 				source: s.source != null ? `${label} · ${by}` : versioned,
 				by,
+				sourceId: s.source ?? null,
 				artifacts: p.artifacts
 			};
 			if (s.topic) add(s.topic, topicLabel(s.topic), sectionView(owner, s));
