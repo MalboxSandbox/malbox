@@ -7,6 +7,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use std::fmt::Write as _;
 
 mod artifact;
+mod audit;
 mod auth;
 mod completion;
 mod daemon;
@@ -131,6 +132,8 @@ pub(crate) enum Commands {
     Key(key::KeyCommand),
     /// Manage accounts and account requests
     User(user::UserCommand),
+    /// Read the audit log
+    Audit(audit::AuditCommand),
 
     /// Show the daemon's health at a glance
     Status(status::StatusCommand),
@@ -180,7 +183,7 @@ const GROUPS: [(&str, &[&str]); 4] = [
             "index",
         ],
     ),
-    ("Accounts", &["auth", "key", "user"]),
+    ("Accounts", &["auth", "key", "user", "audit"]),
     ("System", &["status", "daemon", "dev", "completion"]),
 ];
 
@@ -224,6 +227,7 @@ impl Command for Cli {
             Commands::Auth(cmd) => cmd.execute(ctx).await,
             Commands::Key(cmd) => cmd.execute(ctx).await,
             Commands::User(cmd) => cmd.execute(ctx).await,
+            Commands::Audit(cmd) => cmd.execute(ctx).await,
             Commands::Status(cmd) => cmd.execute(ctx).await,
             Commands::Daemon(cmd) => cmd.execute(ctx).await,
             Commands::Dev(cmd) => cmd.execute(ctx).await,
