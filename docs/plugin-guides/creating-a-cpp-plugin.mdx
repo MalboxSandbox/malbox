@@ -93,17 +93,7 @@ int main() {
 
 ## Handler methods
 
-Override virtual methods on the `malbox::HostPlugin` base class. To analyse artifacts, also derive from `malbox::AnalyzeArtifact`. A plugin without it is not planned as an analyser.
-
-| Method | Signature | Required |
-|--------|-----------|----------|
-| `analyze_artifact` | `(const Context&) -> void` | With `malbox::AnalyzeArtifact` |
-| `on_start` | `(const std::unordered_map<std::string, std::string>&) -> void` | No |
-| `on_stop` | `() -> void` | No |
-| `health_check` | `() -> HealthStatus` | No |
-| `on_event` | `(const Context&, const Event&) -> void` | No |
-
-When a detonation's `plugins` lists a C++ host plugin, the plugin receives the detonation's events through `on_event` (switch on `event.tag()`). The plugin can then also call `ctx.emit(kind, json)` and `ctx.note(text)`. It cannot run the detonation or create the process.
+Override virtual methods on the `malbox::HostPlugin` base class. This plugin also derives from `malbox::AnalyzeArtifact`, because it analyzes artifacts. For every method and its signature, see [Plugin classes](/reference/plugins/sdk#plugin-classes) in the C++ view of the Plugin SDK reference.
 
 ## Pushing results
 
@@ -140,26 +130,7 @@ ctx.results().push_artifact_file("strings.txt", "/tmp/strings.txt", opts);
 
 ## Job context
 
-The daemon describes the current job in the task config. Read it with `ctx.task().config_value(...)`. JSON values are strings you parse yourself:
-
-| Key | Value |
-|-----|-------|
-| `malbox.job_id`, `malbox.artifact_id` | Decimal IDs |
-| `malbox.artifact_sha256`, `malbox.artifact_type`, `malbox.artifact_name`, `malbox.artifact_depth` | The artifact being analysed |
-| `malbox.deep_scan` | `true` or `false` |
-| `malbox.max_file_size` | Decimal: largest artifact size in bytes the daemon analyses |
-| `malbox.remaining_bytes` | Decimal: bytes this task may still store |
-| `malbox.shared` | JSON object of task-wide shared data |
-| `malbox.ancestry` | JSON array of `{sha256, artifact_type, relation}`, root first |
-| `malbox.params` | JSON object of resolved `[parameters]` |
-| `malbox.indicators` | JSON array of earlier indicators (only with `uses_indicators = true`) |
-
-Share data with later plugins, or stop the artifact's later stages:
-
-```cpp
-ctx.shared_put("passwords", R"(["infected"])");   // value is JSON text
-ctx.drop_artifact();
-```
+The daemon describes the current job in the task config. Read it with `ctx.task().config_value(...)`. For the keys, and to share data with later plugins, see [Job context](/reference/plugins/sdk#job-context) in the C++ view of the Plugin SDK reference.
 
 ## Reports
 
@@ -200,25 +171,9 @@ The SDK catches any other `std::exception` too and fails the task with its `what
 
 SDK methods like `ctx.task().sample_bytes()` also throw `malbox::Error` on failure.
 
-## Handling events
+## Events and thread safety
 
-Override `on_event` to react to system-wide, plugin lifecycle or detonation events:
-
-```cpp
-void on_event(const malbox::Context& ctx, const malbox::Event& event) override {
-    if (event.tag() == malbox::EventTag::TaskCompleted) {
-        auto task_id = event.task_id();
-    } else if (event.tag() == malbox::EventTag::Custom && event.custom_kind() == "window.opened") {
-        ctx.note("window opened");
-    }
-}
-```
-
-See the [Events Reference](/reference/host-plugins/events) for the full list of available events.
-
-## Thread safety
-
-When you use `ExecutionContext::Parallel`, multiple `analyze_artifact` calls may execute concurrently. Protect shared mutable state with `std::mutex` or similar. Health checks may also arrive on a different thread regardless of execution context.
+The C++ view of the Plugin SDK reference shows how to [handle events](/reference/plugins/sdk#event-handler-example) and [protect shared state](/reference/plugins/sdk#thread-safety).
 
 ## Build
 
@@ -327,24 +282,13 @@ int main() {
 
 ## Handler methods
 
-Override virtual methods on the `malbox::GuestPlugin` base class:
-
-| Method | Signature | Required |
-|--------|-----------|----------|
-| `on_event` | `(const Context&, const Event&) -> void` | No |
-| `on_start` | `(const std::unordered_map<std::string, std::string>&) -> void` | No. Runs when the plugin process starts |
-| `on_stop` | `() -> void` | No. Runs when the plugin process stops |
-| `health_check` | `() -> HealthStatus` | No |
-| `create_process` | `(const Context&, const PreparedLaunch&) -> std::optional<LaunchOutcome>` | With `malbox::CreateProcess` |
-| `resume_process` | `(const Context&, uint32_t) -> bool` | No |
+Override virtual methods on the `malbox::GuestPlugin` base class. For every method and its signature, see [Plugin classes](/reference/plugins/sdk#plugin-classes) in the C++ view of the Plugin SDK reference.
 
 ### Sample launch
 
 Prepare your monitoring when `on_event` receives `DetonationStarted`. The daemon creates the sample after `on_event` returns. The daemon then delivers `SampleCreated`, where `event.sample()` holds the process ID. If its `suspended` is `true`, you can attach before the sample executes. The daemon resumes the process once every plugin has returned, or after 10 seconds. If a guest plugin with [`attach = "required"`](/reference/plugins/manifest#required-attach) fails or misses this deadline, the daemon kills the sample and the launch fails. `DetonationStopped` marks the end. See [Detonation lifecycle](/orchestration/detonation) for readiness and acknowledgement timing.
 
-To create the process, also derive from `malbox::CreateProcess`. On Windows, include `<windows.h>` before the Malbox headers, because of the Win32 `CreateProcess` macro. The plugin creates the process when no other plugin in the detonation does. Its `PreparedLaunch` supplies the resolved `program`, `argv`, complete `env`, absolute `cwd` and requested suspension state. On Windows, it also supplies the quoted `command_line` for `CreateProcessW`. Use these values to create the process. Do not reinterpret the package.
-
-Return `std::nullopt` to use the SDK's built-in creator. `resume_process` returns `true` once it resumed the process, or `false` for the built-in resume. See [Creating the sample process](/plugin-guides/creating-a-rust-plugin#creating-the-sample-process) for the contract.
+To create the process from your plugin, see [Create a process creator](/plugin-guides/creating-a-process-creator).
 
 ## Pushing results
 
@@ -364,7 +308,7 @@ ctx.results().push_file("name", "/path/to/file");
 
 Each result name should match an entry in your `plugin.toml` under `[results.*]`.
 
-To turn files written during the detonation (for example, dropped files) into analysable child artifacts, push them with `ctx.results().push_artifact_file(...)`. Alternatively, add `[[runtime.auto_collect.artifacts.rules]]` to `plugin.toml`. The generated runtime config carries the rules in `AutoCollectConfig::rules`.
+To turn files written during the detonation (for example, dropped files) into analyzable child artifacts, push them with `ctx.results().push_artifact_file(...)`. Alternatively, add `[[runtime.auto_collect.artifacts.rules]]` to `plugin.toml`. The generated runtime config carries the rules in `AutoCollectConfig::rules`.
 
 ## Reports
 
@@ -407,7 +351,7 @@ SDK methods like `ctx.task().sample_bytes()` also throw `malbox::Error` on failu
 
 ## Thread safety
 
-Protect shared mutable state with `std::mutex` or similar. Health checks may arrive on a different thread.
+Protect shared mutable state with `std::mutex` or similar. See [Thread safety](/reference/plugins/sdk#thread-safety) in the C++ view of the Plugin SDK reference.
 
 ## Build
 

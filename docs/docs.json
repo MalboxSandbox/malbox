@@ -134,7 +134,8 @@
               "plugin-guides/creating-a-cpp-plugin",
               "plugin-guides/creating-a-python-plugin",
               "plugin-guides/creating-a-wasm-plugin",
-              "plugin-guides/creating-a-connector"
+              "plugin-guides/creating-a-connector",
+              "plugin-guides/creating-a-process-creator"
             ]
           },
           {

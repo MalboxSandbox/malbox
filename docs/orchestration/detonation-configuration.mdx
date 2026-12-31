@@ -38,7 +38,7 @@ The default, `malbox.agent`, uses the [guest agent](/guest-plugins/agent) alread
 
 Other choices include plain execution through the guest channel (`malbox.exec`) and plugins that do the `CreateProcess` job. Their guarantees differ. A package that reacts to `process.exit`, for example, needs a creator with the `exit` capability. Malbox rejects incompatible combinations rather than accepting a rule that cannot fire.
 
-See the [process creator reference](/reference/orchestration/detonators) for names, capabilities, helper deployment, and compatibility. Plugin authors can use [Creating the sample process](/plugin-guides/creating-a-rust-plugin#creating-the-sample-process) for the contract.
+See the [process creator reference](/reference/orchestration/detonators) for names, capabilities, helper deployment, and compatibility. Plugin authors can use [Creating the sample process](/plugin-guides/creating-a-process-creator) for the contract.
 
 ## Host plugins in a detonation
 

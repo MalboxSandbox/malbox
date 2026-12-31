@@ -40,4 +40,4 @@ Plugins declare additional guarantees in [`capabilities`](/reference/plugins/man
 
 A guest plugin can create the process with its `create_process` handler in the runtime already installed in the snapshot, or ship a helper executable. For a helper, the daemon stages the executable in a directory separate from the sample and deletes it immediately after launch. Its staging directory and file name come from the snapshot's [guest profile](/reference/guest-plugins/guest-profiles#detonation-names) and are resolved for each detonation.
 
-When the guest profile selects a [build preset](/reference/guest-plugins/build-presets), each detonation stages one of the helper's built variants rather than the installed executable. See [Creating the sample process](/plugin-guides/creating-a-rust-plugin#creating-the-sample-process) for the plugin contract.
+When the guest profile selects a [build preset](/reference/guest-plugins/build-presets), each detonation stages one of the helper's built variants rather than the installed executable. See [Creating the sample process](/plugin-guides/creating-a-process-creator) for the plugin contract.

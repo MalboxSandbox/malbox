@@ -1,0 +1,100 @@
+---
+title: "Create a process creator"
+"og:title": "Malbox - Create a process creator"
+description: "Create the sample process from your own Malbox guest plugin or helper executable, declare its capabilities, and check it against the stock launch helper."
+keywords: ["process creator", "create_process", "PreparedLaunch", "launch helper", "guest plugin", "detonator conformance"]
+icon: "rocket"
+---
+
+A process creator customizes process creation, not the package's command. To select one for a detonation, see [Sample process creators](/reference/orchestration/detonators).
+
+## Prerequisites
+
+- A guest plugin project. See [Create a Rust plugin](/plugin-guides/creating-a-rust-plugin) or [Create a C++ plugin](/plugin-guides/creating-a-cpp-plugin).
+- To check a helper: the Malbox repository and an analysis machine to run the helper in.
+
+## Choose a deployment model
+
+- **Snapshot plugin:** mark `create_process` (and optionally `resume_process`) in a guest plugin provisioned into the snapshot. The SDK prepares the spec before calling it. The plugin reports the `CreateProcess` job when ready.
+- **Helper executable:** declare `helper` in [`[detonation]`](/reference/plugins/manifest#detonation). List the plugin in a detonation's `plugins` to use it. The daemon stages it under the guest profile's detonation names, runs it once, and deletes it after launch. The guest agent handles subsequent resume, wait and kill operations.
+
+## Create the process
+
+You can choose creation flags, the parent process, the security token, standard streams and the suspension mechanism. The stock implementation is `malbox_guest::launch::platform::create`. Return the created program's process ID and its actual suspension state in `LaunchOutcome`.
+
+### In a snapshot plugin
+
+Only the plugin that creates the process receives `create_process` and `resume_process` calls. A guest plugin that marks `create_process` creates the process when no other plugin in the detonation does.
+
+This Rust handler logs the program, then calls the SDK's stock process creation. Replace `default_create` with your own process creation:
+
+```rust
+extern crate malbox_plugin_sdk as malbox;
+
+use malbox::plugin::guest::default_create;
+use malbox::prelude::*;
+
+#[derive(Default)]
+struct MyPlugin;
+
+#[malbox::handlers]
+impl MyPlugin {
+    #[malbox::create_process]
+    fn create(&self, ctx: &Context, launch: &PreparedLaunch) -> Result<LaunchOutcome> {
+        info!(program = %launch.program().display(), "creating the sample process");
+        default_create(launch)
+    }
+}
+```
+
+In C++, derive from `malbox::CreateProcess` as well as `malbox::GuestPlugin`. See [Plugin classes](/reference/plugins/sdk#plugin-classes) in the C++ view of the Plugin SDK reference for the methods and the `PreparedLaunch` fields.
+
+### In a helper executable
+
+For a helper written in Rust, depend on `malbox-guest` with the `process` feature. Pass the process creator to `malbox_guest::launch::cli::run`. This function prepares the spec and implements the helper's command protocol:
+
+```rust src/bin/helper.rs
+use malbox_guest::launch::{LaunchError, LaunchOutcome, PreparedLaunch, cli, platform};
+
+fn create(launch: &PreparedLaunch) -> Result<LaunchOutcome, LaunchError> {
+    // Your own process creation; the stock one as a placeholder.
+    platform::create(launch)
+}
+
+fn main() {
+    std::process::exit(cli::run(std::env::args().skip(1), create));
+}
+```
+
+### Use the prepared launch
+
+Before calling the process creator, the SDK resolves the daemon's spec with `malbox_guest::launch::platform::prepare`. The resulting `PreparedLaunch` contains the executable, arguments, environment and working directory to use.
+
+Only `prepare` can construct a `PreparedLaunch`. Use its values rather than resolving the package yourself, so your plugin preserves the behavior of stock and custom [detonation packages](/reference/orchestration/detonation-packages).
+
+| `PreparedLaunch` | Value |
+|------------------|-------|
+| `program()` | Absolute path of the executable. A relative `argv[0]` that names a file in the working directory runs that file. A name with a separator is relative to the working directory. A bare name is searched on the process's `PATH`. On Windows, it is also searched there with `.exe` appended, then in the system and Windows directories. Windows batch files are refused: run them through `cmd.exe /c`, as the stock `batch` package does. |
+| `argv()` | The arguments the process receives. `argv[0]` is the program as the package named it. |
+| `env()` | The complete environment: the creator's own with the spec's variables added (names compared case-insensitively on Windows). |
+| `cwd()` | Absolute working directory. The directory exists. |
+| `suspended()` | Whether to create the process suspended. |
+| `command_line()`, `wide_program()`, `wide_command_line()`, `wide_environment()`, `wide_cwd()` | Windows only: the arguments quoted into one command line, and NUL-terminated UTF-16 buffers ready for `CreateProcessW` or `CreateProcessAsUserW` (with `CREATE_UNICODE_ENVIRONMENT`). |
+
+## Declare supported capabilities
+
+List additional guarantees in [`capabilities`](/reference/plugins/manifest#detonation), such as `suspend` if your plugin honors suspension requests. Malbox rejects a launch when its package requires a capability the process creator does not provide.
+
+## Check a helper
+
+The conformance tool compares your helper with the stock launch helper. It uses a probe in place of the sample and launch tools. It covers stock packages and unusual command lines. It compares arguments, working directory, environment, reported process ID, suspension, wait and kill behavior. On Windows, it also compares the raw command line. It does not compare the parent process.
+
+1. Build the tool with `cargo build -p malbox-detonator-conformance`.
+2. In the analysis machine, place `malbox-detonator-probe` beside the tool.
+3. In the analysis machine, run `malbox-detonator-conformance --helper <path>`.
+
+Use `--packages-dir <dir>` to include your packages, or `--helper self` to check the stock launch helper against itself.
+
+<Check>
+The tool prints `ok` before the name of every case and exits with code 0. A line that starts with `DIFF` names a case where your helper differs from the stock launch helper.
+</Check>
