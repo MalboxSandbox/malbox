@@ -106,6 +106,7 @@ malbox-hunt = { path = "crates/malbox-hunt" }
 malbox-installer = { path = "crates/malbox-installer" }
 malbox-machinery = { path = "crates/malbox-machinery" }
 
+malbox-network-conformance = { path = "crates/malbox-network-conformance" }
 malbox-plugin-core = { path = "crates/malbox-plugin-core", default-features = false }
 malbox-plugin-macros = { path = "crates/malbox-plugin-macros" }
 malbox-plugin-manager = { path = "crates/malbox-plugin-manager" }

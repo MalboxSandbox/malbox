@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::error::Error;
 
 use async_trait::async_trait;
-use bollard::models::{ContainerConfig, ImageSummary};
+use bollard::models::{ContainerConfig, ContainerCreateBody, ImageSummary};
 use bollard::query_parameters::{
     CommitContainerOptions, CreateContainerOptions, ListImagesOptions, RemoveContainerOptions,
     RemoveImageOptions,
@@ -103,13 +103,24 @@ impl ContainerProvider {
         let labels = info.config.and_then(|c| c.labels).unwrap_or_default();
         let spec = read_spec(&labels)?;
         let body = self.body(&spec, &snapshot.0).await?;
+        self.recreate(&cname, body).await?;
+        info!(container = %cname, snapshot = %snapshot, "Container recreated from snapshot");
+        Ok(())
+    }
 
+    /// Replace container `cname` with a stopped one built from `body`.
+    pub(crate) async fn recreate(
+        &self,
+        cname: &str,
+        body: ContainerCreateBody,
+    ) -> Result<(), ContainerError> {
+        let docker = self.docker().await?;
         // Hold the allocation lock so no new machine takes the IP while the
         // container is briefly absent.
         let _guard = self.alloc_lock.lock().await;
         docker
             .remove_container(
-                &cname,
+                cname,
                 Some(RemoveContainerOptions {
                     force: true,
                     v: true,
@@ -120,13 +131,12 @@ impl ContainerProvider {
         docker
             .create_container(
                 Some(CreateContainerOptions {
-                    name: Some(cname.clone()),
+                    name: Some(cname.to_string()),
                     ..Default::default()
                 }),
                 body,
             )
             .await?;
-        info!(container = %cname, snapshot = %snapshot, "Container recreated from snapshot");
         Ok(())
     }
 

@@ -4000,6 +4000,7 @@ dependencies = [
  "futures",
  "hex",
  "malbox-machinery",
+ "malbox-network-conformance",
  "serde",
  "serde_json",
  "sha2 0.11.3",

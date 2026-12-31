@@ -9,7 +9,7 @@ use bollard::query_parameters::{
     StopContainerOptions,
 };
 use malbox_machinery::{
-    Allocate, CreateMachineParams, Machine, MachineEndpoint, MachineId, MachineState,
+    Allocate, CreateMachineParams, LinkMode, Machine, MachineEndpoint, MachineId, MachineState,
     ManagementAccess, Platform, StopMode,
 };
 use tracing::{debug, info, warn};
@@ -132,7 +132,7 @@ impl ContainerProvider {
             warn!(container = %cname, "Container already exists, reusing");
             let labels = existing.config.and_then(|c| c.labels).unwrap_or_default();
             let spec = read_spec(&labels)?;
-            return Ok(machine_handle(&params.name, spec.ip));
+            return Ok(machine_handle(&params.name, self.address(&spec)));
         }
 
         debug!(
@@ -143,9 +143,7 @@ impl ContainerProvider {
 
         // Network machines hold the allocation lock until their container
         // (and so their IP) exists.
-        let (_guard, ip) = if hardened.is_some() {
-            (None, None)
-        } else {
+        let (_guard, ip) = if let Some(subnets) = &self.subnets {
             let guard = self.alloc_lock.lock().await;
             let containers = docker
                 .list_containers(Some(ListContainersOptions {
@@ -160,14 +158,17 @@ impl ContainerProvider {
                 .filter_map(|labels| read_spec(labels).ok())
                 .filter_map(|spec| spec.ip)
                 .collect();
-            let ip = pick_ip(self.subnet, &taken)
+            let ip = pick_ip(subnets.open, &taken)
                 .ok_or_else(|| ContainerError::Config("subnet exhausted".to_string()))?;
             (Some(guard), Some(ip))
+        } else {
+            (None, None)
         };
 
         let spec = ContainerSpec {
             name: params.name.clone(),
             ip,
+            link: LinkMode::Open,
             cpus: params.cpus,
             memory_mb: params.memory_mb,
             runtime: overrides.runtime.or_else(|| self.config.runtime.clone()),
@@ -278,7 +279,9 @@ impl ContainerProvider {
                 let mut machine = Machine::new(MachineId(id.clone()));
                 machine.set_state(map_state(c.state));
                 match read_spec(&labels) {
-                    Ok(spec) => machine.set_endpoint(spec.ip.map(|ip| endpoint(&id, ip))),
+                    Ok(spec) => {
+                        machine.set_endpoint(self.address(&spec).map(|ip| endpoint(&id, ip)));
+                    }
                     Err(e) => warn!(machine = %id, error = %e, "Container has no usable spec"),
                 }
                 Some(machine)
@@ -299,7 +302,7 @@ impl ContainerProvider {
         };
         let labels = info.config.and_then(|c| c.labels).unwrap_or_default();
         let spec = read_spec(&labels)?;
-        Ok(spec.ip.map(|ip| endpoint(&machine.id().0, ip)))
+        Ok(self.address(&spec).map(|ip| endpoint(&machine.id().0, ip)))
     }
 }
 
@@ -389,7 +392,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             provider.list_capabilities(),
-            ["allocate", "snapshot", "guest_access"]
+            ["allocate", "snapshot", "guest_access", "network_control"]
         );
         assert!(
             provider

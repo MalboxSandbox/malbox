@@ -8,12 +8,18 @@ use crate::hardened::{HardenedSpec, SpecUser};
 use bollard::models::{
     ContainerCreateBody, EndpointIpamConfig, EndpointSettings, HostConfig, NetworkingConfig,
 };
+use malbox_machinery::LinkMode;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     ContainerError, ContainerProvider, DEFAULT_PIDS, DEFAULT_TMP_MB, LABEL_MACHINE, LABEL_MANAGED,
-    LABEL_SPEC,
+    LABEL_SPEC, network,
 };
+
+/// DNS server of machines that must not reach a real one. No host has this
+/// address; the malbox gateway redirects queries to it. Set explicitly because
+/// Docker's own resolver may otherwise ask the host's servers from the host.
+const GATEWAY_DNS: &str = "192.0.2.53";
 
 /// Default container command. Guest plugins start from executable scripts in
 /// `/opt/malbox/autostart/`; the container then idles.
@@ -25,10 +31,13 @@ const DEFAULT_COMMAND: &str =
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ContainerSpec {
     pub(crate) name: String,
-    /// Address on the provider network; `None` for hardened (network-less)
-    /// containers.
+    /// Address on the open network; `None` for hardened (network-less)
+    /// containers. [`ContainerProvider::address`] has the one on `link`.
     #[serde(default)]
     pub(crate) ip: Option<Ipv4Addr>,
+    /// Link the container is connected to.
+    #[serde(default)]
+    pub(crate) link: LinkMode,
     pub(crate) cpus: u32,
     pub(crate) memory_mb: u32,
     pub(crate) runtime: Option<String>,
@@ -63,17 +72,20 @@ fn labels(spec: &ContainerSpec) -> Result<HashMap<String, String>, ContainerErro
     ]))
 }
 
-/// Engine create body for `spec` running `image` on `network`.
+/// Engine create body for `spec` running `image` on `network`, where the
+/// machine has `address`.
 pub(crate) fn create_body(
     spec: &ContainerSpec,
     image: &str,
     network: &str,
+    address: Option<Ipv4Addr>,
 ) -> Result<ContainerCreateBody, ContainerError> {
-    let ip = spec.ip.ok_or_else(|| {
+    let ip = address.ok_or_else(|| {
         ContainerError::Config("machine has no IP on the provider network".into())
     })?;
     let labels = labels(spec)?;
     let cmd = spec.command.clone().unwrap_or_else(default_argv);
+    let restricted = spec.link != LinkMode::Open;
 
     Ok(ContainerCreateBody {
         image: Some(image.to_string()),
@@ -89,6 +101,9 @@ pub(crate) fn create_body(
             network_mode: Some(network.to_string()),
             runtime: spec.runtime.clone(),
             cap_add: (!spec.cap_add.is_empty()).then(|| spec.cap_add.clone()),
+            // Raw sockets could forge the source address the gateway routes by.
+            cap_drop: restricted.then(|| vec!["NET_RAW".to_string()]),
+            dns: restricted.then(|| vec![GATEWAY_DNS.to_string()]),
             binds: (!spec.binds.is_empty()).then(|| spec.binds.clone()),
             ..Default::default()
         }),
@@ -138,8 +153,14 @@ pub(crate) fn hardened_body(
 }
 
 impl ContainerProvider {
+    /// The machine's address on its current link.
+    pub(crate) fn address(&self, spec: &ContainerSpec) -> Option<Ipv4Addr> {
+        let subnets = self.subnets.as_ref()?;
+        spec.ip.map(|ip| subnets.address(ip, spec.link))
+    }
+
     /// Engine create body for `spec` running `image`, hardened or on the
-    /// provider network depending on the provider mode.
+    /// network of its link depending on the provider mode.
     pub(crate) async fn body(
         &self,
         spec: &ContainerSpec,
@@ -147,7 +168,12 @@ impl ContainerProvider {
     ) -> Result<ContainerCreateBody, ContainerError> {
         match &self.ready().await?.seccomp_profile {
             Some(profile) => hardened_body(spec, image, profile),
-            None => create_body(spec, image, &self.config.network),
+            None => create_body(
+                spec,
+                image,
+                &network::network_name(&self.config.network, spec.link),
+                self.address(spec),
+            ),
         }
     }
 }
@@ -168,6 +194,7 @@ mod tests {
         ContainerSpec {
             name: "tools-x-t-0".to_string(),
             ip: None,
+            link: LinkMode::Open,
             cpus: 2,
             memory_mb: 1024,
             runtime: Some("runsc".to_string()),
@@ -202,8 +229,25 @@ mod tests {
 
     #[test]
     fn network_body_needs_an_ip() {
-        let err = create_body(&spec(), "alpine", "malbox").unwrap_err();
+        let err = create_body(&spec(), "alpine", "malbox", None).unwrap_err();
         assert!(matches!(err, ContainerError::Config(_)), "{err}");
+    }
+
+    #[test]
+    fn restricted_links_cannot_forge_addresses_or_use_the_hosts_dns() {
+        let address = Some(Ipv4Addr::new(172, 30, 1, 5));
+        let host_config = |link| {
+            let spec = ContainerSpec { link, ..spec() };
+            let body = create_body(&spec, "alpine", "net", address).unwrap();
+            body.host_config.expect("host config")
+        };
+        for link in [LinkMode::Closed, LinkMode::Gateway] {
+            let host = host_config(link);
+            assert_eq!(host.cap_drop, Some(vec!["NET_RAW".to_string()]), "{link}");
+            assert_eq!(host.dns, Some(vec!["192.0.2.53".to_string()]), "{link}");
+        }
+        let open = host_config(LinkMode::Open);
+        assert_eq!((open.cap_drop, open.dns), (None, None));
     }
 
     #[test]
@@ -212,6 +256,7 @@ mod tests {
         let labels = HashMap::from([(LABEL_SPEC.to_string(), raw.to_string())]);
         let spec = read_spec(&labels).unwrap();
         assert_eq!(spec.ip, Some(Ipv4Addr::new(172, 30, 0, 5)));
+        assert_eq!(spec.link, LinkMode::Open);
         assert_eq!(spec.binds, Vec::<String>::new());
     }
 }

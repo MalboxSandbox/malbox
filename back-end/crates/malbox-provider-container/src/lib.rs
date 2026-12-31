@@ -15,8 +15,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bollard::Docker;
-use malbox_machinery::MachineId;
 use malbox_machinery::provider::TomlValue;
+use malbox_machinery::{LinkMode, MachineId};
 
 mod capabilities;
 mod engine;
@@ -31,7 +31,7 @@ mod spec;
 
 pub use error::ContainerError;
 
-use network::Ipv4Subnet;
+use network::{NetworkSpec, Subnets};
 
 /// Label marking containers and networks managed by malbox (value `"true"`).
 pub(crate) const LABEL_MANAGED: &str = "malbox.managed";
@@ -59,7 +59,9 @@ pub struct ContainerProvider {
     /// engine is checked and the network (if any) is ensured.
     ready: tokio::sync::OnceCell<Ready>,
     config: ContainerProviderConfig,
-    subnet: Ipv4Subnet,
+    /// Subnet of each link; `None` for hardened containers, which have no
+    /// network.
+    subnets: Option<Subnets>,
     /// Serialises IP allocation with container creation.
     alloc_lock: tokio::sync::Mutex<()>,
     /// Serialises image archive loading.
@@ -69,8 +71,16 @@ pub struct ContainerProvider {
 malbox_machinery::register_provider!(
     ContainerProvider,
     name = "container",
-    capabilities = [Snapshot, GuestAccess]
+    capabilities = [Snapshot, GuestAccess, NetworkControl]
 );
+
+/// Which engine answers the Docker API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EngineKind {
+    Docker,
+    /// Podman's compatible API, which lacks Docker's bridge options.
+    Podman,
+}
 
 /// The provider once its engine is reachable.
 pub(crate) struct Ready {
@@ -78,13 +88,16 @@ pub(crate) struct Ready {
     pub(crate) docker: Docker,
     /// Seccomp profile of hardened containers; `None` outside hardened mode.
     pub(crate) seccomp_profile: Option<PathBuf>,
+    pub(crate) engine: EngineKind,
+    /// Link modes the engine can enforce.
+    pub(crate) links: Vec<LinkMode>,
 }
 
 impl std::fmt::Debug for ContainerProvider {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ContainerProvider")
             .field("config", &self.config)
-            .field("subnet", &self.subnet)
+            .field("subnets", &self.subnets)
             .finish_non_exhaustive()
     }
 }
@@ -102,6 +115,14 @@ pub struct ContainerProviderConfig {
     /// IPv4 subnet of the network; machine IPs are assigned from it.
     #[serde(default = "default_subnet")]
     pub subnet: String,
+    /// Subnet of machines on the closed link, of the same size as `subnet`;
+    /// the block after it when unset.
+    #[serde(default)]
+    pub closed_subnet: Option<String>,
+    /// Subnet of machines on the gateway link, of the same size as `subnet`;
+    /// the second block after it when unset.
+    #[serde(default)]
+    pub gateway_subnet: Option<String>,
     /// Create the network as Docker `internal` (no egress).
     #[serde(default)]
     pub internal: bool,
@@ -109,7 +130,8 @@ pub struct ContainerProviderConfig {
     #[serde(default)]
     pub runtime: Option<String>,
     /// Locked-down, network-less containers for untrusted tools (rootless
-    /// engine only). `network`, `subnet` and `internal` are ignored when set.
+    /// engine only). `network`, the subnets and `internal` are ignored when
+    /// set.
     #[serde(default)]
     pub hardened: Option<HardenedConfig>,
 }
@@ -184,7 +206,7 @@ impl ContainerProvider {
     /// # Errors
     ///
     /// Fails if `config` is not a valid `[providers.container]` table, its
-    /// subnet is invalid, or the engine client cannot be constructed.
+    /// subnets are invalid, or the engine client cannot be constructed.
     pub fn new(config: &TomlValue) -> Result<Self, ContainerError> {
         let config: ContainerProviderConfig =
             malbox_machinery::provider::config::deserialize(config).map_err(|e| {
@@ -197,14 +219,17 @@ impl ContainerProvider {
             ));
         }
 
-        let subnet = Ipv4Subnet::parse(&config.subnet)?;
+        let subnets = match config.hardened {
+            Some(_) => None,
+            None => Some(Subnets::from_config(&config)?),
+        };
         let base = Docker::connect_with_unix(&config.socket, 120, bollard::API_DEFAULT_VERSION)?;
 
         Ok(Self {
             base,
             ready: tokio::sync::OnceCell::new(),
             config,
-            subnet,
+            subnets,
             alloc_lock: tokio::sync::Mutex::new(()),
             image_lock: tokio::sync::Mutex::new(()),
         })
@@ -222,6 +247,22 @@ impl ContainerProvider {
         self.ready
             .get_or_try_init(|| async {
                 let docker = self.base.clone().negotiate_version().await?;
+                let version = docker.version().await?;
+                let engine = if version
+                    .components
+                    .iter()
+                    .flatten()
+                    .any(|c| c.name.contains("Podman"))
+                {
+                    EngineKind::Podman
+                } else {
+                    EngineKind::Docker
+                };
+                let links = if self.config.hardened.is_some() {
+                    vec![LinkMode::Closed]
+                } else {
+                    engine_links(engine, version.api_version.as_deref())
+                };
                 let seccomp_profile = if let Some(hardened) = &self.config.hardened {
                     let info = crate::engine::Engine::from_docker(docker.clone())
                         .info()
@@ -235,16 +276,44 @@ impl ContainerProvider {
                     std::fs::create_dir_all(&hardened.seccomp_dir)?;
                     Some(crate::seccomp::write_profile(&hardened.seccomp_dir)?)
                 } else {
-                    network::ensure(&docker, &self.config, &self.subnet).await?;
+                    if let Some(open) = self.network_spec(LinkMode::Open, engine) {
+                        network::ensure(&docker, &open).await?;
+                    }
                     None
                 };
                 Ok(Ready {
                     docker,
                     seccomp_profile,
+                    engine,
+                    links,
                 })
             })
             .await
     }
+
+    /// The network of `link`; `None` for hardened containers.
+    pub(crate) fn network_spec(&self, link: LinkMode, engine: EngineKind) -> Option<NetworkSpec> {
+        self.subnets
+            .as_ref()
+            .map(|subnets| NetworkSpec::new(&self.config, subnets, link, engine))
+    }
+}
+
+/// First Docker API version with `gateway_mode_ipv4=routed` (Docker 27).
+const ROUTED_API: (u32, u32) = (1, 46);
+
+/// Link modes an engine can enforce. Podman's networks always masquerade and
+/// have no switch for traffic between containers, so it has no gateway link.
+fn engine_links(engine: EngineKind, api_version: Option<&str>) -> Vec<LinkMode> {
+    let mut links = vec![LinkMode::Closed, LinkMode::Open];
+    let api = api_version.and_then(|v| {
+        let (major, minor) = v.split_once('.')?;
+        Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?))
+    });
+    if engine == EngineKind::Docker && api.is_some_and(|api| api >= ROUTED_API) {
+        links.push(LinkMode::Gateway);
+    }
+    links
 }
 
 /// Engine container name for a machine id.
@@ -270,4 +339,20 @@ pub(crate) fn validate_name(name: &str) -> Result<(), ContainerError> {
 /// List filter selecting malbox-managed containers.
 pub(crate) fn managed_filter() -> HashMap<String, Vec<String>> {
     HashMap::from([("label".to_string(), vec![format!("{LABEL_MANAGED}=true")])])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_docker_with_routed_bridges_offers_the_gateway_link() {
+        let gateway =
+            |engine, api: &str| engine_links(engine, Some(api)).contains(&LinkMode::Gateway);
+        assert!(gateway(EngineKind::Docker, "1.46"));
+        assert!(gateway(EngineKind::Docker, "2.0"));
+        assert!(!gateway(EngineKind::Docker, "1.45"));
+        assert!(!gateway(EngineKind::Podman, "1.46"));
+        assert!(!engine_links(EngineKind::Docker, None).contains(&LinkMode::Gateway));
+    }
 }

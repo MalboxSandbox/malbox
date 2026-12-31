@@ -76,6 +76,8 @@ uri = "qemu:///system"
 # socket = "unix:///var/run/docker.sock"   # Podman: unix:///run/podman/podman.sock
 # network = "malbox"
 # subnet = "172.30.0.0/24"
+# closed_subnet = "172.30.1.0/24"          # default: the block after subnet
+# gateway_subnet = "172.30.2.0/24"         # default: the block after that
 # internal = false                         # true = no egress
 # runtime = "runsc"                        # optional default OCI runtime
 
