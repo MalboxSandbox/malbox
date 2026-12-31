@@ -53,6 +53,10 @@ Every provider can create and destroy machines, but the other operations availab
 
 These capabilities describe what the provider can do, not everything Malbox can do with the machine. For example, a provider without direct guest access can use a separate guest-access transport. The [capability reference](/reference/machines/providers#capabilities) lists the supported operations and the contracts for provider authors.
 
+### Network access
+
+A provider also connects each machine to the network its detonation's [route](/reference/orchestration/network-routes) asks for: nothing, the Malbox network gateway, or the provider's normal network. Detonated samples reach nothing by default. Provisioning always uses the normal network, because it installs packages.
+
 ## Supported providers
 
 ### libvirt
@@ -65,7 +69,7 @@ The bundled [Packer templates](/machines/base-images) build Windows and Linux ba
 
 Choose the container provider when your work fits a Linux container rather than a full VM. It runs Linux machines through Docker or Podman, with snapshots for restoring a prepared container and direct guest access through the engine. Container provisioning does not need an SSH server inside the container.
 
-In normal mode, containers join a bridge network and receive machine IP addresses. This requires a rootful engine because the host cannot reach machine IPs on a rootless engine. You can restrict egress, choose an OCI runtime, and adjust how individual containers start. See the [container reference](/reference/machines/providers#container) for the settings, image formats and provisioning requirements.
+In normal mode, containers join a bridge network and receive machine IP addresses. This requires a rootful engine because the host cannot reach machine IPs on a rootless engine. You can choose an OCI runtime, and adjust how individual containers start. See the [container reference](/reference/machines/providers#container) for the settings, image formats and provisioning requirements.
 
 #### Hardened mode
 

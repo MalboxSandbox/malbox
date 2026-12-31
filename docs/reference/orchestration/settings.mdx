@@ -136,6 +136,7 @@ plugins = ["clicker", "net-capture"]
 | `tags` | `string[]` | No | `[]` | Machine tags that must all be present. Tags are set with `tags` on a `[[machines]]` entry. |
 | `guest_plugins` | `string[]` | No | `[]` | Guest plugins to run. Only snapshots that contain all of them are used. Empty means every guest plugin in the snapshot. |
 | `timeout_secs` | `integer` | No | `300` | Observation timeout. It starts at sample launch, or when a plugin that runs the detonation may begin acting. See [launch timing](/reference/orchestration/detonation#running-the-detonation-and-timeouts). |
+| `route` | `string` | No | `[network] default_route` | [Network route](/reference/orchestration/network-routes) of the profile's detonations. |
 | `plugins` | `string[]` | No | `[]` | Host plugins taking part in the detonation. May also name a helper guest plugin, `malbox.agent`, or `malbox.exec` to choose the [process creator](/reference/orchestration/detonators). |
 
 Every listed host plugin receives the detonation's events. At most one may run the detonation and at most one may create the process; the package's `plugins` are added to the list. A submission's `params.detonation.plugins` replaces the profile's list. Guest plugins other than helpers belong in `guest_plugins`. A plugin's jobs come from its code; a host plugin also analyses artifacts only if it does the `AnalyzeArtifact` job. See [Detonation configuration](/orchestration/detonation-configuration#apply-settings-at-the-right-scope).

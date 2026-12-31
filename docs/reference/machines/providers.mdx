@@ -15,7 +15,7 @@ The `[providers]` section names enabled providers in `enabled` and can select a 
 
 ## libvirt
 
-The libvirt provider manages VMs through the libvirt API. It requires the daemon's `provider-libvirt` feature and supports **Allocate**, **Snapshot**, **Clone** and **PacketCapture**.
+The libvirt provider manages VMs through the libvirt API. It requires the daemon's `provider-libvirt` feature and supports **Allocate**, **Snapshot**, **Clone**, **PacketCapture** and **NetworkControl**.
 
 ```toml
 [providers.libvirt]
@@ -26,7 +26,42 @@ uri = "qemu:///system"
 | --- | --- | --- | --- |
 | `uri` | Yes | None | Libvirt connection URI. |
 | `storage_pool` | No | `"default"` | Storage pool holding machine disks. |
+| `network` | No | `"default"` | Libvirt network of the `open` route and of provisioning. libvirt's `default` forwards to the internet. See [networks](#networks). |
+| `links` | No | see [networks](#networks) | Networks of the other routes. |
 | `capture` | No | disabled | Optional table for [packet capture](#packet-capture). |
+
+### Networks
+
+Each detonation connects the machine's NIC to the network of its [route](/reference/orchestration/network-routes):
+
+| Route | Network |
+| --- | --- |
+| `open`, and provisioning | `network` |
+| `drop` | `malbox-closed`: isolated, without DNS. The guest cannot start connections, not even to the host or to other machines. |
+| gateway routes | `malbox-gateway`: forwarded only by the [network gateway](/reference/orchestration/network-routes#network-gateway) |
+
+Malbox creates the last two on first use, and reserves an address on them for each machine. Change their names or subnets if they collide with yours:
+
+```toml
+[providers.libvirt.links]
+closed_network = "malbox-closed"
+closed_subnet = "192.168.160.0/24"
+gateway_network = "malbox-gateway"
+gateway_subnet = "192.168.161.0/24"
+```
+
+Subnets must be `/24`. An existing network is used as it is: it needs a DHCP range, no `<forward>` element for `closed_network`, and `<forward mode='open'/>` for `gateway_network`.
+
+These networks need libvirt's network filters, which use `ebtables`. `sudo ebtables -t nat -L` must work on the host. Where it does not, such as on the default WSL 2 kernel, detonations on any route but `open` fail with `configuration`.
+
+Without the `br_netfilter` kernel module, guests on `drop` can still reach services on the host; the detonation's report says so. Load the module, or run the network gateway, to block that:
+
+```bash
+echo br_netfilter | sudo tee /etc/modules-load.d/malbox.conf
+sudo modprobe br_netfilter
+```
+
+libvirt machines accept no `[machines.provider_config]`; the daemon rejects a machine that has one.
 
 ### Packet capture
 
@@ -67,7 +102,7 @@ While a capture runs, the daemon writes it to `<data_dir>/captures/` ([storage p
 
 ## container
 
-The container provider runs **Linux only** through the Docker Engine API or Podman's compatible API over a Unix socket. It requires the daemon's `provider-container` feature, which is not enabled by default, and supports **Allocate**, **Snapshot** and **GuestAccess**.
+The container provider runs **Linux only** through the Docker Engine API or Podman's compatible API over a Unix socket. It requires the daemon's `provider-container` feature, which is not enabled by default, and supports **Allocate**, **Snapshot**, **GuestAccess** and **NetworkControl**.
 
 Normal mode requires rootful Docker or rootful Podman: container IPs on a rootless engine are not reachable from the host. [Hardened mode](#hardened-mode) instead requires a rootless engine.
 
@@ -85,11 +120,21 @@ internal = false                         # true = no egress
 | `socket` | `"unix:///var/run/docker.sock"` | Engine socket. Must be a `unix://` URL. |
 | `network` | `"malbox"` | Bridge network for machines, created if missing. |
 | `subnet` | `"172.30.0.0/24"` | IPv4 subnet used to assign static machine IPs. |
+| `closed_subnet` | the block after `subnet` | Subnet of the `<network>-closed` network, used by the `drop` route. |
+| `gateway_subnet` | the block after that | Subnet of the `<network>-gateway` network, used by gateway routes. |
 | `internal` | `false` | Create the network without egress when `true`. |
 | `runtime` | Unset | Default OCI runtime; individual machines can override it. |
 | `hardened` | Unset | Optional table enabling [hardened mode](#hardened-mode) for all machines of this provider. |
 
 Unknown container provider configuration fields are rejected.
+
+### Container networks
+
+`network` serves the `open` [route](/reference/orchestration/network-routes) and provisioning. Malbox creates `<network>-closed` and `<network>-gateway` on first use. The three subnets must be private, equally large and must not overlap.
+
+- Containers on `drop` can still reach services on the host, unless the network gateway runs. On Podman they can also reach each other. The detonation's report says so.
+- Gateway routes need Docker 27 or newer; Podman does not support them.
+- A machine whose `cap_add` contains `NET_RAW`, `NET_ADMIN`, `SYS_ADMIN` or `ALL` runs only on `open`, because it could forge addresses.
 
 ### Images and snapshots
 
@@ -157,6 +202,7 @@ Providers implement capability traits. **Allocate** is mandatory; the other capa
 | `Migrate` | No | Move machines between hosts. | No | No |
 | `GuestAccess` | No | Transfer files and execute commands inside a guest. | No | Yes |
 | `PacketCapture` | No | Capture a machine's network traffic into a pcap file for one detonation. | Yes | No |
+| `NetworkControl` | No | Connect a machine to the network of its detonation's route. Without it, only `open` works. | Yes | Yes |
 
 `ProviderHandle` wraps the trait objects for a provider's supported capabilities. The `malbox_machinery::register_provider!` macro creates the handle and registers `ProviderMetadata` through the `inventory` crate at compile time. Metadata contains the provider name and a factory that creates a handle from provider-specific TOML configuration. Provider implementations can live in their own crates, but must be compiled into the daemon to be available.
 
@@ -164,10 +210,10 @@ Providers implement capability traits. **Allocate** is mandatory; the other capa
 malbox_machinery::register_provider!(
     ContainerProvider,
     name = "container",
-    capabilities = [Snapshot, GuestAccess],
+    capabilities = [Snapshot, GuestAccess, NetworkControl],
 );
 ```
 
 At runtime, `create_provider(name, config)` finds the registered metadata and calls its factory. It fails if the name is not registered or the factory rejects the configuration.
 
-Use `has_capability("snapshot")` to query an individual capability or `list_capabilities()` to list supported names. The recognized names are `allocate`, `snapshot`, `clone`, `migrate` and `guest_access`; unknown names return `false`. Allocation is always available, while optional capability accessors return `Option`.
+Use `has_capability("snapshot")` to query an individual capability or `list_capabilities()` to list supported names. The recognized names are `allocate`, `snapshot`, `clone`, `migrate`, `guest_access`, `packet_capture` and `network_control`; unknown names return `false`. Allocation is always available, while optional capability accessors return `Option`.

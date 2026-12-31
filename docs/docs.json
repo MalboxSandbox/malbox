@@ -406,6 +406,7 @@
               "reference/orchestration/jobs",
               "reference/orchestration/submission-parameters",
               "reference/orchestration/settings",
+              "reference/orchestration/network-routes",
               {
                 "group": "Sample execution",
                 "icon": "play",

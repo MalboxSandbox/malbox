@@ -38,7 +38,7 @@ Every field is optional.
 
 ### Detonation settings
 
-The `detonation` object selects the launch environment and overrides the [sample launch](/orchestration/detonation). These settings apply to the submitted sample, and to artifacts whose [artifact rule](#artifact-rules) says `detonate = "submission"`. Other child artifacts use their own type-based detonation settings.
+The `detonation` object selects the launch environment and overrides the [sample launch](/orchestration/detonation). Except for `route`, these settings apply to the submitted sample, and to artifacts whose [artifact rule](#artifact-rules) says `detonate = "submission"`. Other child artifacts use their own type-based detonation settings.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -48,6 +48,7 @@ The `detonation` object selects the launch environment and overrides the [sample
 | `detonation.args` | `string[]` | `[]` | Append up to 64 arguments to the package's command line, unless its `append_args` is `false`. |
 | `detonation.cwd` | `string` | package value | Replace the package's working directory. Relative to the directory containing the sample; must not be absolute or contain `..`. Without a package value, the sample's directory is used. |
 | `detonation.env` | `object` | `{}` | Add up to 64 environment variables. Submission values override matching package values. |
+| `detonation.route` | `string` | profile, then `default_route` | [Network route](/reference/orchestration/network-routes) of every detonation of the task, including those of child artifacts. Routes to real systems need the `network:live` permission. |
 | `detonation.plugins` | `string[]` | profile value | Host plugins taking part in the detonation, replacing the profile's `plugins`. May name a helper guest plugin, `malbox.agent`, or `malbox.exec` to choose the [process creator](/reference/orchestration/detonators). The package's `plugins` are still added. |
 
 If no listed plugin creates the process, `[orchestration] create_process` applies. See [setting scope](/orchestration/detonation-configuration#apply-settings-at-the-right-scope).

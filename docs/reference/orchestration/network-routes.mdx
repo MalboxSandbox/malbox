@@ -1,0 +1,155 @@
+---
+title: "Network routes"
+"og:title": "Malbox - Network routes"
+sidebarTitle: "Network routes"
+description: "Choose what a detonated sample can reach: nothing, a simulated internet, your own lab machine, or the internet through WireGuard, SOCKS5 or Tor."
+keywords: ["network simulation", "fakenet-ng", "inetsim", "wireguard", "socks5", "tor", "detonation network", "malware network isolation"]
+icon: "route"
+---
+
+Every detonation has one network route, which decides what the sample can reach. By default it reaches nothing.
+
+| Route | The sample reaches |
+| --- | --- |
+| `drop` | Nothing outside its machine. The default. |
+| `open` | Whatever the provider's normal network allows, usually the internet from your own address. |
+| a configured route | A simulator, a lab machine, a VPN, a proxy or Tor, through the [network gateway](#network-gateway). |
+
+The daemon can connect to the guest on every route, and guest plugins work the same.
+
+## Choose a route
+
+Malbox uses the first of these that is set:
+
+1. The submission's `params.detonation.route`, or `malbox submit --route <name>`. It applies to every detonation of the task, including those of extracted files.
+2. The `route` of the [detonation profile](/reference/orchestration/settings#detonation-profiles).
+3. `default_route` in the `[network]` section.
+
+`open` and the `wireguard`, `socks5` and `tor` kinds let samples contact real systems. Naming one in a submission needs the [`network:live`](/reference/configuration/auth#roles-and-permissions) permission, which analysts and above have. Routes chosen by a profile or by `default_route` are not checked: they are the operator's decision.
+
+The `Detonation lifecycle` report shows the route as **Network route**, with the exit's country and address when known. Its timeline lists what the guest could still reach on the host or on other machines.
+
+## Configure routes
+
+```toml
+[network]
+default_route = "drop"
+
+[network.gateway]
+socket = "/run/malbox-gateway/gateway.sock"
+
+[network.routes.fakenet]
+kind = "simulator"
+backend = "fakenet-ng"
+
+[network.routes.vpn-de]
+kind = "wireguard"
+config = "vpn-de.conf"
+country = "DE"
+```
+
+Route names have at most 32 lowercase letters, digits and `-`. Files are names inside the gateway's configuration directory, `/etc/malbox/gateway`, not paths.
+
+### Gateway settings
+
+Every configured route needs a `[network.gateway]` section. All its fields are optional.
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `socket` | `"/run/malbox-gateway/gateway.sock"` | Socket of the gateway. |
+| `exit_ip_url` | `"https://api.ipify.org"` | Address asked through a live exit before each detonation, to check the exit and report its IP address. It must answer with the address as text. `""` disables the check. |
+| `blocked_ports` | `[25, 135, 139, 445, 465, 587]` | TCP and UDP ports blocked on live exits. |
+| `max_upload_mb` | `256` | Data one guest may send per detonation. |
+| `max_connections_per_sec` | `50` | New connections allowed on live exits. |
+
+### Simulator
+
+`kind = "simulator"` starts a private simulator for each detonation. It answers DNS, HTTP, HTTPS and other protocols, and never contacts the internet.
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `backend` | Required | `fakenet-ng`, or a [backend you define](#add-a-simulator). |
+| `config` | the backend's own | Configuration file replacing the backend's. |
+| `dns_response` | `"23.192.228.80"` | Address every name resolves to. |
+
+The simulator's log, its report and the bodies of HTTP `POST` requests are stored with the sample as `gateway/<file>`.
+
+HTTPS is signed by a certificate authority that Malbox installs while [provisioning](/machines/provisioning). Provision existing snapshots again to add it; without it, samples that verify certificates refuse the connection.
+
+### External machine
+
+`kind = "external"` sends all traffic to the machine at `address`, an IPv4 address running INetSim or a similar tool. Ports stay the same. That machine sees one source address for all detonations.
+
+### WireGuard
+
+`kind = "wireguard"` uses a `wg-quick` file named by `config`. It needs `PrivateKey`, an IPv4 `Address` and `DNS` under `[Interface]`, and an `Endpoint` under `[Peer]`. Commands such as `PostUp` are ignored. The optional `country` is shown in reports.
+
+### SOCKS5
+
+`kind = "socks5"` uses the proxy at `address` (`host:port`).
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `credentials` | none | File with one `user:password` line. |
+| `dns` | `"1.1.1.1"` | DNS server, asked over TCP through the proxy. |
+| `country` | none | Shown in reports. |
+
+UDP other than DNS works only if the proxy supports it.
+
+### Tor
+
+`kind = "tor"` has no settings. It carries TCP and DNS; other UDP is dropped. The exit address can change between connections, so a sample may use another address than the reported one.
+
+## Network gateway
+
+`malbox-gateway` is a separate privileged service on the daemon's host. It moves guest traffic into isolated network namespaces, where the simulators and exits run. The daemon itself needs no extra privileges.
+
+With the [container installation](/installation/container), add `compose.gateway.yaml` to `COMPOSE_FILE` and put VPN and credential files in `/etc/malbox/gateway` on the host.
+
+Guests stay blocked when the gateway or an exit fails:
+
+- A detonation whose gateway or exit is down does not start. It is retried, then fails with the [error code](/reference/orchestration/jobs#error-codes) `unavailable`.
+- If the gateway or a live exit stops during a detonation, the guest loses its network. The task completes with a `tool_failed` [gap](/results/incomplete).
+- Live exits never reach private or reserved addresses, such as your own network.
+
+If firewalld runs on the host, allow it to forward between guests and the gateway. Repeat the first command for every guest bridge:
+
+```bash
+sudo firewall-cmd --permanent --zone=trusted --add-interface=virbr-mbx-g
+sudo firewall-cmd --permanent --zone=trusted --add-interface=mbxg+
+sudo firewall-cmd --reload
+```
+
+### Add a simulator
+
+A backend is a TOML file in `/etc/malbox/gateway/backends/`, named after the backend. The program must be installed in the gateway's image.
+
+```toml
+command = ["fakenet", "-c", "{config}", "-l", "{dir}/fakenet.log", "-f", "{dir}/stop", "-n"]
+config_template = "fakenet-ng.ini"
+dirs = ["certs-http", "certs-proxy"]
+capabilities = ["net_admin", "net_raw", "net_bind_service"]
+stop_file = "{dir}/stop"
+stop_timeout_secs = 15
+start_timeout_secs = 45
+
+[ready]
+listen = ["tcp:80", "tcp:443", "udp:53"]
+nat_redirect = true
+
+[[outputs]]
+glob = "fakenet.log"
+```
+
+`{dir}` is the session's directory, `{config}` the configuration file, `{ca_cert}` and `{ca_key}` the certificate authority, and `{dns_response}` the route's setting. The configuration file can use them too. Files matching `outputs` are stored with the sample, up to 32 MiB each and 64 MiB together.
+
+## Provider support
+
+| Provider | `drop` | gateway routes | `open` |
+| --- | --- | --- | --- |
+| libvirt | Yes | Yes, when libvirt runs on the daemon's host | Yes |
+| container on Docker | Yes | Yes, with Docker 27 or newer | Yes |
+| container on Podman | Yes | No | Yes |
+| container, hardened mode | Yes | No | No |
+
+A detonation on a route its provider does not support fails with `configuration`. See [provider configuration](/reference/machines/providers) for the networks each provider creates and what it needs.
