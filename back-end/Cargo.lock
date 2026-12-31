@@ -3720,6 +3720,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "malbox-hunt"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "malbox-auth",
+ "malbox-config",
+ "malbox-database",
+ "malbox-utils",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "utoipa",
+ "uuid",
+ "yara-x",
+]
+
+[[package]]
 name = "malbox-installer"
 version = "0.1.0"
 dependencies = [
