@@ -246,6 +246,89 @@ impl GuestPki {
     }
 }
 
+/// Certificate of the CA network simulators answer TLS connections with.
+const NETWORK_CA_CERT_FILE: &str = "network-ca.pem";
+/// Its private key.
+const NETWORK_CA_KEY_FILE: &str = "network-ca.key";
+
+/// The CA network simulators sign their server certificates with. Guests
+/// trust it from provisioning on, so samples accept the simulated servers.
+#[derive(Debug, Clone)]
+pub struct NetworkCa(IssuedCert);
+
+impl NetworkCa {
+    /// Load the CA from `dir`, creating it, and the directory, when it is
+    /// missing or its files do not belong together. Snapshots trust the CA
+    /// they were provisioned with, so a new one needs new snapshots.
+    ///
+    /// # Errors
+    ///
+    /// Fails if `dir` or a file in it cannot be created or read, or if
+    /// generating the CA fails.
+    pub fn load_or_create(dir: &Path) -> Result<Self> {
+        create_private_dir(dir)?;
+        let cert_path = dir.join(NETWORK_CA_CERT_FILE);
+        let key_path = dir.join(NETWORK_CA_KEY_FILE);
+        if cert_path.exists() || key_path.exists() {
+            if cert_path.exists() && key_path.exists() {
+                let ca = IssuedCert {
+                    cert_pem: read(&cert_path)?,
+                    key_pem: read(&key_path)?,
+                };
+                if belong_together(&ca, &cert_path) {
+                    return Ok(Self(ca));
+                }
+            }
+            warn!(
+                dir = %dir.display(),
+                "replacing the incomplete network simulator CA; provision snapshots again for samples to trust simulated TLS servers"
+            );
+        }
+        let (cert_pem, key) = generate_ca()?;
+        let ca = IssuedCert {
+            cert_pem,
+            key_pem: key.serialize_pem(),
+        };
+        write_private(&cert_path, &ca.cert_pem)?;
+        write_private(&key_path, &ca.key_pem)?;
+        info!(dir = %dir.display(), "created network simulator CA");
+        Ok(Self(ca))
+    }
+
+    /// PEM certificate, for guests to trust.
+    pub fn cert_pem(&self) -> &str {
+        &self.0.cert_pem
+    }
+
+    /// PEM private key, for simulators.
+    pub fn key_pem(&self) -> &str {
+        &self.0.key_pem
+    }
+}
+
+/// Whether the certificate, read from `path`, is for the key.
+fn belong_together(ca: &IssuedCert, path: &Path) -> bool {
+    let Ok(key) = KeyPair::from_pem(&ca.key_pem) else {
+        return false;
+    };
+    cert_der(&ca.cert_pem, path).is_ok_and(|der| {
+        parse_cert(&der)
+            .is_some_and(|cert| cert.public_key().raw == key.subject_public_key_info().as_slice())
+    })
+}
+
+/// A new self-signed CA certificate, which carries no product name, and its
+/// key.
+fn generate_ca() -> Result<(String, KeyPair)> {
+    let key = KeyPair::generate()?;
+    let mut params = CertificateParams::default();
+    params.distinguished_name = common_name(&format!("{} Root CA", random_token(UPPER_ALNUM, 10)?));
+    params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    set_validity(&mut params);
+    Ok((params.self_signed(&key)?.pem(), key))
+}
+
 /// Whether `name` is non-empty dot-separated lowercase labels of `[a-z0-9-]`,
 /// each 1..=63 long without a leading or trailing `-`, at most 253 in total.
 fn is_dns_name(name: &str) -> bool {
@@ -333,14 +416,7 @@ fn load_or_create_ca(dir: &Path) -> Result<(String, KeyPair, bool)> {
             if cert_exists || key_exists {
                 warn!(dir = %dir.display(), "recreating guest CA left half-written by an interrupted first run");
             }
-            let key = KeyPair::generate()?;
-            let mut params = CertificateParams::default();
-            params.distinguished_name =
-                common_name(&format!("{} Root CA", random_token(UPPER_ALNUM, 10)?));
-            params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-            params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
-            set_validity(&mut params);
-            let cert_pem = params.self_signed(&key)?.pem();
+            let (cert_pem, key) = generate_ca()?;
             write_private(&cert_path, &cert_pem)?;
             write_private(&key_path, &key.serialize_pem())?;
             info!(dir = %dir.display(), "created guest plugin CA");
@@ -622,6 +698,33 @@ mod tests {
         assert_ne!(third.daemon_cert().cert_pem, second.daemon_cert().cert_pem);
         assert_eq!(check_daemon_cert(third.daemon_cert(), &ca_der), Ok(()));
         assert!(!dir.path().join("daemon.pem.tmp").exists());
+    }
+
+    #[test]
+    fn network_ca_is_kept_until_a_half_is_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let first = NetworkCa::load_or_create(dir.path()).unwrap();
+        let again = NetworkCa::load_or_create(dir.path()).unwrap();
+        assert_eq!(first.cert_pem(), again.cert_pem());
+        assert!(!format!("{first:?}").contains("PRIVATE KEY"));
+
+        std::fs::remove_file(dir.path().join(NETWORK_CA_KEY_FILE)).unwrap();
+        let second = NetworkCa::load_or_create(dir.path()).unwrap();
+        assert_ne!(first.cert_pem(), second.cert_pem());
+
+        // A key from elsewhere does not sign for the certificate.
+        NetworkCa::load_or_create(other.path()).unwrap();
+        std::fs::copy(
+            other.path().join(NETWORK_CA_KEY_FILE),
+            dir.path().join(NETWORK_CA_KEY_FILE),
+        )
+        .unwrap();
+        let third = NetworkCa::load_or_create(dir.path()).unwrap();
+        assert_ne!(second.cert_pem(), third.cert_pem());
+        // The guest plugin CA in the same directory is another one.
+        let guest = GuestPki::load_or_create(dir.path()).unwrap();
+        assert_ne!(guest.ca_pem(), third.cert_pem());
     }
 
     #[test]
