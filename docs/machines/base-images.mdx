@@ -67,7 +67,11 @@ Run the build from the template directory so that Packer can find the answer fil
 )
 ```
 
-With these settings, the disk is written to `back-end/configuration/infrastructure/packer/templates/windows/output/win10-sandbox`. The file is qcow2 even though its name has no extension. For sizing, credentials, and build behavior, see the [Windows template reference](/reference/machines/image-templates#windows-template).
+<Check>
+With these settings, the disk is written to `back-end/configuration/infrastructure/packer/templates/windows/output/win10-sandbox`. The file is qcow2 even though its name has no extension.
+</Check>
+
+For sizing, credentials, and build behavior, see the [Windows template reference](/reference/machines/image-templates#windows-template).
 
 ## Build a Linux image
 
@@ -84,7 +88,11 @@ The Linux template serves an Ubuntu autoinstall configuration, connects over SSH
 )
 ```
 
-With these settings, the disk is written to `back-end/configuration/infrastructure/packer/templates/linux/output/ubuntu-sandbox`. See the [Linux template reference](/reference/machines/image-templates#linux-template) for variables and autoinstall details.
+<Check>
+With these settings, the disk is written to `back-end/configuration/infrastructure/packer/templates/linux/output/ubuntu-sandbox`.
+</Check>
+
+See the [Linux template reference](/reference/machines/image-templates#linux-template) for variables and autoinstall details.
 
 ## Register the image
 
@@ -102,6 +110,10 @@ malbox image register \
 For the Linux build, use `ubuntu-sandbox` as the name, `linux` as the platform, and the Linux output path. Use the architecture that matches the OS you installed.
 
 The daemon must be able to access the path you supply. The example assumes that the daemon runs on the build host and can read and move that file. If the daemon runs elsewhere, first transfer the disk to the daemon's host. Then supply its absolute path there. Registration **moves** the disk into Malbox's managed image store. It does not upload the file from the CLI or leave the original in place. If you need a separate copy, make it before registration. See the [registration reference](/reference/machines/image-templates#image-registration) for storage details.
+
+<Check>
+Run `malbox image list`. The list includes the name that you registered.
+</Check>
 
 Then reference the registered image from a machine in `malbox.toml`. To deploy guest plugins and save the machine's analysis snapshot, follow [Provisioning](/machines/provisioning).
 

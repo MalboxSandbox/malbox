@@ -92,6 +92,10 @@ install -Dm755 target/release/malboxd ~/.local/bin/malboxd
 install -Dm755 target/release/malbox ~/.local/bin/malbox
 ```
 
+<Check>
+  `malbox --version` prints the version you built.
+</Check>
+
 ## Build and install the front-end
 
 ```bash
@@ -152,7 +156,9 @@ Search and blob storage work without configuration: search runs on PostgreSQL an
 malbox daemon start
 ```
 
-The daemon serves the web UI and HTTP API on `http://127.0.0.1:8080` by default.
+<Check>
+  The daemon serves the web UI and HTTP API on `http://127.0.0.1:8080` by default.
+</Check>
 
 ## Sign in for the first time
 
@@ -178,7 +184,11 @@ Prerequisite: the daemon is running. On a database without users, the daemon cre
     malbox auth whoami
     ```
 
-    The CLI reads `~/.config/malbox/secrets/cli-token` automatically. Check that the output identifies `admin`.
+    The CLI reads `~/.config/malbox/secrets/cli-token` automatically.
+
+    <Check>
+      The output identifies `admin`.
+    </Check>
   </Step>
 </Steps>
 
@@ -217,9 +227,11 @@ systemctl --user daemon-reload
 systemctl --user enable --now malbox
 ```
 
-<Tip>
-  If you want the service to keep running after you log out, enable lingering: `loginctl enable-linger`
-</Tip>
+If you want the service to keep running after you log out, enable lingering: `loginctl enable-linger`
+
+<Check>
+  `systemctl --user status malbox` shows the service as `active (running)`.
+</Check>
 
 ## Upgrading manually
 
@@ -246,3 +258,7 @@ Restart the daemon:
 ```bash
 systemctl --user restart malbox
 ```
+
+<Check>
+  `malbox status` shows the daemon as `online`.
+</Check>

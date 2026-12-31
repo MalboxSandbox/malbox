@@ -71,6 +71,10 @@ Before you start, prepare a base image and registered guest plugins. Builds with
 4. Provision from a snapshot without a guest profile, such as `base`. Pass `--guest-profile <name>` to that first step. Later provisioning steps from the resulting snapshot retain its instance. See [Guest profiles in provisioning](/reference/machines/provisioning#guest-profiles).
 5. Review the deployed binaries. Use `malbox daemon guest validate <file> --build-preset <name>` to check a binary against the build preset's validation rules.
 
+<Check>
+For a binary that passes, `malbox daemon guest validate` prints `no findings` and the build preset name.
+</Check>
+
 Build new variants when build settings change. Retire obsolete variants from the store. Re-provision snapshots to deploy the intended result. Editing a guest profile template does not update snapshots that already contain its instance.
 
 See [`[guest]` settings](/reference/guest-plugins/settings) for template directories, variant storage and defaults, and [Sandbox fingerprints](/machines/sandbox-fingerprints) for what these build changes cannot conceal.

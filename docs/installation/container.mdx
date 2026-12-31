@@ -63,7 +63,11 @@ The compose bundle runs two services: `malboxd` and `postgres`. `malboxd` is the
     docker compose logs -f malboxd
     ```
 
-    The daemon runs database migrations and creates its PKI on first start. `docker compose ps` shows both services as `healthy` once the HTTP API answers.
+    The daemon runs database migrations and creates its PKI on first start.
+
+    <Check>
+      `docker compose ps` shows both services as `healthy` once the HTTP API answers.
+    </Check>
   </Step>
   <Step title="Sign in for the first time">
     On a database without users, the first start creates the `admin` account. Read its initial password on the host:
@@ -79,6 +83,10 @@ The compose bundle runs two services: `malboxd` and `postgres`. `malboxd` is the
     ```bash
     docker compose exec malboxd malbox auth whoami
     ```
+
+    <Check>
+      The output identifies `admin` and its credential.
+    </Check>
   </Step>
 </Steps>
 
@@ -96,6 +104,10 @@ docker compose exec malboxd malbox image register --name win10 --platform window
 
 The daemon hard-links or copies the file into `/var/lib/malbox/images`, at a path that libvirt on the host can open.
 
+<Check>
+  The command prints `Image 'win10' registered` and the path of the image.
+</Check>
+
 ### Plugins
 
 Prebuilt and Python plugins install in the running daemon container:
@@ -103,6 +115,10 @@ Prebuilt and Python plugins install in the running daemon container:
 ```bash
 docker compose exec malboxd malbox plugin install <name>
 ```
+
+<Check>
+  `docker compose exec malboxd malbox plugin list` lists the plugin.
+</Check>
 
 Source builds need cargo and the C toolchains, which only the toolchain image has:
 
@@ -121,6 +137,10 @@ Build guest plugin variants with the toolchain image, from a source directory un
 ```bash
 docker compose run --rm toolchain malbox daemon guest build --source /var/lib/malbox/src/<plugin>
 ```
+
+<Check>
+  The command lists each variant with its ID, platform, build preset and SHA-256 hash.
+</Check>
 
 ### Search with OpenSearch
 
@@ -144,6 +164,10 @@ The daemon logs indexer retries until OpenSearch answers, then reindexes existin
 ```bash
 docker compose exec malboxd malbox index status
 ```
+
+<Check>
+  When the reindex is finished, the output shows the state `ready`.
+</Check>
 
 ### Ansible
 
@@ -174,6 +198,10 @@ Each image records its release in a label:
 docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' ghcr.io/malboxsandbox/malbox:nightly
 ```
 
+<Check>
+  After the upgrade, `docker compose ps` shows `malboxd` as `healthy` again once the HTTP API answers.
+</Check>
+
 ### Uninstalling
 
 ```bash
@@ -182,3 +210,7 @@ sudo rm -rf /etc/malbox /var/lib/malbox
 ```
 
 `down -v` deletes the database, cache and OpenSearch volumes. Removing the directories deletes configuration, secrets, images, plugins and the PKI.
+
+<Check>
+  `docker compose ps --all` lists no containers.
+</Check>

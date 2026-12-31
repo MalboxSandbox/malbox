@@ -57,14 +57,22 @@ For a closer look, you can test the file without starting an analysis or saving 
     An upload uses its original name. If you enter a hash, Malbox tests the sample without a name. Enter the original name in **File name** to include its extension in the test.
   </Step>
   <Step title="Read the result">
-    Select **Identify**. Under **Saved sources**, **Decided by** names the check that assigned the final type. The list below shows each check in order and any changes it made to the type.
+    Select **Identify**. The list under **Saved sources** shows each check in order and any changes it made to the type.
   </Step>
 </Steps>
+
+<Check>
+Under **Saved sources**, **Decided by** names the check that assigned the final type.
+</Check>
 
 ## Test a rule change
 
 If you regularly analyze a format Malbox doesn't recognize, you can [add your own identification rules](/reference/results/identification). Test the rule before you save it. Switch to **Test** and select **Include unsaved changes**. Then select **Identify**.
 
-Compare **Saved sources** and **With unsaved changes** for a file you want the rule to recognise. Then test a similar file that the rule should not affect. For instance, a rule for a new ZIP-based format shouldn't change how Malbox identifies ordinary ZIP archives or Word documents.
+Compare **Saved sources** and **With unsaved changes** for a file you want the rule to recognize. Then test a similar file that the rule should not affect. For instance, a rule for a new ZIP-based format shouldn't change how Malbox identifies ordinary ZIP archives or Word documents.
+
+<Check>
+For the first file, **With unsaved changes** shows the type your rule assigns. For the similar file, both results show the same type.
+</Check>
 
 Malbox records the type when it stores each artifact. Saving a rule changes how Malbox identifies new artifacts. Existing reports keep the original result, so a test with today's rules can give a different answer for the same file.

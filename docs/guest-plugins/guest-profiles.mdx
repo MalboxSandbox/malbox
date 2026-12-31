@@ -72,6 +72,10 @@ An office desktop guest profile might draw an account and vendor name from word 
    The command reads `office.toml` and its word lists from `profiles_dir`. It prints snapshot and detonation names, with example folders in place of a live guest's folders.
 3. If you need binary variants, [build every required guest plugin and launch helper](/guest-plugins/build-presets#setting-up-variants) and set `[profile] build_preset` before provisioning.
 4. Provision from a snapshot without a guest profile, such as `base`. Pass `--guest-profile <name>` to that first step. Later steps from the resulting snapshot retain its instance. See [Guest profiles in provisioning](/reference/machines/provisioning#guest-profiles).
-5. Review the resolved names and deployed binaries. The Detonation lifecycle report shows the sample's command line and working directory.
+5. Review the resolved names and deployed binaries.
+
+<Check>
+After a detonation, the Detonation lifecycle report shows the sample's command line and working directory.
+</Check>
 
 Continue with [Detonation configuration](/orchestration/detonation-configuration) for package and process creator choices, or the [guest profile reference](/reference/guest-plugins/guest-profiles) for fields, generators, patterns and complete examples.

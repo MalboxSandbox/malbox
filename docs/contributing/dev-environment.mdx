@@ -64,6 +64,10 @@ process-compose up
 
 This initializes the data directory, starts PostgreSQL, and creates the `malbox` database automatically.
 
+<Check>
+  `pg_isready -h 127.0.0.1 -p 5432` reports that PostgreSQL accepts connections.
+</Check>
+
 The flake sets the `DATABASE_URL` environment variable for you automatically:
 
 | Setting | Value |
@@ -90,7 +94,9 @@ cd back-end
 cargo run -p malboxd
 ```
 
-The daemon starts an HTTP server on `http://127.0.0.1:8080`.
+<Check>
+  The daemon starts an HTTP server on `http://127.0.0.1:8080`.
+</Check>
 
 ## Running the frontend
 
@@ -103,7 +109,11 @@ pnpm install
 pnpm dev
 ```
 
-The dev server starts at `http://localhost:5173`. It proxies API requests to the backend at the URL configured in `.env`:
+<Check>
+  The dev server starts at `http://localhost:5173`.
+</Check>
+
+The dev server proxies API requests to the backend at the URL configured in `.env`:
 
 ```bash
 # .env
@@ -120,7 +130,9 @@ cd docs
 npx mintlify@latest dev
 ```
 
-The docs site starts at `http://localhost:3000`.
+<Check>
+  The docs site starts at `http://localhost:3000`.
+</Check>
 
 ## Daily workflow
 

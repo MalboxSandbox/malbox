@@ -95,7 +95,11 @@ cp target/wasm32-wasip2/release/wasm_echo.wasm .
 malbox plugin install ./
 ```
 
-Installing a local WASM plugin never runs a build: Malbox copies the directory as is, so build the component first. The install grants the plugin's capabilities and shows them in a `Granting capabilities` step. With [`watch = true`](/reference/plugins/loading), copying the directory into the plugins directory works too.
+Installing a local WASM plugin never runs a build: Malbox copies the directory as is, so build the component first. With [`watch = true`](/reference/plugins/loading), copying the directory into the plugins directory works too.
+
+<Check>
+The install grants the plugin's capabilities and shows them in a `Granting capabilities` step.
+</Check>
 
 ## Results
 

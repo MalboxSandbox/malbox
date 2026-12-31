@@ -55,6 +55,10 @@ Make sure `~/.local/bin` is in your `PATH`. If it is not, add it to your shell p
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
+<Check>
+  `malbox --version` prints the version of the CLI.
+</Check>
+
 ## Run the installer
 
 When the CLI is on your system, run the interactive installer:
@@ -92,6 +96,10 @@ The installer shows a live progress display as it downloads binaries, sets up th
 
 If the install is interrupted, run `malbox daemon install` again. The installer detects the incomplete state and offers to resume from where it stopped.
 
+<Check>
+  When the install finishes, the installer prints `Malbox v<version> installed`.
+</Check>
+
 ### Non-interactive install
 
 Skip all prompts with `--yes`. This selects the nightly channel, prebuilt binaries, a managed PostgreSQL instance, systemd, PostgreSQL search, and local blob storage:
@@ -118,7 +126,9 @@ Otherwise, start it manually:
 malbox daemon start
 ```
 
-The daemon serves the web UI and HTTP API on `http://127.0.0.1:8080` by default.
+<Check>
+  The daemon serves the web UI and HTTP API on `http://127.0.0.1:8080` by default.
+</Check>
 
 ## Sign in for the first time
 
@@ -144,7 +154,11 @@ Prerequisite: the daemon is running. On a database without users, the first star
     malbox auth whoami
     ```
 
-    With the default local configuration, the CLI automatically reads `~/.config/malbox/secrets/cli-token`. The output identifies `admin` and its credential.
+    With the default local configuration, the CLI automatically reads `~/.config/malbox/secrets/cli-token`.
+
+    <Check>
+      The output identifies `admin` and its credential.
+    </Check>
   </Step>
 </Steps>
 
@@ -175,6 +189,10 @@ Upgrade to the latest version on your current release channel:
 ```bash
 malbox daemon upgrade
 ```
+
+<Check>
+  The command prints `Malbox upgraded to v<version>!`. If no newer version exists, it prints `Already up to date (v<version>)`.
+</Check>
 
 Use `--reconfigure` to change providers, switch channels, or change the search backend during an upgrade. A search backend change can also switch a managed OpenSearch between native and container:
 
@@ -231,3 +249,7 @@ rm -rf ~/.config/malbox
 rm ~/.config/systemd/user/malbox.service
 systemctl --user daemon-reload
 ```
+
+<Check>
+  `systemctl --user status malbox` reports that the unit could not be found.
+</Check>
