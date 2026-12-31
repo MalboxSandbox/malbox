@@ -227,7 +227,7 @@ When you use `ExecutionContext::Parallel`, multiple `analyze_artifact` calls may
 <BuildLinux />
 
 ```bash
-cmake -B build -DCMAKE_PREFIX_PATH=/path/to/malbox-plugin-sdk/dist
+cmake -B build -DCMAKE_PREFIX_PATH=/path/to/malbox-plugin-sdk/dist-linux
 cmake --build build
 ```
 
@@ -340,7 +340,7 @@ Override virtual methods on the `malbox::GuestPlugin` base class:
 
 ### Sample launch
 
-Prepare your monitoring when `on_event` receives `DetonationStarted`. The daemon creates the sample after `on_event` returns. The daemon then delivers `SampleCreated`, where `event.sample()` holds the process ID. If its `suspended` is `true`, you can attach before the sample executes. The daemon resumes the process once every plugin has returned, or after 10 seconds. `DetonationStopped` marks the end. See [Detonation lifecycle](/orchestration/detonation) for readiness and acknowledgement timing.
+Prepare your monitoring when `on_event` receives `DetonationStarted`. The daemon creates the sample after `on_event` returns. The daemon then delivers `SampleCreated`, where `event.sample()` holds the process ID. If its `suspended` is `true`, you can attach before the sample executes. The daemon resumes the process once every plugin has returned, or after 10 seconds. If a guest plugin with [`attach = "required"`](/reference/plugins/manifest#required-attach) fails or misses this deadline, the daemon kills the sample and the launch fails. `DetonationStopped` marks the end. See [Detonation lifecycle](/orchestration/detonation) for readiness and acknowledgement timing.
 
 To create the process, also derive from `malbox::CreateProcess`. On Windows, include `<windows.h>` before the Malbox headers, because of the Win32 `CreateProcess` macro. The plugin creates the process when no other plugin in the detonation does. Its `PreparedLaunch` supplies the resolved `program`, `argv`, complete `env`, absolute `cwd` and requested suspension state. On Windows, it also supplies the quoted `command_line` for `CreateProcessW`. Use these values to create the process. Do not reinterpret the package.
 
@@ -416,7 +416,7 @@ Protect shared mutable state with `std::mutex` or similar. Health checks may arr
 <BuildLinux />
 
 ```bash
-cmake -B build -DCMAKE_PREFIX_PATH=/path/to/malbox-plugin-sdk/dist
+cmake -B build -DCMAKE_PREFIX_PATH=/path/to/malbox-plugin-sdk/dist-linux
 cmake --build build
 ```
 

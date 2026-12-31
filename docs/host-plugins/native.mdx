@@ -19,7 +19,7 @@ Process separation is not a security sandbox. Native plugins run with the daemon
 
 ## Jobs
 
-A plugin declares, in its code, the jobs it does: analysing artifacts, running a detonation, or creating the sample process. When the daemon scans plugins, it runs each native host plugin with `--describe` to learn its jobs. A plugin that fails to describe itself within 30 seconds is marked invalid. See the guides for [Rust](/plugin-guides/creating-a-rust-plugin), [Python](/plugin-guides/creating-a-python-plugin) and [C++](/plugin-guides/creating-a-cpp-plugin).
+A plugin declares, in its code, the jobs it does: analysing artifacts, running a detonation, or creating the sample process. When the daemon scans plugins, it runs each native host plugin with `--describe` to learn its jobs. If this command fails or does not finish within 30 seconds, the plugin is marked invalid. See the guides for [Rust](/plugin-guides/creating-a-rust-plugin), [Python](/plugin-guides/creating-a-python-plugin) and [C++](/plugin-guides/creating-a-cpp-plugin).
 
 ## Python environments
 

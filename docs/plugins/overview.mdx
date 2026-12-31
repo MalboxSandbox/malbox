@@ -19,7 +19,7 @@ You can combine plugins with different purposes and runtimes in the same analysi
 
 When you submit a sample, Malbox creates a [**task**](/orchestration/overview#planning-and-execution). The submitted file is its first [**artifact**](/results/artifacts). Files extracted from it become additional artifacts, and each artifact selected for analysis gets its own work.
 
-A [**job**](/orchestration/overview#jobs) is a unit of that work. A host analysis job runs one plugin on one artifact. A [detonation job](/reference/orchestration/detonation) runs the sample in a VM while the selected guest plugins observe it. Host plugins listed in the detonation's `plugins` can take part too. This distinction lets Malbox track progress and failures without treating the whole task as a single plugin run.
+A [**job**](/orchestration/overview#jobs) is a unit of that work. A host analysis job runs one plugin on one artifact. A [detonation job](/reference/orchestration/detonation) runs the sample in a VM while the selected guest plugins observe it. Host plugins listed in the detonation's `plugins` can take part too. The distinction between tasks and jobs lets Malbox track progress and failures without treating the whole task as a single plugin run.
 
 Plugins are selected by the [file types](/results/artifacts#file-types) they accept and the task's settings. Work proceeds in [stages](/reference/orchestration/jobs#stages), so extraction can happen before static analysis, and plugins that interpret earlier findings can run afterward. New files can go through the same process, within the task's [limits](/reference/orchestration/tasks#limits).
 

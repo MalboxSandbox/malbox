@@ -42,7 +42,7 @@ These names determine where the sample is copied, what it is called, and where a
 
 The daemon asks the agent for the guest user's folders, resolves the saved guest profile's detonation patterns, and records the resulting names with the job. It copies the sample and any archive siblings to the chosen location.
 
-A process creator with a helper stages that helper and its specification file under the profile's names. After launch, it deletes both files and removes the staging directory if it is empty. If the guest profile names a build preset, a helper variant is selected for each detonation rather than during snapshot provisioning. The default process creator instead starts the sample directly through the agent.
+For a process creator with a helper, the daemon stages that helper and its specification file under the profile's names. After launch, the daemon deletes both files and removes the staging directory if it is empty. If the guest profile names a build preset, a helper variant is selected for each detonation rather than during snapshot provisioning. The default process creator instead starts the sample directly through the agent.
 
 ## Choosing names and sample placement
 

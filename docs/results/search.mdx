@@ -41,7 +41,7 @@ You can search from two places:
 
 ### Results
 
-One query runs against all three indexes. The results are split into the **Samples**, **Runs** (`tasks`), and **Findings** (`results`) tabs, and each tab shows its number of matches. If the query is invalid, the error is shown in place of the results.
+The page runs your query against each of the `samples`, `tasks`, and `results` indexes. The results are split into the **Samples**, **Runs** (`tasks`), and **Findings** (`results`) tabs, and each tab shows its number of matches. If the query is invalid, the error is shown in place of the results.
 
 - The filter rail next to the results lists the most common values of each [facetable field](#fields) of the current tab, with **Verdict** first. It also shows how many results have each value. Click a value to add it as a filter, and click it again to remove it. Several values of one field match any of them. A field's counts ignore the values you selected for that field, so you still see the other values you could add.
 - The date filter keeps results from the **Last 24 hours**, **Last 7 days**, or **Last 30 days**. It is labelled **First seen** on **Samples**, **Created** on **Runs**, and **Found** on **Findings**. Where the tab has a score, enter a **Min** and **Max** to filter on a score range.
@@ -56,9 +56,9 @@ A banner appears while the index is being rebuilt (results may be incomplete) or
 
 ### Indicator pages
 
-Each [indicator](/reference/plugins/results#indicator), such as a domain, IP address, or mutex, has its own page. It shows how many samples and findings contain the indicator, and how many of those samples are malicious or suspicious. It also shows when the indicator was first and last seen, and the samples seen per day. Its tabs are **Relations**, **Graph**, **Samples**, and **Findings**.
+Each [indicator](/reference/plugins/results#indicator), such as a domain, IP address, or mutex, has its own page. It shows how many samples and findings contain the indicator, and how many of those samples are malicious or suspicious. It also shows when the indicator was first and last seen, and the samples seen per day. On PostgreSQL, the malicious and suspicious counts, the first-seen date, and the samples per day only cover samples created in the last [`facet_window_days`](/reference/results/search) days. The tabs of the page are **Relations**, **Graph**, **Samples**, and **Findings**.
 
-- **Relations** lists other indicators reported in the same samples, grouped like the report's **Indicators** tab. It also shows how many of those samples report each one. Counts come from every sample that reports the indicator, not only the most recent ones. ATT&CK techniques and custom indicators are counted in the 100 most recent findings.
+- **Relations** lists other indicators reported in the same samples, grouped like the report's **Indicators** tab. It also shows how many of those samples report each one. Without `task:all`, the tab uses the findings you can see instead of samples. On PostgreSQL, the counts only cover samples or findings created in the last `facet_window_days` days. On OpenSearch, they cover all of them. ATT&CK techniques and custom indicators are an exception: they are always counted in the 100 most recent findings.
 - **Graph** draws the indicator with the samples that report it, the indicator connectors' answers, and related indicators. Expand a node to show its own links, or open its page.
 
 Custom indicator kinds (`custom.<name>`) have indicator pages too.

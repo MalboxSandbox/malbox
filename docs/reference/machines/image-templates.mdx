@@ -101,16 +101,16 @@ Pass the copy with `-var autounattend_path=<path>`. The file must keep the name 
 
 The QEMU source uses qcow2, KVM, the `q35` machine type, a VirtIO disk, `virtio-net`, and the host CPU model. After a `5s` boot wait, its boot commands edit the installer entry to add `autoinstall` and a NoCloud HTTP data source. Packer serves the `http/` directory to the guest.
 
-The bundled `http/user-data` sets the hostname to `malbox-linux`, locale to `en_US.UTF-8`, keyboard to `us`, and storage layout to LVM. It creates the `malbox` user with a fixed password hash and grants that user passwordless sudo. It also installs the SSH server with password login enabled. Its packages include Python, pip, curl, wget, and `qemu-guest-agent`.
+The bundled `http/user-data` sets the hostname to `malbox-linux`, locale to `en_US.UTF-8`, keyboard to `us`, and storage layout to LVM. It creates the `malbox` user with a fixed password hash and grants that user passwordless sudo. It also installs the SSH server with password login enabled. Its packages include Python, pip, curl, wget, and the QEMU guest agent (`qemu-guest-agent`).
 
-Packer connects over SSH with a `30m` timeout. Its shell provisioner updates and upgrades packages, installs `python3`, `python3-pip`, and `qemu-guest-agent`, and enables the guest agent.
+Packer connects over SSH with a `30m` timeout. Its shell provisioner updates and upgrades packages, installs `python3`, `python3-pip`, and `qemu-guest-agent`, and enables the QEMU guest agent.
 
 The Ansible provisioner runs `back-end/configuration/infrastructure/ansible/playbooks/linux/base.yml` with the SSH password passed as `ansible_become_pass`. That playbook installs:
 
 - System tools: `tcpdump`, `strace`, `ltrace`, `gdb`, `radare2`, `binutils`, `net-tools`, and `nmap`.
 - Python packages: `yara-python`, `pefile`, and `volatility3`.
 
-It also creates `/opt/malbox/tools` and enables and starts the guest agent. Its outbound-drop rule is conditional on `network_isolation`, which defaults to false in the playbook. The Packer template does not enable it. Do not treat the built image as network-isolated by default.
+It also creates `/opt/malbox/tools` and enables and starts the QEMU guest agent. Its outbound-drop rule is conditional on `network_isolation`, which defaults to false in the playbook. The Packer template does not enable it. Do not treat the built image as network-isolated by default.
 
 The shutdown command uses sudo to power off the guest, with a `10m` shutdown timeout.
 

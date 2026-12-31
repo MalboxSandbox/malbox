@@ -385,7 +385,7 @@ Handle `SampleCreated` when you need the sample's process ID. Mark `create_proce
 
 ### Attach to the sample
 
-A `SampleCreated` handler receives the root process's ID in `sample.pid` and its program in `sample.image`. When `sample.suspended` is `true`, attach your monitoring here, before the sample executes. The daemon resumes the sample once every plugin's handler has returned, or after 10 seconds. Late plugins are recorded in the detonation lifecycle report.
+A `SampleCreated` handler receives the root process's ID in `sample.pid` and its program in `sample.image`. When `sample.suspended` is `true`, attach your monitoring here, before the sample executes. The daemon resumes the sample once every plugin's handler has returned, or after 10 seconds. If a guest plugin with [`attach = "required"`](/reference/plugins/manifest#required-attach) fails or misses this deadline, the daemon kills the sample and the launch fails. Other late plugins are recorded in the detonation lifecycle report.
 
 Only the plugin that creates the process receives `create_process` and `resume_process` calls. A guest plugin that marks `create_process` creates the process when no other plugin in the detonation does. See [Creating the sample process](#creating-the-sample-process).
 

@@ -62,7 +62,7 @@ cd back-end
 process-compose up
 ```
 
-This initializes the data directory, starts PostgreSQL, and creates the `malbox_db` database automatically.
+This initializes the data directory, starts PostgreSQL, and creates the `malbox` database automatically.
 
 The flake sets the `DATABASE_URL` environment variable for you automatically:
 
@@ -70,9 +70,9 @@ The flake sets the `DATABASE_URL` environment variable for you automatically:
 | --- | --- |
 | Host | `127.0.0.1` |
 | Port | `5432` |
-| Database | `malbox_db` |
+| Database | `malbox` |
 | User | `postgres` |
-| DATABASE\_URL | `postgres://postgres@localhost:5432/malbox_db` |
+| DATABASE\_URL | `postgres://postgres@localhost:5432/malbox` |
 
 To run pending database migrations:
 
@@ -83,11 +83,11 @@ sqlx migrate run
 
 ## Running the backend
 
-First make sure that PostgreSQL is running through `process-compose up` (see [Database](#database)). Then start the daemon from the `back-end/` directory:
+First make sure that PostgreSQL is running through `process-compose up` (see [Database](#database)). If you have no `malbox.toml` yet, create one with `cargo run -p malbox -- daemon config init`. Then start the daemon from the `back-end/` directory:
 
 ```bash
 cd back-end
-cargo run -p malbox -- daemon start
+cargo run -p malboxd
 ```
 
 The daemon starts an HTTP server on `http://127.0.0.1:8080`.

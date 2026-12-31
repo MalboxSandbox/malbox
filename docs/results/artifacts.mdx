@@ -69,7 +69,7 @@ See [Artifact types](/reference/results/artifact-types) for the stock types. See
 
 An artifact's state describes its analysis progress. A `stored` artifact is kept without analysis. An artifact selected for analysis moves through `pending` and `running` to `done`, or ends as `canceled` or `dropped`.
 
-The `dropped` state means a limit prevented analysis, and `drop_reason` identifies the reason. This state is separate from the [`dropped` relation](#relations), which means the sample created the file during [detonation](/reference/orchestration/detonation).
+The `dropped` state means that a limit prevented analysis or storage of the content, or that an [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) discarded the artifact. `drop_reason` identifies the reason. This state is separate from the [`dropped` relation](#relations), which means the sample created the file during [detonation](/reference/orchestration/detonation).
 
 See [Artifact states](/reference/results/artifacts#artifact-states) for each state's meaning and the possible drop reasons.
 

@@ -123,13 +123,13 @@ A guest plugin's listen address and port, its directories, and its TLS credentia
 
 | Value | Description |
 |-------|-------------|
-| `"exclusive"` | Only one instance runs at a time across the entire daemon. |
+| `"exclusive"` | Intended to run only one instance at a time across the entire daemon. The daemon does not currently enforce this, and applies the same limits as `"parallel"`. |
 | `"sequential"` | Tasks are dispatched one at a time, in order. |
 | `"parallel"` | Multiple tasks may run concurrently. |
-| `"unrestricted"` | No constraints on concurrency or ordering. |
+| `"unrestricted"` | Multiple tasks may run concurrently, within the same limits as `"parallel"`. |
 
 <Note>
-The daemon currently runs at most one job at a time on each host plugin, whatever `execution` is set to.
+The daemon runs at most [`instances_max`](/reference/host-plugins/settings#pool-defaults) jobs at a time on each host plugin. The default is 1. With `"sequential"`, the limit is always 1.
 </Note>
 
 ### State management
@@ -199,7 +199,7 @@ This table is for host plugins written in Python. With this table, `malbox plugi
 | `requirements` | `string` | none | Requirements file installed into the environment, relative to the plugin directory. |
 | `requires_python` | `string` | `">=3.10"` | Python version request passed to uv, e.g. `">=3.11"` or `"3.12"`. |
 
-Requires plugin API 1.1 (`api = "1.1"`).
+Python plugins must also set `[plugin] api`, for example `api = "3.7"`. See [Plugin API](#plugin-api).
 
 ```toml
 [runtime.python]
@@ -404,7 +404,7 @@ memory_mb = 256
 
 ## `[connector]`
 
-[WASM plugins](/host-plugins/wasm#capabilities) only. Makes the plugin a [connector](/plugin-guides/creating-a-connector) with one trigger. Its component implements the `connector` world instead of `plugin`. When a connector sets `[plugin] api`, the value must be `"3.6"` or newer.
+[WASM plugins](/host-plugins/wasm#capabilities) only. Makes the plugin a [connector](/plugin-guides/creating-a-connector) with one trigger. Its component implements the `connector` world instead of `plugin`. A connector must set `[plugin] api` to `"3.6"` or newer.
 
 ```toml
 [connector]
@@ -468,7 +468,11 @@ The daemon validates each plugin directory when scanning and registers only plug
   - `helper` without `[plugin] api`
   - `exit` or `kill` in `capabilities` without `helper`
   - `attach = "required"` on a host plugin or a plugin with `helper`
-- It has a `[build]` table as a host plugin, with a platform other than `windows-x64` and `linux-x64`, or with an `assets` path outside the plugin directory.
+- It has a `[build]` table that breaks a rule of that section, for example:
+  - `platforms` or `assets` on a host plugin
+  - An empty `platforms` list, a platform listed twice, or a platform other than `windows-x64` and `linux-x64`
+  - `assets` on a guest plugin with a launch helper
+  - An `assets` path outside the plugin directory
 
 The daemon enforces the following constraints:
 
@@ -497,5 +501,5 @@ The daemon enforces the following constraints:
 | `build.assets` | Guest plugins only. Must be a relative path inside the plugin directory. |
 
 <Note>
-After you change any runtime setting, you must rebuild the plugin (for guest plugins) or restart the daemon (for host plugins).
+After you change any runtime setting of a guest plugin, you must rebuild the plugin. For a host plugin, the daemon reloads the changed manifest automatically when [plugin watching](/reference/plugins/loading#directory-and-watching) is enabled, which is the default. When watching is disabled, restart the daemon.
 </Note>

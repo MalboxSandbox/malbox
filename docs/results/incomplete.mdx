@@ -32,7 +32,7 @@ Files that your own [artifact rules](/reference/orchestration/submission-paramet
 
 ## Raise a limit
 
-When a limit is the reason, the list names the setting that raises it. A plugin's own setting is a [plugin parameter](/reference/orchestration/submission-parameters). You can pass it with `--param <plugin>.<setting>=<value>` when you submit. The other settings are in [`[orchestration]`](/reference/orchestration/settings#per-task-limits) of `malbox.toml`. A submission can lower these settings but cannot raise them.
+When a setting raises the limit that was reached, the list names that setting. A plugin's own setting is a [plugin parameter](/reference/orchestration/submission-parameters). You can pass it with `--param <plugin>.<setting>=<value>` when you submit. The other settings are in [`[orchestration]`](/reference/orchestration/settings#per-task-limits) of `malbox.toml`. A submission can lower these settings but cannot raise them.
 
 | Setting | Raise it when |
 |---------|---------------|

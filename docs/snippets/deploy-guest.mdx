@@ -10,7 +10,7 @@ You must deploy guest plugin binaries inside the analysis VM. Place them in the 
 Provision into the VM using the deploy playbook:
 
 ```bash
-cargo run -p malbox-cli machine provision <machine_id> \
+cargo run -p malbox -- machine provision <machine_id> \
   --provisioner ansible \
   --config '{"playbook": "configuration/infrastructure/ansible/playbooks/windows/deploy-guest-plugin.yml", "winrm": {"password_file": "/etc/malbox/winrm-password"}}' \
   --snapshot <snapshot_name> \

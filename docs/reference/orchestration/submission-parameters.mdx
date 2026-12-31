@@ -129,10 +129,10 @@ For launch settings:
 
 For artifact rules, errors are reported per rule, for example on `params.artifact_rules.0.match.relation` (`unknown relation root`) or `params.artifact_rules.1.detonate`:
 
-- `match.source` must name an installed plugin. `plugins` and `excluded_plugins` must name installed host or guest plugins.
+- `match.source` must name an installed plugin or `malbox.detonation`. `plugins` and `excluded_plugins` must name installed host or guest plugins.
 - `match.name` globs and the `match.type` regular expression must compile.
 - With action `store` or `discard`, these fields are refused: `plugins`, `excluded_plugins`, and any `detonate` value other than `auto`.
-- `detonate = "profile"` or `"submission"` cannot be combined with `detonate = "never"`.
+- A rule's `detonate = "profile"` or `"submission"` cannot be combined with `params.detonate = "never"`.
 
 See [Detonation package validation](/reference/orchestration/detonation-packages#validation) for file validation and [package selection](/reference/orchestration/detonation-packages#how-a-package-is-chosen) for failures that can occur after submission.
 

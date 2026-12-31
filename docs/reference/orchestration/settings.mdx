@@ -84,7 +84,7 @@ Before detonating a file extracted from an archive, Malbox copies the other file
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `host_concurrency` | `integer` | `4` | Maximum number of host jobs running at once across the daemon. Must be at least 1. Each host plugin still runs at most one job at a time. |
+| `host_concurrency` | `integer` | `4` | Maximum number of host jobs running at once across the daemon. Must be at least 1. Each host plugin also runs at most [`instances_max`](/host-plugins/execution#instance-pools) jobs at once (default `1`), or one job if its `execution` is `"sequential"`. |
 | `max_running_jobs_per_task` | `integer` | `8` | A host job is not started while its task already has this many running jobs. Must be at least 1. |
 | `max_concurrent_vm_boots` | `integer` | `2` | Maximum number of machines booting at once. Must be at least 1. |
 | `detonation_decision_window_secs` | `integer` | `60` | How long child artifacts wait for the detonation budget decision. The orchestrator decides earlier once static analysis of the task is finished. See [Detonation budget](/reference/orchestration/detonation#detonation-budget). |

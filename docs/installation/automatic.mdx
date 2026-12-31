@@ -39,7 +39,7 @@ The bootstrap script downloads the `malbox` binary to `~/.local/bin` and verifie
     Piping into bash disables interactive prompts. Set the channel with an environment variable instead:
 
     ```bash
-    MALBOX_CHANNEL=nightly curl -sSfL https://raw.githubusercontent.com/MalboxSandbox/malbox/dev/back-end/scripts/install.sh | bash
+    curl -sSfL https://raw.githubusercontent.com/MalboxSandbox/malbox/dev/back-end/scripts/install.sh | MALBOX_CHANNEL=nightly bash
     ```
   </Tab>
 </Tabs>

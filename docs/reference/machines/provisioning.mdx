@@ -35,7 +35,7 @@ See the [CLI reference](/reference/cli/malbox#machine-provision) for all argumen
 
 - `--config`: provisioner-specific configuration as JSON.
 - `--revert-to`: starting snapshot. The default is `base`, not the previous provisioning result.
-- `--plugins`: registered guest plugins to deploy. The daemon resolves their files, issues the machine's TLS credentials and embeds its configuration into each binary to the machine's guest profile. Launch-helper plugins run from the host and cannot be provisioned this way.
+- `--plugins`: registered guest plugins to deploy. The daemon resolves their files and issues the machine's TLS credentials. It then embeds each plugin's configuration into its binary, according to the machine's guest profile. Launch-helper plugins run from the host and cannot be provisioned this way.
 - `--guest-profile`: [guest profile](/reference/guest-plugins/guest-profiles) template for the snapshot. Without it, the step keeps the starting snapshot's guest profile, or uses `[guest] default_profile` when the starting snapshot has none.
 - `--snapshot`: snapshot to create after success. The name must not already exist for the machine.
 

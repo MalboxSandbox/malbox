@@ -60,13 +60,13 @@ The [detonation session API](/reference/orchestration/sessions) documents the ev
 
 A [detonation profile](/reference/orchestration/settings#detonation-profiles) selects an environment and reusable launch settings. A submission can override those choices for the submitted sample or explicitly picked archive members. Other descendants use their own type-based settings.
 
-A detonation uses the submission's `params.detonation.plugins` if set, and otherwise the profile's `plugins`. In both cases, the selected package's `plugins` are added. The process creator is the first of these that applies:
+A detonation uses the submission's `params.detonation.plugins` if set, and otherwise the profile's `plugins`. In both cases, the selected package's `plugins` are added. The process creator is chosen as follows:
 
-1. The listed plugin that creates the process.
-2. A guest plugin that reports the `CreateProcess` job when it is ready.
-3. `[orchestration] create_process`.
+- A listed plugin or built-in name that creates the process is used.
+- If none is listed, a guest plugin that reports the `CreateProcess` job when it is ready is used.
+- Otherwise, `[orchestration] create_process` applies.
 
-Listing two plugins that run the detonation, or two that create the process, is an error.
+Two plugins that run the detonation, or two process creators, are an error. This includes a listed process creator together with a guest plugin that reports `CreateProcess`.
 
 A submission can also select the package, set its parameters, append arguments, and override the working directory or environment. See [detonation submission settings](/reference/orchestration/submission-parameters#detonation-settings) for fields and limits, and [package selection](/reference/orchestration/detonation-packages#how-a-package-is-chosen) for platform matching and priority.
 

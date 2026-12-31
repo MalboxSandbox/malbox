@@ -272,8 +272,8 @@ Override `on_event` to react to system-wide or plugin lifecycle events. When a d
 def on_event(self, ctx: malbox.Context, event: malbox.Event):
     if event.kind == "TaskCompleted":
         malbox.info(f"Task {event.id} completed")
-    elif event.kind == "ConfigReloaded":
-        malbox.info("Configuration reloaded")
+    elif event.kind == "TaskFailed":
+        malbox.warn(f"Task {event.id} failed")
 ```
 
 See the [Events Reference](/reference/host-plugins/events) for the full list of available events.

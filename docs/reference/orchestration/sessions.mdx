@@ -16,7 +16,7 @@ Use this API reference when implementing a host plugin that takes part in detona
 
 Rust and Python host plugins can do every job. C++ host plugins receive detonation events through `on_event`, but cannot run the detonation or create the process. WASM plugins cannot take part in detonations. Guest plugins customize process creation through their own [`create_process` handler](/plugin-guides/creating-a-rust-plugin#creating-the-sample-process), not this API.
 
-A plugin's jobs are declared in its code. The daemon learns them by running `<plugin> --describe` when it scans plugins. A plugin that fails this within 30 seconds is invalid. A host plugin is planned as an artifact analyser only if it does the `AnalyzeArtifact` job.
+A plugin's jobs are declared in its code. The daemon learns them by running `<plugin> --describe` when it scans plugins. If this command fails or does not finish within 30 seconds, the plugin is invalid. A host plugin is planned as an artifact analyser only if it does the `AnalyzeArtifact` job.
 
 ## Setting up a plugin
 
@@ -99,7 +99,7 @@ Host plugins start while the guest plugins initialize. Each receives `Detonation
 
 After setup, `run_detonation` is called on the plugin that runs the detonation, and its observation timeout begins. Without such a plugin, the daemon runs the package's prepare steps, launches the sample and applies its event rules. Package rules do not run while a plugin runs the detonation, unless it calls `run_package`.
 
-When the sample is created, every plugin receives `SampleCreated`. Returning from that handler acknowledges the event. A suspended sample resumes once every plugin has acknowledged it, or after 10 seconds.
+When the sample is created, every plugin receives `SampleCreated`. Returning from that handler acknowledges the event. A suspended sample resumes once every plugin has acknowledged it, or after 10 seconds. The exception is a guest plugin with [`attach = "required"`](/reference/plugins/manifest#required-attach). If its handler fails or does not return within 10 seconds, the daemon kills the sample and the launch fails.
 
 ### Shutdown
 
@@ -193,7 +193,7 @@ In package rules, these events are named `sample.created`, `process.exit`, `rebo
 
 ## Creating the process
 
-A host plugin with the `CreateProcess` job creates the sample process from outside the guest, because its session cannot execute guest commands. For example, it can use a hypervisor API. When it is the detonation's process creator:
+A host plugin with the `CreateProcess` job creates the sample process from outside the guest, such as through a hypervisor API. The `CreateProcess` job alone does not let its session execute guest commands. When it is the detonation's process creator:
 
 - `create_process` receives the launch spec and returns a `LaunchOutcome` with the process ID and whether the process is actually suspended. An error fails the launch.
 - `resume_process` resumes a process created suspended. Return only after the process has actually resumed.

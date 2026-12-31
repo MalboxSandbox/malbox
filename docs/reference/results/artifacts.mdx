@@ -32,7 +32,7 @@ Plugin outputs that are not reports, not [job logs](/reference/plugins/results#j
 | State | Meaning |
 |-------|---------|
 | `stored` | Kept, not analysed. |
-| `dropped` | A limit or an [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) prevented analysis, or prevented storing the content. `drop_reason` says which one. |
+| `dropped` | A limit prevented analysis or storage of the content, or an [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) discarded the artifact. `drop_reason` says which one. |
 | `pending` | Selected for analysis. Jobs are being planned. |
 | `running` | Has unfinished jobs. |
 | `done` | All jobs finished. |

@@ -105,7 +105,7 @@ Installing a local WASM plugin never runs a build: Malbox copies the directory a
 |--------------|--------|
 | `Outcome::Report(json)` | A report. Build it with `malbox_wasm_sdk::report` (the same types as `malbox_plugin_sdk::report`) and `Outcome::from_report(&report)`. |
 | `Outcome::Nothing` | Nothing to report. |
-| `Outcome::later(&state, after_secs)` | Run the job again after `after_secs` (1 s to 1 day). `state` (up to 64 KiB) is passed back as `job.state::<T>()`. Artifacts emitted and `drop_current()` calls made during this run are discarded. |
+| `Outcome::later(&state, after_secs)?` | Run the job again after `after_secs` (1 s to 1 day). `state` (up to 64 KiB) is passed back as `job.state::<T>()`. Artifacts emitted and `drop_current()` calls made during this run are discarded. |
 | `Err(Failure::retry(secs, reason))` | Retry later (`Failure::Transient`). `0` uses the scheduler's default delay, and waits are capped at one day. The reason is shown as the job's message. |
 | `Err(Failure::failed(code, message))` | The job fails with this `FailureCode` as its [error code](/reference/orchestration/jobs#error-codes), which decides whether it runs again: `FailureCode::Unavailable` is retried. Needs plugin API 3.7. |
 | `Err(Failure::Failed(message))` | The job fails with `plugin_error`. |
@@ -159,7 +159,7 @@ The plugin implements the WIT world `malbox:plugin@1.0.0` in `back-end/crates/ma
 - `outcome`: `report(json)`, `nothing`, or `deferred({state, after-secs})`.
 - `failure`: `transient({after-secs, reason})` or `failed(message)`.
 
-Host imports: `log`, `progress`, `sample-read`, `emit-artifact`, `drop-artifact`, `http` (errors `denied`, `network`, `quota(secs)`), `kv-get` (`result<option<list<u8>>, string>`), and `kv-put` (key up to 256 bytes, value up to 1 MiB, 10 000 keys per plugin).
+Host imports: `log`, `progress`, `sample-read`, `emit-artifact`, `drop-artifact`, `http` (errors `denied`, `network`, `quota(secs)`), `kv-get` (`result<option<list<u8>>, string>`), and `kv-put` (key up to 256 bytes, value up to 1 MiB, 10 000 keys per plugin). `report-index` and `report-get` work in task connectors only. `failure-code` sets the error code of a `failed` message.
 
 A plugin's linear memories together may not exceed its `memory_mb`. A component that grows past this limit traps.
 

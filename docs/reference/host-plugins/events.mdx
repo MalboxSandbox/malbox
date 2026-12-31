@@ -49,6 +49,6 @@ These events report system-wide occurrences. They are broadcast on the shared da
 
 | Event | Description |
 |-------|-------------|
-| ConfigReloaded | System configuration has been reloaded |
+| ConfigReloaded | System configuration has been reloaded. The SDKs define this event, but the daemon does not currently send it. |
 
 The SDK runtime handles daemon shutdown and stops the plugin. Daemon shutdown is not delivered to `on_event`.

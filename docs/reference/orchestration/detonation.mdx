@@ -79,7 +79,7 @@ About once a second, the daemon reads the guest's process table through the gues
 The sample's processes are its root process and everything descending from it. The daemon also counts:
 
 - A new process whose parent is unknown, because the parent may have started and exited between two reads.
-- A new process started by a system program that malware uses to start other processes on its behalf. These programs are the WMI provider host, the service control manager, the Task Scheduler and COM (`svchost.exe`), COM surrogates, and Explorer. On Linux, they are `systemd`, `cron`, `dbus-daemon`, and process 1. Windows' own maintenance programs, services, and logon programs are excluded by their full path.
+- A new process started by a system program that malware uses to start other processes on its behalf. These programs are the WMI provider host, the service control manager, the Task Scheduler and COM (`svchost.exe`, `taskeng.exe`), COM surrogates, the WinRM plugin host (`wsmprovhost.exe`), and Explorer. On Linux, they are `systemd`, `cron`, `crond`, `atd`, `dbus-daemon`, `dbus-broker`, and process 1. Windows' own maintenance programs, services, and logon programs are excluded by their full path.
 - A process that a package rule's `exec` started.
 - A process that a plugin names with a [`sample.process` event](/reference/orchestration/detonation-packages#events), such as an injection target. A target that never exits, like `explorer.exe`, keeps the detonation running until the timeout.
 
@@ -90,8 +90,11 @@ The detonation always runs until the timeout when:
 - The package has a rule that has not fired and whose event could still arrive.
 - The guest agent cannot list processes because its plugin was built against a plugin API older than 3.7.
 - The guest's process table could not be read before the first launch.
-- The guest reports more processes than the daemon follows. The limits are 8,192 processes running at once, and 1,024 processes that plugins name but that are not running.
+- The process creator reports no process ID.
+- Plugins name more than 1,024 processes that are not running.
 - `sample_exit_grace_secs` is `0`, or the submission sets [`full_window`](/reference/orchestration/submission-parameters#fields).
+
+The daemon rejects a process table that lists more than 8,192 processes. While the guest reports such tables, the detonation does not end early.
 
 <Warning>
 A sample can exit and arrange to run again later. For example, it can use a scheduled task or service that is due after the wait. It can also run inside a system process that no plugin reports. When you expect such delays, submit the sample with `full_window` (`malbox submit --full-window`).

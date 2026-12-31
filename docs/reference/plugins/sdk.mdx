@@ -42,7 +42,7 @@ Deploy guest plugins through provisioning before you run them. Provisioning writ
 
 At startup, the runtime reads this configuration and serves gRPC over mutual TLS. It accepts client certificates issued by the guest CA. An unprovisioned binary exits with code 2 without opening the service. After a runtime error, the binary exits with code 1.
 
-The service uses gRPC package `rpc.v1` and plugin API 3.1. API 2.x binaries lack the reserved area and must be rebuilt with the current SDK.
+The service uses gRPC package `rpc.v1` and plugin API 3.7. API 2.x binaries lack the reserved area and must be rebuilt with the current SDK.
 
 ## The `quiet` feature
 
@@ -95,7 +95,7 @@ Push a diagnostic log of the job, such as a status JSON or a tool's log file, wi
 | `report(id)` | `Result<Report>` | Final-stage plugins only: the full report `id` from `report_index()`. |
 | `report_json(id)` | `Result<String>` | As `report(id)`, but returns the stored JSON text, which keeps fields this SDK does not know. |
 
-Each accessor except `parse_params`, `report_index` and `report` returns its default (`None`, `false`, or empty) when the daemon did not send the value. `report_index` and `report` fail with `SdkError::InvalidContext` outside a [final-stage](/reference/orchestration/jobs#stages) job.
+Each accessor except `parse_params`, `report_index`, `report` and `report_json` returns its default (`None`, `false`, or empty) when the daemon did not send the value. `report_index`, `report` and `report_json` fail with `SdkError::InvalidContext` outside a [final-stage](/reference/orchestration/jobs#stages) job.
 
 ## Detonation events and jobs
 
@@ -112,13 +112,13 @@ Each accessor except `parse_params`, `report_index` and `report` returns its def
 | `create_process` | Host: `(&self, ctx: &Context, spec: &LaunchSpec) -> Result<LaunchOutcome>`. Guest: `(&self, ctx: &Context, launch: &PreparedLaunch) -> Result<LaunchOutcome>` | both |
 | `resume_process` | `(&self, ctx: &Context, pid: u32)` | both. Requires `create_process`, and a host `create_process` requires it |
 
-Handlers other than `health_check` and `create_process` may return nothing or `Result<()>`. An error is propagated. Markers take no arguments, are each allowed once, and may be written with any path (`#[malbox::on_stop]`, `#[on_stop]`, `#[malbox_plugin_sdk::on_stop]`). A guest `create_process` without `resume_process` uses the built-in resume.
+Handlers other than `health_check` and `create_process` may return nothing or `Result<()>`. An error is propagated. Markers other than `on_event` take no arguments and are each allowed once. All markers may be written with any path (`#[malbox::on_stop]`, `#[on_stop]`, `#[malbox_plugin_sdk::on_stop]`). A guest `create_process` without `resume_process` uses the built-in resume.
 
 `on_event` has these variants and payloads:
 
 - `TaskCreated`, `TaskStarting`, `TaskCompleted`, `TaskFailed`, `TaskCanceled`: task id, `i32`
 - `PluginStarted`, `PluginStopped`: plugin id, `i32`
-- `ConfigReloaded`, `DetonationStarted`: no payload
+- `ConfigReloaded`, `DetonationStarted`: no payload. The daemon does not currently send `ConfigReloaded`.
 - `SampleCreated`: `&SampleProcess`
 - `ProcessExited`: `&ProcessExit`
 - `Reboot`: `RebootPhase`
@@ -227,7 +227,7 @@ Complete API reference for the Malbox C++20 Plugin SDK. For a step-by-step walkt
 
     #### `on_event`
 
-    Receives `DetonationStarted` when a detonation begins, `SampleCreated` when the sample's root process exists, `DetonationStopped` when it ends, and system events. The plugin is ready when the `DetonationStarted` call returns. If `event.sample().suspended` is `true` on `SampleCreated`, attach monitoring before returning: the process resumes once every plugin has returned, or after 10 seconds.
+    Receives `DetonationStarted` when a detonation begins, `SampleCreated` when the sample's root process exists, `DetonationStopped` when it ends, and system events. The plugin is ready when the `DetonationStarted` call returns. If `event.sample().suspended` is `true` on `SampleCreated`, attach monitoring before returning: the process resumes once every plugin has returned, or after 10 seconds. If a guest plugin with [`attach = "required"`](/reference/plugins/manifest#required-attach) fails or misses this deadline, the daemon kills the sample and the launch fails.
 
     ```cpp
     virtual void on_event(const Context& ctx, const Event& event);
@@ -690,7 +690,7 @@ public:
 ### Constants
 
 ```cpp
-constexpr uint32_t SCHEMA_VERSION = 2;
+constexpr uint32_t SCHEMA_VERSION = 3;
 constexpr const char* REPORT_RESULT_NAME = "report";
 ```
 

@@ -63,14 +63,14 @@ replicas = 0
 | `username` | `string` | No | - | Basic-auth username. |
 | `password_file` | `path` | No | - | File holding the basic-auth password. Surrounding whitespace is trimmed. Requires `username`. |
 | `ca_cert` | `path` | No | system roots | PEM CA certificate used to verify the cluster. |
-| `index_prefix` | `string` | No | `malbox` | Index names are `{prefix}-samples`, `{prefix}-tasks`, and `{prefix}-results`. Lowercase letters, digits, `_` and `-`, starting with a letter or digit, at most 64 characters. |
+| `index_prefix` | `string` | No | `malbox` | Index names are `{prefix}-samples`, `{prefix}-tasks`, `{prefix}-results`, and `{prefix}-indicators`. Lowercase letters, digits, `_` and `-`, starting with a letter or digit, at most 64 characters. |
 | `shards` | `integer` | No | `1` | Primary shards per index. Must be at least 1. Applies when an index is created. |
 | `replicas` | `integer` | No | `0` | Replicas per shard. Applies when an index is created. |
 
 The daemon reads `password_file` and `ca_cert` at startup and refuses to start if either cannot be read. It does not wait for the cluster. If OpenSearch is unreachable, the daemon starts anyway, searches return HTTP 503, and the indexer keeps retrying in the background. New samples and reports are indexed once the cluster is back.
 
 <Note>
-  `malbox daemon install` can run a managed single-node OpenSearch for you. The instance is either installed natively from the official tarball or runs in a podman or docker container, with or without systemd. It listens on `http://127.0.0.1:9200` with the security plugin disabled, so it needs no `username`, `password_file`, or `ca_cert`. See [Search backend](/reference/cli/malbox#index). The container installation runs the same instance from an overlay. See [Search with OpenSearch](/installation/container#search-with-opensearch).
+  `malbox daemon install` can run a managed single-node OpenSearch for you. The instance is either installed natively from the official tarball or runs in a podman or docker container, with or without systemd. It listens on `http://127.0.0.1:9200` with the security plugin disabled, so it needs no `username`, `password_file`, or `ca_cert`. See [Search backend](/reference/cli/malbox-daemon#search-backend). The container installation runs the same instance from an overlay. See [Search with OpenSearch](/installation/container#search-with-opensearch).
 </Note>
 
 ## Switching backend

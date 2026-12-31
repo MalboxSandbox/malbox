@@ -249,7 +249,7 @@ Download, rescan and control files a task produced. `malbox task tree` shows the
 | `artifact rescan <task> <artifact>` | Run plugins again within the task. `--plugins` limits which plugins run. `--use-cache` accepts cached results. |
 | `artifact promote <task> <artifact>` | Analyse the artifact as a new task |
 | `artifact priority <task> <artifact> <priority>` | Change how soon its jobs run. `--subtree` includes what was extracted from it. |
-| `artifact cancel <task> <artifact>` | Stop analysing the artifact and what was extracted from it. `--keep-descendants` keeps what was extracted. |
+| `artifact cancel <task> <artifact>` | Stop analysing the artifact and what was extracted from it. With `--keep-descendants`, the analysis of what was extracted continues. |
 
 <Warning>
 Artifacts may be live malware. `artifact get --output` writes the original bytes to your disk.
