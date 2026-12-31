@@ -10,7 +10,8 @@ use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, routing::post};
 use axum_typed_multipart::{FieldData, TryFromMultipart, TypedMultipart};
-use malbox_auth::Permission;
+use malbox_auth::{Permission, PermissionSet};
+use malbox_config::Route;
 use malbox_config::orchestration::OrchestrationConfig;
 use malbox_database::repositories::{
     artifacts::TaskArtifact,
@@ -320,7 +321,11 @@ impl SubmitOptions {
     ///
     /// Changes nothing, so callers run it before storing anything for the
     /// submission.
-    pub(super) async fn validate(self, state: &AppState) -> Result<ValidOptions> {
+    pub(super) async fn validate(
+        self,
+        state: &AppState,
+        principal: &Principal,
+    ) -> Result<ValidOptions> {
         let mut errors = FieldErrors::new();
         if let Some(machine_id) = self.machine_id
             && fetch_machine(&state.pool, machine_id)
@@ -333,6 +338,7 @@ impl SubmitOptions {
         self.check(
             &state.config.orchestration,
             &state.orchestrator.routing(),
+            principal.permissions,
             errors,
         )
         .map_err(|errors| Error::UnprocessableEntity { errors })
@@ -340,10 +346,14 @@ impl SubmitOptions {
 
     /// The checks that need no database, on top of the problems already in
     /// `errors`.
+    ///
+    /// Only a route the submission names needs `network:live`: the operator
+    /// chose those of profiles and the default route.
     fn check(
         self,
         settings: &OrchestrationConfig,
         routing: &RoutingTable,
+        permissions: PermissionSet,
         mut errors: FieldErrors,
     ) -> std::result::Result<ValidOptions, FieldErrors> {
         let visibility = self.visibility.as_deref().and_then(|v| {
@@ -374,6 +384,20 @@ impl SubmitOptions {
             for (field, msg) in pairs {
                 push_error(&mut errors, field, msg);
             }
+        }
+        let live = self
+            .params
+            .detonation
+            .route
+            .as_deref()
+            .and_then(|name| routing.network().route(name))
+            .is_some_and(Route::is_live);
+        if live && !permissions.contains(Permission::NetworkLive) {
+            push_error(
+                &mut errors,
+                "params.detonation.route",
+                "needs the network:live permission",
+            );
         }
         if !errors.is_empty() {
             return Err(errors);
@@ -505,7 +529,7 @@ async fn create_from_upload(
         machine_id,
         params,
     }
-    .validate(state)
+    .validate(state, principal)
     .await?;
 
     let file_name = file
@@ -636,7 +660,9 @@ async fn create_from_hash(
     info!(connector = %fetched.connector, %hash, "fetched sample by hash");
 
     let target = options.target_filename.take().unwrap_or(hash);
-    let opts = SubmitOptions::from(options).validate(state).await?;
+    let opts = SubmitOptions::from(options)
+        .validate(state, principal)
+        .await?;
     let (sample, identification) =
         store_sample(state, Bytes::from(fetched.data), target.clone()).await?;
     let (task, root) = submit(
@@ -692,7 +718,9 @@ async fn create_from_sample(
         .target_filename
         .take()
         .unwrap_or_else(|| sample.sha256.clone());
-    let opts = SubmitOptions::from(options).validate(state).await?;
+    let opts = SubmitOptions::from(options)
+        .validate(state, principal)
+        .await?;
     let identification =
         identify_blocking(Arc::clone(&state.identifier), data, Some(target.clone())).await?;
 
@@ -768,7 +796,9 @@ async fn create_from_sample(
             status = 422,
             description = "An option is invalid: `visibility`, `platform`, `snapshot_id` \
                 (not a UUID), `machine_id` (unknown machine), `timeout` (below 1), or \
-                `params.*`; `params` is not valid JSON (multipart); `source.hash` is not \
+                `params.*` (for `params.detonation.route` also a live route without the \
+                `network:live` permission); `params` is not valid JSON (multipart); \
+                `source.hash` is not \
                 an MD5, SHA-1 or SHA-256 digest, no fetch connector has it, or the fetched \
                 sample exceeds the upload limit; or the stored file of `source.sample_id` \
                 is gone (`sample`). These are keyed by field (`errors`). A JSON body with \
@@ -822,8 +852,35 @@ mod tests {
         opts.check(
             &OrchestrationConfig::default(),
             &RoutingTable::default(),
+            PermissionSet::empty(),
             errors,
         )
+    }
+
+    #[test]
+    fn live_routes_need_their_permission() {
+        use malbox_auth::Role;
+
+        let submit = |route: &str, role: Role| {
+            let mut opts = SubmitOptions::from(SubmitOptionsBody::default());
+            opts.params.detonation.route = Some(route.into());
+            opts.check(
+                &OrchestrationConfig::default(),
+                &RoutingTable::default(),
+                role.permissions(),
+                FieldErrors::new(),
+            )
+        };
+        let Err(errors) = submit("open", Role::Submitter) else {
+            panic!("a submitter reached the internet");
+        };
+        assert_eq!(
+            errors.get("params.detonation.route"),
+            Some(&vec!["needs the network:live permission".into()])
+        );
+        assert_eq!(errors.len(), 1);
+        assert!(submit("open", Role::Analyst).is_ok());
+        assert!(submit("drop", Role::Submitter).is_ok());
     }
 
     #[test]
@@ -891,6 +948,7 @@ mod tests {
             opts.check(
                 &OrchestrationConfig::default(),
                 &routing,
+                PermissionSet::empty(),
                 FieldErrors::new(),
             )
         };

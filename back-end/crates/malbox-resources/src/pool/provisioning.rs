@@ -135,10 +135,7 @@ impl MachinePool {
             .map_err(|e| ResourceError::AllocationFailed(e.to_string()))?;
 
         // Start temporarily to get an IP via DHCP
-        allocate
-            .start(&machine)
-            .await
-            .map_err(|e| ResourceError::AllocationFailed(e.to_string()))?;
+        self.boot_open(&machine).await?;
 
         wait_for_endpoint(
             allocate.as_ref(),
@@ -226,10 +223,7 @@ impl MachinePool {
             .await
             .map_err(|e| ResourceError::AllocationFailed(e.to_string()))?;
 
-        allocate
-            .start(&machine)
-            .await
-            .map_err(|e| ResourceError::AllocationFailed(e.to_string()))?;
+        self.boot_open(&machine).await?;
 
         wait_for_endpoint(
             allocate.as_ref(),
@@ -508,10 +502,7 @@ impl MachinePool {
             .await?;
 
         // Start the VM (snapshot revert may leave it running or stopped)
-        allocate
-            .start(runtime_vm)
-            .await
-            .map_err(|e| ResourceError::Provider(format!("Failed to start VM: {e}")))?;
+        self.boot_open(runtime_vm).await?;
 
         let access = allocate.management_access(runtime_vm, platform);
         let ip = self
@@ -592,10 +583,11 @@ impl MachinePool {
             super::wait_for_port(
                 allocate.as_ref(),
                 runtime_vm,
-                Some(target.ip),
+                self.known_address(Some(target.ip)),
                 port,
                 std::time::Duration::from_mins(3),
                 "Management service",
+                None,
             )
             .await?
         } else {
@@ -603,6 +595,7 @@ impl MachinePool {
                 machine_id,
                 "Management via container engine, skipping TCP wait"
             );
+            // The recorded address may be from another link.
             allocate
                 .resolve_endpoint(runtime_vm)
                 .await

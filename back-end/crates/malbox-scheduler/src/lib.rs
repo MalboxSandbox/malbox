@@ -10,9 +10,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
-use malbox_config::OrchestrationConfig;
+use malbox_config::{NetworkConfig, OrchestrationConfig};
 use malbox_database::PgPool;
 use malbox_file_identification::Identify;
+use malbox_guest::pki::NetworkCa;
 use malbox_plugin_manager::discovery::snapshot::PluginSnapshot;
 use malbox_plugin_manager::manager::PluginManager;
 use malbox_plugin_transport::TransportEmitter;
@@ -92,6 +93,10 @@ pub struct OrchestratorCore {
     pub blobs: Arc<BlobStore>,
     /// Orchestration limits, timeouts and detonation profiles.
     pub settings: Arc<OrchestrationConfig>,
+    /// `[network]`: the routes detonations can take.
+    pub network: Arc<NetworkConfig>,
+    /// CA of network simulators; `None` when no route is one.
+    pub network_ca: Option<Arc<NetworkCa>>,
     /// Identifies stored files: `malbox_file_identification::Identifier` in production.
     pub identifier: Arc<dyn Identify>,
     /// `PluginManager::emitter()` in production, `()` in tests.
@@ -241,7 +246,7 @@ impl OrchestratorHandle {
     /// package file is invalid, or a package's own plugin list is invalid or
     /// its process creator lacks a capability the package needs.
     pub fn reload_routing(&self, snapshot: &PluginSnapshot) -> Result<()> {
-        let table = build_routing(snapshot, &self.core.settings)?;
+        let table = build_routing(snapshot, &self.core.settings, &self.core.network)?;
         self.routing.store(Arc::new(table));
         Ok(())
     }
@@ -441,11 +446,13 @@ impl OrchestratorHandle {
 fn build_routing(
     snapshot: &PluginSnapshot,
     settings: &OrchestrationConfig,
+    network: &Arc<NetworkConfig>,
 ) -> Result<RoutingTable> {
     let packages = package::PackageSet::load(&settings.packages_dir)
         .map_err(|e| SchedulerError::Internal(format!("invalid detonation package: {e}")))?;
     let table = RoutingTable::from_registry(snapshot, &settings.detonation_profiles)?
-        .with_packages(Arc::new(packages));
+        .with_packages(Arc::new(packages))
+        .with_network(Arc::clone(network));
     let audit = capabilities::audit(&table, &settings.create_process);
     for warning in &audit.warnings {
         tracing::warn!("{warning}");
@@ -477,23 +484,34 @@ pub async fn start(
     let routing = Arc::new(build_routing(
         &plugin_manager.registry().snapshot(),
         &core.settings,
+        &core.network,
     )?);
     let host = Arc::new(PluginManagerHostRunner {
         manager: Arc::clone(&plugin_manager),
     });
     runner::sweep_stale_captures(captures_dir.clone()).await;
-    let detonation = Arc::new(MachineDetonationRunner::new(
+    network::check_routes(
+        &core.network,
+        core.settings
+            .detonation_profiles
+            .iter()
+            .filter_map(|p| p.route.as_deref()),
+        &machine_pool,
+    )
+    .await;
+    let detonation = MachineDetonationRunner::new(
         &core,
         Arc::clone(&machine_pool),
         plugin_manager,
         transport,
         captures_dir,
-    ));
+    );
+    detonation.network.reset().await;
     coordinator::launch(
         core,
         routing,
         host,
-        detonation,
+        Arc::new(detonation),
         Some(Arc::clone(&machine_pool.machine_available)),
         token,
     )

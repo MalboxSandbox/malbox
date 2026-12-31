@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use malbox_config::NetworkConfig;
+use malbox_config::network::DROP_ROUTE;
 use malbox_database::repositories::machinery::{MachineArch, MachinePlatform};
 use malbox_plugin_core::manifest::{ConnectorConfig, Stage};
 use serde::{Deserialize, Serialize};
@@ -70,6 +72,29 @@ pub struct DetonationRequest {
     /// package's are added when the launch is resolved.
     #[serde(default)]
     pub plugins: Vec<String>,
+    /// Network route. Requests stored before routes existed run closed.
+    #[serde(default = "drop_route")]
+    pub route: String,
+}
+
+fn drop_route() -> String {
+    DROP_ROUTE.to_string()
+}
+
+/// Network route of a detonation: the submission's, which applies to every
+/// detonation of the task, else the profile's, else the configured default.
+pub(crate) fn route_for(
+    params: &SubmissionParams,
+    profile: Option<&DetonationProfile>,
+    network: &NetworkConfig,
+) -> String {
+    params
+        .detonation
+        .route
+        .as_ref()
+        .or_else(|| profile.and_then(|p| p.route.as_ref()))
+        .unwrap_or(&network.default_route)
+        .clone()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -127,11 +152,13 @@ pub(crate) fn selected_guest_plugins(
 
 /// A detonation request from a configured profile. `root_overrides` carries the
 /// submission's launch overrides and is `Some` only for the root or a member
-/// inheriting them.
+/// inheriting them; the route is the one override taken from `params` for every
+/// artifact.
 pub(crate) fn request_from_profile(
     profile: &DetonationProfile,
     selection: &TaskSelection,
     routing: &RoutingTable,
+    params: &SubmissionParams,
     root_overrides: Option<&DetonationOverrides>,
 ) -> DetonationRequest {
     let selected = selected_guest_plugins(selection, routing);
@@ -165,6 +192,7 @@ pub(crate) fn request_from_profile(
         cwd: overrides.cwd,
         env: overrides.env,
         plugins: overrides.plugins.unwrap_or_else(|| profile.plugins.clone()),
+        route: route_for(params, Some(profile), routing.network()),
     }
 }
 
@@ -235,6 +263,7 @@ fn plan_detonation(input: &PlanInput<'_>) -> Option<DetonationRequest> {
             profile,
             input.task,
             input.routing,
+            params,
             overridden.then_some(&params.detonation),
         ));
     }
@@ -255,6 +284,7 @@ fn plan_detonation(input: &PlanInput<'_>) -> Option<DetonationRequest> {
             cwd: None,
             env: BTreeMap::new(),
             plugins: Vec::new(),
+            route: route_for(params, None, input.routing.network()),
         });
     }
     None
@@ -298,6 +328,7 @@ mod tests {
             guest_plugins: vec!["mon".into()],
             timeout: Duration::from_mins(2),
             plugins: vec!["watch".into()],
+            route: None,
         }
     }
 
@@ -537,6 +568,7 @@ mod tests {
             cwd: None,
             env: BTreeMap::new(),
             plugins: vec![],
+            route: "drop".into(),
         };
         let jobs = f.plan("executable/windows/pe32", true, Some(&explicit));
         assert_eq!(jobs.len(), 1);
@@ -662,6 +694,55 @@ mod tests {
         let unpicked = unpicked[0].detonation.as_ref().unwrap();
         assert_eq!(unpicked.args, Vec::<String>::new());
         assert_eq!(unpicked.plugins, ["watch"]);
+    }
+
+    #[test]
+    fn submission_route_wins_over_the_profile_and_reaches_children() {
+        let network = NetworkConfig {
+            default_route: "lab".into(),
+            ..NetworkConfig::default()
+        };
+        let live = DetonationProfile {
+            route: Some("open".into()),
+            ..profile("live", "executable/.*")
+        };
+        let plain = profile("plain", "document/.*");
+        let mut f = Fixture::new(
+            table(vec![], vec![live, plain]).with_network(std::sync::Arc::new(network)),
+        );
+        let route = |f: &Fixture, t: &str, root| {
+            let jobs = f.plan(t, root, None);
+            jobs[0]
+                .detonation
+                .as_ref()
+                .expect("detonated")
+                .route
+                .clone()
+        };
+        assert_eq!(route(&f, "executable/windows/pe32", true), "open");
+        assert_eq!(route(&f, "document/pdf", true), "lab");
+
+        f.params.detonation.route = Some("drop".into());
+        assert_eq!(route(&f, "executable/windows/pe32", true), "drop");
+        // A dropped file must not go live under its own profile.
+        assert_eq!(route(&f, "executable/windows/pe32", false), "drop");
+
+        f.params.detonate = DetonateMode::Always;
+        assert_eq!(route(&f, "text/plain", true), "drop");
+    }
+
+    #[test]
+    fn requests_stored_without_a_route_run_closed() {
+        let f = Fixture::new(table(vec![], vec![profile("win", ".*")]));
+        let jobs = f.plan("executable/windows/pe32", true, None);
+        let mut stored = serde_json::to_value(jobs[0].detonation.as_ref()).expect("encodes");
+        stored
+            .as_object_mut()
+            .expect("an object")
+            .remove("route")
+            .expect("route is stored");
+        let request: DetonationRequest = serde_json::from_value(stored).expect("decodes");
+        assert_eq!(request.route, "drop");
     }
 
     #[test]

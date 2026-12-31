@@ -43,7 +43,7 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::live::ProgressReporter;
-use crate::network;
+use crate::network::{self, Boot, BootError, Connection, Network, NetworkReport};
 use crate::package::{self, LaunchPlan};
 use crate::params::{SubmissionParams, resolve_params};
 use crate::plan::DetonationRequest;
@@ -596,6 +596,8 @@ pub(crate) struct MachineDetonationRunner {
     pub(crate) boot: Arc<Semaphore>,
     /// Names samples in the guest with their type's canonical extension.
     pub(crate) identifier: Arc<dyn Identify>,
+    /// The routes detonations name.
+    pub(crate) network: Network,
     /// `orchestration.create_process`.
     pub(crate) default_creator: String,
     /// Built guest variants; helper plugins of guest profiles with a build preset
@@ -624,6 +626,7 @@ impl MachineDetonationRunner {
                 usize::try_from(core.settings.max_concurrent_vm_boots.max(1)).unwrap_or(usize::MAX),
             )),
             identifier: Arc::clone(&core.identifier),
+            network: Network::new(&core.network, core.network_ca.clone()),
             default_creator: core.settings.create_process.clone(),
             variants: Arc::new(VariantStore::new(&core.guest.variants_dir)),
             captures_dir,
@@ -1235,12 +1238,13 @@ impl MachineDetonationRunner {
     }
 
     /// Load the leased machine, snapshot and its guest profile, restore the
-    /// snapshot and boot the machine.
+    /// snapshot and boot the machine on the network route of `request`.
     async fn boot_machine(
         &self,
         lease: &Lease,
         guard: &mut ReleaseGuard,
-    ) -> Result<(DbMachine, MachineSnapshot, ProfileInstance), JobRunError> {
+        request: &DetonationRequest,
+    ) -> Result<Booted, JobRunError> {
         let machine = self
             .pool
             .get(lease.machine_id)
@@ -1282,21 +1286,35 @@ impl MachineDetonationRunner {
             self.mark_failed(guard, &reason).await;
             return Err(JobRunError::failed(ErrorCode::MachineLost, reason));
         }
-        let _permit = self
-            .boot
-            .acquire()
-            .await
-            .map_err(|e| internal("machine boot limit", e))?;
-        // The boot may have given the machine another address.
-        let machine = match self.pool.start_and_wait(&machine, port).await {
-            Ok(machine) => machine,
-            Err(e) => {
-                let reason = format!("machine failed to start: {e}");
+        let booted = self
+            .network
+            .boot(
+                &self.pool,
+                &self.boot,
+                Boot {
+                    route: &request.route,
+                    machine: &machine,
+                    snapshot: &snapshot,
+                    bind: profile.bind,
+                    port,
+                    timeout_secs: request.timeout_secs,
+                },
+            )
+            .await;
+        let (machine, connection) = match booted {
+            Ok(booted) => booted,
+            Err(BootError::Failed(e)) => return Err(e),
+            Err(BootError::MachineLost(reason)) => {
                 self.mark_failed(guard, &reason).await;
                 return Err(JobRunError::failed(ErrorCode::MachineLost, reason));
             }
         };
-        Ok((machine, snapshot, profile))
+        Ok(Booted {
+            machine,
+            snapshot,
+            profile,
+            connection,
+        })
     }
 
     /// Register every selected guest plugin for `boot`, capturing its log
@@ -1551,6 +1569,14 @@ impl DetonationRunner for MachineDetonationRunner {
     }
 }
 
+/// A machine running its snapshot, ready for a session.
+struct Booted {
+    machine: DbMachine,
+    snapshot: MachineSnapshot,
+    profile: ProfileInstance,
+    connection: Connection,
+}
+
 /// What came out of a session, whether or not it succeeded.
 struct Detonated {
     result: Result<Vec<PluginOutputs>, JobRunError>,
@@ -1574,7 +1600,12 @@ impl MachineDetonationRunner {
             armed: true,
         };
 
-        let (machine, snapshot, profile) = self.boot_machine(&lease, &mut guard).await?;
+        let Booted {
+            machine,
+            snapshot,
+            profile,
+            connection,
+        } = self.boot_machine(&lease, &mut guard, &req.request).await?;
         let (plugins, first_port) =
             select_guest_plugins(&snapshot, &profile, &req.request.guest_plugins)?;
         let creator_plugins = detonator::creator_plugins(&self.manager.registry().snapshot());
@@ -1656,10 +1687,11 @@ impl MachineDetonationRunner {
             None => not_captured,
         };
         staged.close().await;
+        let network = connection.finish().await;
         // The session gave the host plugins their time to return.
         dismiss.cancel();
         let host_results = join_participants(host_tasks, &cancel).await;
-        let detonated = detonation_outputs(result, host_results, captured);
+        let detonated = detonation_outputs(result, host_results, captured, network);
         drop(guard);
         Ok(detonated)
     }
@@ -1769,7 +1801,7 @@ impl Drop for CaptureFile {
 }
 
 /// A pcap file header without packets.
-const PCAP_HEADER_BYTES: u64 = 24;
+pub(crate) const PCAP_HEADER_BYTES: u64 = 24;
 
 /// Name prefix of each capture's private directory under the captures dir.
 const CAPTURE_DIR_PREFIX: &str = "malbox-capture-";
@@ -1885,7 +1917,7 @@ impl CaptureFile {
 }
 
 /// The detonation's captured traffic, ingested as a `pcap` child artifact.
-fn pcap_output(data: Vec<u8>) -> PluginOutput {
+pub(crate) fn pcap_output(data: Vec<u8>) -> PluginOutput {
     PluginOutput {
         result_name: "network.pcap".into(),
         data,
@@ -1900,18 +1932,26 @@ fn pcap_output(data: Vec<u8>) -> PluginOutput {
 }
 
 /// The guests' and host plugins' outputs of a finished session, then its
-/// lifecycle report (with the capture note), the captured traffic and the
-/// launch error; the fatal error instead, if any.
+/// lifecycle report (with the network route and capture note), the captured
+/// traffic and the launch error; the fatal error instead, if any.
 fn detonation_outputs(
     mut result: SessionResult,
     host_results: Vec<PluginOutputs>,
     captured: Captured,
+    network: NetworkReport,
 ) -> Detonated {
+    network.describe(&mut result.summary, &mut result.timeline);
     let mut gaps = result.gaps;
-    gaps.extend(captured.gap.map(|gap| JobGap {
-        plugin: DETONATION_REPORT_PLUGIN.to_string(),
-        gap,
-    }));
+    gaps.extend(
+        captured
+            .gap
+            .into_iter()
+            .chain(network.gaps)
+            .map(|gap| JobGap {
+                plugin: DETONATION_REPORT_PLUGIN.to_string(),
+                gap,
+            }),
+    );
     let end = result.end;
     if let Some(fatal) = result.fatal {
         return Detonated {
@@ -1937,6 +1977,7 @@ fn detonation_outputs(
         log: false,
     }];
     report.extend(captured.pcap);
+    report.extend(network.outputs);
     out.push(PluginOutputs {
         plugin: DETONATION_REPORT_PLUGIN.to_string(),
         result: Ok(report),
@@ -2218,6 +2259,10 @@ mod tests {
         }
     }
 
+    fn closed() -> NetworkReport {
+        NetworkReport::new("drop", malbox_config::Route::Drop)
+    }
+
     fn report_labels(output: &PluginOutput) -> String {
         String::from_utf8(output.data.clone()).expect("utf-8 report")
     }
@@ -2232,6 +2277,7 @@ mod tests {
                 note: Some("100 bytes from vnet7".to_string()),
                 gap: None,
             },
+            closed(),
         );
         assert_eq!(out.gaps, []);
         let out = out.result.expect("outputs");
@@ -2333,6 +2379,7 @@ mod tests {
             session_result(None),
             Vec::new(),
             Captured::failed(&capture_failure(&cause)),
+            closed(),
         );
         let [gap] = out.gaps.as_slice() else {
             panic!("one gap expected");

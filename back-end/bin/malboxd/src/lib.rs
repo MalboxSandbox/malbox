@@ -17,7 +17,7 @@ use malbox_plugin_manager::discovery::types::PluginId;
 use malbox_plugin_manager::manager::PluginManager;
 use malbox_plugin_manager::manager::ipc_reactor::{IpcReactor, IpcReactorHandle};
 use malbox_plugin_transport::daemon::GuestClientTls;
-use malbox_resources::{MachinePool, NetworkMode, ResolvedTransport, resolve_transport};
+use malbox_resources::{MachinePool, ResolvedTransport, resolve_transport};
 use malbox_scheduler::{OrchestratorCore, OrchestratorHandle};
 use malbox_utils::BlobStore;
 use std::sync::Arc;
@@ -151,7 +151,14 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
     let (orchestrator, orchestrator_join) = {
         let _span = info_span!("init.orchestrator").entered();
         malbox_scheduler::start(
-            orchestrator_core(config, &db, &blobs, &identifier, &plugin_manager),
+            orchestrator_core(
+                config,
+                &db,
+                &blobs,
+                &identifier,
+                &plugin_manager,
+                network_ca,
+            ),
             Arc::clone(&plugin_manager),
             Arc::clone(&machine_pool),
             transport,
@@ -233,11 +240,14 @@ fn orchestrator_core(
     blobs: &Arc<BlobStore>,
     identifier: &Arc<Identifier>,
     plugin_manager: &PluginManager,
+    network_ca: Option<Arc<NetworkCa>>,
 ) -> OrchestratorCore {
     OrchestratorCore {
         db: db.clone(),
         blobs: Arc::clone(blobs),
         settings: Arc::new(config.orchestration.clone()),
+        network: Arc::new(config.network.clone()),
+        network_ca,
         identifier: Arc::<Identifier>::clone(identifier),
         events: Arc::new(plugin_manager.emitter().clone()),
         guest: Arc::new(config.guest.clone()),
@@ -435,10 +445,9 @@ fn init_provider(
 
     // Resolve guest access transport (if configured)
     let transport = if let Some(ref ga_config) = config.guest_access {
-        let resolved = resolve_transport(&provider_arc, ga_config, NetworkMode::Connected)
-            .map_err(|e| {
-                DaemonError::Configuration(format!("Guest access transport resolution failed: {e}"))
-            })?;
+        let resolved = resolve_transport(&provider_arc, ga_config).map_err(|e| {
+            DaemonError::Configuration(format!("Guest access transport resolution failed: {e}"))
+        })?;
 
         info!(
             transport = ?ga_config.transport,

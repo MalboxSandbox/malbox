@@ -1,3 +1,4 @@
+use malbox_machinery::LinkMode;
 use thiserror::Error;
 
 /// Failure raised by machine pool, provisioning and transport operations.
@@ -55,14 +56,19 @@ pub enum ResourceError {
         /// Transports that would have been accepted.
         available: Vec<String>,
     },
-    /// The transport exists but conflicts with the deployment (e.g. network mode).
-    #[error("Incompatible transport '{transport}': {reason}")]
-    IncompatibleTransport {
-        /// Configured transport name.
-        transport: String,
-        /// Why it cannot be used.
+    /// The provider cannot connect the machine as the network route needs.
+    #[error("provider '{provider}' does not support the {link} network link: {reason}")]
+    LinkUnsupported {
+        /// Name of the active provider.
+        provider: String,
+        /// The refused link.
+        link: LinkMode,
+        /// What rules it out.
         reason: String,
     },
+    /// Connecting the machine's network failed.
+    #[error("Network link error: {0}")]
+    Link(#[source] Box<dyn std::error::Error + Send + Sync>),
     /// Communicating with the guest failed.
     #[error("Guest access error: {0}")]
     GuestAccess(String),

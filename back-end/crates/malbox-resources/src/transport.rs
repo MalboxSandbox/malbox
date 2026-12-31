@@ -47,30 +47,16 @@ impl std::fmt::Debug for ResolvedTransport {
     }
 }
 
-/// Whether machines can reach the host over the network.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum NetworkMode {
-    /// Machines have host connectivity; gRPC transport is usable.
-    Connected,
-    /// Machines are on an isolated network; gRPC transport cannot work.
-    Isolated,
-}
-
 /// Resolve the configured transport against the provider and gRPC.
 ///
-/// Called once at daemon startup. `network` indicates whether machines are
-/// on an isolated network (no host connectivity), which prevents gRPC from
-/// working.
+/// Called once at daemon startup.
 ///
 /// # Errors
 ///
-/// Fails if the provider does not offer the configured native transport, or
-/// gRPC is requested while `network` is [`NetworkMode::Isolated`].
+/// Fails if the provider does not offer the configured native transport.
 pub fn resolve_transport(
     provider: &ProviderHandle,
     guest_config: &GuestAccessConfig,
-    network: NetworkMode,
 ) -> Result<ResolvedTransport> {
     match &guest_config.transport {
         TransportKind::Provider(name) => {
@@ -102,14 +88,6 @@ pub fn resolve_transport(
             })
         }
         TransportKind::Grpc => {
-            if network == NetworkMode::Isolated {
-                return Err(ResourceError::IncompatibleTransport {
-                    transport: "grpc".to_string(),
-                    reason: "gRPC requires network connectivity but network mode is isolated"
-                        .to_string(),
-                });
-            }
-
             let address = guest_config
                 .config
                 .get("address")

@@ -311,6 +311,7 @@ fn request_for(name: &str, platform: &MachinePlatform) -> DetonationRequest {
         cwd: None,
         env: BTreeMap::new(),
         plugins: Vec::new(),
+        route: "drop".into(),
     }
 }
 

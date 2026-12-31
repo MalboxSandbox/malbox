@@ -383,6 +383,7 @@ mod tests {
             cwd: None,
             env: std::collections::BTreeMap::new(),
             plugins: vec![],
+            route: "drop".into(),
         }
     }
 

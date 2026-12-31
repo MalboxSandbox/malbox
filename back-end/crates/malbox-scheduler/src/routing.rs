@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use malbox_config::DetonationProfileConfig;
+use malbox_config::{DetonationProfileConfig, NetworkConfig};
 use malbox_database::repositories::machinery::{MachineArch, MachinePlatform};
 use malbox_plugin_core::jobs::PluginJob;
 use malbox_plugin_core::manifest::PluginTypeConfig;
@@ -102,6 +102,8 @@ pub struct DetonationProfile {
     pub timeout: Duration,
     /// Plugins taking part unless the submission lists its own.
     pub plugins: Vec<String>,
+    /// Network route unless the submission names one.
+    pub route: Option<String>,
 }
 
 /// A host plugin running as a process, which can take part in detonations.
@@ -184,6 +186,8 @@ pub struct RoutingTable {
     /// Host plugins running as processes, which can take part in
     /// detonations.
     participants: BTreeMap<String, ParticipantSpec>,
+    /// Network routes detonations can take.
+    network: Arc<NetworkConfig>,
 }
 
 impl Default for RoutingTable {
@@ -208,6 +212,7 @@ fn profile_from_config(p: &DetonationProfileConfig) -> Result<DetonationProfile,
         guest_plugins: p.guest_plugins.clone(),
         timeout: Duration::from_secs(p.timeout_secs),
         plugins: p.plugins.clone(),
+        route: p.route.clone(),
     })
 }
 
@@ -236,6 +241,7 @@ impl RoutingTable {
             packages: PackageSet::shared_stock(),
             creators: BTreeMap::new(),
             participants: BTreeMap::new(),
+            network: Arc::default(),
         }
     }
 
@@ -346,6 +352,18 @@ impl RoutingTable {
     pub fn with_packages(mut self, packages: Arc<PackageSet>) -> Self {
         self.packages = packages;
         self
+    }
+
+    /// Replace the network routes (only the built-in ones by default).
+    #[must_use]
+    pub fn with_network(mut self, network: Arc<NetworkConfig>) -> Self {
+        self.network = network;
+        self
+    }
+
+    /// Network routes detonations can take.
+    pub fn network(&self) -> &NetworkConfig {
+        &self.network
     }
 
     /// Detonation packages detonations choose from.

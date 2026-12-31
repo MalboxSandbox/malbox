@@ -1059,7 +1059,9 @@ async fn promote_artifact(
         ));
     }
     let target_filename = options.target_filename.take();
-    let opts = SubmitOptions::from(options).validate(&state).await?;
+    let opts = SubmitOptions::from(options)
+        .validate(&state, &principal)
+        .await?;
 
     let sample = ensure_sample_for_artifact(state.orchestrator.core(), &artifact)
         .await

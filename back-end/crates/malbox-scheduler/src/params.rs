@@ -160,6 +160,12 @@ pub struct DetonationOverrides {
     /// plugins, helper guest plugins, or `malbox.agent` / `malbox.exec` to
     /// choose who creates the sample process. The package's plugins are still added.
     pub plugins: Option<Vec<String>>,
+    /// Network route: `drop`, `open` or one the daemon configures. Unlike the
+    /// other overrides it applies to every detonation of the task, so files a
+    /// sample drops are not detonated on another route. A route to the internet
+    /// needs the `network:live` permission. Defaults to the detonation
+    /// profile's route, else the configured default.
+    pub route: Option<String>,
 }
 
 /// Analysis options of a submission. Every field is optional; limits can only
@@ -331,6 +337,15 @@ impl SubmissionParams {
             errors.push((
                 "params.detonation.profile".to_string(),
                 "unknown detonation profile".to_string(),
+            ));
+        }
+        if let Some(route) = &self.detonation.route
+            && routing.network().route(route).is_none()
+        {
+            let available: Vec<&str> = routing.network().route_names().collect();
+            errors.push((
+                "params.detonation.route".to_string(),
+                format!("unknown route; available: {}", available.join(", ")),
             ));
         }
         if let Some(package) = &self.detonation.package
@@ -617,8 +632,26 @@ mod tests {
                 guest_plugins: vec![],
                 timeout: Duration::from_mins(1),
                 plugins: vec![],
+                route: None,
             }],
         )
+    }
+
+    #[test]
+    fn unknown_routes_are_rejected_with_the_available_ones() {
+        let submit = |route: &str| {
+            let mut params = SubmissionParams::default();
+            params.detonation.route = Some(route.into());
+            params.validate(&OrchestrationConfig::default(), &routing())
+        };
+        assert!(submit("open").is_ok());
+        assert_eq!(
+            submit("vpn"),
+            Err(vec![(
+                "params.detonation.route".to_string(),
+                "unknown route; available: drop, open".to_string()
+            )])
+        );
     }
 
     #[test]

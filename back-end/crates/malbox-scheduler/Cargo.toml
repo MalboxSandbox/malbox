@@ -10,7 +10,8 @@ malbox-database = { workspace = true }
 malbox-config = { workspace = true }
 malbox-machinery = { workspace = true }
 malbox-resources = { workspace = true }
-malbox-guest = { workspace = true, features = ["profile", "build", "launch"] }
+malbox-guest = { workspace = true, features = ["profile", "build", "launch", "pki"] }
+malbox-gateway-api = { workspace = true, features = ["client"] }
 getrandom = { workspace = true }
 malbox-plugin-manager = { workspace = true }
 malbox-plugin-core = { workspace = true, features = ["manifest", "report-reader"] }
@@ -39,6 +40,9 @@ tracing = { workspace = true }
 uuid.workspace = true
 
 [dev-dependencies]
+malbox-gateway-api = { workspace = true, features = ["client", "server"] }
+tokio-stream = { workspace = true, features = ["net"] }
+tonic = { version = "0.14.6", default-features = false, features = ["server", "router"] }
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

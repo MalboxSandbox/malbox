@@ -2,11 +2,13 @@
 
 mod acquire;
 mod guest_embed;
+mod link;
 mod provisioning;
 mod reconcile;
 mod revert;
 
 pub use acquire::{AcquireOutcome, MachineRequest};
+pub use link::AddressObserver;
 
 use crate::error::{ResourceError, Result};
 use malbox_database::PgPool;
@@ -17,7 +19,7 @@ use malbox_guest::profile::ProfileStore;
 use malbox_machinery::ProviderHandle;
 use malbox_machinery::machine::MachineEndpoint;
 use malbox_machinery::provider::capabilities::Allocate;
-use malbox_machinery::{Machine as RuntimeMachine, MachineId, Platform};
+use malbox_machinery::{LinkInfo, Machine as RuntimeMachine, MachineId, NetworkControl, Platform};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
@@ -92,6 +94,12 @@ impl MachinePool {
     #[must_use]
     pub fn packet_capture(&self) -> Option<Arc<dyn malbox_machinery::PacketCapture>> {
         self.provider.packet_capture()
+    }
+
+    /// The provider's network control, if it advertises one.
+    #[must_use]
+    pub fn network_control(&self) -> Option<Arc<dyn NetworkControl>> {
+        self.provider.network_control()
     }
 
     /// Release a machine after task completion.
@@ -237,30 +245,41 @@ impl MachinePool {
     /// to become reachable, returning the machine with the address it
     /// answered on.
     ///
+    /// `link` is what [`Self::prepare_link`] connected the machine to.
+    /// `observer` hears of every address the machine gets before the daemon
+    /// connects to it.
+    ///
     /// After a snapshot revert the VM is stopped. Workers must call this before
     /// attempting to connect to guest plugins, and connect to the returned
-    /// machine's address: a boot can change it (a new DHCP lease), and the
-    /// change is recorded.
+    /// machine's address: a boot can change it (a new DHCP lease, another
+    /// network), and the change is recorded.
     ///
     /// # Errors
     ///
     /// Fails if the machine lacks a provider ID or its recorded IP is invalid,
-    /// the provider cannot start it, or the port is unreachable within two
-    /// minutes.
-    pub async fn start_and_wait(&self, db_machine: &DbMachine, port: u16) -> Result<DbMachine> {
+    /// the provider cannot start it, `observer` fails, or the port is
+    /// unreachable within two minutes.
+    pub async fn start_and_wait(
+        &self,
+        db_machine: &DbMachine,
+        port: u16,
+        link: &LinkInfo,
+        observer: Option<&dyn AddressObserver>,
+    ) -> Result<DbMachine> {
         let runtime_machine = runtime_machine(db_machine)?;
-        let known = runtime_machine.endpoint().map(|e| e.address);
+        let known = self.known_address(runtime_machine.endpoint().map(|e| e.address));
 
         // Start the VM (idempotent if already running).
         let allocate = self.provider.allocate();
         allocate
             .start(&runtime_machine)
             .await
-            .map_err(|e| ResourceError::Provider(format!("Failed to start VM: {e}")))?;
+            .map_err(|e| link::start_error(&self.provider, e))?;
 
         info!(
             machine_id = db_machine.id,
             ip = ?known,
+            interface = ?link.interface,
             "VM started, waiting for guest plugin port"
         );
 
@@ -271,9 +290,16 @@ impl MachinePool {
             port,
             std::time::Duration::from_mins(2),
             "Guest plugin",
+            observer,
         )
         .await?;
         self.record_ip(db_machine, ip).await
+    }
+
+    /// `recorded`, unless the machine may have had it on another link:
+    /// another machine can have that address now.
+    pub(crate) fn known_address(&self, recorded: Option<IpAddr>) -> Option<IpAddr> {
+        recorded.filter(|_| self.provider.network_control().is_none())
     }
 
     /// `db_machine` with `ip` as its address, recorded when it changed.
@@ -328,7 +354,7 @@ fn runtime_machine(db_machine: &DbMachine) -> Result<RuntimeMachine> {
 /// Starts from `known`, the address recorded for the machine, and switches
 /// to the one the provider reports as soon as it reports one: a boot can
 /// change a machine's address. `what` names the service in the timeout
-/// error.
+/// error. `observer` hears of each new address before it is connected to.
 pub(crate) async fn wait_for_port(
     allocate: &dyn Allocate,
     machine: &RuntimeMachine,
@@ -336,12 +362,14 @@ pub(crate) async fn wait_for_port(
     port: u16,
     timeout: std::time::Duration,
     what: &str,
+    observer: Option<&dyn AddressObserver>,
 ) -> Result<IpAddr> {
     let start = std::time::Instant::now();
     let connect_timeout = std::time::Duration::from_secs(5);
     let mut interval = std::time::Duration::from_millis(200);
     let max_interval = std::time::Duration::from_secs(10);
     let mut ip = known;
+    let mut told = None;
 
     loop {
         match allocate.resolve_endpoint(machine).await {
@@ -352,6 +380,12 @@ pub(crate) async fn wait_for_port(
             }
         }
         if let Some(ip) = ip {
+            if let Some(observer) = observer
+                && told != Some(ip)
+            {
+                observer.address(ip).await.map_err(ResourceError::Link)?;
+                told = Some(ip);
+            }
             let addr = std::net::SocketAddr::new(ip, port);
             if let Ok(Ok(_)) =
                 tokio::time::timeout(connect_timeout, tokio::net::TcpStream::connect(addr)).await
@@ -438,6 +472,7 @@ mod tests {
             port,
             std::time::Duration::from_secs(5),
             "Guest plugin",
+            None,
         )
         .await
         .expect("reachable on the reported address");
@@ -458,11 +493,122 @@ mod tests {
             port,
             std::time::Duration::from_secs(5),
             "Guest plugin",
+            None,
         )
         .await
         .expect("reachable on the recorded address");
 
         assert_eq!(ip, known);
+    }
+
+    /// Reports each address once, then keeps to the last.
+    struct Moves(std::sync::Mutex<Vec<IpAddr>>);
+
+    #[async_trait::async_trait]
+    impl Allocate for Moves {
+        async fn create(&self, _: &CreateMachineParams) -> Res<RuntimeMachine> {
+            unimplemented!()
+        }
+        async fn destroy(&self, _: &RuntimeMachine) -> Res<()> {
+            unimplemented!()
+        }
+        async fn start(&self, _: &RuntimeMachine) -> Res<()> {
+            Ok(())
+        }
+        async fn stop(&self, _: &RuntimeMachine, _: StopMode) -> Res<()> {
+            unimplemented!()
+        }
+        async fn list(&self) -> Res<Vec<RuntimeMachine>> {
+            unimplemented!()
+        }
+        async fn resolve_endpoint(&self, m: &RuntimeMachine) -> Res<Option<MachineEndpoint>> {
+            let mut left = self.0.lock().expect("addresses");
+            let address = if left.len() > 1 {
+                left.remove(0)
+            } else {
+                left[0]
+            };
+            Ok(Some(MachineEndpoint {
+                address,
+                id: m.id().to_string(),
+                platform: Platform::Linux,
+            }))
+        }
+    }
+
+    /// Starts the guest's listener only when told the address it is on, so
+    /// connecting before telling would fail.
+    struct Opens {
+        guest: IpAddr,
+        port: u16,
+        told: std::sync::Mutex<Vec<IpAddr>>,
+        listener: std::sync::Mutex<Option<std::net::TcpListener>>,
+    }
+
+    #[async_trait::async_trait]
+    impl AddressObserver for Opens {
+        async fn address(&self, ip: IpAddr) -> Res<()> {
+            self.told.lock().expect("told").push(ip);
+            if ip == self.guest {
+                let listener = std::net::TcpListener::bind((ip, self.port))?;
+                *self.listener.lock().expect("listener") = Some(listener);
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn the_observer_hears_a_changed_address_before_the_connect() {
+        let stale: IpAddr = "127.0.0.3".parse().expect("ip");
+        let guest: IpAddr = "127.0.0.2".parse().expect("ip");
+        let port = listener("127.0.0.2").await.1;
+        let observer = Opens {
+            guest,
+            port,
+            told: std::sync::Mutex::default(),
+            listener: std::sync::Mutex::default(),
+        };
+        let started = std::time::Instant::now();
+        let ip = wait_for_port(
+            &Moves(std::sync::Mutex::new(vec![stale, stale, guest])),
+            &RuntimeMachine::new(MachineId("vm".into())),
+            None,
+            port,
+            std::time::Duration::from_secs(5),
+            "Guest plugin",
+            Some(&observer),
+        )
+        .await
+        .expect("reachable once told");
+
+        assert_eq!(ip, guest);
+        assert_eq!(*observer.told.lock().expect("told"), [stale, guest]);
+        // The first attempt on the new address succeeded: two waits before it.
+        assert!(started.elapsed() < std::time::Duration::from_millis(1300));
+    }
+
+    #[tokio::test]
+    async fn an_observer_error_ends_the_wait() {
+        struct Refuses;
+        #[async_trait::async_trait]
+        impl AddressObserver for Refuses {
+            async fn address(&self, _: IpAddr) -> Res<()> {
+                Err("no route".into())
+            }
+        }
+        let (_guest, port) = listener("127.0.0.1").await;
+        let error = wait_for_port(
+            &Reports("127.0.0.1".parse().ok()),
+            &RuntimeMachine::new(MachineId("vm".into())),
+            None,
+            port,
+            std::time::Duration::from_secs(5),
+            "Guest plugin",
+            Some(&Refuses),
+        )
+        .await
+        .expect_err("refused");
+        assert!(matches!(&error, ResourceError::Link(e) if e.to_string() == "no route"));
     }
 
     #[tokio::test]
@@ -475,6 +621,7 @@ mod tests {
             9,
             std::time::Duration::from_millis(300),
             "Management service",
+            None,
         )
         .await
         .expect_err("no address to try");

@@ -504,6 +504,7 @@ fn profile(name: &str, accepts: &str) -> DetonationProfile {
         guest_plugins: vec!["mon".into()],
         timeout: Duration::from_secs(10),
         plugins: vec![],
+        route: None,
     }
 }
 
@@ -550,6 +551,8 @@ impl Env {
             db: db.pool.clone(),
             blobs: Arc::new(BlobStore::local(dir.path()).expect("blob store")),
             settings: Arc::new(settings),
+            network: Arc::default(),
+            network_ca: None,
             identifier: Arc::new(FakeIdentify),
             events: Arc::new(()),
             guest: Arc::new(malbox_config::GuestConfig::default()),

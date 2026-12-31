@@ -225,6 +225,7 @@ mod tests {
             guest_plugins: vec![],
             timeout: std::time::Duration::from_mins(1),
             plugins: plugins.iter().map(|p| (*p).to_string()).collect(),
+            route: None,
         }
     }
 

@@ -2076,7 +2076,7 @@
             }
           },
           "422": {
-            "description": "An option is invalid: `visibility`, `platform`, `snapshot_id` (not a UUID), `machine_id` (unknown machine), `timeout` (below 1), or `params.*`; `params` is not valid JSON (multipart); `source.hash` is not an MD5, SHA-1 or SHA-256 digest, no fetch connector has it, or the fetched sample exceeds the upload limit; or the stored file of `source.sample_id` is gone (`sample`). These are keyed by field (`errors`). A JSON body with a missing or mistyped key answers with a single `error` message instead.",
+            "description": "An option is invalid: `visibility`, `platform`, `snapshot_id` (not a UUID), `machine_id` (unknown machine), `timeout` (below 1), or `params.*` (for `params.detonation.route` also a live route without the `network:live` permission); `params` is not valid JSON (multipart); `source.hash` is not an MD5, SHA-1 or SHA-256 digest, no fetch connector has it, or the fetched sample exceeds the upload limit; or the stored file of `source.sample_id` is gone (`sample`). These are keyed by field (`errors`). A JSON body with a missing or mistyped key answers with a single `error` message instead.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12932,6 +12932,14 @@
             },
             "description": "Plugins taking part in the detonation instead of the profile's: host\nplugins, helper guest plugins, or `malbox.agent` / `malbox.exec` to\nchoose who creates the sample process. The package's plugins are still added.",
             "default": null
+          },
+          "route": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Network route: `drop`, `open` or one the daemon configures. Unlike the\nother overrides it applies to every detonation of the task, so files a\nsample drops are not detonated on another route. A route to the internet\nneeds the `network:live` permission. Defaults to the detonation\nprofile's route, else the configured default.",
+            "default": null
           }
         },
         "additionalProperties": false
@@ -18845,7 +18853,8 @@
               "args": [],
               "cwd": null,
               "env": {},
-              "plugins": null
+              "plugins": null,
+              "route": null
             }
           }
         },

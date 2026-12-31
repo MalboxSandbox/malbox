@@ -52,6 +52,8 @@ impl Fixture {
             db: db.pool.clone(),
             blobs: Arc::new(BlobStore::local(dir.path()).expect("blob store")),
             settings: Arc::new(OrchestrationConfig::default()),
+            network: Arc::default(),
+            network_ca: None,
             identifier: Arc::new(PlainText),
             events: Arc::new(()),
             guest: Arc::default(),

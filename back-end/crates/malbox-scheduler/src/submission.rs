@@ -17,7 +17,9 @@ use crate::OrchestratorCore;
 use crate::config::{EffectiveLimits, to_i32, to_i64};
 use crate::error::{Result, SchedulerError};
 use crate::params::{DetonateMode, SubmissionParams};
-use crate::plan::{DetonationRequest, SUBMISSION_PROFILE, TaskSelection, selected_guest_plugins};
+use crate::plan::{
+    DetonationRequest, SUBMISSION_PROFILE, TaskSelection, route_for, selected_guest_plugins,
+};
 use crate::routing::RoutingTable;
 
 /// The user a task belongs to.
@@ -206,6 +208,7 @@ pub(crate) fn explicit_detonation(
         cwd: params.detonation.cwd.clone(),
         env: params.detonation.env.clone(),
         plugins: params.detonation.plugins.clone().unwrap_or_default(),
+        route: route_for(params, None, routing.network()),
     })
 }
 

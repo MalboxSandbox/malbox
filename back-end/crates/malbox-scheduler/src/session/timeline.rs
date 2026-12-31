@@ -22,6 +22,8 @@ pub(crate) struct LifecycleSummary {
     pub(crate) package: Option<String>,
     pub(crate) process_creator: Option<String>,
     pub(crate) runner: Option<String>,
+    /// Network route, with its exit when known.
+    pub(crate) network: Option<String>,
     pub(crate) argv: Vec<String>,
     pub(crate) cwd: Option<String>,
     pub(crate) pid: Option<u32>,
@@ -57,6 +59,20 @@ impl Timeline {
             detail,
             error: false,
         });
+    }
+
+    /// Record that `kind` happened at `at`, in its place among the entries.
+    pub(crate) fn push_at(&mut self, at: OffsetDateTime, kind: &'static str, detail: String) {
+        let index = self.entries.partition_point(|entry| entry.at <= at);
+        self.entries.insert(
+            index,
+            Entry {
+                at,
+                kind,
+                detail,
+                error: false,
+            },
+        );
     }
 
     /// Record a failure.
@@ -103,6 +119,7 @@ impl Timeline {
             pair("Detonation package", text(&summary.package), false),
             pair("Process created by", text(&summary.process_creator), false),
             pair("Run by", text(&summary.runner), false),
+            pair("Network route", text(&summary.network), false),
             pair("Command", summary.argv.join(" "), true),
             pair("Working directory", text(&summary.cwd), true),
             pair(
