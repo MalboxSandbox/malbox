@@ -1,0 +1,130 @@
+syntax = "proto3";
+package malbox.gateway.v1;
+
+// Network sessions of detonations, served on a Unix socket by malbox-gateway.
+//
+// Status codes: INVALID_ARGUMENT for a request the operator must fix (missing
+// or bad file, unknown backend), RESOURCE_EXHAUSTED when every slot is taken,
+// UNAVAILABLE when the target does not work right now, NOT_FOUND for an
+// unknown session.
+service Gateway {
+  // Drop every session; called when the daemon starts.
+  rpc Reset(ResetRequest) returns (ResetResponse);
+  // Block guest traffic from interfaces; returns once the rules are in the
+  // kernel. Interfaces stay guarded for good.
+  rpc Guard(GuardRequest) returns (GuardResponse);
+  // Prepare a session; returns once its target is ready.
+  rpc Open(OpenRequest) returns (OpenResponse);
+  // Route a guest address into the session, replacing the session's earlier
+  // address.
+  rpc Attach(AttachRequest) returns (AttachResponse);
+  // End a session and send what it recorded: a summary, then files.
+  rpc Close(CloseRequest) returns (stream CloseEvent);
+}
+
+message ResetRequest {}
+message ResetResponse {}
+
+message GuardRequest {
+  repeated string interfaces = 1;
+}
+message GuardResponse {}
+
+message Limits {
+  // Destination ports dropped on live routes.
+  repeated uint32 blocked_ports = 1;
+  uint64 max_upload_mb = 2;
+  uint32 max_connections_per_sec = 3;
+}
+
+message Simulator {
+  // Name of a backend definition.
+  string backend = 1;
+  // File in the gateway's configuration directory; empty uses the backend's.
+  string config = 2;
+  string dns_response = 3;
+  string ca_cert_pem = 4;
+  string ca_key_pem = 5;
+}
+
+message External {
+  string address = 1;
+}
+
+message WireGuard {
+  // wg-quick file in the gateway's configuration directory.
+  string config = 1;
+}
+
+message Socks5 {
+  // host:port
+  string address = 1;
+  // File in the gateway's configuration directory; empty for none.
+  string credentials = 2;
+  string dns = 3;
+}
+
+message Tor {}
+
+message OpenRequest {
+  string route = 1;
+  Limits limits = 2;
+  // Empty disables the lookup of the exit's public address.
+  string exit_ip_url = 3;
+  // Capture the guest's traffic; false when the provider does.
+  bool capture = 4;
+  // The gateway closes a session that outlives this.
+  uint32 ttl_secs = 5;
+  oneof target {
+    Simulator simulator = 10;
+    External external = 11;
+    WireGuard wireguard = 12;
+    Socks5 socks5 = 13;
+    Tor tor = 14;
+  }
+}
+
+message OpenResponse {
+  string session = 1;
+  // Public address of a live route; empty when not looked up.
+  string exit_ip = 2;
+  repeated string notes = 3;
+}
+
+message AttachRequest {
+  string session = 1;
+  // IPv4 address of the guest.
+  string address = 2;
+  // Guarded interface the guest's packets arrive on.
+  string interface = 3;
+}
+message AttachResponse {}
+
+message CloseRequest {
+  string session = 1;
+}
+
+message CloseEvent {
+  oneof event {
+    Summary summary = 1;
+    FileChunk chunk = 2;
+  }
+}
+
+message Summary {
+  // Why the simulator or live exit stopped working before the session ended;
+  // empty when it did not.
+  string backend_error = 1;
+  repeated string notes = 2;
+}
+
+message FileChunk {
+  string name = 1;
+  bytes data = 2;
+  // The file's last chunk.
+  bool last = 3;
+  // The file was cut at a size limit; set on the last chunk.
+  bool truncated = 4;
+  // The file is a packet capture.
+  bool pcap = 5;
+}

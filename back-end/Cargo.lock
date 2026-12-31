@@ -3655,6 +3655,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "malbox-gateway-api"
+version = "0.1.0"
+dependencies = [
+ "hyper-util",
+ "prost",
+ "thiserror 2.0.21",
+ "tokio",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+ "tower",
+]
+
+[[package]]
 name = "malbox-guest"
 version = "0.1.0"
 dependencies = [

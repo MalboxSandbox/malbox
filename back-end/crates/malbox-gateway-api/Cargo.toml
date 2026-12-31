@@ -1,0 +1,27 @@
+[package]
+name = "malbox-gateway-api"
+version.workspace = true
+rust-version.workspace = true
+edition = "2024"
+
+[features]
+default = []
+# `GatewayClient`, which talks to the gateway's Unix socket.
+client = ["dep:hyper-util", "dep:tower", "dep:tokio", "dep:thiserror", "tonic/channel"]
+# What `tonic::transport::Server` needs to serve the generated service.
+server = ["tonic/server", "tonic/router"]
+
+[dependencies]
+tonic = { version = "0.14.6", default-features = false, features = ["codegen"] }
+prost = "0.14.3"
+tonic-prost = "0.14.6"
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+tower = { version = "0.5", features = ["util"], optional = true }
+tokio = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+
+[build-dependencies]
+tonic-prost-build = "0.14.6"
+
+[lints]
+workspace = true
