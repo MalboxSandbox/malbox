@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use malbox_database::PgPool;
+use malbox_database::outcome::{DetonationEnd, ErrorCode, JobGap};
 use malbox_database::repositories::artifacts::TaskArtifact;
 use malbox_database::repositories::jobs::{self, Job};
 use malbox_database::repositories::machinery::{Machine as DbMachine, MachinePlatform};
@@ -23,7 +24,7 @@ use malbox_machinery::{
 };
 use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
 use malbox_plugin_core::jobs::PluginJob;
-use malbox_plugin_core::report::ReportReader;
+use malbox_plugin_core::report::{Gap, GapCode, ReportReader};
 use malbox_plugin_core::{REPORT_RESULT_NAME, SAMPLE_RESULT_NAME, job_config};
 use malbox_plugin_manager::discovery::types::PluginId;
 use malbox_plugin_manager::manager::error::ManagerError;
@@ -74,7 +75,7 @@ const GUEST_FOLDERS_TIMEOUT: Duration = Duration::from_secs(30);
 /// Pseudo plugin name of the entries a detonation runner appends for the
 /// session itself: always one with the detonation lifecycle report, and a second one
 /// carrying the error when the sample could not be launched. The error
-/// fails the job as non-recoverable while the real plugins' outputs are
+/// fails the job without a retry while the real plugins' outputs are
 /// still ingested.
 pub(crate) const DETONATION_REPORT_PLUGIN: &str = "malbox.detonation";
 
@@ -97,22 +98,19 @@ pub struct HostJobRequest {
     pub reports: Option<Arc<dyn ReportReader>>,
 }
 
-/// Why a job run failed; the variant decides retry behaviour.
+/// Why a job run produced no result.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum JobRunError {
-    /// The run exceeded its time limit; retried.
-    #[error("{0}")]
-    Timeout(String),
-    /// A transient failure; retried.
-    #[error("{0}")]
-    Recoverable(String),
-    /// A permanent failure; the job fails without retry.
-    #[error("{0}")]
-    Nonrecoverable(String),
-    /// The analysis machine became unusable; retried on another machine.
-    #[error("{0}")]
-    MachineLost(String),
+    /// The run failed; [`ErrorCode::is_retryable`] decides whether it is
+    /// retried.
+    #[error("{message}")]
+    Failed {
+        /// What kind of failure it is.
+        code: ErrorCode,
+        /// What went wrong, for the user.
+        message: String,
+    },
     /// The run was canceled by the user or shutdown.
     #[error("canceled")]
     Canceled,
@@ -125,6 +123,16 @@ pub enum JobRunError {
         /// Why the plugin asked to wait.
         message: String,
     },
+}
+
+impl JobRunError {
+    /// A failure of kind `code`, described by `message`.
+    pub fn failed(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self::Failed {
+            code,
+            message: message.into(),
+        }
+    }
 }
 
 /// Runs host jobs; the production runner drives plugins via the plugin manager.
@@ -160,8 +168,9 @@ pub trait HostJobRunner: Send + Sync {
         _config: HashMap<String, String>,
         _cancel: CancellationToken,
     ) -> Result<Vec<PluginOutput>, JobRunError> {
-        Err(JobRunError::Nonrecoverable(
-            "this runner does not run indicator lookups".into(),
+        Err(JobRunError::failed(
+            ErrorCode::PluginMissing,
+            "this runner does not run indicator lookups",
         ))
     }
 }
@@ -220,14 +229,20 @@ pub struct GuestLogCapture {
     pub truncated: bool,
 }
 
-/// A finished detonation run: its result, and the guests' logs, kept even
-/// when it failed.
+/// A finished detonation run: its result, and what is kept even when it
+/// failed.
 #[derive(Debug)]
 pub struct DetonationRun {
     /// The plugins' outputs, or why the run failed.
     pub result: Result<Vec<PluginOutputs>, JobRunError>,
     /// The guests' log captures, per plugin and boot.
     pub guest_logs: Vec<GuestLogCapture>,
+    /// What the run is missing beyond what the plugins' reports declare and
+    /// the plugins that failed.
+    pub gaps: Vec<JobGap>,
+    /// How the observation ended; `None` when the run failed before it
+    /// could begin.
+    pub end: Option<DetonationEnd>,
 }
 
 /// A machine reserved for one detonation.
@@ -316,9 +331,10 @@ fn check_declarations(
     if routed == Some(registered) {
         Ok(())
     } else {
-        Err(JobRunError::Nonrecoverable(format!(
-            "plugin '{name}' parameters changed; resubmit the task"
-        )))
+        Err(JobRunError::failed(
+            ErrorCode::ParamsChanged,
+            format!("plugin '{name}' parameters changed; resubmit the task"),
+        ))
     }
 }
 
@@ -359,6 +375,39 @@ pub(crate) struct PluginManagerHostRunner {
     pub(crate) manager: Arc<PluginManager>,
 }
 
+/// The failure a plugin manager error stands for, in the plugin's own words
+/// when it reported one. `lost` is what losing the plugin's process or
+/// connection means where the plugin runs.
+fn manager_failure(e: &ManagerError, lost: ErrorCode) -> JobRunError {
+    let code = match e {
+        ManagerError::Transient(_, after, _) => {
+            return JobRunError::RetryAfter {
+                after: *after,
+                message: e.to_string(),
+            };
+        }
+        ManagerError::Reported(_, code, message) => {
+            return JobRunError::failed(ErrorCode::from(*code), message);
+        }
+        ManagerError::Timeout(_) => ErrorCode::Timeout,
+        ManagerError::Crashed(_) | ManagerError::Transport(_) => lost,
+        ManagerError::PluginBusy(_)
+        | ManagerError::InvalidState(..)
+        | ManagerError::SpawnFailed(..)
+        | ManagerError::HealthCheckFailed(..) => ErrorCode::PluginNotReady,
+        ManagerError::PluginNotFound(_) | ManagerError::InvalidComponent(..) => {
+            ErrorCode::PluginMissing
+        }
+        ManagerError::IncompatibleApi(..) | ManagerError::ScopedNotImplemented => {
+            ErrorCode::PluginIncompatible
+        }
+        ManagerError::ProtocolViolation(..) => ErrorCode::ProtocolViolation,
+        // The daemon's own dispatch, IO and reactor failures.
+        _ => ErrorCode::Internal,
+    };
+    JobRunError::failed(code, e.to_string())
+}
+
 /// An instance of plugin `id` for `task_id`, retrying while it is busy.
 async fn acquire_plugin(
     manager: &PluginManager,
@@ -372,21 +421,17 @@ async fn acquire_plugin(
             Ok(h) => return Ok(h),
             Err(ManagerError::PluginBusy(_)) => {
                 if Instant::now() >= give_up {
-                    return Err(JobRunError::Recoverable("plugin not ready".into()));
+                    return Err(JobRunError::failed(
+                        ErrorCode::PluginNotReady,
+                        "plugin not ready",
+                    ));
                 }
                 tokio::select! {
                     () = tokio::time::sleep(PLUGIN_ACQUIRE_RETRY) => {}
                     () = cancel.cancelled() => return Err(JobRunError::Canceled),
                 }
             }
-            Err(
-                e @ (ManagerError::PluginNotFound(_)
-                | ManagerError::IncompatibleApi(..)
-                | ManagerError::InvalidComponent(..)),
-            ) => {
-                return Err(JobRunError::Nonrecoverable(e.to_string()));
-            }
-            Err(e) => return Err(JobRunError::Recoverable(e.to_string())),
+            Err(e) => return Err(manager_failure(&e, ErrorCode::PluginNotReady)),
         }
     }
 }
@@ -420,36 +465,18 @@ async fn execute_plugin(
             handle.release().await;
             Ok(outputs)
         }
-        Some(Err(e @ ManagerError::Timeout(_))) => {
-            manager.kill_handle(handle).await;
-            Err(JobRunError::Timeout(e.to_string()))
-        }
-        Some(Err(e @ ManagerError::Crashed(_))) => {
-            manager.kill_handle(handle).await;
-            Err(JobRunError::Recoverable(e.to_string()))
-        }
-        Some(Err(e @ ManagerError::Transient(_, after, _))) => {
-            handle.release().await;
-            Err(JobRunError::RetryAfter {
-                after,
-                message: e.to_string(),
-            })
-        }
-        Some(Err(e @ ManagerError::ProtocolViolation(..))) => {
-            manager.kill_handle(handle).await;
-            Err(JobRunError::Nonrecoverable(e.to_string()))
-        }
-        Some(Err(
-            e @ (ManagerError::Reported(..)
-            | ManagerError::PluginNotFound(_)
-            | ManagerError::IncompatibleApi(..)),
-        )) => {
-            handle.release().await;
-            Err(JobRunError::Nonrecoverable(e.to_string()))
-        }
         Some(Err(e)) => {
-            handle.release().await;
-            Err(JobRunError::Recoverable(e.to_string()))
+            if matches!(
+                e,
+                ManagerError::Timeout(_)
+                    | ManagerError::Crashed(_)
+                    | ManagerError::ProtocolViolation(..)
+            ) {
+                manager.kill_handle(handle).await;
+            } else {
+                handle.release().await;
+            }
+            Err(manager_failure(&e, ErrorCode::PluginCrashed))
         }
     }
 }
@@ -613,10 +640,10 @@ impl GuestHost {
         let ip = machine
             .ip
             .as_deref()
-            .ok_or_else(|| JobRunError::MachineLost("machine has no IP".into()))?;
+            .ok_or_else(|| JobRunError::failed(ErrorCode::MachineLost, "machine has no IP"))?;
         let ip = ip
             .parse()
-            .map_err(|e| JobRunError::MachineLost(format!("machine has invalid IP '{ip}': {e}")))?;
+            .map_err(|e| machine_lost(&format!("machine has invalid IP '{ip}'"), e))?;
         Ok(Self {
             ip,
             server_name: profile.server_name.clone(),
@@ -662,15 +689,23 @@ impl Drop for ReleaseGuard {
 }
 
 fn machine_lost(what: &str, e: impl std::fmt::Display) -> JobRunError {
-    JobRunError::MachineLost(format!("{what}: {e}"))
+    JobRunError::failed(ErrorCode::MachineLost, format!("{what}: {e}"))
 }
 
-/// Retry class of a failed guest plugin registration: problems with the plugin
+fn internal(what: &str, e: impl std::fmt::Display) -> JobRunError {
+    JobRunError::failed(ErrorCode::Internal, format!("{what}: {e}"))
+}
+
+fn snapshot_invalid(message: impl Into<String>) -> JobRunError {
+    JobRunError::failed(ErrorCode::SnapshotInvalid, message)
+}
+
+/// The failure of a guest plugin registration: problems with the plugin
 /// itself never go away by retrying on a fresh VM; anything else loses the machine.
-fn register_guest_error(name: &str, e: ManagerError) -> JobRunError {
+fn register_guest_error(name: &str, e: &ManagerError) -> JobRunError {
     match e {
         ManagerError::IncompatibleApi(..) | ManagerError::PluginNotFound(_) => {
-            JobRunError::Nonrecoverable(e.to_string())
+            manager_failure(e, ErrorCode::MachineLost)
         }
         _ => machine_lost(&format!("failed to register guest plugin {name}"), e),
     }
@@ -731,7 +766,7 @@ fn plugin_port(
     name: &str,
 ) -> Result<u16, JobRunError> {
     profile.plugin(name).map(|slots| slots.port).ok_or_else(|| {
-        JobRunError::Nonrecoverable(format!(
+        snapshot_invalid(format!(
             "snapshot {} has no port for guest plugin {name}",
             snapshot.name
         ))
@@ -751,7 +786,7 @@ fn select_guest_plugins(
         .map(|p| plugin_port(snapshot, profile, &p).map(|port| (p, port)))
         .collect::<Result<Vec<_>, _>>()?;
     let Some(&(_, first_port)) = plugins.first() else {
-        return Err(JobRunError::Nonrecoverable(format!(
+        return Err(snapshot_invalid(format!(
             "no guest plugins available in snapshot {}",
             snapshot.name
         )));
@@ -759,19 +794,12 @@ fn select_guest_plugins(
     Ok((plugins, first_port))
 }
 
-/// Retry class of a guest plugin's failed task.
+/// The failure of a guest plugin's task.
 fn guest_error(e: &ManagerError, cancel: &CancellationToken) -> JobRunError {
-    match e {
-        _ if cancel.is_cancelled() => JobRunError::Canceled,
-        ManagerError::Timeout(_) => JobRunError::Timeout(e.to_string()),
-        ManagerError::Reported(..)
-        | ManagerError::PluginNotFound(_)
-        | ManagerError::IncompatibleApi(..)
-        | ManagerError::ProtocolViolation(..) => JobRunError::Nonrecoverable(e.to_string()),
-        ManagerError::Transport(_) | ManagerError::Crashed(_) => {
-            JobRunError::MachineLost(e.to_string())
-        }
-        _ => JobRunError::Recoverable(e.to_string()),
+    if cancel.is_cancelled() {
+        JobRunError::Canceled
+    } else {
+        manager_failure(e, ErrorCode::MachineLost)
     }
 }
 
@@ -897,13 +925,12 @@ async fn join_participants(tasks: Vec<HostTask>, cancel: &CancellationToken) -> 
     for (name, task) in tasks {
         let result = match task.await {
             // Dismissed, not canceled with the job.
-            Ok(Err(JobRunError::Canceled)) if !cancel.is_cancelled() => Err(JobRunError::Timeout(
+            Ok(Err(JobRunError::Canceled)) if !cancel.is_cancelled() => Err(JobRunError::failed(
+                ErrorCode::Timeout,
                 format!("'{name}' did not return after the detonation ended"),
             )),
             Ok(result) => result,
-            Err(e) => Err(JobRunError::Recoverable(format!(
-                "host plugin task ended abnormally: {e}"
-            ))),
+            Err(e) => Err(internal("host plugin task ended abnormally", e)),
         };
         results.push(PluginOutputs {
             plugin: name,
@@ -1077,9 +1104,14 @@ impl MachineDetonationRunner {
     ) -> Result<(Vec<HostSeat>, Option<String>), JobRunError> {
         let routing = &req.routing;
         let names = plan.map_or(&req.request.plugins, |plan| &plan.plugins);
-        let choice = routing
-            .check_plugins(names)
-            .map_err(|e| JobRunError::Nonrecoverable(e.to_string()))?;
+        let choice = routing.check_plugins(names).map_err(|e| {
+            let code = if e.contradicts_itself() {
+                ErrorCode::Configuration
+            } else {
+                ErrorCode::PluginMissing
+            };
+            JobRunError::failed(code, e.to_string())
+        })?;
         let mut seats: Vec<HostSeat> = Vec::with_capacity(choice.host.len());
         for name in &choice.host {
             let Some(spec) = routing.participant(name) else {
@@ -1209,21 +1241,21 @@ impl MachineDetonationRunner {
             .pool
             .get(lease.machine_id)
             .await
-            .map_err(|e| machine_lost("failed to load machine", e))?
-            .ok_or_else(|| JobRunError::MachineLost("machine disappeared".into()))?;
+            .map_err(|e| internal("failed to load machine", e))?
+            .ok_or_else(|| JobRunError::failed(ErrorCode::MachineLost, "machine disappeared"))?;
         let snapshot = snapshots::fetch_snapshot_by_id(&self.db, lease.snapshot_id)
             .await
-            .map_err(|e| machine_lost("failed to load snapshot", e))?
-            .ok_or_else(|| JobRunError::MachineLost("snapshot disappeared".into()))?;
+            .map_err(|e| internal("failed to load snapshot", e))?
+            .ok_or_else(|| JobRunError::failed(ErrorCode::MachineLost, "snapshot disappeared"))?;
         let profile = match snapshot.guest_profile.clone() {
             None => {
-                return Err(JobRunError::Nonrecoverable(format!(
+                return Err(snapshot_invalid(format!(
                     "snapshot {} has no guest profile; re-provision it with this malbox version",
                     snapshot.name
                 )));
             }
             Some(value) => serde_json::from_value::<ProfileInstance>(value).map_err(|e| {
-                JobRunError::Nonrecoverable(format!(
+                snapshot_invalid(format!(
                     "snapshot {} has an unreadable guest profile: {e}; re-provision it with \
                      this malbox version",
                     snapshot.name
@@ -1234,7 +1266,7 @@ impl MachineDetonationRunner {
             .into_iter()
             .next()
             .ok_or_else(|| {
-                JobRunError::Nonrecoverable(format!(
+                snapshot_invalid(format!(
                     "no guest plugins available in snapshot {}",
                     snapshot.name
                 ))
@@ -1244,17 +1276,17 @@ impl MachineDetonationRunner {
         if let Err(e) = self.pool.prepare_snapshot(&machine, &snapshot).await {
             let reason = format!("snapshot preparation failed: {e}");
             self.mark_failed(guard, &reason).await;
-            return Err(JobRunError::MachineLost(reason));
+            return Err(JobRunError::failed(ErrorCode::MachineLost, reason));
         }
         let _permit = self
             .boot
             .acquire()
             .await
-            .map_err(|e| JobRunError::Recoverable(e.to_string()))?;
+            .map_err(|e| internal("machine boot limit", e))?;
         if let Err(e) = self.pool.start_and_wait(&machine, port).await {
             let reason = format!("machine failed to start: {e}");
             self.mark_failed(guard, &reason).await;
-            return Err(JobRunError::MachineLost(reason));
+            return Err(JobRunError::failed(ErrorCode::MachineLost, reason));
         }
         Ok((machine, snapshot, profile))
     }
@@ -1285,7 +1317,7 @@ impl MachineDetonationRunner {
                     for (_, h) in handles {
                         h.release().await;
                     }
-                    return Err(register_guest_error(name, e));
+                    return Err(register_guest_error(name, &e));
                 }
             }
         }
@@ -1370,10 +1402,13 @@ impl MachineDetonationRunner {
         let folders = tokio::time::timeout(GUEST_FOLDERS_TIMEOUT, staged.agent().folders())
             .await
             .map_err(|_| {
-                JobRunError::MachineLost(format!(
-                    "the guest agent did not list the guest folders within {} s",
-                    GUEST_FOLDERS_TIMEOUT.as_secs()
-                ))
+                JobRunError::failed(
+                    ErrorCode::MachineLost,
+                    format!(
+                        "the guest agent did not list the guest folders within {} s",
+                        GUEST_FOLDERS_TIMEOUT.as_secs()
+                    ),
+                )
             })?
             .map_err(|e| machine_lost("failed to read the guest folders", e))?;
         let extension = self
@@ -1387,19 +1422,15 @@ impl MachineDetonationRunner {
             extension.as_deref(),
         );
         let mut seed = [0u8; 8];
-        getrandom::fill(&mut seed)
-            .map_err(|e| JobRunError::Recoverable(format!("no system randomness: {e}")))?;
+        getrandom::fill(&mut seed).map_err(|e| internal("no system randomness", e))?;
         let stage = profile
             .task(u64::from_le_bytes(seed), &original, &folders)
-            .map_err(|e| JobRunError::Nonrecoverable(e.to_string()))?;
-        let stage_json = serde_json::to_value(&stage).map_err(|e| {
-            JobRunError::Recoverable(format!("cannot encode detonation guest profile: {e}"))
-        })?;
+            .map_err(|e| snapshot_invalid(e.to_string()))?;
+        let stage_json = serde_json::to_value(&stage)
+            .map_err(|e| internal("cannot encode detonation guest profile", e))?;
         jobs::set_job_guest_profile(&self.db, req.job.id, &stage_json)
             .await
-            .map_err(|e| {
-                JobRunError::Recoverable(format!("failed to record detonation guest profile: {e}"))
-            })?;
+            .map_err(|e| internal("failed to record detonation guest profile", e))?;
 
         let platform = &machine.platform;
         let place = |relative: &str| match &stage.sample_root {
@@ -1424,9 +1455,7 @@ impl MachineDetonationRunner {
                 .push(path, &guest_path, FileMode::Regular)
                 .await
                 .map_err(|e| match e {
-                    PushError::Host(e) => {
-                        JobRunError::Recoverable(format!("failed to read sample: {e}"))
-                    }
+                    PushError::Host(e) => internal("failed to read sample", e),
                     PushError::Guest(e) => machine_lost("failed to push sample", e),
                 })?;
         }
@@ -1493,24 +1522,43 @@ impl DetonationRunner for MachineDetonationRunner {
         cancel: CancellationToken,
     ) -> DetonationRun {
         let logs = GuestLogSink::default();
-        let result = self.detonate(lease, req, cancel, &logs).await;
+        let detonated = self.detonate(lease, req, cancel, &logs).await;
         // The machine is released already, so it reverts while logs drain.
-        DetonationRun {
-            result,
-            guest_logs: logs.finish().await,
+        let guest_logs = logs.finish().await;
+        match detonated {
+            Ok(Detonated { result, gaps, end }) => DetonationRun {
+                result,
+                guest_logs,
+                gaps,
+                end: Some(end),
+            },
+            Err(e) => DetonationRun {
+                result: Err(e),
+                guest_logs,
+                gaps: Vec::new(),
+                end: None,
+            },
         }
     }
 }
 
+/// What came out of a session, whether or not it succeeded.
+struct Detonated {
+    result: Result<Vec<PluginOutputs>, JobRunError>,
+    gaps: Vec<JobGap>,
+    end: DetonationEnd,
+}
+
 impl MachineDetonationRunner {
-    /// Run one detonation session, collecting the guests' log captures in `logs`.
+    /// Run one detonation session, collecting the guests' log captures in
+    /// `logs`. `Err` when the run failed before the session.
     async fn detonate(
         &self,
         lease: Lease,
         req: DetonationJobRequest,
         cancel: CancellationToken,
         logs: &GuestLogSink,
-    ) -> Result<Vec<PluginOutputs>, JobRunError> {
+    ) -> Result<Detonated, JobRunError> {
         let mut guard = ReleaseGuard {
             pool: Arc::clone(&self.pool),
             machine_id: lease.machine_id,
@@ -1570,7 +1618,7 @@ impl MachineDetonationRunner {
         let host_tasks =
             self.start_participants(&req, &params, seats, plan.as_ref().ok(), &inbox, &dismiss);
 
-        let (capture, capture_note) = self.start_capture(&machine).await;
+        let (capture, not_captured) = self.start_capture(&machine).await;
         let result = session::run(SessionInputs {
             task_id: req.task.id,
             channel: staged.channel(),
@@ -1592,54 +1640,79 @@ impl MachineDetonationRunner {
             cancel: &cancel,
         })
         .await;
-        let (pcap, capture_note) = match capture {
+        let captured = match capture {
             Some(capture) => capture.finish().await,
-            None => (None, capture_note),
+            None => not_captured,
         };
         staged.close().await;
         // The session gave the host plugins their time to return.
         dismiss.cancel();
         let host_results = join_participants(host_tasks, &cancel).await;
-        let out = detonation_outputs(result, host_results, pcap, capture_note)?;
+        let detonated = detonation_outputs(result, host_results, captured);
         drop(guard);
-        Ok(out)
+        Ok(detonated)
     }
 }
 
 impl MachineDetonationRunner {
     /// Start capturing the machine's traffic if the provider can; otherwise
-    /// why not, when that is worth a timeline note.
-    async fn start_capture(&self, machine: &DbMachine) -> (Option<RunningCapture>, Option<String>) {
+    /// what there is to say about the capture.
+    async fn start_capture(&self, machine: &DbMachine) -> (Option<RunningCapture>, Captured) {
         let Some(cap) = self.pool.packet_capture() else {
-            return (None, None);
+            return (None, Captured::default());
         };
         let file = match CaptureFile::new(self.captures_dir.clone()).await {
             Ok(file) => file,
-            Err(e) => return (None, Some(format!("failed: {e}"))),
+            Err(e) => return (None, Captured::failed(&e.to_string())),
         };
         match cap
             .start_capture(&runtime_machine(machine), &file.path)
             .await
         {
-            Ok(session) => (Some(RunningCapture { file, session }), None),
+            Ok(session) => (Some(RunningCapture { file, session }), Captured::default()),
             Err(CaptureError::Disabled) => {
                 debug!(machine_id = machine.id, "packet capture is disabled");
-                (None, None)
+                (None, Captured::default())
             }
-            Err(e) => (None, Some(capture_failure(&e))),
+            Err(e) => (None, Captured::failed(&capture_failure(&e))),
         }
     }
 }
 
-/// The timeline already labels this entry `capture`. Show the provider's
-/// actual cause, including underlying OS errors, rather than a second prefix.
+/// What a detonation's packet capture came to; empty when none was made.
+#[derive(Default)]
+struct Captured {
+    /// The captured traffic, when there was any.
+    pcap: Option<PluginOutput>,
+    /// The timeline's `capture` entry.
+    note: Option<String>,
+    /// Set when traffic is missing.
+    gap: Option<Gap>,
+}
+
+impl Captured {
+    /// A capture that failed because of `cause`.
+    fn failed(cause: &str) -> Self {
+        Self {
+            pcap: None,
+            note: Some(format!("failed: {cause}")),
+            gap: Some(Gap::new(
+                GapCode::CaptureFailed,
+                format!("The network capture failed: {cause}"),
+            )),
+        }
+    }
+}
+
+/// Why a capture failed: the provider's actual cause, including underlying
+/// OS errors, rather than its general message.
 fn capture_failure(error: &CaptureError) -> String {
     use std::fmt::Write;
 
     let CaptureError::Provider(cause) = error else {
-        return format!("failed: {error}");
+        return error.to_string();
     };
-    let mut note = format!("failed: {cause}");
+    let mut note = cause.to_string();
     let mut next = cause.source();
     while let Some(source) = next {
         write!(note, ": {source}").expect("writing to a String");
@@ -1655,10 +1728,10 @@ struct RunningCapture {
 }
 
 impl RunningCapture {
-    async fn finish(self) -> (Option<PluginOutput>, Option<String>) {
+    async fn finish(self) -> Captured {
         match self.session.stop().await {
             Ok(stats) => self.file.finish(stats).await,
-            Err(e) => (None, Some(capture_failure(&e))),
+            Err(e) => Captured::failed(&capture_failure(&e)),
         }
     }
 }
@@ -1763,21 +1836,35 @@ impl CaptureFile {
         .await?
     }
 
-    async fn finish(self, stats: CaptureStats) -> (Option<PluginOutput>, Option<String>) {
+    async fn finish(self, stats: CaptureStats) -> Captured {
         let suffix = if stats.truncated {
             " (truncated at the size limit)"
         } else {
             ""
         };
+        let gap = stats.truncated.then(|| {
+            Gap::new(
+                GapCode::CaptureFailed,
+                "The network capture stopped at its size limit; later traffic is missing",
+            )
+        });
         if stats.bytes <= PCAP_HEADER_BYTES {
-            return (None, Some(format!("no packets{suffix}")));
+            return Captured {
+                pcap: None,
+                note: Some(format!("no packets{suffix}")),
+                gap,
+            };
         }
         match self.read(stats.bytes).await {
-            Ok(data) => {
-                let note = format!("{} bytes from {}{suffix}", stats.bytes, stats.interface);
-                (Some(pcap_output(data)), Some(note))
-            }
-            Err(e) => (None, Some(format!("failed: {e}"))),
+            Ok(data) => Captured {
+                pcap: Some(pcap_output(data)),
+                note: Some(format!(
+                    "{} bytes from {}{suffix}",
+                    stats.bytes, stats.interface
+                )),
+                gap,
+            },
+            Err(e) => Captured::failed(&e.to_string()),
         }
     }
 }
@@ -1803,13 +1890,22 @@ fn pcap_output(data: Vec<u8>) -> PluginOutput {
 fn detonation_outputs(
     mut result: SessionResult,
     host_results: Vec<PluginOutputs>,
-    capture: Option<PluginOutput>,
-    capture_note: Option<String>,
-) -> Result<Vec<PluginOutputs>, JobRunError> {
+    captured: Captured,
+) -> Detonated {
+    let mut gaps = result.gaps;
+    gaps.extend(captured.gap.map(|gap| JobGap {
+        plugin: DETONATION_REPORT_PLUGIN.to_string(),
+        gap,
+    }));
+    let end = result.end;
     if let Some(fatal) = result.fatal {
-        return Err(fatal);
+        return Detonated {
+            result: Err(fatal),
+            gaps,
+            end,
+        };
     }
-    if let Some(note) = capture_note {
+    if let Some(note) = captured.note {
         result.timeline.push("capture", note);
     }
     let mut out: Vec<PluginOutputs> = result
@@ -1820,12 +1916,12 @@ fn detonation_outputs(
     out.extend(host_results);
     let mut report = vec![PluginOutput {
         result_name: REPORT_RESULT_NAME.to_string(),
-        data: result.timeline.report(&result.summary),
+        data: result.timeline.report(&result.summary, &end),
         format: OutputFormat::Json,
         artifact: None,
         log: false,
     }];
-    report.extend(capture);
+    report.extend(captured.pcap);
     out.push(PluginOutputs {
         plugin: DETONATION_REPORT_PLUGIN.to_string(),
         result: Ok(report),
@@ -1833,15 +1929,21 @@ fn detonation_outputs(
     if let Some(e) = result.launch_error {
         out.push(PluginOutputs {
             plugin: DETONATION_REPORT_PLUGIN.to_string(),
-            result: Err(JobRunError::Nonrecoverable(e)),
+            result: Err(JobRunError::failed(ErrorCode::LaunchFailed, e)),
         });
     }
-    Ok(out)
+    Detonated {
+        result: Ok(out),
+        gaps,
+        end,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use malbox_database::outcome::StopReason;
+    use malbox_plugin_core::failure::FailureCode;
     use malbox_plugin_core::manifest::{ParameterConfig, ParameterKind, ParameterScope};
     use std::collections::BTreeMap;
 
@@ -1862,22 +1964,51 @@ mod tests {
         assert!(c.claim("bin.txt"));
     }
 
+    fn code_of(e: &JobRunError) -> ErrorCode {
+        match e {
+            JobRunError::Failed { code, .. } => *code,
+            other => panic!("expected a failure, got {other:?}"),
+        }
+    }
+
     #[test]
-    fn plugin_problems_at_registration_are_nonrecoverable() {
-        for e in [
-            ManagerError::PluginNotFound(id()),
-            ManagerError::IncompatibleApi(
-                id(),
-                malbox_plugin_core::api::IncompatibleApi {
-                    plugin: malbox_plugin_core::api::ApiVersion::new(3, 0),
-                },
+    fn plugin_problems_at_registration_do_not_lose_the_machine() {
+        for (e, code) in [
+            (ManagerError::PluginNotFound(id()), ErrorCode::PluginMissing),
+            (
+                ManagerError::IncompatibleApi(
+                    id(),
+                    malbox_plugin_core::api::IncompatibleApi {
+                        plugin: malbox_plugin_core::api::ApiVersion::new(3, 0),
+                    },
+                ),
+                ErrorCode::PluginIncompatible,
             ),
         ] {
-            assert!(matches!(
-                register_guest_error("p", e),
-                JobRunError::Nonrecoverable(_)
-            ));
+            assert_eq!(code_of(&register_guest_error("p", &e)), code);
         }
+    }
+
+    #[test]
+    fn manager_errors_keep_the_plugins_code_and_tell_host_from_guest() {
+        let reported = ManagerError::Reported(id(), FailureCode::InvalidInput, "not a zip".into());
+        for lost in [ErrorCode::PluginCrashed, ErrorCode::MachineLost] {
+            let failure = manager_failure(&reported, lost);
+            assert_eq!(code_of(&failure), ErrorCode::InvalidInput);
+            assert_eq!(failure.to_string(), "not a zip");
+            assert_eq!(
+                code_of(&manager_failure(&ManagerError::Crashed(id()), lost)),
+                lost
+            );
+        }
+        let after = Duration::from_secs(7);
+        assert!(matches!(
+            manager_failure(
+                &ManagerError::Transient(id(), after, "quota".into()),
+                ErrorCode::PluginCrashed
+            ),
+            JobRunError::RetryAfter { after: a, .. } if a == after
+        ));
     }
 
     fn decl(kind: ParameterKind, default: toml::Value, scope: ParameterScope) -> ParameterConfig {
@@ -2011,12 +2142,12 @@ mod tests {
         let mut reconfigured = alpha.clone();
         reconfigured.get_mut("target").unwrap().default = "other@host".into();
         for routed in [Some(&reconfigured), Some(&guests["beta"]), None] {
-            match check_declarations("alpha", routed, alpha) {
-                Err(JobRunError::Nonrecoverable(m)) => {
-                    assert_eq!(m, "plugin 'alpha' parameters changed; resubmit the task");
-                }
-                other => panic!("expected Nonrecoverable, got {other:?}"),
-            }
+            let e = check_declarations("alpha", routed, alpha).expect_err("changed");
+            assert_eq!(code_of(&e), ErrorCode::ParamsChanged);
+            assert_eq!(
+                e.to_string(),
+                "plugin 'alpha' parameters changed; resubmit the task"
+            );
         }
     }
 
@@ -2029,7 +2160,7 @@ mod tests {
         };
         let changed = |handle: &u32| {
             if *handle == 2 {
-                Err(JobRunError::Nonrecoverable("changed".into()))
+                Err(JobRunError::failed(ErrorCode::ParamsChanged, "changed"))
             } else {
                 Ok(())
             }
@@ -2041,7 +2172,7 @@ mod tests {
         assert!(released.lock().expect("lock").is_empty());
 
         let all = release_all_unless(vec![1, 2, 3], changed, release).await;
-        assert!(matches!(all, Err(JobRunError::Nonrecoverable(m)) if m == "changed"));
+        assert_eq!(all.expect_err("one changed").to_string(), "changed");
         assert!(release_unless(8, changed(&2), release).await.is_err());
         assert_eq!(*released.lock().expect("lock"), [1, 2, 3, 8]);
     }
@@ -2049,10 +2180,10 @@ mod tests {
     #[test]
     fn transport_failure_at_registration_loses_the_machine() {
         let e = ManagerError::Reactor("down".into());
-        assert!(matches!(
-            register_guest_error("p", e),
-            JobRunError::MachineLost(_)
-        ));
+        assert_eq!(
+            code_of(&register_guest_error("p", &e)),
+            ErrorCode::MachineLost
+        );
     }
 
     fn session_result(launch_error: Option<&str>) -> SessionResult {
@@ -2061,6 +2192,13 @@ mod tests {
             summary: crate::session::timeline::LifecycleSummary::default(),
             launch_error: launch_error.map(str::to_string),
             guests: Vec::new(),
+            gaps: Vec::new(),
+            end: DetonationEnd {
+                reason: StopReason::Timeout,
+                observed_secs: 60,
+                window_secs: 60,
+                sample_running: None,
+            },
             fatal: None,
         }
     }
@@ -2074,10 +2212,14 @@ mod tests {
         let out = detonation_outputs(
             session_result(Some("boom")),
             Vec::new(),
-            Some(pcap_output(vec![0; 100])),
-            Some("100 bytes from vnet7".to_string()),
-        )
-        .expect("outputs");
+            Captured {
+                pcap: Some(pcap_output(vec![0; 100])),
+                note: Some("100 bytes from vnet7".to_string()),
+                gap: None,
+            },
+        );
+        assert_eq!(out.gaps, []);
+        let out = out.result.expect("outputs");
         let [report, launch] = out.as_slice() else {
             panic!("report and launch error expected");
         };
@@ -2098,7 +2240,9 @@ mod tests {
                 allow_dynamic_recursion: false,
             })
         );
-        assert!(matches!(&launch.result, Err(JobRunError::Nonrecoverable(e)) if e == "boom"));
+        let e = launch.result.as_ref().expect_err("launch error");
+        assert_eq!(code_of(e), ErrorCode::LaunchFailed);
+        assert_eq!(e.to_string(), "boom");
     }
 
     #[tokio::test]
@@ -2112,20 +2256,22 @@ mod tests {
         let file = CaptureFile::new(captures.path().into()).await.unwrap();
         assert!(file.path.starts_with(captures.path()));
         tokio::fs::write(&file.path, [0; 24]).await.unwrap();
-        let (output, note) = file.finish(stats.clone()).await;
-        assert!(output.is_none());
-        assert_eq!(note.as_deref(), Some("no packets"));
+        let empty = file.finish(stats.clone()).await;
+        assert!(empty.pcap.is_none());
+        assert_eq!(empty.note.as_deref(), Some("no packets"));
+        assert_eq!(empty.gap, None, "no traffic is not a gap");
 
         stats.bytes = 100;
         stats.truncated = true;
         let file = CaptureFile::new(captures.path().into()).await.unwrap();
         tokio::fs::write(&file.path, [7; 100]).await.unwrap();
-        let (output, note) = file.finish(stats).await;
-        assert_eq!(output.unwrap().data, [7; 100]);
+        let cut = file.finish(stats).await;
+        assert_eq!(cut.pcap.unwrap().data, [7; 100]);
         assert_eq!(
-            note.as_deref(),
+            cut.note.as_deref(),
             Some("100 bytes from vnet7 (truncated at the size limit)")
         );
+        assert_eq!(cut.gap.map(|g| g.code), Some(GapCode::CaptureFailed));
     }
 
     #[tokio::test]
@@ -2141,9 +2287,10 @@ mod tests {
             if exists {
                 tokio::fs::write(&file.path, [7; 101]).await.unwrap();
             }
-            let (output, note) = file.finish(stats.clone()).await;
-            assert!(output.is_none());
-            assert!(note.unwrap().starts_with("failed: "));
+            let failed = file.finish(stats.clone()).await;
+            assert!(failed.pcap.is_none());
+            assert!(failed.note.unwrap().starts_with("failed: "));
+            assert!(failed.gap.is_some());
         }
     }
 
@@ -2165,16 +2312,20 @@ mod tests {
     }
 
     #[test]
-    fn capture_failure_is_only_a_timeline_note() {
+    fn failed_capture_is_a_timeline_note_and_a_gap() {
+        let cause = CaptureError::Provider(Box::new(std::io::Error::other("no tap")));
         let out = detonation_outputs(
             session_result(None),
             Vec::new(),
-            None,
-            Some(capture_failure(&CaptureError::Provider(Box::new(
-                std::io::Error::other("no tap"),
-            )))),
-        )
-        .expect("outputs");
+            Captured::failed(&capture_failure(&cause)),
+        );
+        let [gap] = out.gaps.as_slice() else {
+            panic!("one gap expected");
+        };
+        assert_eq!(gap.plugin, DETONATION_REPORT_PLUGIN);
+        assert_eq!(gap.gap.code, GapCode::CaptureFailed);
+        assert_eq!(gap.gap.message, "The network capture failed: no tap");
+        let out = out.result.expect("outputs");
         let [report] = out.as_slice() else {
             panic!("only the report expected");
         };

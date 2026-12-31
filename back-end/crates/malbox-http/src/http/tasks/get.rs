@@ -24,7 +24,7 @@ use crate::http::Result;
 use crate::http::audit::{self, Actor};
 use crate::http::auth::principal::Principal;
 use crate::http::auth::routes::{Access, Routes};
-use crate::http::dto::{SampleDto, TaskDto};
+use crate::http::dto::{SampleDto, TaskDto, attach_one_task};
 use crate::http::error::Error;
 
 /// Filters of the task list and count. Values that don't parse are ignored.
@@ -278,7 +278,9 @@ async fn get_task_count(
 
 /// Get a task
 ///
-/// Returns one task with its submitted sample and root artifact id.
+/// Returns one task with its submitted sample, its root artifact id, and in
+/// `gaps` what its results are missing. An incomplete analysis has `partial`
+/// set and at least one gap.
 #[utoipa::path(
     get,
     path = "/v1/tasks/{id}",
@@ -303,8 +305,7 @@ async fn get_task(
     ReadableTask(task): ReadableTask,
     State(state): State<AppState>,
 ) -> Result<Json<TaskDto>> {
-    let mut dtos = attach_samples(&state.pool, vec![task]).await;
-    Ok(Json(dtos.remove(0)))
+    Ok(Json(attach_one_task(&state.pool, task).await?))
 }
 
 /// New visibility of a task.
@@ -394,6 +395,5 @@ async fn patch_task(
         .await;
         task.visibility = visibility;
     }
-    let mut dtos = attach_samples(&state.pool, vec![task]).await;
-    Ok(Json(dtos.remove(0)))
+    Ok(Json(attach_one_task(&state.pool, task).await?))
 }

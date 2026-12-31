@@ -259,7 +259,7 @@ async fn get_task_report(
         .collect();
     let plugin_count = u32::try_from(plugin_names.len()).unwrap_or(u32::MAX);
     let aggregate = Aggregate::new(rollup_plugin_reports(reports), plugin_count);
-    let task_dto = attach_one_task(&state.pool, task).await;
+    let task_dto = attach_one_task(&state.pool, task).await?;
 
     Ok(Json(TaskReportResponse {
         task: task_dto,
@@ -277,7 +277,8 @@ async fn get_task_report(
 /// When the plugin's stored report is missing or invalid, or the plugin has
 /// not reported yet, Malbox builds a report from its output artifacts and
 /// sets `synthesized`. `report` is `null` and `failed` is `true` when the
-/// plugin failed without a report.
+/// plugin failed without a report; `error_code`, `skip_reason` or
+/// `canceled_by` then says why.
 ///
 /// Use `sections` to load only some top-level sections of a large report,
 /// for example a section that `GET /v1/tasks/{id}/report?include=outline`
@@ -336,6 +337,7 @@ async fn get_plugin_report(
         report: view.report,
         synthesized: view.synthesized,
         failed: view.failed,
+        outcome: view.outcome,
         artifacts: view.artifacts,
     }))
 }

@@ -5,16 +5,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use malbox_database::outcome::{ErrorCode, SkipReason};
 use malbox_database::repositories::jobs::{self, Job};
 use malbox_plugin_core::manifest::{ConnectorConfig, Stage};
 use malbox_plugin_core::report::ReportReader;
 use malbox_plugin_core::{DEFER_RESULT_NAME, job_config};
 use malbox_plugin_manager::manager::handle::{OutputFormat, PluginOutput};
-use malbox_utils::blob::StorageError;
 use tokio::task::JoinSet;
 use tracing::{debug, warn};
 
-use super::{ErrorClass, defer, fail_job, finish_job, load_job_inputs, skip_job};
+use super::{FinishedRun, defer, fail_job, finish_job, load_job_inputs, skip_job};
 use crate::Shared;
 use crate::jobctx::build_job_config;
 use crate::live::{LiveEvent, ProgressReporter};
@@ -103,20 +103,20 @@ async fn run_one(shared: Arc<Shared>, runner: Arc<dyn HostJobRunner>, job: Job, 
 async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
     let Some(spec) = shared.routing.load().analyzer(&job.analyzer).cloned() else {
         let message = format!("analyzer {} is not registered", job.analyzer);
-        fail_job(shared, &job, ErrorClass::Nonrecoverable, message).await;
+        fail_job(shared, &job, ErrorCode::PluginMissing, message).await;
         return;
     };
     let (task, artifact) = match load_job_inputs(shared, &job).await {
         Ok(v) => v,
         Err(e) => {
-            fail_job(shared, &job, ErrorClass::Recoverable, e.to_string()).await;
+            fail_job(shared, &job, ErrorCode::Internal, e.to_string()).await;
             return;
         }
     };
     let config = match build_job_config(&shared.core, &task, &job, &artifact, Some(&spec)).await {
         Ok(c) => c,
         Err(e) => {
-            fail_job(shared, &job, ErrorClass::Recoverable, e.to_string()).await;
+            fail_job(shared, &job, ErrorCode::Internal, e.to_string()).await;
             return;
         }
     };
@@ -125,7 +125,7 @@ async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
             .get(job_config::INDICATORS)
             .is_none_or(|indicators| indicators == "[]")
     {
-        skip_job(shared, &job, "skipped: no matching indicators").await;
+        skip_job(shared, &job, SkipReason::NoIndicators, None).await;
         return;
     }
     // `malbox.max_artifacts` is capped by the task's remaining artifact
@@ -137,13 +137,7 @@ async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
     let sample_path = match shared.core.blobs.local_sample_path(&artifact.sha256).await {
         Ok(p) => p,
         Err(e) => {
-            let class = match e {
-                StorageError::NotFound(_) | StorageError::InvalidHash(_) => {
-                    ErrorClass::Nonrecoverable
-                }
-                _ => ErrorClass::Recoverable,
-            };
-            fail_job(shared, &job, class, e.to_string()).await;
+            fail_job(shared, &job, ErrorCode::Internal, e.to_string()).await;
             return;
         }
     };
@@ -179,8 +173,9 @@ async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
         if let Ok(d) = serde_json::from_slice::<Deferral>(&deferral.data) {
             defer(shared, &job, &d.state, d.after_secs).await;
         } else {
-            let invalid = Err(JobRunError::Nonrecoverable("invalid deferral".into()));
-            finish_job(shared, task, job, artifact, None, invalid, Vec::new()).await;
+            let invalid = JobRunError::failed(ErrorCode::ProtocolViolation, "invalid deferral");
+            let run = FinishedRun::host(Err(invalid));
+            finish_job(shared, task, job, artifact, None, run).await;
         }
         return;
     }
@@ -198,7 +193,8 @@ async fn execute(shared: &Shared, runner: &dyn HostJobRunner, job: Job) {
         }]
     });
     let cache_spec = (!cap_reached).then_some(&spec);
-    finish_job(shared, task, job, artifact, cache_spec, result, Vec::new()).await;
+    let run = FinishedRun::host(result);
+    finish_job(shared, task, job, artifact, cache_spec, run).await;
 }
 
 /// The `malbox.defer` output a plugin returns to run the job again later.

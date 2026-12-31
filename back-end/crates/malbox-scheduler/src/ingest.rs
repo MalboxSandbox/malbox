@@ -1,10 +1,12 @@
 //! The only writer of job outputs: reports, shared data, drop requests and
 //! artifacts.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bytes::Bytes;
 use malbox_database::PgConnection;
+use malbox_database::outcome::{DropReason, JobGap};
 use malbox_database::repositories::artifacts::{self, NewArtifact, TaskArtifact};
 use malbox_database::repositories::job_logs::{self, LogFormat, NewJobLog};
 use malbox_database::repositories::jobs::{self, Job};
@@ -15,7 +17,7 @@ use malbox_database::repositories::tasks::Task;
 use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
 use malbox_plugin_core::manifest::Stage;
 use malbox_plugin_core::report::{
-    Classification, Confidence, MIN_SUPPORTED_SCHEMA_VERSION, Report, SCHEMA_VERSION,
+    Classification, Confidence, Gap, GapCode, MIN_SUPPORTED_SCHEMA_VERSION, Report, SCHEMA_VERSION,
 };
 use malbox_plugin_core::{
     ANSWERS_RESULT_NAME, DROP_RESULT_NAME, REPORT_RESULT_NAME, SHARED_RESULT_NAME,
@@ -27,8 +29,9 @@ use tracing::warn;
 
 use crate::OrchestratorCore;
 use crate::error::{Result, SchedulerError};
+use crate::gaps::declared_gaps;
 use crate::params::SubmissionParams;
-use crate::policy::{ArtifactFacts, ArtifactPolicy, DISCARDED, Decision, Disposition};
+use crate::policy::{ArtifactFacts, ArtifactPolicy, Decision, Disposition};
 
 pub(crate) struct IngestContext {
     pub(crate) task: Task,
@@ -48,8 +51,8 @@ pub(crate) struct IngestSummary {
     pub(crate) had_report: bool,
     pub(crate) changed_shared_keys: Vec<String>,
     pub(crate) drop_requested: bool,
-    /// Artifacts discarded by `max_artifacts_per_job`.
-    pub(crate) discarded: u32,
+    /// What the plugins' results are missing.
+    pub(crate) gaps: Vec<JobGap>,
     pub(crate) invalid_report: Option<String>,
     /// Some artifact was kept without its blob (`max_total_bytes` spent or
     /// an artifact rule discarded it): the outputs depend on this task.
@@ -71,21 +74,11 @@ impl IngestSummary {
             }
         }
         self.drop_requested |= other.drop_requested;
-        self.discarded += other.discarded;
+        self.gaps.extend(other.gaps);
         self.task_dependent |= other.task_dependent;
         if self.invalid_report.is_none() {
             self.invalid_report = other.invalid_report;
         }
-    }
-
-    /// The job message for discarded artifacts, if any.
-    pub(crate) fn discard_message(&self) -> Option<String> {
-        (self.discarded > 0).then(|| {
-            format!(
-                "{} artifacts discarded: max_artifacts_per_job reached",
-                self.discarded
-            )
-        })
     }
 }
 
@@ -108,6 +101,10 @@ fn sdk_confidence(c: Confidence) -> DbConfidence {
 
 /// Longest edge name stored; longer names are cut at a char boundary.
 const MAX_EDGE_NAME_CHARS: usize = 1024;
+/// Most gaps stored of one plugin's report.
+pub(crate) const MAX_REPORT_GAPS: usize = 64;
+/// Longest text stored in each field of a gap.
+const MAX_GAP_CHARS: usize = 500;
 
 /// Control results (`report`, `malbox.shared`, `malbox.drop`) are JSON
 /// without artifact metadata. Names are not enough: they can come from the
@@ -133,30 +130,55 @@ fn is_artifact(o: &PluginOutput) -> bool {
         && !is_control(o, DROP_RESULT_NAME)
 }
 
-/// Bytes of logs a job run may still store.
-#[derive(Debug, Clone, Copy)]
+/// The logs of one plugin a run did not store whole.
+#[derive(Debug, Default)]
+struct LostLogs {
+    /// Cut short, by the budget or by their producer.
+    cut: u64,
+    /// Not stored at all.
+    dropped: u64,
+    /// Whether the budget cut or dropped any of them.
+    over_budget: bool,
+}
+
+/// Bytes of logs a job run may still store, and what did not fit.
+#[derive(Debug)]
 pub(crate) struct LogBudget {
     remaining: u64,
-    /// Logs not stored because nothing was left.
-    dropped: u32,
+    /// By plugin name.
+    lost: BTreeMap<String, LostLogs>,
 }
 
 impl LogBudget {
     pub(crate) fn new(bytes: u64) -> Self {
         Self {
             remaining: bytes,
-            dropped: 0,
+            lost: BTreeMap::new(),
         }
     }
 
-    /// The job message for dropped logs, if any.
-    pub(crate) fn drop_message(&self) -> Option<String> {
-        (self.dropped > 0).then(|| {
-            format!(
-                "{} logs not stored: max_job_log_bytes reached",
-                self.dropped
-            )
+    /// One gap per plugin with logs that were cut short or not stored.
+    pub(crate) fn into_gaps(self) -> impl Iterator<Item = JobGap> {
+        self.lost.into_iter().map(|(plugin, lost)| {
+            let message = match (lost.cut, lost.dropped) {
+                (cut, 0) => format!("{} cut short", logs(cut)),
+                (0, dropped) => format!("{} not stored", logs(dropped)),
+                (cut, dropped) => format!("{} cut short, {dropped} not stored", logs(cut)),
+            };
+            let mut gap = Gap::new(GapCode::LogLimit, message).count(lost.cut + lost.dropped);
+            if lost.over_budget {
+                gap = gap.setting("max_job_log_bytes");
+            }
+            JobGap { plugin, gap }
         })
+    }
+}
+
+fn logs(n: u64) -> String {
+    if n == 1 {
+        "1 log".to_owned()
+    } else {
+        format!("{n} logs")
     }
 }
 
@@ -183,17 +205,16 @@ struct FittedLog {
     truncated: bool,
 }
 
-/// The stored bytes, format and truncation of a log declared as `declared`,
-/// charged to `budget`; `None` when no budget is left.
-fn fit_log(mut data: Vec<u8>, declared: OutputFormat, budget: &mut LogBudget) -> Option<FittedLog> {
-    if budget.remaining == 0 {
-        budget.dropped = budget.dropped.saturating_add(1);
+/// The stored bytes, format and truncation of a log declared as `declared`
+/// when `remaining` bytes may be stored; `None` when that is none.
+fn fit_log(mut data: Vec<u8>, declared: OutputFormat, remaining: u64) -> Option<FittedLog> {
+    if remaining == 0 {
         return None;
     }
     let utf8 = std::str::from_utf8(&data).ok();
     let text = utf8.is_some();
     let len = u64::try_from(data.len()).unwrap_or(u64::MAX);
-    let (format, truncated) = if len <= budget.remaining {
+    let (format, truncated) = if len <= remaining {
         let json = declared == OutputFormat::Json
             && serde_json::from_slice::<serde::de::IgnoredAny>(&data).is_ok();
         let format = if json {
@@ -206,7 +227,7 @@ fn fit_log(mut data: Vec<u8>, declared: OutputFormat, budget: &mut LogBudget) ->
         (format, false)
     } else {
         // `remaining` < `data.len()`, so it fits a usize.
-        let cut = usize::try_from(budget.remaining).unwrap_or(usize::MAX);
+        let cut = usize::try_from(remaining).unwrap_or(usize::MAX);
         let cut = utf8.map_or(cut, |s| s.floor_char_boundary(cut));
         data.truncate(cut);
         // Truncated JSON is no longer JSON.
@@ -217,9 +238,6 @@ fn fit_log(mut data: Vec<u8>, declared: OutputFormat, budget: &mut LogBudget) ->
         };
         (format, true)
     };
-    budget.remaining = budget
-        .remaining
-        .saturating_sub(u64::try_from(data.len()).unwrap_or(u64::MAX));
     Some(FittedLog {
         data,
         format,
@@ -229,7 +247,7 @@ fn fit_log(mut data: Vec<u8>, declared: OutputFormat, budget: &mut LogBudget) ->
 
 /// Store one log of the job, charged to `logs`. Logs are diagnostics: a log
 /// the budget has no room for, or that cannot be stored, is dropped with a
-/// warning and never fails the job.
+/// warning and counted in `logs`, and never fails the job.
 pub(crate) async fn ingest_log(
     core: &OrchestratorCore,
     ctx: &IngestContext,
@@ -246,6 +264,7 @@ pub(crate) async fn ingest_log(
             error = %e,
             "job log not stored"
         );
+        logs.lost.entry(plugin_name.to_owned()).or_default().dropped += 1;
     }
 }
 
@@ -263,18 +282,19 @@ async fn store_log(
         truncated: already_truncated,
     } = log;
     // Validating and hashing can take a while for large logs.
-    let mut budget = *logs;
-    let (fitted, budget) = tokio::task::spawn_blocking(move || {
-        let fitted = fit_log(data, declared, &mut budget).map(|f| {
+    let remaining = logs.remaining;
+    let fitted = tokio::task::spawn_blocking(move || {
+        fit_log(data, declared, remaining).map(|f| {
             let sha256 = hashing::get_sha256(&f.data);
             (f, sha256)
-        });
-        (fitted, budget)
+        })
     })
     .await
     .map_err(|e| SchedulerError::Internal(format!("job log task failed: {e}")))?;
-    *logs = budget;
     let Some((fitted, sha256)) = fitted else {
+        let lost = logs.lost.entry(plugin_name.to_owned()).or_default();
+        lost.dropped += 1;
+        lost.over_budget = true;
         warn!(
             task_id = ctx.task.id,
             job_id = ctx.job.id,
@@ -284,6 +304,9 @@ async fn store_log(
         );
         return Ok(());
     };
+    let stored = u64::try_from(fitted.data.len()).unwrap_or(u64::MAX);
+    logs.remaining = logs.remaining.saturating_sub(stored);
+    let truncated = fitted.truncated || already_truncated;
     let size_bytes = i64::try_from(fitted.data.len()).unwrap_or(i64::MAX);
     let storage_key = core
         .blobs
@@ -299,20 +322,55 @@ async fn store_log(
             name: &edge_name(name),
             format: fitted.format,
             size_bytes,
-            truncated: fitted.truncated || already_truncated,
+            truncated,
             storage_key: &storage_key,
         },
     )
     .await?;
+    if truncated {
+        let lost = logs.lost.entry(plugin_name.to_owned()).or_default();
+        lost.cut += 1;
+        lost.over_budget |= fitted.truncated;
+    }
     Ok(())
 }
 
-/// Edge name as stored: Postgres text rejects NUL, and names derived from
-/// sample paths are unbounded.
-fn edge_name(name: &str) -> String {
-    name.chars()
+/// `text` as stored: Postgres rejects NUL, and what plugins send is
+/// unbounded.
+fn stored_text(text: &str, max_chars: usize) -> String {
+    text.chars()
         .filter(|c| *c != '\0')
-        .take(MAX_EDGE_NAME_CHARS)
+        .take(max_chars)
+        .collect()
+}
+
+/// Edge name as stored.
+fn edge_name(name: &str) -> String {
+    stored_text(name, MAX_EDGE_NAME_CHARS)
+}
+
+/// `gap` of `plugin` as stored, each text cut to [`MAX_GAP_CHARS`].
+pub(crate) fn stored_gap(plugin: String, gap: &Gap) -> JobGap {
+    let clip = |text: &str| stored_text(text, MAX_GAP_CHARS);
+    JobGap {
+        plugin,
+        gap: Gap {
+            code: gap.code,
+            message: clip(&gap.message),
+            count: gap.count,
+            setting: gap.setting.as_deref().map(clip),
+            source: gap.source.as_deref().map(clip),
+            section: gap.section.as_deref().map(clip),
+        },
+    }
+}
+
+/// What `report` of `plugin` is missing, as stored: the first
+/// [`MAX_REPORT_GAPS`] gaps.
+fn report_gaps(plugin: &str, report: &Report) -> Vec<JobGap> {
+    declared_gaps(report)
+        .take(MAX_REPORT_GAPS)
+        .map(|gap| stored_gap(plugin.to_owned(), &gap))
         .collect()
 }
 
@@ -359,6 +417,7 @@ pub(crate) async fn ingest_outputs(
         .count()
         .min(per_job_cap);
     let mut ingested = 0usize;
+    let mut discarded = 0u64;
 
     for output in outputs {
         if output.log {
@@ -386,11 +445,23 @@ pub(crate) async fn ingest_outputs(
             jobs::set_drop_requested(&core.db, ctx.job.id).await?;
             summary.drop_requested = true;
         } else if ingested >= per_job_cap {
-            summary.discarded += 1;
+            discarded += 1;
         } else {
             ingested += 1;
             ingest_artifact(core, ctx, plugin_name, output, &mut summary).await?;
         }
+    }
+    if discarded > 0 {
+        let files = if discarded == 1 { "file" } else { "files" };
+        summary.gaps.push(JobGap {
+            plugin: plugin_name.to_owned(),
+            gap: Gap::new(
+                GapCode::FileLimit,
+                format!("{discarded} {files} not stored: at most {per_job_cap} are kept per job"),
+            )
+            .count(discarded)
+            .setting("max_artifacts_per_job"),
+        });
     }
     Ok(summary)
 }
@@ -497,6 +568,8 @@ async fn ingest_report(
     .await?;
     tx.commit().await?;
     summary.had_report = true;
+    // A plugin's last report replaces its earlier ones.
+    summary.gaps = report_gaps(plugin_name, &report);
     Ok(())
 }
 
@@ -592,8 +665,8 @@ async fn ingest_artifact(
     };
     let blob = match &storage_path {
         Some(path) => Blob::Stored(path),
-        None if discard => Blob::Missing(DISCARDED),
-        None => Blob::Missing("max_total_bytes"),
+        None if discard => Blob::Missing(DropReason::Discarded),
+        None => Blob::Missing(DropReason::MaxTotalBytes),
     };
 
     let trace_json = serde_json::to_value(&ident.trace).ok();
@@ -632,8 +705,8 @@ async fn ingest_artifact(
 pub(crate) enum Blob<'a> {
     /// Stored at this path, relative to the data directory.
     Stored(&'a str),
-    /// Not stored, for this `drop_reason`.
-    Missing(&'static str),
+    /// Not stored, for this reason.
+    Missing(DropReason),
 }
 
 /// A job's child artifact and the edge leading to it, as [`record_child`]
@@ -770,9 +843,13 @@ mod tests {
 
     #[test]
     fn summary_merge() {
+        let gap = |plugin: &str| JobGap {
+            plugin: plugin.into(),
+            gap: Gap::new(GapCode::FileLimit, "files left out"),
+        };
         let mut a = IngestSummary {
             new_artifacts: vec![1],
-            discarded: 1,
+            gaps: vec![gap("a")],
             ..Default::default()
         };
         a.merge(IngestSummary {
@@ -780,17 +857,13 @@ mod tests {
             had_report: true,
             changed_shared_keys: vec!["k".into()],
             drop_requested: true,
-            discarded: 2,
+            gaps: vec![gap("b")],
             invalid_report: Some("bad".into()),
             task_dependent: true,
         });
         assert_eq!(a.new_artifacts, vec![1, 2]);
         assert!(a.had_report && a.drop_requested && a.task_dependent);
-        assert_eq!(a.discarded, 3);
-        assert_eq!(
-            a.discard_message().as_deref(),
-            Some("3 artifacts discarded: max_artifacts_per_job reached")
-        );
+        assert_eq!(a.gaps, [gap("a"), gap("b")]);
         assert_eq!(a.invalid_report.as_deref(), Some("bad"));
     }
 
@@ -851,71 +924,111 @@ mod tests {
 
     #[test]
     fn fit_log_keeps_what_fits_exactly() {
-        let mut budget = LogBudget::new(11);
         let status = br#"{"ok":true}"#;
         assert_eq!(
-            fit_log(status.to_vec(), OutputFormat::Json, &mut budget),
+            fit_log(status.to_vec(), OutputFormat::Json, 11),
             Some(kept(status, LogFormat::Json))
         );
-        assert_eq!(budget.remaining, 0);
-        assert!(budget.drop_message().is_none());
     }
 
     #[test]
     fn declared_json_that_does_not_parse_is_text() {
-        let mut budget = LogBudget::new(64);
         assert_eq!(
-            fit_log(b"{not json".to_vec(), OutputFormat::Json, &mut budget),
+            fit_log(b"{not json".to_vec(), OutputFormat::Json, 64),
             Some(kept(b"{not json", LogFormat::Text))
         );
         assert_eq!(
-            fit_log(vec![0xff], OutputFormat::Json, &mut budget),
+            fit_log(vec![0xff], OutputFormat::Json, 64),
             Some(kept(&[0xff], LogFormat::Bytes))
         );
     }
 
     #[test]
     fn truncated_json_becomes_text() {
-        let mut budget = LogBudget::new(4);
         assert_eq!(
-            fit_log(br#"{"ok":true}"#.to_vec(), OutputFormat::Json, &mut budget),
+            fit_log(br#"{"ok":true}"#.to_vec(), OutputFormat::Json, 4),
             Some(cut(b"{\"ok", LogFormat::Text))
         );
     }
 
     #[test]
     fn truncation_does_not_split_a_char() {
-        let mut budget = LogBudget::new(2);
         assert_eq!(
-            fit_log("aé".as_bytes().to_vec(), OutputFormat::Bytes, &mut budget),
+            fit_log("aé".as_bytes().to_vec(), OutputFormat::Bytes, 2),
             Some(cut(b"a", LogFormat::Text))
         );
-        // The unused byte stays available.
-        assert_eq!(budget.remaining, 1);
     }
 
     #[test]
     fn non_utf8_logs_stay_bytes() {
-        let mut budget = LogBudget::new(10);
         assert_eq!(
-            fit_log(vec![0xff, 0xfe], OutputFormat::Bytes, &mut budget),
+            fit_log(vec![0xff, 0xfe], OutputFormat::Bytes, 10),
             Some(kept(&[0xff, 0xfe], LogFormat::Bytes))
         );
         assert_eq!(
-            fit_log(vec![0xff; 20], OutputFormat::Bytes, &mut budget),
+            fit_log(vec![0xff; 20], OutputFormat::Bytes, 8),
             Some(cut(&[0xff; 8], LogFormat::Bytes))
         );
     }
 
     #[test]
-    fn spent_budget_drops_and_counts() {
+    fn spent_budget_keeps_nothing() {
+        assert_eq!(fit_log(b"x".to_vec(), OutputFormat::Bytes, 0), None);
+    }
+
+    #[test]
+    fn only_a_log_limit_reached_by_the_job_names_the_setting() {
         let mut budget = LogBudget::new(0);
-        assert!(fit_log(b"x".to_vec(), OutputFormat::Bytes, &mut budget).is_none());
-        assert!(fit_log(b"y".to_vec(), OutputFormat::Bytes, &mut budget).is_none());
-        assert_eq!(
-            budget.drop_message().as_deref(),
-            Some("2 logs not stored: max_job_log_bytes reached")
+        budget.lost.insert(
+            "mon".into(),
+            LostLogs {
+                cut: 1,
+                dropped: 2,
+                over_budget: true,
+            },
         );
+        budget.lost.insert(
+            "net".into(),
+            LostLogs {
+                cut: 1,
+                ..Default::default()
+            },
+        );
+        let gaps: Vec<JobGap> = budget.into_gaps().collect();
+        assert_eq!(
+            gaps.iter()
+                .map(|g| (
+                    g.gap.message.as_str(),
+                    g.gap.count,
+                    g.gap.setting.as_deref()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "1 log cut short, 2 not stored",
+                    Some(3),
+                    Some("max_job_log_bytes")
+                ),
+                ("1 log cut short", Some(1), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn declared_gaps_are_bounded_and_storable() {
+        use malbox_plugin_core::report::ReportBuilder;
+
+        let mut builder = ReportBuilder::new("p", "1");
+        for _ in 0..MAX_REPORT_GAPS + 5 {
+            builder = builder.gap(
+                Gap::new(GapCode::EventLimit, "é\0".repeat(MAX_GAP_CHARS + 1)).section("a\0b"),
+            );
+        }
+        let gaps = report_gaps("p", &builder.build());
+        assert_eq!(gaps.len(), MAX_REPORT_GAPS);
+        assert_eq!(gaps[0].plugin, "p");
+        assert_eq!(gaps[0].gap.message, "é".repeat(MAX_GAP_CHARS));
+        assert_eq!(gaps[0].gap.section.as_deref(), Some("ab"));
     }
 
     #[test]

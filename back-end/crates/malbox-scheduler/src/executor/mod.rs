@@ -7,22 +7,26 @@ pub(crate) mod host;
 
 use std::sync::Arc;
 
+use malbox_database::PgConnection;
+use malbox_database::outcome::{ErrorCode, JobGap, SkipReason};
 use malbox_database::repositories::artifacts::{self, TaskArtifact};
-use malbox_database::repositories::jobs::{self, Job};
+use malbox_database::repositories::jobs::{self, Job, JobEnd};
 use malbox_database::repositories::result_cache;
 use malbox_database::repositories::tasks::{self, Task};
+use malbox_plugin_core::report::{Gap, GapCode};
 use malbox_plugin_manager::manager::handle::OutputFormat;
 use tokio::sync::Notify;
 use tracing::{debug, error, warn};
 
 use crate::Shared;
-use crate::actor::{ErrorClass, JobFinished, JobOutcome};
+use crate::actor::{JobFinished, JobOutcome, skip_message};
 use crate::cache::{host_job_key, is_cacheable};
 use crate::config::{secs_from_now, to_i64};
 use crate::coordinator::Command;
 use crate::error::{Result, SchedulerError};
 use crate::ingest::{
     IngestContext, IngestSummary, LogBudget, LogInput, ingest_log, ingest_outputs, is_report,
+    stored_gap,
 };
 use crate::live::LiveEvent;
 use crate::plan::JobKindPlan;
@@ -64,14 +68,58 @@ impl Executors {
     }
 }
 
-fn class_of(e: &JobRunError) -> ErrorClass {
+/// Which failure stands for a detonation whose plugins all failed: a higher
+/// rank wins. One that a retry may cure comes before one it cannot, and the
+/// more it says about the whole run the better.
+fn failure_rank(e: &JobRunError) -> u8 {
     match e {
-        JobRunError::Timeout(_) => ErrorClass::Timeout,
-        JobRunError::Recoverable(_) | JobRunError::Canceled | JobRunError::RetryAfter { .. } => {
-            ErrorClass::Recoverable
+        JobRunError::Failed {
+            code: ErrorCode::MachineLost,
+            ..
+        } => 3,
+        JobRunError::Failed {
+            code: ErrorCode::Timeout,
+            ..
+        } => 2,
+        JobRunError::Failed { code, .. } => u8::from(code.is_retryable()),
+        JobRunError::Canceled | JobRunError::RetryAfter { .. } => 1,
+    }
+}
+
+/// The failure to report for `job`, all of whose plugins failed.
+fn worst_failure(job: &Job, per_plugin: Vec<PluginOutputs>) -> JobRunError {
+    let worst = per_plugin
+        .into_iter()
+        .filter_map(|p| p.result.err().map(|e| (p.plugin, e)))
+        .filter(|(_, e)| !matches!(e, JobRunError::Canceled))
+        .max_by_key(|(_, e)| failure_rank(e));
+    match worst {
+        // A detonation does not say which of its plugins failed.
+        Some((plugin, JobRunError::Failed { code, message })) if job.kind == "detonation" => {
+            JobRunError::failed(code, format!("{plugin}: {message}"))
         }
-        JobRunError::Nonrecoverable(_) => ErrorClass::Nonrecoverable,
-        JobRunError::MachineLost(_) => ErrorClass::MachineLost,
+        Some((_, e)) => e,
+        None => JobRunError::failed(ErrorCode::Internal, "no plugin produced a result"),
+    }
+}
+
+/// What a runner returned for a job.
+pub(crate) struct FinishedRun {
+    pub(crate) result: Result<Vec<PluginOutputs>, JobRunError>,
+    /// The guests' log streams of a detonation, stored whatever the result.
+    pub(crate) guest_logs: Vec<GuestLogCapture>,
+    /// What the run is missing, as the runner knows it.
+    pub(crate) gaps: Vec<JobGap>,
+}
+
+impl FinishedRun {
+    /// A run without guests.
+    pub(crate) fn host(result: Result<Vec<PluginOutputs>, JobRunError>) -> Self {
+        Self {
+            result,
+            guest_logs: Vec::new(),
+            gaps: Vec::new(),
+        }
     }
 }
 
@@ -97,23 +145,45 @@ pub(crate) fn send_finished(shared: &Shared, task_id: i32, finished: JobFinished
         .send(Command::JobFinished(task_id, finished));
 }
 
-/// Persist a job's new state, then publish it to live subscribers.
-async fn set_state(
-    shared: &Shared,
-    job: &Job,
-    state: &str,
-    class: Option<ErrorClass>,
-    message: Option<&str>,
-) -> Result<()> {
-    let class = class.map(ErrorClass::as_str);
-    jobs::set_job_state(&shared.core.db, job.id, state, class, message).await?;
-    shared.live.publish(LiveEvent::job_state(job, state, class));
+/// Record how the observation of detonation `job` ended, in the transaction
+/// that ends or requeues it: subscribers learn both from one event.
+async fn record_detonation_end(tx: &mut PgConnection, job: &Job) -> Result<()> {
+    if let Some(end) = &job.detonation_end {
+        jobs::set_detonation_end(tx, job.id, end).await?;
+    }
+    Ok(())
+}
+
+/// Close a job, then publish it to live subscribers.
+async fn end_job(shared: &Shared, job: &Job, end: JobEnd, message: Option<&str>) -> Result<()> {
+    let mut tx = shared.core.db.begin().await?;
+    jobs::end_job(&mut *tx, job.id, end, message).await?;
+    record_detonation_end(&mut tx, job).await?;
+    tx.commit().await?;
+    shared
+        .live
+        .publish(LiveEvent::job_ended(job, end, message, Vec::new()));
+    Ok(())
+}
+
+/// Close a job that ran to its end, recording what it is missing.
+async fn complete_job(shared: &Shared, job: &Job, summary: &IngestSummary) -> Result<()> {
+    let end = JobEnd::Completed;
+    let gaps = summary.gaps.clone();
+    let mut tx = shared.core.db.begin().await?;
+    jobs::set_job_gaps(&mut *tx, job.id, &gaps).await?;
+    jobs::end_job(&mut *tx, job.id, end, None).await?;
+    record_detonation_end(&mut tx, job).await?;
+    tx.commit().await?;
+    shared
+        .live
+        .publish(LiveEvent::job_ended(job, end, None, gaps));
     Ok(())
 }
 
 /// Mark a job failed for good and report it.
-pub(crate) async fn fail_job(shared: &Shared, job: &Job, class: ErrorClass, message: String) {
-    if let Err(e) = set_state(shared, job, "failed", Some(class), Some(&message)).await {
+pub(crate) async fn fail_job(shared: &Shared, job: &Job, code: ErrorCode, message: String) {
+    if let Err(e) = end_job(shared, job, JobEnd::Failed(code), Some(&message)).await {
         error!(job_id = job.id, error = %e, "failed to mark job failed");
     }
     send_finished(
@@ -121,14 +191,16 @@ pub(crate) async fn fail_job(shared: &Shared, job: &Job, class: ErrorClass, mess
         job.task_id,
         JobFinished {
             job_id: job.id,
-            outcome: JobOutcome::Failed { class, message },
+            outcome: JobOutcome::Failed { code, message },
         },
     );
 }
 
-/// Close a job that has nothing to run on, without calling its plugin.
-pub(crate) async fn skip_job(shared: &Shared, job: &Job, message: &str) {
-    if let Err(e) = set_state(shared, job, "skipped", None, Some(message)).await {
+/// Close a job without calling its plugin; `detail` replaces the reason's
+/// usual message.
+pub(crate) async fn skip_job(shared: &Shared, job: &Job, reason: SkipReason, detail: Option<&str>) {
+    let message = detail.unwrap_or_else(|| skip_message(reason));
+    if let Err(e) = end_job(shared, job, JobEnd::Skipped(reason), Some(message)).await {
         error!(job_id = job.id, error = %e, "failed to mark job skipped");
     }
     send_finished(
@@ -146,16 +218,13 @@ pub(crate) async fn skip_job(shared: &Shared, job: &Job, message: &str) {
 ///
 /// `cache_spec` is the analyzer of a host job whose result may be cached;
 /// `None` for detonations and for runs whose outputs depend on the task.
-/// `guest_logs` are the guests' log streams of a detonation, stored whatever
-/// the result.
 pub(crate) async fn finish_job(
     shared: &Shared,
     task: Task,
     job: Job,
     artifact: TaskArtifact,
     cache_spec: Option<&AnalyzerSpec>,
-    result: Result<Vec<PluginOutputs>, JobRunError>,
-    guest_logs: Vec<GuestLogCapture>,
+    run: FinishedRun,
 ) {
     let job_id = job.id;
     let task_id = job.task_id;
@@ -167,7 +236,7 @@ pub(crate) async fn finish_job(
         job,
         artifact,
     };
-    let outcome = match finish_inner(shared, &ctx, cache_spec, result, guest_logs).await {
+    let outcome = match finish_inner(shared, &ctx, cache_spec, run).await {
         Ok(Some(outcome)) => outcome,
         Ok(None) => {
             let _ = shared.commands.send(Command::JobRetrying(task_id, job_id));
@@ -176,12 +245,11 @@ pub(crate) async fn finish_job(
         Err(e) => {
             error!(job_id, error = %e, "failed to record job result");
             let message = format!("failed to record result: {e}");
-            let class = ErrorClass::Recoverable;
-            if let Err(e) = set_state(shared, &ctx.job, "failed", Some(class), Some(&message)).await
-            {
+            let code = ErrorCode::Internal;
+            if let Err(e) = end_job(shared, &ctx.job, JobEnd::Failed(code), Some(&message)).await {
                 error!(job_id, error = %e, "failed to mark job failed");
             }
-            JobOutcome::Failed { class, message }
+            JobOutcome::Failed { code, message }
         }
     };
     send_finished(shared, task_id, JobFinished { job_id, outcome });
@@ -192,22 +260,21 @@ async fn finish_inner(
     shared: &Shared,
     ctx: &IngestContext,
     cache_spec: Option<&AnalyzerSpec>,
-    result: Result<Vec<PluginOutputs>, JobRunError>,
-    guest_logs: Vec<GuestLogCapture>,
+    run: FinishedRun,
 ) -> Result<Option<JobOutcome>> {
     let core = &shared.core;
     let job = &ctx.job;
+    let FinishedRun {
+        result,
+        guest_logs,
+        gaps: run_gaps,
+    } = run;
 
     // A failed run stores its guests' logs before returning; a successful
     // one after the plugins' own logs, which they must not crowd out.
     let mut logs = LogBudget::new(core.settings.max_job_log_bytes);
     let per_plugin = match result {
         Ok(per_plugin) => per_plugin,
-        Err(JobRunError::Canceled) => {
-            ingest_guest_logs(core, ctx, guest_logs, &mut logs).await;
-            set_state(shared, job, "canceled", None, None).await?;
-            return Ok(Some(JobOutcome::Canceled));
-        }
         Err(e) => {
             ingest_guest_logs(core, ctx, guest_logs, &mut logs).await;
             return handle_error(shared, job, e).await;
@@ -237,56 +304,63 @@ async fn finish_inner(
             .iter()
             .all(|p| matches!(p.result, Err(JobRunError::Canceled)))
         {
-            set_state(shared, job, "canceled", None, None).await?;
-            return Ok(Some(JobOutcome::Canceled));
+            return cancel(shared, job).await;
         }
-        let worst = per_plugin
-            .into_iter()
-            .filter_map(|p| p.result.err())
-            .filter(|e| !matches!(e, JobRunError::Canceled))
-            .max_by_key(class_of)
-            .unwrap_or(JobRunError::Recoverable(
-                "no plugin produced a result".into(),
-            ));
-        return handle_error(shared, job, worst).await;
+        return handle_error(shared, job, worst_failure(job, per_plugin)).await;
     }
 
-    let mut messages: Vec<String> = Vec::new();
     for p in per_plugin {
         match p.result {
             Ok(outputs) => {
                 let s = ingest_outputs(core, ctx, &p.plugin, outputs, &mut logs).await?;
                 summary.merge(s);
             }
-            Err(e) => messages.push(format!("guest plugin {} failed: {e}", p.plugin)),
+            Err(e) => {
+                let gap = Gap::new(GapCode::PluginFailed, e.to_string());
+                summary.gaps.push(stored_gap(p.plugin, &gap));
+            }
         }
     }
     ingest_guest_logs(core, ctx, guest_logs, &mut logs).await;
-    if let Some(m) = summary.discard_message() {
-        messages.insert(0, m);
-    }
-    if let Some(m) = logs.drop_message() {
-        messages.push(m);
-    }
+    summary.gaps.extend(
+        run_gaps
+            .into_iter()
+            .map(|g| stored_gap(g.plugin, &g.gap))
+            .chain(logs.into_gaps()),
+    );
 
     let failure = if let Some(e) = &summary.invalid_report {
-        Some(format!("invalid report: {e}"))
+        Some((ErrorCode::InvalidReport, format!("invalid report: {e}")))
     } else {
-        launch_error.map(|e| format!("launch failed: {e}"))
+        launch_error.map(|e| (ErrorCode::LaunchFailed, format!("launch failed: {e}")))
     };
-    if let Some(f) = failure {
-        messages.insert(0, f);
-        let message = messages.join("; ");
-        let class = Some(ErrorClass::Nonrecoverable);
-        set_state(shared, job, "failed", class, Some(&message)).await?;
+    if let Some((code, mut message)) = failure {
+        // Only a completed job lists gaps: name the plugins that failed too.
+        for g in &summary.gaps {
+            if g.gap.code == GapCode::PluginFailed {
+                message.push_str("; ");
+                message.push_str(&g.plugin);
+                message.push_str(" failed: ");
+                message.push_str(&g.gap.message);
+            }
+        }
+        end_job(shared, job, JobEnd::Failed(code), Some(&message)).await?;
     } else {
-        let message = (!messages.is_empty()).then(|| messages.join("; "));
-        set_state(shared, job, "completed", None, message.as_deref()).await?;
+        complete_job(shared, job, &summary).await?;
         if let (Some(spec), Some(key)) = (cache_spec, &job.cache_key) {
             store_cache_entry(core, ctx, spec, key, &summary).await;
         }
     }
     Ok(Some(JobOutcome::Completed(summary)))
+}
+
+/// Mark a run that stopped on its cancel token canceled, with the cause the
+/// cancel was requested for.
+async fn cancel(shared: &Shared, job: &Job) -> Result<Option<JobOutcome>> {
+    let request = shared.running.cancel_request(job.id);
+    let end = JobEnd::Canceled(request.map(|r| r.cause));
+    end_job(shared, job, end, request.map(|r| r.message)).await?;
+    Ok(Some(JobOutcome::Canceled))
 }
 
 /// Store a detonation's guest log captures as `guest-boot<n>.log` job logs.
@@ -335,6 +409,7 @@ async fn store_cache_entry(
         && summary.changed_shared_keys.is_empty()
         && !summary.drop_requested
         && !summary.task_dependent
+        && summary.gaps.is_empty()
     {
         let empty = !summary.had_report && summary.new_artifacts.is_empty();
         let ttl = if empty {
@@ -356,12 +431,10 @@ pub(crate) async fn defer(shared: &Shared, job: &Job, state: &str, after_secs: u
     if let Err(e) = jobs::defer_job(&shared.core.db, job.id, state, not_before).await {
         error!(job_id = job.id, error = %e, "failed to record job deferral");
         let message = format!("failed to record deferral: {e}");
-        fail_job(shared, job, ErrorClass::Recoverable, message).await;
+        fail_job(shared, job, ErrorCode::Internal, message).await;
         return;
     }
-    shared
-        .live
-        .publish(LiveEvent::job_state(job, "ready", None));
+    shared.live.publish(LiveEvent::job_requeued(job, None));
     let _ = shared
         .commands
         .send(Command::JobRetrying(job.task_id, job.id));
@@ -383,42 +456,76 @@ pub(crate) fn retry_wait(
 }
 
 async fn handle_error(shared: &Shared, job: &Job, e: JobRunError) -> Result<Option<JobOutcome>> {
-    if let JobRunError::RetryAfter { after, message } = &e {
-        // Waiting is not failing: no attempt is consumed. The artifact and
-        // task deadlines bound the total wait.
-        let wait = retry_wait(*after, shared.core.settings.retry_backoff_secs);
-        let not_before = secs_from_now(wait.as_secs());
-        jobs::schedule_wait(&shared.core.db, job.id, message, not_before).await?;
-        let class = ErrorClass::Recoverable.as_str();
-        shared
-            .live
-            .publish(LiveEvent::job_state(job, "ready", Some(class)));
-        warn!(job_id = job.id, wait_secs = wait.as_secs(), error = %message, "plugin asked to retry later");
-        return Ok(None);
-    }
-    let class = class_of(&e);
-    let message = e.to_string();
-    if class != ErrorClass::Nonrecoverable && job.attempts < job.max_attempts {
+    let (code, message) = match e {
+        JobRunError::Canceled => return cancel(shared, job).await,
+        JobRunError::RetryAfter { after, message } => {
+            // Waiting is not failing: no attempt is consumed. The artifact and
+            // task deadlines bound the total wait.
+            let wait = retry_wait(after, shared.core.settings.retry_backoff_secs);
+            let not_before = secs_from_now(wait.as_secs());
+            let mut tx = shared.core.db.begin().await?;
+            jobs::schedule_wait(&mut *tx, job.id, &message, not_before).await?;
+            record_detonation_end(&mut tx, job).await?;
+            tx.commit().await?;
+            shared.live.publish(LiveEvent::job_requeued(
+                job,
+                Some((ErrorCode::Unavailable, &message)),
+            ));
+            warn!(job_id = job.id, wait_secs = wait.as_secs(), error = %message, "plugin asked to retry later");
+            return Ok(None);
+        }
+        JobRunError::Failed { code, message } => (code, message),
+    };
+    if code.is_retryable() && job.attempts < job.max_attempts {
         let backoff = shared
             .core
             .settings
             .retry_backoff_secs
             .saturating_mul(u64::from(job.attempts.max(0).unsigned_abs()));
         let not_before = secs_from_now(backoff);
-        jobs::schedule_retry(
-            &shared.core.db,
-            job.id,
-            class.as_str(),
-            &message,
-            not_before,
-        )
-        .await?;
+        let mut tx = shared.core.db.begin().await?;
+        jobs::schedule_retry(&mut *tx, job.id, code, &message, not_before).await?;
+        record_detonation_end(&mut tx, job).await?;
+        tx.commit().await?;
         shared
             .live
-            .publish(LiveEvent::job_state(job, "ready", Some(class.as_str())));
-        warn!(job_id = job.id, attempts = job.attempts, error = %message, "job failed, retrying");
+            .publish(LiveEvent::job_requeued(job, Some((code, &message))));
+        warn!(job_id = job.id, attempts = job.attempts, %code, error = %message, "job failed, retrying");
         return Ok(None);
     }
-    set_state(shared, job, "failed", Some(class), Some(&message)).await?;
-    Ok(Some(JobOutcome::Failed { class, message }))
+    end_job(shared, job, JobEnd::Failed(code), Some(&message)).await?;
+    Ok(Some(JobOutcome::Failed { code, message }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_a_retry_may_cure_stands_for_the_run() {
+        let fail = |code| JobRunError::failed(code, "x");
+        let mut failures = [
+            fail(ErrorCode::MachineLost),
+            fail(ErrorCode::InvalidInput),
+            fail(ErrorCode::Timeout),
+            fail(ErrorCode::Unavailable),
+        ];
+        failures.sort_by_key(failure_rank);
+        let codes: Vec<ErrorCode> = failures
+            .iter()
+            .filter_map(|e| match e {
+                JobRunError::Failed { code, .. } => Some(*code),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            codes,
+            [
+                ErrorCode::InvalidInput,
+                ErrorCode::Unavailable,
+                ErrorCode::Timeout,
+                ErrorCode::MachineLost
+            ]
+        );
+    }
 }

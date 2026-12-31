@@ -2,7 +2,7 @@
 //! answers at task time, never rewritten later.
 
 use malbox_plugin_core::report::{
-    Confidence, Enrichment, Indicator, KvPair, Report, ReportBuilder, Ttp,
+    Confidence, Enrichment, Gap, GapCode, Indicator, KvPair, Report, ReportBuilder, Ttp,
 };
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -15,7 +15,8 @@ pub(crate) struct Known<'a> {
     pub(crate) fetched_on: OffsetDateTime,
 }
 
-/// One report from the `known` answers among `looked_up` indicators.
+/// One report from the `known` answers among `looked_up` indicators, with a
+/// gap for the `failed` ones the connector could not answer.
 ///
 /// The verdict takes the worst classification, the highest score and low
 /// confidence, with the labels; there is none when no answer has a
@@ -31,9 +32,19 @@ pub(crate) fn snapshot_report(
     version: &str,
     known: &[Known<'_>],
     looked_up: usize,
+    failed: usize,
 ) -> Report {
     let mut builder = ReportBuilder::new(name, version)
         .summary(format!("{} of {looked_up} indicators known", known.len()));
+    if failed > 0 {
+        builder = builder.gap(
+            Gap::new(
+                GapCode::ToolFailed,
+                format!("The lookup of {failed} of {looked_up} indicators failed"),
+            )
+            .count(u64::try_from(failed).unwrap_or(u64::MAX)),
+        );
+    }
 
     let worst = known
         .iter()
@@ -143,7 +154,7 @@ mod tests {
                 fetched_on,
             },
         ];
-        let report = snapshot_report("intel", "1.0.0", &known, 3);
+        let report = snapshot_report("intel", "1.0.0", &known, 3, 0);
 
         assert_eq!(report.plugin.id, "intel");
         assert_eq!(report.summary.as_deref(), Some("2 of 3 indicators known"));
@@ -198,7 +209,7 @@ mod tests {
             enrichment: &enrichment,
             fetched_on: OffsetDateTime::UNIX_EPOCH,
         }];
-        let report = snapshot_report("intel", "1.0.0", &known, 1);
+        let report = snapshot_report("intel", "1.0.0", &known, 1, 0);
         assert!(report.verdict.is_none());
         assert_eq!(report.summary.as_deref(), Some("1 of 1 indicators known"));
     }

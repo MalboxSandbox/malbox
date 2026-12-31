@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use malbox_database::outcome::ErrorCode;
 use malbox_plugin_core::job_config;
 use malbox_utils::hashing;
 use serde_json::Value;
@@ -78,7 +79,10 @@ impl OrchestratorHandle {
             let result = tokio::spawn(async move { host.fetch(&owned, config).await })
                 .await
                 .unwrap_or_else(|e| {
-                    Err(JobRunError::Recoverable(format!("fetch task failed: {e}")))
+                    Err(JobRunError::failed(
+                        ErrorCode::Internal,
+                        format!("fetch task failed: {e}"),
+                    ))
                 });
             match result {
                 Ok(Some(data)) => {

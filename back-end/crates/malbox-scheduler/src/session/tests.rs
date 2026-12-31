@@ -600,6 +600,15 @@ async fn agent_launch_is_create_announce_resume() {
     assert_eq!(timeline.last().map(String::as_str), Some("stop: timeout"));
     let names: Vec<&str> = out.result.guests.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, ["mon", "old"]);
+    assert_eq!(
+        out.result.end,
+        DetonationEnd {
+            reason: StopReason::Timeout,
+            observed_secs: 60,
+            window_secs: 60,
+            sample_running: Some(true),
+        }
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -1399,6 +1408,10 @@ async fn rule_actions_render_event_fields_and_survive_failures() {
     };
     let out = scenario.run().await;
     assert!(out.logged("exec collect 42 s.bin"), "{:?}", out.log);
+    assert_eq!(
+        out.result.end.sample_running, None,
+        "the root exited, its children are unknown"
+    );
     let timeline = out.timeline();
     for expected in [
         "rule: collect 42 s.bin: exit code 2: nope",
@@ -2271,11 +2284,13 @@ async fn failed_reboot_loses_the_machine() {
     assert!(
         matches!(
             &out.result.fatal,
-            Some(JobRunError::MachineLost(m)) if m == "failed to start the reboot: connection reset"
+            Some(JobRunError::Failed { code: ErrorCode::MachineLost, message })
+                if message == "failed to start the reboot: connection reset"
         ),
         "{:?}",
         out.result.fatal
     );
+    assert_eq!(out.result.end.reason, StopReason::RebootFailed);
 }
 
 trait IntoEvent {

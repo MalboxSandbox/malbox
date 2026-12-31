@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use malbox_database::outcome::{DetonationEnd, ErrorCode, JobGap, StopReason};
 use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_guest::build::VariantStore;
 use malbox_guest::launch::{LaunchOutcome, LaunchSpec, WaitOutcome};
@@ -226,6 +227,10 @@ pub(crate) struct SessionResult {
     pub(crate) launch_error: Option<String>,
     /// Each guest plugin's result, in start order.
     pub(crate) guests: Vec<(String, GuestResult)>,
+    /// What the guest plugins' results are missing from before a reboot.
+    pub(crate) gaps: Vec<JobGap>,
+    /// How the observation ended.
+    pub(crate) end: DetonationEnd,
     /// A failure that invalidates the whole run.
     pub(crate) fatal: Option<JobRunError>,
 }
@@ -320,7 +325,7 @@ struct Launched {
 enum Flow {
     Continue,
     /// End the window; the reason goes on the timeline.
-    Stop(&'static str),
+    Stop(StopReason),
 }
 
 /// Where the session is in its life.
@@ -371,6 +376,9 @@ struct Session<'a> {
     creator: Option<Detonator>,
     /// Waits for the root process to exit.
     watcher: Option<JoinHandle<()>>,
+    /// PID of the root process while the watcher has not lost it or seen it
+    /// exit.
+    running_root: Option<u32>,
     /// End of the observation window, once it started.
     deadline: Option<Instant>,
 
@@ -386,9 +394,9 @@ struct Session<'a> {
     launch_answers: BTreeMap<u64, Result<Launched, String>>,
     /// The plan's prepare steps ran.
     prepared: bool,
-    /// A launch succeeded, the sample running (resumed where it was
-    /// created suspended).
-    launched: bool,
+    /// When the first launch succeeded, the sample running (resumed where it
+    /// was created suspended); moved on by the time reboots take.
+    launched_at: Option<Instant>,
     /// Why the runner's last launch failed.
     launch_failure: Option<String>,
     /// The runner ran the package: its rules apply.
@@ -399,6 +407,8 @@ struct Session<'a> {
     segments: Vec<Vec<(String, GuestResult)>>,
     /// A failure that invalidates the run, met while the window was open.
     fatal: Option<JobRunError>,
+    /// How the observation ended, once it has.
+    end: Option<DetonationEnd>,
 }
 
 /// Run one detonation session to its end.
@@ -464,6 +474,7 @@ pub(crate) async fn run(inputs: SessionInputs<'_>) -> SessionResult {
         rules,
         creator: None,
         watcher: None,
+        running_root: None,
         deadline: None,
         seats: inputs.participants.into_iter().map(Seat::new).collect(),
         phase: Phase::Gathering,
@@ -471,12 +482,13 @@ pub(crate) async fn run(inputs: SessionInputs<'_>) -> SessionResult {
         acks: BTreeSet::new(),
         launch_answers: BTreeMap::new(),
         prepared: false,
-        launched: false,
+        launched_at: None,
         launch_failure: None,
         rules_active: false,
         reboots: 0,
         segments: Vec::new(),
         fatal: None,
+        end: None,
     };
     let outcome = session.drive().await;
     session.finish(outcome).await
@@ -502,7 +514,7 @@ impl Session<'_> {
             // The runner's clock starts when it may act.
             self.deadline = Some(Instant::now() + Duration::from_secs(self.timeout_secs));
             self.observe(Some(runner)).await;
-            if self.launched {
+            if self.launched_at.is_some() {
                 return Ok(None);
             }
             return Ok(Some(
@@ -861,7 +873,7 @@ impl Session<'_> {
                     guest.name
                 ));
             }
-            self.launched = true;
+            self.launched_at.get_or_insert_with(Instant::now);
             self.timeline
                 .push("launch", "started (the channel reports no PID)".to_string());
             return Ok(SampleProcess {
@@ -908,7 +920,7 @@ impl Session<'_> {
         if matches!(detonator, Detonator::Agent | Detonator::Helper { .. }) {
             self.watch_exit(pid);
         }
-        self.launched = true;
+        self.launched_at.get_or_insert_with(Instant::now);
         Ok(sample)
     }
 
@@ -1125,6 +1137,7 @@ impl Session<'_> {
         if let Some(previous) = self.watcher.take() {
             previous.abort();
         }
+        self.running_root = Some(pid);
         self.watcher = Some(tokio::spawn(async move {
             let outcome =
                 match tokio::time::timeout(window + WAIT_SLACK, agent.wait_process(pid, window))
@@ -1164,37 +1177,82 @@ impl Session<'_> {
                 }
                 continue;
             }
+            // Before what the cancel itself brings about, such as the plugin
+            // running the detonation ending.
+            if cancel.is_cancelled() {
+                break StopReason::Canceled;
+            }
             if runner.is_some_and(|d| self.seats.get(d).is_none_or(|seat| seat.done)) {
-                break "run_detonation ended";
+                break StopReason::RunnerEnded;
             }
             let now = Instant::now();
             let deadline = self.deadline.unwrap_or(now);
             if now >= deadline {
-                break "timeout";
+                break StopReason::Timeout;
             }
             self.expire_waits(now);
             let wake = self.next_expiry().map_or(deadline, |at| at.min(deadline));
             tokio::select! {
                 () = tokio::time::sleep_until(wake) => {}
-                () = cancel.cancelled() => break "canceled",
+                () = cancel.cancelled() => break StopReason::Canceled,
                 Some(incoming) = self.rx.recv() => self.handle(incoming),
             }
         };
         self.stop(reason);
     }
 
-    /// End the observation: from here on host plugins are only told that
-    /// it is over. Requests still held back are answered now: waits get the
-    /// stop event, everything else `stopped`.
-    fn stop(&mut self, reason: &str) {
-        if self.phase == Phase::Stopped {
-            return;
+    /// End the observation, unless it already ended, and return how it
+    /// ended. From here on host plugins are only told that it is over.
+    /// Requests still held back are answered now: waits get the stop event,
+    /// everything else `stopped`.
+    fn stop(&mut self, reason: StopReason) -> DetonationEnd {
+        if let Some(end) = self.end {
+            return end;
         }
         self.phase = Phase::Stopped;
-        self.timeline.push(bus::STOP, reason.to_string());
-        self.emit(bus::STOP, json!({"reason": reason}));
+        let event_reason = self.stop_event_reason(reason);
+        // The root's exit may be waiting in the inbox.
+        self.drain_inbox();
+        let end = DetonationEnd {
+            reason,
+            observed_secs: self.launched_at.map_or(0, |at| at.elapsed().as_secs()),
+            window_secs: self.timeout_secs,
+            // Processes the root started may outlive it unseen, so its exit
+            // proves nothing.
+            sample_running: self.running_root.map(|_| true),
+        };
+        self.end = Some(end);
+        self.timeline.push(bus::STOP, event_reason.to_string());
+        self.emit(bus::STOP, json!({"reason": event_reason}));
         for (who, request, reply) in std::mem::take(&mut self.deferred) {
             self.request(who, request, reply);
+        }
+        end
+    }
+
+    /// The `reason` plugins get in the `stop` event: part of the plugin API,
+    /// so unlike [`StopReason`]'s wire names it also tells whether the
+    /// plugin running the detonation asked for the stop or just returned.
+    fn stop_event_reason(&self, reason: StopReason) -> &'static str {
+        match reason {
+            StopReason::RunnerEnded => {
+                let returned = self
+                    .seats
+                    .iter()
+                    .any(|seat| seat.runs_detonation && seat.done);
+                if returned {
+                    "run_detonation ended"
+                } else {
+                    "run_detonation"
+                }
+            }
+            StopReason::LaunchFailed => "launch failed",
+            StopReason::RebootFailed => "reboot failed",
+            StopReason::Timeout
+            | StopReason::SampleExited
+            | StopReason::Rule
+            | StopReason::Canceled
+            | StopReason::Failed => reason.as_str(),
         }
     }
 
@@ -1211,6 +1269,7 @@ impl Session<'_> {
                     exited: true,
                     exit_code,
                 }) => {
+                    self.running_root.take_if(|root| *root == pid);
                     self.timeline.push(
                         "exit",
                         match exit_code {
@@ -1227,9 +1286,11 @@ impl Session<'_> {
                     );
                 }
                 Ok(_) => {}
-                Err(e) => self
-                    .timeline
-                    .error("exit", format!("lost track of pid {pid}: {e}")),
+                Err(e) => {
+                    self.running_root.take_if(|root| *root == pid);
+                    self.timeline
+                        .error("exit", format!("lost track of pid {pid}: {e}"));
+                }
             },
             Incoming::Request {
                 participant,
@@ -1289,13 +1350,13 @@ impl Session<'_> {
                 }
                 Action::SleepSecs(secs) => self.pause(Duration::from_secs(*secs)).await,
                 Action::Note(text) => self.timeline.push("note", text.clone()),
-                Action::Stop => return Flow::Stop("rule"),
+                Action::Stop => return Flow::Stop(StopReason::Rule),
                 Action::Reboot => match self.reboot().await {
                     Ok(()) => {}
                     Err(RebootError::Refused(why)) => self.timeline.error("rule", why),
                     Err(RebootError::Failed(e)) => {
                         self.fatal = Some(e);
-                        return Flow::Stop("reboot failed");
+                        return Flow::Stop(StopReason::RebootFailed);
                     }
                 },
             }
@@ -1326,9 +1387,10 @@ impl Session<'_> {
         for (guest, result) in running.into_iter().zip(joined) {
             let result = match result {
                 Ok(result) => result,
-                Err(e) => Err(JobRunError::Recoverable(format!(
-                    "guest plugin task ended abnormally: {e}"
-                ))),
+                Err(e) => Err(JobRunError::failed(
+                    ErrorCode::Internal,
+                    format!("guest plugin task ended abnormally: {e}"),
+                )),
             };
             guest.control.release().await;
             results.push((guest.name, result));
@@ -1357,12 +1419,14 @@ impl Session<'_> {
             self.timeline.error("session", e.to_string());
         }
         // No window was observed: tell the host plugins it is over anyway.
-        self.stop(if fatal.is_some() {
-            "failed"
-        } else if launch_error.is_some() {
-            "launch failed"
+        let end = self.stop(if canceled {
+            StopReason::Canceled
+        } else if fatal.is_some() {
+            StopReason::Failed
         } else {
-            "canceled"
+            // Without a cancel or a failure, only a launch that did not
+            // happen keeps the window from opening.
+            StopReason::LaunchFailed
         });
 
         // A plugin that ran once per boot gets one result.
@@ -1371,12 +1435,18 @@ impl Session<'_> {
         for (name, result) in std::mem::take(&mut self.segments).into_iter().flatten() {
             earlier.entry(name).or_default().push(result);
         }
+        let mut gaps = Vec::new();
         let guests = last
             .into_iter()
             .map(|(name, result)| {
                 let mut runs = earlier.remove(&name).unwrap_or_default();
                 runs.push(result);
-                (name, reboot::merge_segments(runs))
+                let (result, gap) = reboot::merge_segments(runs);
+                gaps.extend(gap.map(|gap| JobGap {
+                    plugin: name.clone(),
+                    gap,
+                }));
+                (name, result)
             })
             .collect();
 
@@ -1391,6 +1461,8 @@ impl Session<'_> {
             summary: std::mem::take(&mut self.summary),
             launch_error,
             guests,
+            gaps,
+            end,
             fatal,
         }
     }

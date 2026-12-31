@@ -16,6 +16,7 @@ use serde_json::value::RawValue;
 
 use crate::http::dto::PluginReportView;
 use crate::http::error::Error;
+use crate::http::gaps::JobOutcome;
 
 /// Full plugin reports read from the blob store at once while embedding them
 /// in a report response.
@@ -420,12 +421,12 @@ impl ReportDetail {
     }
 }
 
-/// One plugin's report inputs on an artifact: its stored summary row, whether
-/// it failed without one, and the stored artifacts it emitted.
+/// One plugin's report inputs on an artifact: its stored summary row, how its
+/// job ended when it failed, and the stored artifacts it emitted.
 struct PluginSource<'a> {
     plugin_name: &'a str,
     row: Option<&'a PluginReport>,
-    failed: bool,
+    failure: Option<JobOutcome>,
     edges: Vec<Edge>,
 }
 
@@ -446,7 +447,7 @@ impl PluginSource<'_> {
     ) -> Result<(Option<Box<RawValue>>, bool), Error> {
         let stored = match self.row {
             Some(row) => load_full_report(blobs, &row.report_path, shape).await?,
-            None if self.failed => return Ok((None, false)),
+            None if self.failure.is_some() => return Ok((None, false)),
             None => None,
         };
         if let Some(raw) = stored {
@@ -483,8 +484,9 @@ impl PluginSource<'_> {
             plugin_name: self.plugin_name.to_string(),
             report,
             synthesized,
-            failed: self.failed,
+            failed: self.failure.is_some(),
             artifacts: artifact_links(task_id, &self.edges),
+            outcome: self.failure.unwrap_or_default(),
             source_task_id,
         })
     }
@@ -557,7 +559,7 @@ pub(crate) async fn plugin_views_for_artifact(
                 sources.push(PluginSource {
                     plugin_name: &r.plugin_name,
                     row: Some(r),
-                    failed: false,
+                    failure: None,
                     edges: plugin_edges(&edges, &r.plugin_name),
                 });
             }
@@ -567,7 +569,7 @@ pub(crate) async fn plugin_views_for_artifact(
                     sources.push(PluginSource {
                         plugin_name: name,
                         row: None,
-                        failed: finished,
+                        failure: finished.then(|| JobOutcome::of(job)),
                         edges: plugin_edges(&edges, name),
                     });
                 }
@@ -576,7 +578,7 @@ pub(crate) async fn plugin_views_for_artifact(
             sources.push(PluginSource {
                 plugin_name: &job.analyzer,
                 row: reports.iter().find(|r| r.plugin_name == job.analyzer),
-                failed: job_failed(job),
+                failure: job_failed(job).then(|| JobOutcome::of(job)),
                 edges: plugin_edges(&edges, &job.analyzer),
             });
         }
@@ -680,7 +682,7 @@ fn sample_sources<'a>(
         .map(|row| PluginSource {
             plugin_name: &row.plugin_name,
             row: Some(row),
-            failed: false,
+            failure: None,
             edges: jobs_by_task
                 .get(&row.task_id)
                 .into_iter()
@@ -721,18 +723,25 @@ pub(crate) async fn single_plugin_view(
     }
 
     let shape = sections.map_or(ReportShape::Full, ReportShape::Sections);
+    // Jobs come oldest first, and there is one: without job and report the
+    // function has returned.
+    let failure = jobs
+        .last()
+        .filter(|_| row.is_none() && jobs.iter().all(|j| job_failed_for_plugin(j, plugin_name)))
+        .map(JobOutcome::of);
     let source = PluginSource {
         plugin_name,
         row: row.as_ref(),
-        failed: row.is_none() && jobs.iter().all(|j| job_failed_for_plugin(j, plugin_name)),
+        failure,
         edges,
     };
     let (report, synthesized) = source.full_report(blobs, shape).await?;
     Ok(Some(SinglePluginView {
         report,
         synthesized,
-        failed: source.failed,
+        failed: source.failure.is_some(),
         artifacts: artifact_links(task_id, &source.edges),
+        outcome: source.failure.unwrap_or_default(),
     }))
 }
 
@@ -741,14 +750,17 @@ pub(crate) struct SinglePluginView {
     pub report: Option<Box<RawValue>>,
     pub synthesized: bool,
     pub failed: bool,
+    pub outcome: JobOutcome,
     pub artifacts: Vec<ArtifactLink>,
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use malbox_database::outcome::ErrorCode;
     use malbox_database::repositories::plugin_reports::DbClassification;
     use malbox_plugin_core::report::{Indicator, Ttp};
+    use sqlx::types::Json;
     use time::OffsetDateTime;
 
     fn make_report(
@@ -914,13 +926,13 @@ mod tests {
         let mut missing = make_report("missing", None, None, &[], &[]);
         missing.report_path = BlobStore::report_key(1, 1, "missing");
 
-        let view = |plugin_name, row, failed, detail| {
+        let view = |plugin_name, row, failure, detail| {
             let blobs = &blobs;
             async move {
                 PluginSource {
                     plugin_name,
                     row,
-                    failed,
+                    failure,
                     edges: vec![],
                 }
                 .into_view(blobs, 1, detail, None)
@@ -933,26 +945,35 @@ mod tests {
             serde_json::from_str(report.unwrap().get()).unwrap()
         };
 
-        let summary = view("stored", Some(&stored), false, ReportDetail::Summary).await;
+        let summary = view("stored", Some(&stored), None, ReportDetail::Summary).await;
         assert!(!summary.synthesized);
         assert_eq!(json(summary.report), build_plugin_report_envelope(&stored));
 
-        let loaded = view("stored", Some(&stored), false, ReportDetail::Sections).await;
+        let loaded = view("stored", Some(&stored), None, ReportDetail::Sections).await;
         assert!(!loaded.synthesized);
         let report = json(loaded.report);
         assert_eq!(report["summary"], "from blob");
         assert_eq!(report["sections"][0]["id"], "s");
 
-        let fallback = view("missing", Some(&missing), false, ReportDetail::Sections).await;
+        let fallback = view("missing", Some(&missing), None, ReportDetail::Sections).await;
         assert!(fallback.synthesized);
         assert_eq!(json(fallback.report)["plugin"]["id"], "missing");
 
-        let pending = view("pending", None, false, ReportDetail::Sections).await;
+        let pending = view("pending", None, None, ReportDetail::Sections).await;
         assert!(pending.synthesized);
         assert!(pending.report.is_some());
 
-        let failed = view("failed", None, true, ReportDetail::Sections).await;
-        assert!(failed.failed);
+        let timeout = JobOutcome {
+            error_code: Some(ErrorCode::Timeout),
+            error_message: Some("took too long".into()),
+            ..JobOutcome::default()
+        };
+        let failed = view("failed", None, Some(timeout), ReportDetail::Sections).await;
+        let wire = serde_json::to_value(&failed).unwrap();
+        assert_eq!(wire["failed"], true);
+        assert_eq!(wire["error_code"], "timeout");
+        assert_eq!(wire["error_message"], "took too long");
+        assert_eq!(wire["skip_reason"], serde_json::Value::Null);
         assert!(!failed.synthesized);
         assert!(failed.report.is_none());
     }
@@ -1023,7 +1044,7 @@ mod tests {
         let view = PluginSource {
             plugin_name: "bundle",
             row: Some(&row),
-            failed: false,
+            failure: None,
             edges: vec![],
         }
         .into_view(&blobs, 1, ReportDetail::Outline, None)
@@ -1079,7 +1100,7 @@ mod tests {
         let source = PluginSource {
             plugin_name: "bundle",
             row: Some(&row),
-            failed: false,
+            failure: None,
             edges: vec![],
         };
 
@@ -1102,7 +1123,13 @@ mod tests {
         assert_eq!(report["summary"], "kept");
     }
 
-    fn make_job(id: i64, task_id: i32, artifact_id: i64, kind: &str, analyzer: &str) -> Job {
+    pub(crate) fn make_job(
+        id: i64,
+        task_id: i32,
+        artifact_id: i64,
+        kind: &str,
+        analyzer: &str,
+    ) -> Job {
         Job {
             id,
             task_id,
@@ -1116,8 +1143,12 @@ mod tests {
             max_attempts: 1,
             reruns: 0,
             ignore_cache: false,
-            error_class: None,
+            error_code: None,
+            skip_reason: None,
+            canceled_by: None,
             error_message: None,
+            gaps: Json(Vec::new()),
+            detonation_end: None,
             cache_key: None,
             cached_from_job_id: None,
             drop_requested: false,
@@ -1210,7 +1241,11 @@ mod tests {
         let children =
             |s: &PluginSource<'_>| -> Vec<i64> { s.edges.iter().map(|(_, a)| a.id).collect() };
         assert_eq!(sources.len(), 3);
-        assert!(sources.iter().all(|s| !s.failed && s.row.is_some()));
+        assert!(
+            sources
+                .iter()
+                .all(|s| s.failure.is_none() && s.row.is_some())
+        );
         assert_eq!(sources[0].plugin_name, "host");
         assert_eq!(children(&sources[0]), vec![100]);
         assert_eq!(sources[1].plugin_name, "guest");
@@ -1230,6 +1265,7 @@ mod tests {
             report: None,
             synthesized: false,
             failed: false,
+            outcome: JobOutcome::default(),
             artifacts: vec![],
             source_task_id: None,
         };

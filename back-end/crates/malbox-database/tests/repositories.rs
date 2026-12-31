@@ -5,9 +5,10 @@ mod common;
 
 use common::TestDb;
 use malbox_database::Viewer;
+use malbox_database::outcome::{DropReason, ErrorCode};
 use malbox_database::repositories::artifacts::{NewArtifact, TaskArtifact};
 use malbox_database::repositories::indicators::{self, AnswerOutcome, LookupMode, StoredAnswer};
-use malbox_database::repositories::jobs::Job;
+use malbox_database::repositories::jobs::{Job, JobEnd};
 use malbox_database::repositories::plugin_reports::{self, DbClassification, InsertPluginReport};
 use malbox_database::repositories::tasks::{
     self, NewTask, Task, TaskFinalization, TaskState, TaskVisibility,
@@ -130,7 +131,7 @@ async fn insert_dropped_child(
     artifacts::set_analyze_requested(&mut *conn, child.id, true, None)
         .await
         .expect("set analyze requested");
-    artifacts::set_artifact_admission_dropped(&mut *conn, child.id, "max_depth")
+    artifacts::set_artifact_admission_dropped(&mut *conn, child.id, DropReason::MaxDepth)
         .await
         .expect("drop child");
     child
@@ -222,7 +223,7 @@ async fn retry_and_complete_job(pool: &PgPool, conn: &mut PgConnection, job_id: 
     jobs::schedule_retry(
         &mut *conn,
         job_id,
-        "recoverable",
+        ErrorCode::Internal,
         "x",
         OffsetDateTime::now_utc(),
     )
@@ -234,7 +235,7 @@ async fn retry_and_complete_job(pool: &PgPool, conn: &mut PgConnection, job_id: 
         .expect("reclaim");
     let recovered = jobs::recover_running_jobs(pool).await.expect("recover");
     assert_eq!(recovered, 1, "the reclaimed job is recovered");
-    jobs::set_job_state(&mut *conn, job_id, "completed", None, None)
+    jobs::end_job(&mut *conn, job_id, JobEnd::Completed, None)
         .await
         .expect("complete");
     let done = jobs::fetch_job(pool, job_id)
@@ -449,7 +450,7 @@ async fn artifact_rule_and_blob_follow_the_first_edge() {
     // A discarded row gets the blob of a later edge, once.
     let (discarded, _) = artifacts::insert_or_get_artifact(
         &mut conn,
-        &child("cc", None, "dropped", Some("discarded"), Some(0)),
+        &child("cc", None, "dropped", Some(DropReason::Discarded), Some(0)),
     )
     .await
     .unwrap();

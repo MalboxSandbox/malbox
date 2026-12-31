@@ -31,6 +31,7 @@ use uuid::Uuid;
 use super::AppState;
 use super::auth::principal::Principal;
 use super::auth::routes::{Access, Routes};
+use super::gaps::JobGapSchema;
 use super::{Result, error::Error};
 
 /// Interval of keep-alive comments on idle streams.
@@ -189,6 +190,7 @@ impl ToSchema for ServerEvent {
                 ArtifactChanged::schema(),
             ),
             (JobChanged::name().into_owned(), JobChanged::schema()),
+            (JobGapSchema::name().into_owned(), JobGapSchema::schema()),
             (JobProgress::name().into_owned(), JobProgress::schema()),
             (
                 IndicatorChanged::name().into_owned(),
@@ -201,6 +203,10 @@ impl ToSchema for ServerEvent {
             ),
             (AlertRaised::name().into_owned(), AlertRaised::schema()),
         ]);
+        // The codes and causes these refer to.
+        ArtifactChanged::schemas(schemas);
+        JobChanged::schemas(schemas);
+        JobGapSchema::schemas(schemas);
     }
 }
 
@@ -492,8 +498,10 @@ fn sse_event(out: &Outgoing) -> Event {
 mod tests {
     use super::*;
     use crate::http::auth::testdb::TestDb;
+    use malbox_database::outcome::{ErrorCode, JobGap};
     use malbox_database::repositories::hunts::HuntRunStatus;
     use malbox_database::repositories::users::{self, NewUser};
+    use malbox_plugin_core::report::{Gap, GapCode};
     use malbox_scheduler::{JobChanged, JobProgress, TaskChanged};
 
     /// A deadline no test reaches.
@@ -528,7 +536,12 @@ mod tests {
             plugin: "pe".into(),
             state: "completed".into(),
             attempt: 1,
-            error_class: None,
+            error_code: None,
+            skip_reason: None,
+            canceled_by: None,
+            error_message: None,
+            gaps: Vec::new(),
+            detonation_end: None,
         })
     }
 
@@ -540,6 +553,25 @@ mod tests {
             progress: 0.5,
             message: "half".into(),
         })
+    }
+
+    #[test]
+    fn job_events_carry_typed_outcomes() {
+        let LiveEvent::Job(mut event) = job(1) else {
+            unreachable!("job() builds a job event");
+        };
+        event.state = "failed".into();
+        event.error_code = Some(ErrorCode::NoMachine);
+        event.gaps = vec![JobGap {
+            plugin: "sysmon".into(),
+            gap: Gap::new(GapCode::MonitorFailed, "the monitor stopped"),
+        }];
+        let wire = serde_json::to_value(LiveEvent::Job(event)).unwrap();
+        assert_eq!(wire["kind"], "job");
+        assert_eq!(wire["error_code"], "no_machine");
+        assert_eq!(wire["gaps"][0]["plugin"], "sysmon");
+        assert_eq!(wire["gaps"][0]["code"], "monitor_failed");
+        assert_eq!(wire["detonation_end"], serde_json::Value::Null);
     }
 
     #[test]

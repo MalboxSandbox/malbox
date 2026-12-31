@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use malbox_database::outcome::{CancelCause, DropReason, ErrorCode, SkipReason};
 use malbox_database::repositories::artifacts::{self, ArtifactEdge, TaskArtifact};
-use malbox_database::repositories::jobs::{self, Job, NewJob};
+use malbox_database::repositories::jobs::{self, Job, JobEnd, NewJob};
 use malbox_database::repositories::plugin_reports;
 use malbox_database::repositories::result_cache;
 use malbox_database::repositories::tasks::{self, Task, TaskFinalization, TaskState};
@@ -22,15 +23,17 @@ use crate::cache::{host_job_key, is_cacheable};
 use crate::config::{EffectiveLimits, secs_from_now};
 use crate::coordinator::Command;
 use crate::error::{Result, SchedulerError};
+use crate::gaps::task_gaps;
 use crate::ingest::{Blob, IngestSummary, NewChild, record_child};
 use crate::interest::{Candidate, interest_class, order_candidates};
 use crate::live::LiveEvent;
 use crate::params::{ArtifactRule, ChildDetonate, SubmissionParams};
 use crate::plan::{JobKindPlan, PlanInput, SUBMISSION_PROFILE, TaskSelection, plan_artifact};
-use crate::policy::{ArtifactFacts, ArtifactPolicy, DISCARDED, Disposition};
+use crate::policy::{ArtifactFacts, ArtifactPolicy, Disposition};
 use crate::recursion::{DYNAMIC, ParentContext, RecursionOverrides, forbidden_for_child};
 use crate::rescan::{RescanPlan, plan_rescan};
 use crate::routing::AnalyzerSpec;
+use crate::running::CancelRequest;
 use crate::submission::{ensure_sample_for_artifact, explicit_detonation, task_params};
 use crate::verdict::{recompute_sample_verdict, task_verdict};
 use crate::{CacheUse, ControlError, DescendantPolicy, OrchestratorCore, PriorityScope, Shared};
@@ -38,12 +41,37 @@ use crate::{CacheUse, ControlError, DescendantPolicy, OrchestratorCore, Priority
 const TICK: Duration = Duration::from_secs(5);
 /// Back-off before retrying a task whose state could not be loaded.
 const LOAD_RETRY: Duration = Duration::from_secs(5);
-pub(crate) const BUDGET_MESSAGE: &str = "detonation budget reached";
-pub(crate) const HANDED_TO_MEMBERS_MESSAGE: &str = "archive members are detonated instead";
+/// The user canceled one job on its own.
+const JOB_CANCELED: CancelRequest = CancelRequest {
+    cause: CancelCause::User,
+    message: "job canceled by user",
+};
 /// Artifact types of archives, whose detonation goes to their extracted members.
 const ARCHIVE_PREFIX: &str = "archive/";
-/// `canceled_by` of artifacts canceled with their task.
-const TASK_CANCELED: &str = "task_canceled";
+
+/// The cancel of an artifact's jobs with their artifact, for `cause`.
+fn with_artifact(cause: CancelCause) -> CancelRequest {
+    let message = match cause {
+        CancelCause::User => "artifact canceled by user",
+        CancelCause::TaskCanceled => "task canceled by user",
+        CancelCause::ParentCanceled => "parent artifact canceled",
+        CancelCause::TaskDeadline => "task deadline reached",
+        CancelCause::ArtifactDeadline => "artifact deadline reached (max_artifact_time_secs)",
+    };
+    CancelRequest { cause, message }
+}
+
+/// Message of a job skipped for `reason`, when there is no detail to give.
+pub(crate) fn skip_message(reason: SkipReason) -> &'static str {
+    match reason {
+        SkipReason::DroppedByPlugin => "a plugin asked to stop the analysis",
+        SkipReason::MembersDetonated => "archive members are detonated instead",
+        SkipReason::DetonationBudget => "detonation budget reached",
+        SkipReason::NotEnoughTime => "not enough task time left to detonate",
+        SkipReason::TaskIncomplete => "skipped: task did not complete",
+        SkipReason::NoIndicators => "skipped: no matching indicators",
+    }
+}
 
 pub(crate) enum ActorEvent {
     JobFinished(JobFinished),
@@ -62,32 +90,12 @@ pub(crate) enum JobOutcome {
     /// report was invalid or the sample could not be launched.
     Completed(IngestSummary),
     Failed {
-        class: ErrorClass,
+        code: ErrorCode,
         message: String,
     },
     Canceled,
-    /// Closed without running: there was nothing to run on.
+    /// Closed without running.
     Skipped,
-}
-
-/// `job_error_class`, ordered by severity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum ErrorClass {
-    Nonrecoverable,
-    Recoverable,
-    Timeout,
-    MachineLost,
-}
-
-impl ErrorClass {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Nonrecoverable => "nonrecoverable",
-            Self::Recoverable => "recoverable",
-            Self::Timeout => "timeout",
-            Self::MachineLost => "machine_lost",
-        }
-    }
 }
 
 pub(crate) enum ControlCmd {
@@ -265,7 +273,7 @@ impl TaskActor {
         actor.user_canceled = actor
             .artifacts
             .values()
-            .any(|a| a.canceled_by.as_deref() == Some(TASK_CANCELED));
+            .any(|a| a.canceled_by == Some(CancelCause::TaskCanceled));
         Ok(Some(actor))
     }
 
@@ -373,18 +381,22 @@ impl TaskActor {
         self.admissions.extend(waiting);
         // Startup recovery requeues jobs left running by a stopped daemon,
         // including those of artifacts canceled meanwhile.
-        let stale: Vec<i64> = self
-            .jobs
-            .values()
-            .filter(|j| !j.is_terminal())
-            .filter(|j| {
-                self.artifacts
-                    .get(&j.artifact_id)
-                    .is_some_and(|a| a.state == "canceled")
-            })
-            .map(|j| j.id)
-            .collect();
-        self.cancel_jobs(&stale).await?;
+        let mut stale: BTreeMap<CancelCause, Vec<i64>> = BTreeMap::new();
+        for j in self.jobs.values().filter(|j| !j.is_terminal()) {
+            let Some(a) = self
+                .artifacts
+                .get(&j.artifact_id)
+                .filter(|a| a.state == "canceled")
+            else {
+                continue;
+            };
+            // Rows from before causes were recorded have none.
+            let cause = a.canceled_by.unwrap_or(CancelCause::User);
+            stale.entry(cause).or_default().push(j.id);
+        }
+        for (cause, ids) in stale {
+            self.cancel_jobs(&ids, with_artifact(cause)).await?;
+        }
         self.progress_all().await
     }
 
@@ -473,15 +485,15 @@ impl TaskActor {
         &mut self,
         id: i64,
         state: &str,
-        drop_reason: Option<&str>,
-        canceled_by: Option<&str>,
+        drop_reason: Option<DropReason>,
+        canceled_by: Option<CancelCause>,
     ) -> Result<()> {
         artifacts::update_artifact_state(&self.shared.core.db, id, state, drop_reason, canceled_by)
             .await?;
         if let Some(a) = self.artifacts.get_mut(&id) {
             a.state = state.to_string();
-            a.drop_reason = drop_reason.map(str::to_string);
-            a.canceled_by = canceled_by.map(str::to_string);
+            a.drop_reason = drop_reason;
+            a.canceled_by = canceled_by;
         }
         self.publish_artifact(id);
         Ok(())
@@ -513,10 +525,16 @@ impl TaskActor {
         Ok(())
     }
 
-    async fn skip_job(&mut self, id: i64, message: &str) -> Result<()> {
-        jobs::set_job_state(&self.shared.core.db, id, "skipped", None, Some(message)).await?;
+    /// Close a job without running it; `detail` replaces the reason's usual
+    /// message.
+    async fn skip_job(&mut self, id: i64, reason: SkipReason, detail: Option<&str>) -> Result<()> {
+        let end = JobEnd::Skipped(reason);
+        let message = detail.unwrap_or_else(|| skip_message(reason));
+        jobs::end_job(&self.shared.core.db, id, end, Some(message)).await?;
         if let Some(j) = self.jobs.get_mut(&id) {
-            j.state = "skipped".to_string();
+            j.state = end.state().to_string();
+            j.error_code = None;
+            j.skip_reason = Some(reason);
             j.error_message = Some(message.to_string());
         }
         self.publish_job(id);
@@ -747,7 +765,7 @@ impl TaskActor {
                 .all(|p| self.artifacts.get(p).is_some_and(|a| a.state == "canceled"))
         {
             return self
-                .set_artifact_state(id, "canceled", None, Some("parent_canceled"))
+                .set_artifact_state(id, "canceled", None, Some(CancelCause::ParentCanceled))
                 .await;
         }
         let analysed = self.artifacts.values().filter(|a| a.analyze).count();
@@ -765,7 +783,7 @@ impl TaskActor {
                 artifacts::set_artifact_admission_dropped(&self.shared.core.db, id, reason).await?;
                 if let Some(a) = self.artifacts.get_mut(&id) {
                     a.state = "dropped".to_string();
-                    a.drop_reason = Some(reason.to_string());
+                    a.drop_reason = Some(reason);
                 }
                 self.publish_artifact(id);
                 Ok(())
@@ -852,17 +870,26 @@ impl TaskActor {
         Ok(())
     }
 
+    /// The job whose complete result is cached under `key`, other than `job`.
+    async fn cached_source(&self, job: &Job, key: &str) -> Result<Option<Job>> {
+        let db = &self.shared.core.db;
+        let Some((source_id, _empty)) = result_cache::lookup(db, key).await? else {
+            return Ok(None);
+        };
+        if source_id == job.id {
+            return Ok(None);
+        }
+        // A rescan of the source may have replaced the run that was cached.
+        Ok(jobs::fetch_job(db, source_id)
+            .await?
+            .filter(|source| source.state == "completed" && source.gaps.is_empty()))
+    }
+
     /// Replay a cached host job. `Ok(false)` when there is no usable entry.
     async fn try_replay(&mut self, job: &Job, key: &str) -> Result<bool> {
         let core = Arc::clone(&self.shared.core);
         let db = &core.db;
-        let Some((source_id, _empty)) = result_cache::lookup(db, key).await? else {
-            return Ok(false);
-        };
-        if source_id == job.id {
-            return Ok(false);
-        }
-        let Some(source) = jobs::fetch_job(db, source_id).await? else {
+        let Some(source) = self.cached_source(job, key).await? else {
             return Ok(false);
         };
         let report = plugin_reports::fetch_plugin_report(db, source.artifact_id, &source.analyzer)
@@ -915,12 +942,12 @@ impl TaskActor {
                     // A blobless source child was over its task's budget;
                     // `replay_new_bytes` refuses those, so this stays exact.
                     blob: if discard {
-                        Blob::Missing(DISCARDED)
+                        Blob::Missing(DropReason::Discarded)
                     } else {
                         child
                             .storage_path
                             .as_deref()
-                            .map_or(Blob::Missing("max_total_bytes"), Blob::Stored)
+                            .map_or(Blob::Missing(DropReason::MaxTotalBytes), Blob::Stored)
                     },
                     artifact_type: &child.artifact_type,
                     mime: &child.mime,
@@ -1046,7 +1073,8 @@ impl TaskActor {
             {
                 let message = format!("skipped: dropped by {}", dropper.analyzer);
                 for j in open.iter().filter(|j| j.state == "blocked") {
-                    self.skip_job(j.id, &message).await?;
+                    self.skip_job(j.id, SkipReason::DroppedByPlugin, Some(&message))
+                        .await?;
                 }
                 continue;
             }
@@ -1054,7 +1082,8 @@ impl TaskActor {
             if current == Stage::Dynamic {
                 if self.handed_to_members(id) {
                     for j in &stage_jobs {
-                        self.skip_job(j.id, HANDED_TO_MEMBERS_MESSAGE).await?;
+                        self.skip_job(j.id, SkipReason::MembersDetonated, None)
+                            .await?;
                     }
                     continue;
                 }
@@ -1071,7 +1100,8 @@ impl TaskActor {
                         self.detonations_used += 1;
                         released = true;
                     } else {
-                        self.skip_job(j.id, BUDGET_MESSAGE).await?;
+                        self.skip_job(j.id, SkipReason::DetonationBudget, None)
+                            .await?;
                     }
                 }
                 if released {
@@ -1299,7 +1329,8 @@ impl TaskActor {
                         self.release(&[job_id], JobKindPlan::Detonation).await?;
                         self.detonations_used += 1;
                     } else {
-                        self.skip_job(job_id, BUDGET_MESSAGE).await?;
+                        self.skip_job(job_id, SkipReason::DetonationBudget, None)
+                            .await?;
                     }
                 }
                 self.dirty.insert(c.artifact_id);
@@ -1373,8 +1404,8 @@ impl TaskActor {
                 )
                 .await?;
             }
-            JobOutcome::Failed { class, message } => {
-                debug!(task_id = self.task.id, job_id = f.job_id, class = class.as_str(), %message, "job failed");
+            JobOutcome::Failed { code, message } => {
+                debug!(task_id = self.task.id, job_id = f.job_id, %code, %message, "job failed");
                 self.dirty.insert(artifact_id);
             }
             JobOutcome::Canceled | JobOutcome::Skipped => {
@@ -1392,7 +1423,7 @@ impl TaskActor {
                 "task deadline reached, canceling remaining work"
             );
             self.deadline_hit = true;
-            self.cancel_all("task_deadline").await?;
+            self.cancel_all(CancelCause::TaskDeadline).await?;
         }
         let expired: Vec<i64> = self
             .artifacts
@@ -1406,7 +1437,7 @@ impl TaskActor {
                 artifact_id = id,
                 "artifact deadline reached"
             );
-            self.cancel_artifact(id, DescendantPolicy::Keep, "artifact_deadline")
+            self.cancel_artifact(id, DescendantPolicy::Keep, CancelCause::ArtifactDeadline)
                 .await?;
         }
 
@@ -1432,7 +1463,9 @@ impl TaskActor {
         match cmd {
             ControlCmd::CancelTask => {
                 self.user_canceled = true;
-                self.cancel_all(TASK_CANCELED).await.map_err(internal)
+                self.cancel_all(CancelCause::TaskCanceled)
+                    .await
+                    .map_err(internal)
             }
             ControlCmd::CancelArtifact {
                 artifact_id,
@@ -1445,7 +1478,7 @@ impl TaskActor {
                 if !is_open_state(&art.state) {
                     return Err(ControlError::Conflict("artifact already finished".into()));
                 }
-                self.cancel_artifact(artifact_id, descendants, "user")
+                self.cancel_artifact(artifact_id, descendants, CancelCause::User)
                     .await
                     .map_err(internal)
             }
@@ -1470,8 +1503,13 @@ impl TaskActor {
     /// Jobs are canceled before the artifact is closed: a closed artifact is
     /// never progressed again, so a failure in between must leave it open
     /// for the retry (recovery or the next deadline sweep).
-    async fn cancel_artifact(&mut self, id: i64, policy: DescendantPolicy, by: &str) -> Result<()> {
-        let mut stack = vec![(id, by.to_string())];
+    async fn cancel_artifact(
+        &mut self,
+        id: i64,
+        policy: DescendantPolicy,
+        by: CancelCause,
+    ) -> Result<()> {
+        let mut stack = vec![(id, by)];
         while let Some((id, by)) = stack.pop() {
             let Some(art) = self.artifacts.get(&id) else {
                 continue;
@@ -1479,14 +1517,14 @@ impl TaskActor {
             if !(is_open_state(&art.state) || awaiting_admission(art)) {
                 continue;
             }
-            let drop_reason = art.drop_reason.clone();
+            let drop_reason = art.drop_reason;
             let open: Vec<i64> = self
                 .jobs_of(id)
                 .filter(|j| !j.is_terminal())
                 .map(|j| j.id)
                 .collect();
-            self.cancel_jobs(&open).await?;
-            self.set_artifact_state(id, "canceled", drop_reason.as_deref(), Some(&by))
+            self.cancel_jobs(&open, with_artifact(by)).await?;
+            self.set_artifact_state(id, "canceled", drop_reason, Some(by))
                 .await?;
             self.candidates.retain(|(c, _)| *c != id);
 
@@ -1497,7 +1535,7 @@ impl TaskActor {
                         .iter()
                         .all(|p| self.artifacts.get(p).is_some_and(|a| a.state == "canceled"));
                     if all_parents_canceled {
-                        stack.push((child, "parent_canceled".to_string()));
+                        stack.push((child, CancelCause::ParentCanceled));
                     }
                 }
             }
@@ -1506,26 +1544,32 @@ impl TaskActor {
     }
 
     /// Cancel unstarted jobs directly; running ones through their tokens
-    /// (their executors report `Canceled`).
-    async fn cancel_jobs(&mut self, ids: &[i64]) -> Result<()> {
+    /// (their executors report `Canceled`). Either way the job records the
+    /// cause and message of `request`.
+    async fn cancel_jobs(&mut self, ids: &[i64], request: CancelRequest) -> Result<()> {
         if ids.is_empty() {
             return Ok(());
         }
-        let canceled = jobs::cancel_unstarted_jobs(&self.shared.core.db, ids).await?;
+        let CancelRequest { cause, message } = request;
+        let canceled =
+            jobs::cancel_unstarted_jobs(&self.shared.core.db, ids, cause, message).await?;
         for id in ids {
             if canceled.contains(id) {
                 if let Some(j) = self.jobs.get_mut(id) {
                     j.state = "canceled".to_string();
+                    j.canceled_by = Some(cause);
+                    j.error_code = None;
+                    j.error_message = Some(message.to_string());
                 }
                 self.publish_job(*id);
             } else {
-                self.shared.running.cancel(*id);
+                self.shared.running.cancel(*id, request);
             }
         }
         Ok(())
     }
 
-    async fn cancel_all(&mut self, by: &str) -> Result<()> {
+    async fn cancel_all(&mut self, by: CancelCause) -> Result<()> {
         let root = self.artifacts.values().find(|a| a.depth == 0).map(|a| a.id);
         if let Some(root) = root {
             self.cancel_artifact(root, DescendantPolicy::Cancel, by)
@@ -1548,7 +1592,7 @@ impl TaskActor {
             .filter(|j| is_final(j) && !j.is_terminal())
             .map(|j| j.id)
             .collect();
-        self.cancel_jobs(&finals).await
+        self.cancel_jobs(&finals, with_artifact(by)).await
     }
 
     async fn cancel_job(&mut self, job_id: i64) -> Result<(), ControlError> {
@@ -1560,7 +1604,9 @@ impl TaskActor {
             return Err(ControlError::Conflict("job already finished".into()));
         }
         let artifact_id = job.artifact_id;
-        self.cancel_jobs(&[job_id]).await.map_err(internal)?;
+        self.cancel_jobs(&[job_id], JOB_CANCELED)
+            .await
+            .map_err(internal)?;
         self.dirty.insert(artifact_id);
         Ok(())
     }
@@ -1718,16 +1764,9 @@ impl TaskActor {
             .filter(|j| !is_final(j) && j.state == "failed")
             .count();
         let artifact_count = self.artifacts.values().filter(|a| a.analyze).count();
-        // An artifact a rule discarded was the submitter's choice, not a
-        // limit: it does not make the task partial.
-        let partial = self.deadline_hit
-            || self.artifacts.values().any(|a| {
-                a.state == "canceled"
-                    || (a.state == "dropped" && a.drop_reason.as_deref() != Some(DISCARDED))
-            })
-            || self.jobs.values().any(|j| {
-                j.state == "skipped" && j.error_message.as_deref() == Some(BUDGET_MESSAGE)
-            });
+        // What the task deadline cut off is there as canceled artifacts. When
+        // it only stopped task connectors, nothing is missing.
+        let partial = !task_gaps(self.artifacts.values(), self.jobs.values()).is_empty();
         let reports =
             plugin_reports::fetch_plugin_reports_for_task(&self.shared.core.db, task_id).await?;
         let verdict = task_verdict(&reports);
@@ -1838,7 +1877,7 @@ impl TaskActor {
             self.release(&blocked, JobKindPlan::Host).await
         } else {
             for id in blocked {
-                self.skip_job(id, "skipped: task did not complete").await?;
+                self.skip_job(id, SkipReason::TaskIncomplete, None).await?;
             }
             Ok(())
         }

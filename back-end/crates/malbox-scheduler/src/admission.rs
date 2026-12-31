@@ -1,5 +1,7 @@
 //! Whether an artifact a plugin asked to analyse is admitted.
 
+use malbox_database::outcome::DropReason;
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AdmissionInput {
     pub(crate) size_bytes: i64,
@@ -13,23 +15,20 @@ pub(crate) struct AdmissionInput {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Admission {
-    Analyse {
-        depth: i32,
-    },
-    /// A drop reason from the shared literals.
-    Drop(&'static str),
+    Analyse { depth: i32 },
+    Drop(DropReason),
 }
 
 pub(crate) fn admit(a: &AdmissionInput) -> Admission {
     let size = u64::try_from(a.size_bytes).unwrap_or(0);
     if !a.ignore_size && size > a.max_file_size {
-        return Admission::Drop("too_large");
+        return Admission::Drop(DropReason::TooLarge);
     }
     if a.parent_depth + 1 >= a.max_depth {
-        return Admission::Drop("max_depth");
+        return Admission::Drop(DropReason::MaxDepth);
     }
     if a.analysed_count >= a.max_artifacts {
-        return Admission::Drop("max_artifacts");
+        return Admission::Drop(DropReason::MaxArtifacts);
     }
     Admission::Analyse {
         depth: a.parent_depth + 1,
@@ -63,7 +62,7 @@ mod tests {
             size_bytes: 101,
             ..input()
         };
-        assert_eq!(admit(&a), Admission::Drop("too_large"));
+        assert_eq!(admit(&a), Admission::Drop(DropReason::TooLarge));
     }
 
     #[test]
@@ -82,7 +81,7 @@ mod tests {
             parent_depth: 5,
             ..input()
         };
-        assert_eq!(admit(&a), Admission::Drop("max_depth"));
+        assert_eq!(admit(&a), Admission::Drop(DropReason::MaxDepth));
     }
 
     #[test]
@@ -93,7 +92,7 @@ mod tests {
             max_depth: 2,
             ..input()
         };
-        assert_eq!(admit(&at_limit), Admission::Drop("max_depth"));
+        assert_eq!(admit(&at_limit), Admission::Drop(DropReason::MaxDepth));
         let below = AdmissionInput {
             parent_depth: 0,
             max_depth: 2,
@@ -108,6 +107,6 @@ mod tests {
             analysed_count: 500,
             ..input()
         };
-        assert_eq!(admit(&a), Admission::Drop("max_artifacts"));
+        assert_eq!(admit(&a), Admission::Drop(DropReason::MaxArtifacts));
     }
 }

@@ -8,6 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use malbox_auth::Permission;
+use malbox_database::outcome::{CancelCause, DetonationEnd, DropReason, JobGap};
 use malbox_database::repositories::{
     artifacts::{
         ArtifactEdge, TaskArtifact, fetch_artifact, fetch_task_artifacts, fetch_task_edges,
@@ -18,6 +19,7 @@ use malbox_database::repositories::{
     plugin_reports::{DbClassification, fetch_plugin_reports_for_task},
     tasks::Task,
 };
+use malbox_scheduler::gaps::{TaskGap, task_gaps};
 use malbox_scheduler::{
     CacheUse, DescendantPolicy, JobProgress, PriorityScope, ensure_sample_for_artifact,
     package::sanitize_file_name,
@@ -37,6 +39,7 @@ use super::create::{
 };
 use crate::http::auth::principal::Principal;
 use crate::http::auth::routes::{Access, Routes};
+use crate::http::gaps::{JobGapSchema, JobOutcome, TaskGapSchema};
 use crate::http::{Result, error::Error};
 
 pub(crate) fn routes() -> Routes {
@@ -111,18 +114,16 @@ struct ArtifactDto {
     mime: String,
     /// Analysis state: `stored`, `dropped`, `pending`, `running`, `done` or `canceled`.
     state: String,
-    /// Which limit prevented analysis (`too_large`, `max_depth`,
-    /// `max_artifacts` or `max_total_bytes`), or `discarded` (blob not stored
-    /// because an artifact rule discards it); `null` when no limit applied.
-    drop_reason: Option<String>,
+    /// Which limit prevented analysis, or `discarded` (blob not stored because
+    /// an artifact rule discards it); `null` when no limit applied.
+    drop_reason: Option<DropReason>,
     /// Index of the task's `params.artifact_rules` entry that decided this
     /// artifact; null when no rule matched.
     artifact_rule: Option<i16>,
     /// Scheduling priority of the artifact's jobs; higher runs first.
     priority: i64,
-    /// What canceled the artifact (`user`, `parent_canceled`, `task_canceled`,
-    /// `task_deadline` or `artifact_deadline`); `null` unless it was canceled.
-    canceled_by: Option<String>,
+    /// What canceled the artifact; `null` unless it was canceled.
+    canceled_by: Option<CancelCause>,
     /// Task most recently created by promoting this artifact; `null` if it was
     /// never promoted.
     promoted_task_id: Option<i32>,
@@ -202,11 +203,16 @@ struct JobDto {
     max_attempts: i16,
     /// Times the job was reset by a rescan.
     reruns: i16,
-    /// Failure category of the last attempt: `recoverable`,
-    /// `nonrecoverable`, `timeout` or `machine_lost`.
-    error_class: Option<String>,
-    /// Failure message of the last attempt.
-    error_message: Option<String>,
+    #[serde(flatten)]
+    outcome: JobOutcome,
+    /// What the results of this completed job are missing; empty when nothing
+    /// is.
+    #[schema(value_type = Vec<JobGapSchema>)]
+    gaps: Vec<JobGap>,
+    /// How a detonation's observation of the sample ended; `null` for host
+    /// jobs and before the observation ended. A sample still running at the
+    /// end is not a gap.
+    detonation_end: Option<DetonationEnd>,
     /// Job whose cached result this job reused.
     cached_from_job_id: Option<i64>,
     /// Machine assigned to a detonation job.
@@ -264,8 +270,14 @@ impl JobDto {
             attempts: j.attempts,
             max_attempts: j.max_attempts,
             reruns: j.reruns,
-            error_class: j.error_class,
-            error_message: j.error_message,
+            outcome: JobOutcome {
+                error_code: j.error_code,
+                skip_reason: j.skip_reason,
+                canceled_by: j.canceled_by,
+                error_message: j.error_message,
+            },
+            gaps: j.gaps.0,
+            detonation_end: j.detonation_end.map(|end| end.0),
             cached_from_job_id: j.cached_from_job_id,
             machine_id: j.machine_id,
             started_on: rfc3339(j.started_on),
@@ -307,6 +319,10 @@ struct TreeResponse {
     edges: Vec<EdgeDto>,
     /// Every job of the task, oldest first.
     jobs: Vec<JobDto>,
+    /// What the task's results are missing; empty when the analysis is
+    /// complete.
+    #[schema(value_type = Vec<TaskGapSchema>)]
+    gaps: Vec<TaskGap>,
 }
 
 // ---------------------------------------------------------------------------
@@ -359,7 +375,8 @@ fn content_url(task_id: i32, a: &TaskArtifact) -> Option<String> {
 /// Get a task's artifact tree
 ///
 /// Returns every artifact of the task, the parent-to-child links between
-/// them, and every job, with the live progress of running jobs. Fetch it when
+/// them, every job, with the live progress of running jobs, and in `gaps` what
+/// the results are missing. Fetch it when
 /// you start following a task's events, and again after a `resync` event.
 #[utoipa::path(
     get,
@@ -412,6 +429,7 @@ async fn get_tree(
         }
     }
 
+    let gaps = task_gaps(&artifacts, &jobs);
     let root_artifact_id = artifacts.iter().find(|a| a.depth == 0).map(|a| a.id);
     let artifact_dtos = artifacts
         .iter()
@@ -433,10 +451,10 @@ async fn get_tree(
                 artifact_type: a.artifact_type.clone(),
                 mime: a.mime.clone(),
                 state: a.state.clone(),
-                drop_reason: a.drop_reason.clone(),
+                drop_reason: a.drop_reason,
                 artifact_rule: a.artifact_rule,
                 priority: a.priority,
-                canceled_by: a.canceled_by.clone(),
+                canceled_by: a.canceled_by,
                 promoted_task_id: a.promoted_task_id,
                 name,
                 relation,
@@ -453,6 +471,7 @@ async fn get_tree(
         artifacts: artifact_dtos,
         edges: edges.into_iter().map(EdgeDto::from).collect(),
         jobs: job_dtos(&state, task_id, jobs, &log_counts),
+        gaps,
     }))
 }
 
@@ -1083,4 +1102,57 @@ async fn promote_artifact(
         .map_err(|e| Error::Internal(e.to_string()))?;
 
     Ok(created_response(&new_task, &root, sample))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::report_service::tests::make_job;
+    use malbox_database::outcome::{ErrorCode, SkipReason, StopReason};
+    use malbox_plugin_core::report::{Gap, GapCode};
+    use serde_json::{Value, json};
+
+    fn wire(job: Job) -> Value {
+        serde_json::to_value(JobDto::new(job, &mut HashMap::new(), 0)).unwrap()
+    }
+
+    #[test]
+    fn jobs_carry_their_codes_gaps_and_end() {
+        let mut detonation = make_job(1, 1, 1, "detonation", "win10");
+        detonation.gaps.0 = vec![JobGap {
+            plugin: "sysmon".into(),
+            gap: Gap::new(GapCode::EventsLost, "3 events were lost").count(3),
+        }];
+        detonation.detonation_end = Some(sqlx::types::Json(DetonationEnd {
+            reason: StopReason::Timeout,
+            observed_secs: 300,
+            window_secs: 300,
+            sample_running: Some(true),
+        }));
+        let job = wire(detonation);
+        assert_eq!(
+            job["gaps"],
+            json!([{"plugin": "sysmon", "code": "events_lost",
+                    "message": "3 events were lost", "count": 3}])
+        );
+        assert_eq!(
+            job["detonation_end"],
+            json!({"reason": "timeout", "observed_secs": 300, "window_secs": 300,
+                   "sample_running": true})
+        );
+        assert_eq!(job["error_code"], Value::Null);
+
+        let mut ended = make_job(2, 1, 1, "host", "yara");
+        ended.error_code = Some(ErrorCode::PluginCrashed);
+        ended.skip_reason = Some(SkipReason::NotEnoughTime);
+        ended.canceled_by = Some(CancelCause::TaskDeadline);
+        ended.error_message = Some("m".into());
+        let job = wire(ended);
+        assert_eq!(job["error_code"], "plugin_crashed");
+        assert_eq!(job["skip_reason"], "not_enough_time");
+        assert_eq!(job["canceled_by"], "task_deadline");
+        assert_eq!(job["error_message"], "m");
+        assert_eq!(job["gaps"], json!([]));
+        assert_eq!(job["detonation_end"], Value::Null);
+    }
 }

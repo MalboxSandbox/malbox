@@ -8,6 +8,7 @@ edition = "2024"
 [dependencies]
 utoipa.workspace = true
 malbox-config = { workspace = true }
+malbox-plugin-core = { workspace = true, features = ["report"] }
 serde_json.workspace = true
 thiserror.workspace = true
 serde = { workspace = true }

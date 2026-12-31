@@ -2275,7 +2275,7 @@
           "tasks"
         ],
         "summary": "Get a task",
-        "description": "Returns one task with its submitted sample and root artifact id.",
+        "description": "Returns one task with its submitted sample, its root artifact id, and in\n`gaps` what its results are missing. An incomplete analysis has `partial`\nset and at least one gap.",
         "operationId": "get_task",
         "parameters": [
           {
@@ -2586,7 +2586,7 @@
           "artifacts"
         ],
         "summary": "Get a task's artifact tree",
-        "description": "Returns every artifact of the task, the parent-to-child links between\nthem, and every job, with the live progress of running jobs. Fetch it when\nyou start following a task's events, and again after a `resync` event.",
+        "description": "Returns every artifact of the task, the parent-to-child links between\nthem, every job, with the live progress of running jobs, and in `gaps` what\nthe results are missing. Fetch it when\nyou start following a task's events, and again after a `resync` event.",
         "operationId": "get_artifact_tree",
         "parameters": [
           {
@@ -3947,7 +3947,7 @@
           "reports"
         ],
         "summary": "Get a plugin's task report",
-        "description": "Returns one plugin's full report, with sections, on one artifact of the\ntask, and the stored output artifacts the plugin emitted there. Without\n`artifact_id`, the artifact is the task's root artifact (the submitted\nsample).\n\nWhen the plugin's stored report is missing or invalid, or the plugin has\nnot reported yet, Malbox builds a report from its output artifacts and\nsets `synthesized`. `report` is `null` and `failed` is `true` when the\nplugin failed without a report.\n\nUse `sections` to load only some top-level sections of a large report,\nfor example a section that `GET /v1/tasks/{id}/report?include=outline`\nleft blocks out of.\n\nYou need to see the task: it is yours, its visibility is `instance`, or\nyou hold `task:all`.",
+        "description": "Returns one plugin's full report, with sections, on one artifact of the\ntask, and the stored output artifacts the plugin emitted there. Without\n`artifact_id`, the artifact is the task's root artifact (the submitted\nsample).\n\nWhen the plugin's stored report is missing or invalid, or the plugin has\nnot reported yet, Malbox builds a report from its output artifacts and\nsets `synthesized`. `report` is `null` and `failed` is `true` when the\nplugin failed without a report; `error_code`, `skip_reason` or\n`canceled_by` then says why.\n\nUse `sections` to load only some top-level sections of a large report,\nfor example a section that `GET /v1/tasks/{id}/report?include=outline`\nleft blocks out of.\n\nYou need to see the task: it is yours, its visibility is `instance`, or\nyou hold `task:all`.",
         "operationId": "get_task_plugin_report",
         "parameters": [
           {
@@ -11713,11 +11713,15 @@
             "description": "Analysis state: `stored`, `dropped`, `pending`, `running`, `done` or `canceled`."
           },
           "drop_reason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Which limit prevented analysis (`too_large`, `max_depth`,\n`max_artifacts` or `max_total_bytes`), or `discarded` (blob not stored\nbecause an artifact rule discards it); `null` when no limit applied."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DropReason",
+                "description": "Which limit prevented analysis, or `discarded` (blob not stored because\nan artifact rule discards it); `null` when no limit applied."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "artifact_rule": {
             "type": [
@@ -11733,11 +11737,15 @@
             "description": "Scheduling priority of the artifact's jobs; higher runs first."
           },
           "canceled_by": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "What canceled the artifact (`user`, `parent_canceled`, `task_canceled`,\n`task_deadline` or `artifact_deadline`); `null` unless it was canceled."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CancelCause",
+                "description": "What canceled the artifact; `null` unless it was canceled."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "promoted_task_id": {
             "type": [
@@ -11820,18 +11828,26 @@
             "description": "New artifact state: `stored`, `dropped`, `pending`, `running`, `done` or `canceled`."
           },
           "drop_reason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Which limit prevented analysis (`too_large`, `max_depth`, `max_artifacts`\nor `max_total_bytes`), or `discarded` (blob not stored because an\nartifact rule discards it); `null` when no limit applied."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DropReason",
+                "description": "Which limit prevented analysis, or `discarded` (blob not stored\nbecause an artifact rule discards it); `null` when none did."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "canceled_by": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "What canceled the artifact (`user`, `parent_canceled`, `task_canceled`,\n`task_deadline` or `artifact_deadline`); `null` unless it was canceled."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CancelCause",
+                "description": "What canceled the artifact; `null` unless it was canceled."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -12066,7 +12082,8 @@
           "task_id",
           "artifacts",
           "edges",
-          "jobs"
+          "jobs",
+          "gaps"
         ],
         "properties": {
           "task_id": {
@@ -12102,6 +12119,13 @@
               "$ref": "#/components/schemas/TaskJob"
             },
             "description": "Every job of the task, oldest first."
+          },
+          "gaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskGap"
+            },
+            "description": "What the task's results are missing; empty when the analysis is\ncomplete."
           }
         }
       },
@@ -12241,6 +12265,17 @@
             "description": "What happens to the artifact's descendants. Defaults to `cancel`."
           }
         }
+      },
+      "CancelCause": {
+        "type": "string",
+        "description": "What canceled an artifact or a job.",
+        "enum": [
+          "user",
+          "task_canceled",
+          "parent_canceled",
+          "task_deadline",
+          "artifact_deadline"
+        ]
       },
       "Canceled": {
         "type": "object",
@@ -12787,6 +12822,40 @@
           "never"
         ]
       },
+      "DetonationEnd": {
+        "type": "object",
+        "description": "How a detonation's observation ended (`jobs.detonation_end`). A fact\nabout the run, not a gap: many samples never exit on their own.",
+        "required": [
+          "reason",
+          "observed_secs",
+          "window_secs"
+        ],
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/StopReason",
+            "description": "Why it ended."
+          },
+          "observed_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds the sample was observed; 0 when it never started.",
+            "minimum": 0
+          },
+          "window_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Length of the observation window, in seconds.",
+            "minimum": 0
+          },
+          "sample_running": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether a process of the sample was still running at the end; `None`\nwhen that is not known, e.g. when only programs were that the sample\nmay have had the system start."
+          }
+        }
+      },
       "DetonationOverrides": {
         "type": "object",
         "description": "Overrides of how the submitted sample, and the artifacts whose artifact\nrule has `detonate = submission`, are detonated. Other child artifacts use\ntheir type-based settings.",
@@ -12924,6 +12993,17 @@
         },
         "additionalProperties": false
       },
+      "DropReason": {
+        "type": "string",
+        "description": "Why an artifact was kept without being analysed, or not stored.",
+        "enum": [
+          "too_large",
+          "max_depth",
+          "max_artifacts",
+          "max_total_bytes",
+          "discarded"
+        ]
+      },
       "EnrichmentChange": {
         "type": "object",
         "description": "A connector whose classification of an indicator changed since the\ntask's analysis.",
@@ -13021,6 +13101,35 @@
             "description": "Human-readable reason."
           }
         }
+      },
+      "ErrorCode": {
+        "type": "string",
+        "description": "Why a job failed.",
+        "enum": [
+          "plugin_error",
+          "configuration",
+          "invalid_input",
+          "unsupported_input",
+          "tool_failed",
+          "tool_timeout",
+          "resource_limit",
+          "unavailable",
+          "timeout",
+          "plugin_crashed",
+          "plugin_not_ready",
+          "plugin_missing",
+          "plugin_incompatible",
+          "protocol_violation",
+          "invalid_report",
+          "params_changed",
+          "no_machine",
+          "no_profile",
+          "snapshot_invalid",
+          "machine_lost",
+          "launch_failed",
+          "interrupted",
+          "internal"
+        ]
       },
       "ExecutionContext": {
         "type": "string",
@@ -13125,6 +13234,25 @@
             "description": "Allowed values of an `enum` field; `null` for other types."
           }
         }
+      },
+      "GapCode": {
+        "type": "string",
+        "description": "What kind of data a completed job is missing, and why. See [gap codes](/reference/orchestration/tasks#gap-codes).",
+        "enum": [
+          "time_limit",
+          "event_limit",
+          "events_lost",
+          "file_limit",
+          "size_limit",
+          "tool_failed",
+          "stopped_early",
+          "monitor_failed",
+          "monitor_silent",
+          "plugin_failed",
+          "capture_failed",
+          "log_limit",
+          "unknown"
+        ]
       },
       "GenerationResponse": {
         "type": "object",
@@ -14754,7 +14882,8 @@
           "artifact_id",
           "plugin",
           "state",
-          "attempt"
+          "attempt",
+          "gaps"
         ],
         "properties": {
           "task_id": {
@@ -14785,12 +14914,116 @@
             "format": "int32",
             "description": "Attempts started so far."
           },
-          "error_class": {
+          "error_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ErrorCode",
+                "description": "Why the job failed or is retrying after a failure; `null` otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "skip_reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkipReason",
+                "description": "Why the job was closed without running; `null` unless it was skipped."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "canceled_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CancelCause",
+                "description": "What canceled the job; `null` unless it was canceled."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error_message": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Failure category (`recoverable`, `nonrecoverable`, `timeout` or\n`machine_lost`) when the job failed or is retrying after a failure;\n`null` otherwise."
+            "description": "Detail of the failure, skip or cancel."
+          },
+          "gaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobGap"
+            }
+          },
+          "detonation_end": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DetonationEnd",
+                "description": "How a detonation's observation ended; `null` for other jobs and\nbefore it ended."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "JobGap": {
+        "type": "object",
+        "description": "Something a completed job's results are missing.",
+        "required": [
+          "plugin",
+          "code",
+          "message"
+        ],
+        "properties": {
+          "plugin": {
+            "type": "string",
+            "description": "Plugin whose results are incomplete; for detonations, one of the\nplugins that took part."
+          },
+          "code": {
+            "$ref": "#/components/schemas/GapCode",
+            "description": "What kind of data is missing."
+          },
+          "message": {
+            "type": "string",
+            "description": "What is missing, in words.",
+            "example": "3 uploads were cut short"
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items (events, files, runs) are affected. Omitted when not\nknown.",
+            "minimum": 0
+          },
+          "setting": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The setting or plugin parameter that raises the limit. Omitted when\nnone does."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Analyzer inside a plugin that bundles several. Omitted when the gap is\nnot about one of them."
+          },
+          "section": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Report section the data is missing from. Omitted when it is not one."
           }
         }
       },
@@ -14854,6 +15087,52 @@
           "content_url": {
             "type": "string",
             "description": "Path of `GET /v1/tasks/{id}/jobs/{job_id}/logs/{log_id}/content`."
+          }
+        }
+      },
+      "JobOutcome": {
+        "type": "object",
+        "description": "Why a job did not complete; every field is `null` when it did. A job\nwaiting for a retry keeps the code and message of its last attempt.",
+        "properties": {
+          "error_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ErrorCode",
+                "description": "Why the last attempt failed; `null` when it did not fail."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "skip_reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkipReason",
+                "description": "Why the job was closed without running; `null` unless it was skipped."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "canceled_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CancelCause",
+                "description": "What canceled the job; `null` unless it was canceled."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error_message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The failure in words, or why the job was skipped or canceled. For\ndisplay: its text is not fixed, the codes are."
           }
         }
       },
@@ -16095,51 +16374,59 @@
         }
       },
       "PluginReportView": {
-        "type": "object",
-        "description": "One plugin's result within a task or sample report.",
-        "required": [
-          "plugin_name",
-          "synthesized",
-          "failed",
-          "artifacts"
-        ],
-        "properties": {
-          "plugin_name": {
-            "type": "string",
-            "description": "Plugin name.",
-            "example": "yara"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/JobOutcome",
+            "description": "Why its job ended, when `failed`. All `null` for a plugin that took\npart in a completed detonation without reporting: the task's `gaps`\nsay what happened to it."
           },
-          "report": {
-            "type": [
-              "object",
-              "null"
+          {
+            "type": "object",
+            "required": [
+              "plugin_name",
+              "synthesized",
+              "failed",
+              "artifacts"
             ],
-            "description": "The plugin's report, shaped by the `include` query parameter.\n\nWithout `include`: a summary of the stored report without its\nsections, with `schema_version`, `plugin` (`id`, `version`,\n`display_name`) and, when present, `verdict`, `indicators`, `ttps` and\n`summary`; `null` when the plugin has not reported. With\n`include=sections`: the full [report](/reference/plugins/results#reports),\nsynthesized when the stored one is missing or invalid; `null` only when\nthe plugin failed without a report. With `include=outline`: the full\nreport with only the outline blocks of each section."
-          },
-          "synthesized": {
-            "type": "boolean",
-            "description": "Whether `report` was built from the plugin's output artifacts because\nits stored report is missing or invalid or it has not reported yet.\nAlways `false` without `include`."
-          },
-          "failed": {
-            "type": "boolean",
-            "description": "Whether the plugin failed without producing a report: its job failed,\nwas canceled or skipped, or the detonation that ran it finished\nwithout its report. Always `false` on a sample report."
-          },
-          "artifacts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ArtifactLink"
-            },
-            "description": "Stored output artifacts the plugin emitted on this artifact.\nPopulated on a sample report only with `include`."
-          },
-          "source_task_id": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "The task whose report this view shows. Present on sample reports only."
+            "properties": {
+              "plugin_name": {
+                "type": "string",
+                "description": "Plugin name.",
+                "example": "yara"
+              },
+              "report": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "The plugin's report, shaped by the `include` query parameter.\n\nWithout `include`: a summary of the stored report without its\nsections, with `schema_version`, `plugin` (`id`, `version`,\n`display_name`) and, when present, `verdict`, `indicators`, `ttps` and\n`summary`; `null` when the plugin has not reported. With\n`include=sections`: the full [report](/reference/plugins/results#reports),\nsynthesized when the stored one is missing or invalid; `null` only when\nthe plugin failed without a report. With `include=outline`: the full\nreport with only the outline blocks of each section."
+              },
+              "synthesized": {
+                "type": "boolean",
+                "description": "Whether `report` was built from the plugin's output artifacts because\nits stored report is missing or invalid or it has not reported yet.\nAlways `false` without `include`."
+              },
+              "failed": {
+                "type": "boolean",
+                "description": "Whether the plugin failed without producing a report: its job failed,\nwas canceled or skipped, or the detonation that ran it finished\nwithout its report. Always `false` on a sample report."
+              },
+              "artifacts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactLink"
+                },
+                "description": "Stored output artifacts the plugin emitted on this artifact.\nPopulated on a sample report only with `include`."
+              },
+              "source_task_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "The task whose report this view shows. Present on sample reports only."
+              }
+            }
           }
-        }
+        ],
+        "description": "One plugin's result within a task or sample report."
       },
       "PluginRuntime": {
         "type": "string",
@@ -18015,49 +18302,69 @@
         }
       },
       "SinglePluginReportResponse": {
-        "type": "object",
-        "description": "One plugin's full report on one artifact.",
-        "required": [
-          "plugin_name",
-          "task_id",
-          "synthesized",
-          "failed",
-          "artifacts"
-        ],
-        "properties": {
-          "plugin_name": {
-            "type": "string",
-            "description": "Plugin name.",
-            "example": "yara"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/JobOutcome",
+            "description": "Why its latest job ended, when `failed`. All `null` for a plugin that\ntook part in a completed detonation without reporting: the task's\n`gaps` say what happened to it."
           },
-          "task_id": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The task the report belongs to: the path's task on the task endpoint,\nand on the sample endpoint the newest visible task with a report from\nthis plugin."
-          },
-          "report": {
-            "type": [
-              "object",
-              "null"
+          {
+            "type": "object",
+            "required": [
+              "plugin_name",
+              "task_id",
+              "synthesized",
+              "failed",
+              "artifacts"
             ],
-            "description": "The plugin's full [report](/reference/plugins/results#reports), with\nsections, filtered to the requested top-level sections with `sections`.\nSynthesized from the plugin's output artifacts when the stored report is\nmissing or invalid or the plugin has not reported yet. `null` when the\nplugin failed without a report."
-          },
-          "synthesized": {
-            "type": "boolean",
-            "description": "Whether `report` was built from the plugin's output artifacts."
-          },
-          "failed": {
-            "type": "boolean",
-            "description": "Whether the plugin failed without producing a report."
-          },
-          "artifacts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ArtifactLink"
-            },
-            "description": "Stored output artifacts the plugin emitted on this artifact."
+            "properties": {
+              "plugin_name": {
+                "type": "string",
+                "description": "Plugin name.",
+                "example": "yara"
+              },
+              "task_id": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The task the report belongs to: the path's task on the task endpoint,\nand on the sample endpoint the newest visible task with a report from\nthis plugin."
+              },
+              "report": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "The plugin's full [report](/reference/plugins/results#reports), with\nsections, filtered to the requested top-level sections with `sections`.\nSynthesized from the plugin's output artifacts when the stored report is\nmissing or invalid or the plugin has not reported yet. `null` when the\nplugin failed without a report."
+              },
+              "synthesized": {
+                "type": "boolean",
+                "description": "Whether `report` was built from the plugin's output artifacts."
+              },
+              "failed": {
+                "type": "boolean",
+                "description": "Whether the plugin failed without producing a report."
+              },
+              "artifacts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactLink"
+                },
+                "description": "Stored output artifacts the plugin emitted on this artifact."
+              }
+            }
           }
-        }
+        ],
+        "description": "One plugin's full report on one artifact."
+      },
+      "SkipReason": {
+        "type": "string",
+        "description": "Why a job was closed without running.",
+        "enum": [
+          "dropped_by_plugin",
+          "members_detonated",
+          "detonation_budget",
+          "not_enough_time",
+          "task_incomplete",
+          "no_indicators"
+        ]
       },
       "SnapshotWithMachine": {
         "type": "object",
@@ -18324,6 +18631,20 @@
             }
           }
         }
+      },
+      "StopReason": {
+        "type": "string",
+        "description": "Why a detonation stopped observing the sample.",
+        "enum": [
+          "timeout",
+          "sample_exited",
+          "rule",
+          "runner_ended",
+          "launch_failed",
+          "reboot_failed",
+          "canceled",
+          "failed"
+        ]
       },
       "StringList": {
         "oneOf": [
@@ -18847,7 +19168,17 @@
           },
           "partial": {
             "type": "boolean",
-            "description": "`true` when the deadline was hit, an artifact was canceled or dropped,\nor a detonation was skipped for budget, so the results are incomplete.\nSet when the task finishes."
+            "description": "Whether the results are incomplete: data was cut off, lost or never\ncollected, a job failed, or a limit or a cancel left work undone. Set\nwhen the task finishes; `gaps` says what is missing."
+          },
+          "gaps": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/TaskGap"
+            },
+            "description": "What the results are missing; empty when nothing is. Omitted in task\nlists."
           },
           "parent_task_id": {
             "type": [
@@ -18888,6 +19219,186 @@
             ]
           }
         }
+      },
+      "TaskGap": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TaskGapCause"
+          },
+          {
+            "type": "object",
+            "required": [
+              "message"
+            ],
+            "properties": {
+              "message": {
+                "type": "string",
+                "description": "What is missing, in words. For display: its text is not fixed, `kind`\nand `code` are.",
+                "example": "2 files not analysed: nested too deep"
+              },
+              "count": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "How many items are affected: jobs, artifacts, or what the gap counts.\nOmitted when not known.",
+                "minimum": 0
+              },
+              "setting": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The setting or plugin parameter that raises the limit. Omitted when\nnone does.",
+                "example": "max_depth"
+              },
+              "plugin": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Plugin whose results are missing. Omitted for artifacts."
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Analyzer inside a plugin that bundles several. Omitted when the gap is\nnot about one of them."
+              },
+              "section": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Report section the data is missing from. Omitted when it is not one."
+              },
+              "artifact_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "The artifact concerned. Omitted when there are several."
+              },
+              "job_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "The job concerned. Omitted when there are several or none."
+              }
+            }
+          }
+        ],
+        "description": "One thing missing from a task's results."
+      },
+      "TaskGapCause": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A completed job is missing data.",
+            "required": [
+              "code",
+              "kind"
+            ],
+            "properties": {
+              "code": {
+                "$ref": "#/components/schemas/GapCode",
+                "description": "A completed job is missing data."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "gap"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A job failed.",
+            "required": [
+              "code",
+              "kind"
+            ],
+            "properties": {
+              "code": {
+                "$ref": "#/components/schemas/ErrorCode",
+                "description": "A job failed."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "job_failed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A limit closed a job before it ran.",
+            "required": [
+              "code",
+              "kind"
+            ],
+            "properties": {
+              "code": {
+                "$ref": "#/components/schemas/SkipReason",
+                "description": "A limit closed a job before it ran."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "job_skipped"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A limit kept an artifact from being analysed or stored.",
+            "required": [
+              "code",
+              "kind"
+            ],
+            "properties": {
+              "code": {
+                "$ref": "#/components/schemas/DropReason",
+                "description": "A limit kept an artifact from being analysed or stored."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "artifact_dropped"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An artifact's or a job's analysis was canceled.",
+            "required": [
+              "code",
+              "kind"
+            ],
+            "properties": {
+              "code": {
+                "$ref": "#/components/schemas/CancelCause",
+                "description": "An artifact's or a job's analysis was canceled."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "canceled"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Why something is missing: `kind` names the vocabulary of `code`."
       },
       "TaskHit": {
         "type": "object",
@@ -19056,122 +19567,134 @@
         }
       },
       "TaskJob": {
-        "type": "object",
-        "description": "One plugin's work on one artifact.",
-        "required": [
-          "id",
-          "artifact_id",
-          "kind",
-          "analyzer",
-          "stage",
-          "state",
-          "attempts",
-          "max_attempts",
-          "reruns",
-          "progress",
-          "log_count"
-        ],
-        "properties": {
-          "id": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Job id."
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/JobOutcome"
           },
-          "artifact_id": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Artifact the job analyses."
-          },
-          "kind": {
-            "type": "string",
-            "description": "Where the job runs: `host` or `detonation`."
-          },
-          "analyzer": {
-            "type": "string",
-            "description": "Plugin that runs the job."
-          },
-          "stage": {
-            "type": "string",
-            "description": "Analysis stage: `filter`, `extract`, `static`, `dynamic`, `post`,\n`review` or `final` (final-stage plugins and task connectors)."
-          },
-          "state": {
-            "type": "string",
-            "description": "Job state: `blocked`, `ready`, `running`, `completed`, `failed`,\n`skipped`, `cached` or `canceled`."
-          },
-          "attempts": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Attempts started so far."
-          },
-          "max_attempts": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Attempts allowed before the job fails for good."
-          },
-          "reruns": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Times the job was reset by a rescan."
-          },
-          "error_class": {
-            "type": [
-              "string",
-              "null"
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "artifact_id",
+              "kind",
+              "analyzer",
+              "stage",
+              "state",
+              "attempts",
+              "max_attempts",
+              "reruns",
+              "gaps",
+              "progress",
+              "log_count"
             ],
-            "description": "Failure category of the last attempt: `recoverable`,\n`nonrecoverable`, `timeout` or `machine_lost`."
-          },
-          "error_message": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Failure message of the last attempt."
-          },
-          "cached_from_job_id": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "Job whose cached result this job reused."
-          },
-          "machine_id": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "Machine assigned to a detonation job."
-          },
-          "started_on": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "description": "When the current attempt started (RFC 3339)."
-          },
-          "completed_on": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "description": "When the job finished (RFC 3339)."
-          },
-          "progress": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PluginProgress"
-            },
-            "description": "Latest progress of each plugin of the running job, sorted by plugin\nname; empty when the job is not running or reported no progress."
-          },
-          "log_count": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Number of stored logs of this job."
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Job id."
+              },
+              "artifact_id": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Artifact the job analyses."
+              },
+              "kind": {
+                "type": "string",
+                "description": "Where the job runs: `host` or `detonation`."
+              },
+              "analyzer": {
+                "type": "string",
+                "description": "Plugin that runs the job."
+              },
+              "stage": {
+                "type": "string",
+                "description": "Analysis stage: `filter`, `extract`, `static`, `dynamic`, `post`,\n`review` or `final` (final-stage plugins and task connectors)."
+              },
+              "state": {
+                "type": "string",
+                "description": "Job state: `blocked`, `ready`, `running`, `completed`, `failed`,\n`skipped`, `cached` or `canceled`."
+              },
+              "attempts": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Attempts started so far."
+              },
+              "max_attempts": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Attempts allowed before the job fails for good."
+              },
+              "reruns": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Times the job was reset by a rescan."
+              },
+              "gaps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/JobGap"
+                },
+                "description": "What the results of this completed job are missing; empty when nothing\nis."
+              },
+              "detonation_end": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DetonationEnd",
+                    "description": "How a detonation's observation of the sample ended; `null` for host\njobs and before the observation ended. A sample still running at the\nend is not a gap."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "cached_from_job_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Job whose cached result this job reused."
+              },
+              "machine_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Machine assigned to a detonation job."
+              },
+              "started_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When the current attempt started (RFC 3339)."
+              },
+              "completed_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When the job finished (RFC 3339)."
+              },
+              "progress": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PluginProgress"
+                },
+                "description": "Latest progress of each plugin of the running job, sorted by plugin\nname; empty when the job is not running or reported no progress."
+              },
+              "log_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of stored logs of this job."
+              }
+            }
           }
-        }
+        ],
+        "description": "One plugin's work on one artifact."
       },
       "TaskPage": {
         "type": "object",
@@ -19371,7 +19894,7 @@
           },
           "partial": {
             "type": "boolean",
-            "description": "Whether some analysis was skipped or failed, so results are incomplete."
+            "description": "Whether the results are incomplete; `gaps` of `GET /v1/tasks/{id}` says\nwhat is missing."
           },
           "error_count": {
             "type": "integer",

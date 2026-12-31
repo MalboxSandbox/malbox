@@ -4,16 +4,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use malbox_database::outcome::ErrorCode;
 use malbox_database::repositories::artifacts::TaskArtifact;
 use malbox_database::repositories::jobs::{self, Job};
 use malbox_database::repositories::snapshots;
 use malbox_database::repositories::tasks::Task;
-use malbox_utils::blob::StorageError;
+use sqlx::types::Json;
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
 use tracing::{info, warn};
 
-use super::{ErrorClass, fail_job, finish_job, load_job_inputs};
+use super::{FinishedRun, fail_job, finish_job, load_job_inputs};
 use crate::Shared;
 use crate::companions::{self, CompanionLimits};
 use crate::jobctx::{TaskGraph, build_job_config_with};
@@ -28,7 +29,6 @@ use crate::submission::task_params;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const SCAN_LIMIT: i64 = 20;
-
 pub(crate) async fn run(
     shared: Arc<Shared>,
     runner: Arc<dyn DetonationRunner>,
@@ -65,24 +65,18 @@ pub(crate) async fn run(
             if shared.token.is_cancelled() {
                 break;
             }
-            let request = job
-                .detonation
-                .clone()
-                .and_then(|v| serde_json::from_value::<DetonationRequest>(v).ok());
-            let request = match request {
-                Some(r) if r.profile != UNMATCHED_PROFILE => r,
-                other => {
-                    let message = match other {
-                        Some(_) => "no detonation profile matches this artifact".to_string(),
-                        None => "job has no valid detonation request".to_string(),
-                    };
-                    fail_unserviceable(&shared, &job, message).await;
+            let request = match detonation_request(&job) {
+                Ok(request) => request,
+                Err((code, message)) => {
+                    fail_unstarted(&shared, &job, code, message.to_string()).await;
                     continue;
                 }
             };
             match runner.acquire(&request, job.task_id).await {
                 AcquireResult::Busy => {}
-                AcquireResult::Unserviceable(m) => fail_unserviceable(&shared, &job, m).await,
+                AcquireResult::Unserviceable(m) => {
+                    fail_unstarted(&shared, &job, ErrorCode::NoMachine, m).await;
+                }
                 AcquireResult::Acquired(lease) => {
                     match jobs::claim_job_by_id(&shared.core.db, job.id).await {
                         Ok(Some(job)) => {
@@ -123,10 +117,26 @@ pub(crate) async fn run(
     while inflight.join_next().await.is_some() {}
 }
 
+/// What `job` asks to detonate, or why it cannot be detonated.
+fn detonation_request(job: &Job) -> Result<DetonationRequest, (ErrorCode, &'static str)> {
+    let request = job
+        .detonation
+        .clone()
+        .and_then(|v| serde_json::from_value::<DetonationRequest>(v).ok())
+        .ok_or((ErrorCode::Internal, "job has no valid detonation request"))?;
+    if request.profile == UNMATCHED_PROFILE {
+        return Err((
+            ErrorCode::NoProfile,
+            "no detonation profile matches this artifact",
+        ));
+    }
+    Ok(request)
+}
+
 /// Claim the job (it may have been cancelled meanwhile) and fail it.
-async fn fail_unserviceable(shared: &Shared, job: &Job, message: String) {
+async fn fail_unstarted(shared: &Shared, job: &Job, code: ErrorCode, message: String) {
     match jobs::claim_job_by_id(&shared.core.db, job.id).await {
-        Ok(Some(job)) => fail_job(shared, &job, ErrorClass::Nonrecoverable, message).await,
+        Ok(Some(job)) => fail_job(shared, &job, code, message).await,
         Ok(None) => {}
         Err(e) => warn!(job_id = job.id, error = %e, "failed to claim detonation job"),
     }
@@ -216,7 +226,7 @@ async fn execute(
     shared: &Shared,
     runner: &dyn DetonationRunner,
     lease: Lease,
-    job: Job,
+    mut job: Job,
     request: DetonationRequest,
 ) {
     record_guest_plugins(shared, &job, &lease, &request).await;
@@ -238,21 +248,15 @@ async fn execute(
         Ok(v) => v,
         Err(e) => {
             runner.abandon(lease).await;
-            let class = match e {
-                crate::SchedulerError::Storage(
-                    StorageError::NotFound(_) | StorageError::InvalidHash(_),
-                ) => ErrorClass::Nonrecoverable,
-                _ => ErrorClass::Recoverable,
-            };
-            fail_job(shared, &job, class, e.to_string()).await;
+            fail_job(shared, &job, ErrorCode::Internal, e.to_string()).await;
             return;
         }
     };
 
     let token = shared.running.register(job.id);
-    let (result, guest_logs) = if token.is_cancelled() {
+    let (run, end) = if token.is_cancelled() {
         runner.abandon(lease).await;
-        (Err(JobRunError::Canceled), Vec::new())
+        (FinishedRun::host(Err(JobRunError::Canceled)), None)
     } else {
         let req = DetonationJobRequest {
             task: task.clone(),
@@ -266,11 +270,18 @@ async fn execute(
             progress: ProgressReporter::new(Arc::clone(&shared.live), task.id, job.id),
         };
         let run = runner.run(lease, req, token).await;
-        (run.result, run.guest_logs)
+        let finished = FinishedRun {
+            result: run.result,
+            guest_logs: run.guest_logs,
+            gaps: run.gaps,
+        };
+        (finished, run.end)
     };
     if shared.token.is_cancelled() {
         // Shutdown: leave the job running; startup recovery re-queues it.
         return;
     }
-    finish_job(shared, task, job, artifact, None, result, guest_logs).await;
+    // Stored with the job's outcome.
+    job.detonation_end = end.map(Json);
+    finish_job(shared, task, job, artifact, None, run).await;
 }

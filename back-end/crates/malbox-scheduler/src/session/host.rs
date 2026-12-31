@@ -9,6 +9,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use malbox_database::outcome::StopReason;
 use malbox_guest::launch::LaunchSpec;
 use malbox_plugin_manager::discovery::types::PluginId;
 use malbox_plugin_manager::manager::handle::SessionHandler;
@@ -698,10 +699,15 @@ impl Session<'_> {
                 Err(RebootError::Failed(e)) => {
                     let message = e.to_string();
                     self.fatal = Some(e);
-                    return (refusal("failed", message), Flow::Stop("reboot failed"));
+                    return (
+                        refusal("failed", message),
+                        Flow::Stop(StopReason::RebootFailed),
+                    );
                 }
             },
-            SessionRequest::Stop => return (SessionResponse::Ok, Flow::Stop("run_detonation")),
+            SessionRequest::Stop => {
+                return (SessionResponse::Ok, Flow::Stop(StopReason::RunnerEnded));
+            }
             _ => refusal("invalid", "unknown request"),
         };
         (response, Flow::Continue)
@@ -710,7 +716,7 @@ impl Session<'_> {
     /// Launch the package's spec for the runner and apply its rules from now
     /// on.
     async fn run_package(&mut self) -> SessionResponse {
-        if self.launched {
+        if self.launched_at.is_some() {
             return refusal("invalid", "the sample was already launched");
         }
         let launched = match self.planned_spec().await {
@@ -810,6 +816,7 @@ impl Session<'_> {
         let agent = Arc::clone(&self.agent);
         match self.agent_answer(agent.kill_process(pid)).await {
             Ok(()) => {
+                self.running_root.take_if(|root| *root == pid);
                 self.timeline.push("kill", format!("{name}: pid {pid}"));
                 SessionResponse::Ok
             }

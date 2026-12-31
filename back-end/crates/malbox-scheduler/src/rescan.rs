@@ -88,6 +88,7 @@ pub(crate) async fn check_rescan(
 #[cfg(test)]
 mod tests {
     use malbox_plugin_core::manifest::Stage;
+    use sqlx::types::Json;
     use time::OffsetDateTime;
 
     use super::*;
@@ -132,8 +133,12 @@ mod tests {
             max_attempts: 3,
             reruns: 0,
             ignore_cache: false,
-            error_class: None,
+            error_code: None,
+            skip_reason: None,
+            canceled_by: None,
             error_message: None,
+            gaps: Json(Vec::new()),
+            detonation_end: None,
             cache_key: None,
             cached_from_job_id: None,
             drop_requested: false,

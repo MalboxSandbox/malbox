@@ -151,7 +151,7 @@ async fn settle(
                 .await?;
             return Ok(());
         }
-        Err(JobRunError::Nonrecoverable(message)) => {
+        Err(JobRunError::Failed { code, message }) if !code.is_retryable() => {
             return fail_all(shared, spec, &all, &message).await;
         }
         Err(e) => {

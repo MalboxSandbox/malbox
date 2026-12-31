@@ -1,12 +1,14 @@
 //! `jobs`: one row per (artifact, analyzer).
 //!
-//! Enum columns (`kind`, `stage`, `state`, `error_class`) travel as text,
-//! using the shared literal strings.
+//! The `kind`, `stage` and `state` enum columns travel as text, using the
+//! shared literal strings; why a job ended is typed ([`crate::outcome`]).
 
 use std::fmt;
 
 use crate::error::{DatabaseError, JobError, Result};
+use crate::outcome::{CancelCause, DetonationEnd, ErrorCode, JobGap, SkipReason};
 use serde::Serialize;
+use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, FromRow, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -14,9 +16,9 @@ use uuid::Uuid;
 /// Every column of `jobs`, enum columns cast to text.
 const JOB_COLUMNS: &str = "id, task_id, artifact_id, kind::text as kind, analyzer, \
     stage::text as stage, priority, state::text as state, attempts, max_attempts, reruns, \
-    ignore_cache, error_class::text as error_class, error_message, cache_key, cached_from_job_id, \
-    drop_requested, machine_id, snapshot_id, guest_plugins, detonation, not_before, started_on, \
-    completed_on, created_on, continuation, guest_profile";
+    ignore_cache, error_code, skip_reason, canceled_by, error_message, gaps, detonation_end, \
+    cache_key, cached_from_job_id, drop_requested, machine_id, snapshot_id, guest_plugins, \
+    detonation, not_before, started_on, completed_on, created_on, continuation, guest_profile";
 
 /// Terminal job states.
 pub const TERMINAL_STATES: [&str; 5] = ["completed", "failed", "skipped", "cached", "canceled"];
@@ -48,10 +50,19 @@ pub struct Job {
     pub reruns: i16,
     /// Whether the result cache is bypassed for this job.
     pub ignore_cache: bool,
-    /// Failure category of the last attempt (`job_error_class` as text).
-    pub error_class: Option<String>,
-    /// Human-readable failure message of the last attempt.
+    /// Why the last attempt failed.
+    pub error_code: Option<ErrorCode>,
+    /// Why the job was closed without running, when `state` is `"skipped"`.
+    pub skip_reason: Option<SkipReason>,
+    /// What canceled the job, when `state` is `"canceled"`.
+    pub canceled_by: Option<CancelCause>,
+    /// Human-readable detail of the last attempt's failure, or of why the
+    /// job was skipped or canceled.
     pub error_message: Option<String>,
+    /// What the completed run is missing.
+    pub gaps: Json<Vec<JobGap>>,
+    /// How a detonation's observation ended.
+    pub detonation_end: Option<Json<DetonationEnd>>,
     /// Result-cache key computed for the job, when cacheable.
     pub cache_key: Option<String>,
     /// Job whose cached result this job reused.
@@ -204,33 +215,122 @@ pub async fn fetch_job(pool: &PgPool, id: i64) -> Result<Option<Job>> {
         .map_err(|e| fetch_err(format_args!("job {id}"), e))
 }
 
-/// Set a job's state and error fields; terminal states also stamp
-/// `completed_on`.
+/// How a job ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "matched exhaustively by malbox-scheduler"
+)]
+pub enum JobEnd {
+    /// It ran to its end.
+    Completed,
+    /// It failed for good.
+    Failed(ErrorCode),
+    /// It was closed without running.
+    Skipped(SkipReason),
+    /// It was canceled; `None` when the daemon stopped it to shut down.
+    Canceled(Option<CancelCause>),
+}
+
+impl JobEnd {
+    /// The `job_state` literal.
+    #[must_use]
+    pub fn state(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed(_) => "failed",
+            Self::Skipped(_) => "skipped",
+            Self::Canceled(_) => "canceled",
+        }
+    }
+
+    /// The failure, for a failed job.
+    #[must_use]
+    pub fn error_code(self) -> Option<ErrorCode> {
+        match self {
+            Self::Failed(code) => Some(code),
+            _ => None,
+        }
+    }
+
+    /// The skip reason, for a skipped job.
+    #[must_use]
+    pub fn skip_reason(self) -> Option<SkipReason> {
+        match self {
+            Self::Skipped(reason) => Some(reason),
+            _ => None,
+        }
+    }
+
+    /// What canceled the job, for a canceled one.
+    #[must_use]
+    pub fn canceled_by(self) -> Option<CancelCause> {
+        match self {
+            Self::Canceled(cause) => cause,
+            _ => None,
+        }
+    }
+}
+
+/// Close a job: set its terminal state with the reason and detail, and
+/// stamp `completed_on`.
 ///
 /// # Errors
 ///
 /// Returns [`JobError::UpdateFailed`] when the update fails.
-pub async fn set_job_state(
+pub async fn end_job(
     conn: impl PgExecutor<'_>,
     id: i64,
-    state: &str,
-    error_class: Option<&str>,
-    error_message: Option<&str>,
+    end: JobEnd,
+    message: Option<&str>,
 ) -> Result<()> {
     sqlx::query(
-        "update jobs set state = $2::job_state, error_class = $3::job_error_class, \
-         error_message = $4, \
-         completed_on = case when $2 = any($5) then now() else completed_on end \
-         where id = $1",
+        "update jobs set state = $2::job_state, error_code = $3, skip_reason = $4, \
+         canceled_by = $5, error_message = $6, completed_on = now() where id = $1",
     )
     .bind(id)
-    .bind(state)
-    .bind(error_class)
-    .bind(error_message)
-    .bind(&TERMINAL_STATES[..])
+    .bind(end.state())
+    .bind(end.error_code())
+    .bind(end.skip_reason())
+    .bind(end.canceled_by())
+    .bind(message)
     .execute(conn)
     .await
     .map_err(|e| update_err(format_args!("job {id}"), e))?;
+    Ok(())
+}
+
+/// Record what a run is missing, replacing what an earlier attempt recorded.
+///
+/// # Errors
+///
+/// Returns [`JobError::UpdateFailed`] when the update fails.
+pub async fn set_job_gaps(conn: impl PgExecutor<'_>, id: i64, gaps: &[JobGap]) -> Result<()> {
+    sqlx::query("update jobs set gaps = $2 where id = $1")
+        .bind(id)
+        .bind(Json(gaps))
+        .execute(conn)
+        .await
+        .map_err(|e| update_err(format_args!("job {id}"), e))?;
+    Ok(())
+}
+
+/// Record how a detonation's observation ended.
+///
+/// # Errors
+///
+/// Returns [`JobError::UpdateFailed`] when the update fails.
+pub async fn set_detonation_end(
+    conn: impl PgExecutor<'_>,
+    id: i64,
+    end: &DetonationEnd,
+) -> Result<()> {
+    sqlx::query("update jobs set detonation_end = $2 where id = $1")
+        .bind(id)
+        .bind(Json(end))
+        .execute(conn)
+        .await
+        .map_err(|e| update_err(format_args!("job {id}"), e))?;
     Ok(())
 }
 
@@ -265,7 +365,8 @@ pub async fn reset_job_for_rerun(
 ) -> Result<()> {
     sqlx::query(
         "update jobs set state = 'ready', reruns = reruns + 1, ignore_cache = $2, \
-         error_class = null, error_message = null, started_on = null, completed_on = null, \
+         error_code = null, skip_reason = null, canceled_by = null, error_message = null, \
+         gaps = '[]', detonation_end = null, started_on = null, completed_on = null, \
          drop_requested = false, continuation = null, \
          not_before = null where id = $1",
     )
@@ -295,7 +396,8 @@ pub async fn reset_job_for_rescan(
 ) -> Result<()> {
     sqlx::query(
         "update jobs set state = 'blocked', attempts = 0, ignore_cache = $2, \
-         error_class = null, error_message = null, started_on = null, completed_on = null, \
+         error_code = null, skip_reason = null, canceled_by = null, error_message = null, \
+         gaps = '[]', detonation_end = null, started_on = null, completed_on = null, \
          drop_requested = false, continuation = null, \
          not_before = null where id = $1",
     )
@@ -315,16 +417,16 @@ pub async fn reset_job_for_rescan(
 pub async fn schedule_retry(
     conn: impl PgExecutor<'_>,
     id: i64,
-    error_class: &str,
+    error_code: ErrorCode,
     error_message: &str,
     not_before: OffsetDateTime,
 ) -> Result<()> {
     sqlx::query(
-        "update jobs set state = 'ready', error_class = $2::job_error_class, error_message = $3, \
+        "update jobs set state = 'ready', error_code = $2, error_message = $3, \
          not_before = $4, started_on = null where id = $1",
     )
     .bind(id)
-    .bind(error_class)
+    .bind(error_code)
     .bind(error_message)
     .bind(not_before)
     .execute(conn)
@@ -348,7 +450,7 @@ pub async fn defer_job(
 ) -> Result<()> {
     sqlx::query(
         "update jobs set state = 'ready', attempts = greatest(attempts - 1, 0), \
-         continuation = $2, not_before = $3, started_on = null, error_class = null, \
+         continuation = $2, not_before = $3, started_on = null, error_code = null, \
          error_message = null where id = $1",
     )
     .bind(id)
@@ -363,7 +465,7 @@ pub async fn defer_job(
 /// Put a running job back in the queue because its plugin asked to be
 /// retried later: it runs again, with its continuation kept, not before
 /// `not_before`. The claim's attempt is given back, since waiting is not
-/// failing; the error is recorded as recoverable.
+/// failing; the error is recorded as [`ErrorCode::Unavailable`].
 ///
 /// # Errors
 ///
@@ -376,12 +478,12 @@ pub async fn schedule_wait(
 ) -> Result<()> {
     sqlx::query(
         "update jobs set state = 'ready', attempts = greatest(attempts - 1, 0), \
-         not_before = $3, started_on = null, \
-         error_class = 'recoverable'::job_error_class, error_message = $2 where id = $1",
+         not_before = $3, started_on = null, error_code = $4, error_message = $2 where id = $1",
     )
     .bind(id)
     .bind(error_message)
     .bind(not_before)
+    .bind(ErrorCode::Unavailable)
     .execute(conn)
     .await
     .map_err(|e| update_err(format_args!("job {id}"), e))?;
@@ -462,7 +564,8 @@ pub async fn set_job_priority_for_artifact(
 }
 
 /// Claim the highest-priority ready host job whose analyzer is not busy and
-/// whose task is below its running-job limit.
+/// whose task is below its running-job limit. Clears what an earlier attempt
+/// recorded about its run.
 ///
 /// # Errors
 ///
@@ -473,7 +576,8 @@ pub async fn claim_host_job(
     max_running_per_task: i64,
 ) -> Result<Option<Job>> {
     let sql = format!(
-        "update jobs set state = 'running', attempts = attempts + 1, started_on = now() \
+        "update jobs set state = 'running', attempts = attempts + 1, started_on = now(), \
+         gaps = '[]', detonation_end = null \
          where id = (select j.id from jobs j \
            where j.state = 'ready' and j.kind = 'host' \
              and (j.not_before is null or j.not_before <= now()) \
@@ -508,14 +612,16 @@ pub async fn fetch_ready_detonation_jobs(pool: &PgPool, limit: i64) -> Result<Ve
         .map_err(|e| fetch_err(format_args!("ready detonation jobs"), e))
 }
 
-/// Claim a specific job if it is still `ready`.
+/// Claim a specific job if it is still `ready`. Clears what an earlier
+/// attempt recorded about its run.
 ///
 /// # Errors
 ///
 /// Returns [`JobError::UpdateFailed`] when the claiming update fails.
 pub async fn claim_job_by_id(conn: impl PgExecutor<'_>, id: i64) -> Result<Option<Job>> {
     let sql = format!(
-        "update jobs set state = 'running', attempts = attempts + 1, started_on = now() \
+        "update jobs set state = 'running', attempts = attempts + 1, started_on = now(), \
+         gaps = '[]', detonation_end = null \
          where id = $1 and state = 'ready' returning {JOB_COLUMNS}"
     );
     sqlx::query_as::<_, Job>(AssertSqlSafe(sql))
@@ -533,10 +639,11 @@ pub async fn claim_job_by_id(conn: impl PgExecutor<'_>, id: i64) -> Result<Optio
 /// Returns [`JobError::UpdateFailed`] when either update fails.
 pub async fn recover_running_jobs(pool: &PgPool) -> Result<u64> {
     let failed = sqlx::query(
-        "update jobs set state = 'failed', error_class = 'recoverable', \
+        "update jobs set state = 'failed', error_code = $1, \
          error_message = 'interrupted by daemon restart', completed_on = now() \
          where state = 'running' and attempts >= max_attempts",
     )
+    .bind(ErrorCode::Interrupted)
     .execute(pool)
     .await
     .map_err(|e| update_err(format_args!("running jobs"), e))?;
@@ -565,18 +672,27 @@ pub async fn count_running_jobs(pool: &PgPool, task_id: i32) -> Result<i64> {
     .map_err(|e| fetch_err(format_args!("running jobs of task {task_id}"), e))
 }
 
-/// Cancel the given jobs that have not started. Returns the ids canceled;
-/// the others were claimed concurrently.
+/// Cancel the given jobs that have not started, recording `cause` and
+/// `message`. Returns the ids canceled; the others were claimed
+/// concurrently.
 ///
 /// # Errors
 ///
 /// Returns [`JobError::UpdateFailed`] when the update fails.
-pub async fn cancel_unstarted_jobs(conn: impl PgExecutor<'_>, ids: &[i64]) -> Result<Vec<i64>> {
+pub async fn cancel_unstarted_jobs(
+    conn: impl PgExecutor<'_>,
+    ids: &[i64],
+    cause: CancelCause,
+    message: &str,
+) -> Result<Vec<i64>> {
     sqlx::query_scalar::<_, i64>(
-        "update jobs set state = 'canceled', completed_on = now() \
+        "update jobs set state = 'canceled', canceled_by = $2, error_code = null, \
+         error_message = $3, completed_on = now() \
          where id = any($1) and state in ('blocked', 'ready') returning id",
     )
     .bind(ids)
+    .bind(cause)
+    .bind(message)
     .fetch_all(conn)
     .await
     .map_err(|e| update_err(format_args!("jobs {ids:?}"), e))

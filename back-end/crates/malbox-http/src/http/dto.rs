@@ -11,10 +11,13 @@ use malbox_database::repositories::tasks::{Task, TaskVisibility};
 use malbox_database::utc_rfc3339;
 use malbox_plugin_core::report::{Indicator, Ttp};
 use malbox_scheduler::aggregate::ReportRollup;
+use malbox_scheduler::gaps::TaskGap;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+use crate::http::Result;
+use crate::http::gaps::{JobOutcome, TaskGapSchema, fetch_task_gaps};
 use crate::http::report_service::ArtifactLink;
 
 /// A stored sample file: its size, type description and digests.
@@ -59,8 +62,8 @@ impl From<SampleEntity> for SampleDto {
 }
 
 /// An analysis task.
-// `sample` and `root_artifact_id` are attached by the handler (batch-loaded),
-// not by `From<Task>`.
+// `sample`, `root_artifact_id` and `gaps` are attached by the handler, not by
+// `From<Task>`.
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct TaskDto {
     /// Task id.
@@ -114,10 +117,15 @@ pub(crate) struct TaskDto {
     pub error_count: i32,
     /// Number of analysed artifacts. Set when the task finishes.
     pub artifact_count: i32,
-    /// `true` when the deadline was hit, an artifact was canceled or dropped,
-    /// or a detonation was skipped for budget, so the results are incomplete.
-    /// Set when the task finishes.
+    /// Whether the results are incomplete: data was cut off, lost or never
+    /// collected, a job failed, or a limit or a cancel left work undone. Set
+    /// when the task finishes; `gaps` says what is missing.
     pub partial: bool,
+    /// What the results are missing; empty when nothing is. Omitted in task
+    /// lists.
+    #[schema(value_type = Option<Vec<TaskGapSchema>>)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gaps: Option<Vec<TaskGap>>,
     /// Task this one was promoted from; `null` for a direct submission.
     pub parent_task_id: Option<i32>,
     /// The task's verdict, set when the task finishes; `null` before that or
@@ -172,6 +180,7 @@ impl From<Task> for TaskDto {
             error_count: t.error_count,
             artifact_count: t.artifact_count,
             partial: t.partial,
+            gaps: None,
             parent_task_id: t.parent_task_id,
             verdict: t.verdict_classification.map(|c| VerdictDto {
                 classification: c.label().to_string(),
@@ -305,6 +314,11 @@ pub(crate) struct PluginReportView {
     /// was canceled or skipped, or the detonation that ran it finished
     /// without its report. Always `false` on a sample report.
     pub failed: bool,
+    /// Why its job ended, when `failed`. All `null` for a plugin that took
+    /// part in a completed detonation without reporting: the task's `gaps`
+    /// say what happened to it.
+    #[serde(flatten)]
+    pub outcome: JobOutcome,
     /// Stored output artifacts the plugin emitted on this artifact.
     /// Populated on a sample report only with `include`.
     pub artifacts: Vec<ArtifactLink>,
@@ -363,15 +377,26 @@ pub(crate) struct SinglePluginReportResponse {
     pub synthesized: bool,
     /// Whether the plugin failed without producing a report.
     pub failed: bool,
+    /// Why its latest job ended, when `failed`. All `null` for a plugin that
+    /// took part in a completed detonation without reporting: the task's
+    /// `gaps` say what happened to it.
+    #[serde(flatten)]
+    pub outcome: JobOutcome,
     /// Stored output artifacts the plugin emitted on this artifact.
     pub artifacts: Vec<ArtifactLink>,
 }
 
-/// Build a `TaskDto` for a single task, attaching its sample and root artifact.
+/// Build a `TaskDto` for a single task, attaching its sample, root artifact and
+/// gaps.
 ///
 /// `task` is one the caller was already authorised to see, which is what makes
 /// its sample visible, so the sample is loaded without a visibility check.
-pub(crate) async fn attach_one_task(pool: &PgPool, task: Task) -> TaskDto {
+///
+/// # Errors
+///
+/// Returns [`Error::Internal`](crate::http::Error::Internal) when the gaps
+/// cannot be read: leaving them out would present the results as complete.
+pub(crate) async fn attach_one_task(pool: &PgPool, task: Task) -> Result<TaskDto> {
     let sample_id = task.sample_id;
     let task_id = task.id;
     let mut dto = TaskDto::from(task);
@@ -383,7 +408,8 @@ pub(crate) async fn attach_one_task(pool: &PgPool, task: Task) -> TaskDto {
     if let Ok(roots) = fetch_root_artifact_ids(pool, &[task_id]).await {
         dto.root_artifact_id = roots.get(&task_id).copied();
     }
-    dto
+    dto.gaps = Some(fetch_task_gaps(pool, task_id).await?);
+    Ok(dto)
 }
 
 #[cfg(test)]
@@ -434,5 +460,6 @@ mod tests {
         assert_eq!(json["created_on"], "2026-12-14T09:03:07.123456Z");
         assert_eq!(json["started_on"], "2026-12-14T09:03:12Z");
         assert_eq!(json["completed_on"], serde_json::Value::Null);
+        assert_eq!(json.get("gaps"), None, "lists do not compute gaps");
     }
 }

@@ -1,13 +1,17 @@
 //! Rebooting the guest inside a detonation, and joining what a guest
 //! plugin produced before and after.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::hash::Hash;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use malbox_database::outcome::ErrorCode;
 use malbox_database::repositories::machinery::MachinePlatform;
 use malbox_plugin_core::REPORT_RESULT_NAME;
-use malbox_plugin_core::report::{Report, Section, Verdict};
+use malbox_plugin_core::report::{
+    ArtifactRef, Gap, GapCode, Indicator, Report, Section, Ttp, Verdict,
+};
 use malbox_plugin_manager::manager::handle::{OutputFormat, PluginOutput};
 use serde_json::json;
 use tokio::net::TcpStream;
@@ -15,6 +19,8 @@ use tokio::time::Instant;
 
 use super::io::Run;
 use super::{GuestResult, Session, bus};
+use crate::gaps::declared_gaps;
+use crate::ingest::MAX_REPORT_GAPS;
 use crate::runner::JobRunError;
 
 /// Reboots one detonation may ask for.
@@ -90,28 +96,69 @@ fn worse(current: Option<Verdict>, other: Option<Verdict>) -> Option<Verdict> {
     }
 }
 
-/// One report for a plugin that reported once per boot, oldest first. The
+/// Add those of `items` to `merged` whose `key` is not among `known`, and
+/// their keys to `known`. How many there are is up to the sample.
+fn add_new<T, K: Eq + Hash>(
+    merged: &mut Vec<T>,
+    known: &mut HashSet<K>,
+    items: Vec<T>,
+    key: impl Fn(&T) -> K,
+) {
+    merged.extend(items.into_iter().filter(|item| known.insert(key(item))));
+}
+
+/// What one plugin reported on one boot.
+pub(crate) struct BootReport {
+    /// Number of the boot, from 1.
+    pub(crate) boot: usize,
+    /// The report as JSON.
+    pub(crate) data: Vec<u8>,
+}
+
+/// One report for a plugin that reported on several boots, oldest first. The
 /// last report is kept as it is and gains, in front of its own sections,
 /// one section per earlier report (`boot-<n>`, "Before reboot <n>") holding
 /// that report's sections with their ids prefixed `boot<n>.`. Indicators
-/// (by kind and value), TTPs (by id) and artifact references of the earlier
-/// reports are added; the verdict is the most severe one. If any report
-/// does not parse, the last one is returned unchanged.
-pub(crate) fn merge_segment_reports(mut reports: Vec<Vec<u8>>) -> Vec<u8> {
-    let Some(last) = reports.pop() else {
-        return Vec::new();
+/// (by kind and value), TTPs (by id), artifact references and gaps of the
+/// earlier reports are added; the verdict is the most severe one. Of each
+/// report's gaps, at most [`MAX_REPORT_GAPS`] are kept.
+///
+/// # Errors
+///
+/// The last report unchanged, when any of them does not parse.
+pub(crate) fn merge_segment_reports(mut reports: Vec<BootReport>) -> Result<Vec<u8>, Vec<u8>> {
+    let Some(BootReport { data: last, .. }) = reports.pop() else {
+        return Ok(Vec::new());
     };
-    let earlier: Option<Vec<Report>> = reports
+    if reports.is_empty() {
+        return Ok(last);
+    }
+    let earlier: Option<Vec<(usize, Report)>> = reports
         .iter()
-        .map(|data| serde_json::from_slice(data).ok())
+        .map(|report| Some((report.boot, serde_json::from_slice(&report.data).ok()?)))
         .collect();
     let (Some(earlier), Ok(mut merged)) = (earlier, serde_json::from_slice::<Report>(&last)) else {
-        return last;
+        return Err(last);
     };
 
+    // Its failed sources, before a gap of an earlier boot seems to name them.
+    merged.gaps = declared_gaps(&merged).take(MAX_REPORT_GAPS).collect();
+    let indicator_key = |i: &Indicator| (i.kind.clone(), i.value.clone());
+    let ttp_key = |t: &Ttp| t.id.clone();
+    let artifact_key = |a: &ArtifactRef| (a.result_name.clone(), a.kind.clone());
+    let mut indicators: HashSet<_> = merged.indicators.iter().map(indicator_key).collect();
+    let mut ttps: HashSet<_> = merged.ttps.iter().map(ttp_key).collect();
+    let mut artifacts: HashSet<_> = merged.artifacts.iter().map(artifact_key).collect();
     let mut sections = Vec::with_capacity(earlier.len() + merged.sections.len());
-    for (index, report) in earlier.into_iter().enumerate() {
-        let n = index + 1;
+    for (n, report) in earlier {
+        merged
+            .gaps
+            .extend(declared_gaps(&report).take(MAX_REPORT_GAPS).map(|mut gap| {
+                if let Some(section) = &mut gap.section {
+                    section.insert_str(0, &format!("boot{n}."));
+                }
+                gap
+            }));
         let mut children = report.sections;
         for section in &mut children {
             prefix_ids(section, &format!("boot{n}."));
@@ -126,34 +173,24 @@ pub(crate) fn merge_segment_reports(mut reports: Vec<Vec<u8>>) -> Vec<u8> {
             topic: None,
             children,
         });
-        for indicator in report.indicators {
-            let known = merged
-                .indicators
-                .iter()
-                .any(|i| i.kind == indicator.kind && i.value == indicator.value);
-            if !known {
-                merged.indicators.push(indicator);
-            }
-        }
-        for ttp in report.ttps {
-            if !merged.ttps.iter().any(|t| t.id == ttp.id) {
-                merged.ttps.push(ttp);
-            }
-        }
-        for artifact in report.artifacts {
-            let known = merged
-                .artifacts
-                .iter()
-                .any(|a| a.result_name == artifact.result_name && a.kind == artifact.kind);
-            if !known {
-                merged.artifacts.push(artifact);
-            }
-        }
+        add_new(
+            &mut merged.indicators,
+            &mut indicators,
+            report.indicators,
+            indicator_key,
+        );
+        add_new(&mut merged.ttps, &mut ttps, report.ttps, ttp_key);
+        add_new(
+            &mut merged.artifacts,
+            &mut artifacts,
+            report.artifacts,
+            artifact_key,
+        );
         merged.verdict = worse(merged.verdict.take(), report.verdict);
     }
     sections.append(&mut merged.sections);
     merged.sections = sections;
-    serde_json::to_vec(&merged).unwrap_or(last)
+    serde_json::to_vec(&merged).map_err(|_| last)
 }
 
 fn is_report(output: &PluginOutput) -> bool {
@@ -165,33 +202,55 @@ fn is_report(output: &PluginOutput) -> bool {
 
 /// One result for a guest plugin that ran once per boot, oldest first: the
 /// outputs of every successful run, with the per-boot reports merged into
-/// one. The last run decides whether the plugin failed.
-pub(crate) fn merge_segments(mut segments: Vec<GuestResult>) -> GuestResult {
+/// one. The last run decides whether the plugin failed; when it did not,
+/// the gap says which earlier results are missing.
+pub(crate) fn merge_segments(mut segments: Vec<GuestResult>) -> (GuestResult, Option<Gap>) {
     let Some(last) = segments.pop() else {
-        return Ok(Vec::new());
+        return (Ok(Vec::new()), None);
     };
-    if segments.is_empty() {
-        return last;
+    let last = match last {
+        Ok(last) if !segments.is_empty() => last,
+        only => return (only, None),
+    };
+    let mut missing = Vec::new();
+    let mut outputs = Vec::new();
+    let mut reports = Vec::new();
+    segments.push(Ok(last));
+    for (index, segment) in segments.into_iter().enumerate() {
+        let boot = index + 1;
+        match segment {
+            Ok(segment) => {
+                let (reported, others): (Vec<_>, Vec<_>) = segment.into_iter().partition(is_report);
+                outputs.extend(others);
+                // A plugin's last report replaces its earlier ones.
+                reports.extend(reported.into_iter().next_back().map(|report| BootReport {
+                    boot,
+                    data: report.data,
+                }));
+            }
+            Err(e) => missing.push(format!("it failed before reboot {boot}: {e}")),
+        }
     }
-    let last = last?;
-    let (reports, mut outputs): (Vec<PluginOutput>, Vec<PluginOutput>) = segments
-        .into_iter()
-        .filter_map(Result::ok)
-        .flatten()
-        .chain(last)
-        .partition(is_report);
-    match reports.len() {
-        0 => {}
-        1 => outputs.extend(reports),
-        _ => outputs.push(PluginOutput {
+    if !reports.is_empty() {
+        let data = merge_segment_reports(reports).unwrap_or_else(|last| {
+            missing.push("its reports from before a reboot could not be merged".to_string());
+            last
+        });
+        outputs.push(PluginOutput {
             result_name: REPORT_RESULT_NAME.to_string(),
-            data: merge_segment_reports(reports.into_iter().map(|r| r.data).collect()),
+            data,
             format: OutputFormat::Json,
             artifact: None,
             log: false,
-        }),
+        });
     }
-    Ok(outputs)
+    let gap = (!missing.is_empty()).then(|| {
+        Gap::new(
+            GapCode::PluginFailed,
+            format!("Results are missing: {}", missing.join("; ")),
+        )
+    });
+    (Ok(outputs), gap)
 }
 
 /// Why a reboot did not happen.
@@ -228,6 +287,8 @@ impl Session<'_> {
             watcher.abort();
             let _ = watcher.await;
         }
+        // The sample does not survive the reboot, unless it persisted.
+        self.running_root = None;
         let segment = self.stop_guests().await;
         self.segments.push(segment);
 
@@ -238,7 +299,7 @@ impl Session<'_> {
         .into_iter()
         .map(str::to_string)
         .collect();
-        let lost = |e: String| RebootError::Failed(JobRunError::MachineLost(e));
+        let lost = |e: String| RebootError::Failed(JobRunError::failed(ErrorCode::MachineLost, e));
         let channel = std::sync::Arc::clone(&self.channel);
         self.guest_exec(&command, None, &BTreeMap::new(), Run::Background)
             .await
@@ -258,8 +319,11 @@ impl Session<'_> {
         self.wait_guests_ready().await;
 
         let took = began.elapsed();
-        if let Some(deadline) = self.deadline.as_mut() {
-            *deadline += took;
+        for at in [&mut self.deadline, &mut self.launched_at]
+            .into_iter()
+            .flatten()
+        {
+            *at += took;
         }
         self.timeline.push(
             bus::REBOOT,
@@ -273,9 +337,7 @@ impl Session<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use malbox_plugin_core::report::{
-        Classification, Indicator, IndicatorKind, ReportBuilder, Ttp,
-    };
+    use malbox_plugin_core::report::{Classification, IndicatorKind, ReportBuilder};
     use tokio::net::TcpListener;
 
     fn report(section: &str, build: impl FnOnce(ReportBuilder) -> ReportBuilder) -> Vec<u8> {
@@ -283,6 +345,18 @@ mod tests {
             s.subsection("detail", "Detail", |d| d.markdown("text"))
         });
         serde_json::to_vec(&build(builder).build()).expect("report encodes")
+    }
+
+    /// `reports` as those of the first boots.
+    fn boots(reports: Vec<Vec<u8>>) -> Vec<BootReport> {
+        reports
+            .into_iter()
+            .enumerate()
+            .map(|(index, data)| BootReport {
+                boot: index + 1,
+                data,
+            })
+            .collect()
     }
 
     fn ids(sections: &[Section]) -> Vec<String> {
@@ -298,6 +372,7 @@ mod tests {
             b.verdict(Classification::Malicious, Some(90), None)
                 .indicator(Indicator::new(IndicatorKind::NetworkDomain, "evil.example"))
                 .ttp(Ttp::new("T1055", "Process Injection"))
+                .gap(Gap::new(GapCode::EventsLost, "lost").section("procs"))
         });
         let second = report("procs", |b| {
             b.indicator(Indicator::new(IndicatorKind::NetworkDomain, "evil.example"))
@@ -311,9 +386,14 @@ mod tests {
                 ))
                 .ttp(Ttp::new("T1055", "Process Injection"))
         });
-        let merged: Report =
-            serde_json::from_slice(&merge_segment_reports(vec![first, second, last]))
-                .expect("merged report parses");
+        let merged: Report = serde_json::from_slice(
+            &merge_segment_reports(boots(vec![first, second, last])).expect("ok"),
+        )
+        .expect("merged report parses");
+        assert_eq!(
+            merged.gaps,
+            [Gap::new(GapCode::EventsLost, "lost").section("boot1.procs")]
+        );
 
         assert_eq!(
             ids(&merged.sections),
@@ -338,17 +418,56 @@ mod tests {
     }
 
     #[test]
+    fn large_reports_merge_in_linear_time() {
+        // Comparing every item with every other would take minutes.
+        const LEN: usize = 100_000;
+        let large = |ids: std::ops::Range<usize>| {
+            let mut report = ReportBuilder::new("mon", "1.0.0").build();
+            for n in ids {
+                let value = format!("{n}.example");
+                report
+                    .indicators
+                    .push(Indicator::new(IndicatorKind::NetworkDomain, value.clone()));
+                report.ttps.push(Ttp::new(value.clone(), "T"));
+                report.artifacts.push(ArtifactRef {
+                    result_name: value,
+                    kind: "file".into(),
+                    description: None,
+                });
+            }
+            serde_json::to_vec(&report).expect("report encodes")
+        };
+        // Half of the first report is in the last one too.
+        let reports = boots(vec![large(0..LEN), large(LEN / 2..LEN * 3 / 2)]);
+        let merged: Report =
+            serde_json::from_slice(&merge_segment_reports(reports).expect("ok")).expect("parses");
+        let expected: Vec<String> = (LEN / 2..LEN * 3 / 2)
+            .chain(0..LEN / 2)
+            .map(|n| format!("{n}.example"))
+            .collect();
+        assert!(merged.indicators.iter().map(|i| &i.value).eq(&expected));
+        assert!(merged.ttps.iter().map(|t| &t.id).eq(&expected));
+        assert!(
+            merged
+                .artifacts
+                .iter()
+                .map(|a| &a.result_name)
+                .eq(&expected)
+        );
+    }
+
+    #[test]
     fn unparseable_report_leaves_the_last_one_unchanged() {
         let last = report("procs", |b| b);
         assert_eq!(
-            merge_segment_reports(vec![b"{not json".to_vec(), last.clone()]),
-            last
+            merge_segment_reports(boots(vec![b"{not json".to_vec(), last.clone()])),
+            Err(last.clone())
         );
         assert_eq!(
-            merge_segment_reports(vec![last.clone(), b"garbage".to_vec()]),
-            b"garbage"
+            merge_segment_reports(boots(vec![last.clone(), b"garbage".to_vec()])),
+            Err(b"garbage".to_vec())
         );
-        assert_eq!(merge_segment_reports(vec![last.clone()]), last);
+        assert_eq!(merge_segment_reports(boots(vec![last.clone()])), Ok(last));
     }
 
     fn output(name: &str, data: &[u8]) -> PluginOutput {
@@ -365,12 +484,15 @@ mod tests {
     fn segments_concatenate_and_share_one_report() {
         let before = report("a", |b| b);
         let after = report("b", |b| b);
-        let merged = merge_segments(vec![
+        let (merged, gap) = merge_segments(vec![
             Ok(vec![output("report", &before), output("pcap", b"1")]),
-            Err(JobRunError::Timeout("boot 2 hung".into())),
+            Err(JobRunError::failed(ErrorCode::Timeout, "boot 2 hung")),
             Ok(vec![output("pcap", b"3"), output("report", &after)]),
-        ])
-        .expect("the last run succeeded");
+        ]);
+        let merged = merged.expect("the last run succeeded");
+        let gap = gap.expect("the second run is missing");
+        assert_eq!(gap.code, GapCode::PluginFailed);
+        assert!(gap.message.contains("reboot 2: boot 2 hung"), "{gap:?}");
         let names: Vec<&str> = merged.iter().map(|o| o.result_name.as_str()).collect();
         assert_eq!(names, ["pcap", "pcap", "report"]);
         let merged_report: Report =
@@ -380,11 +502,62 @@ mod tests {
             ["boot-1", "boot1.a", "boot1.detail", "b", "detail"]
         );
 
-        let failed = merge_segments(vec![
+        let (failed, gap) = merge_segments(vec![
             Ok(vec![output("report", &before)]),
-            Err(JobRunError::MachineLost("gone".into())),
+            Err(JobRunError::failed(ErrorCode::MachineLost, "gone")),
         ]);
-        assert!(matches!(failed, Err(JobRunError::MachineLost(_))));
+        assert!(failed.is_err());
+        assert_eq!(gap, None, "the failure itself is reported");
+    }
+
+    #[test]
+    fn sections_name_the_boot_a_report_is_from() {
+        let failed = || Err(JobRunError::failed(ErrorCode::Timeout, "hung"));
+        let (merged, gap) = merge_segments(vec![
+            failed(),
+            Ok(vec![
+                output("report", &report("draft", |b| b)),
+                output("report", &report("second", |b| b)),
+            ]),
+            Ok(vec![output("report", &report("third", |b| b))]),
+        ]);
+        let merged = merged.expect("the last run succeeded");
+        let merged: Report = serde_json::from_slice(&merged[0].data).expect("merged report parses");
+        assert_eq!(
+            ids(&merged.sections),
+            ["boot-2", "boot2.second", "boot2.detail", "third", "detail"]
+        );
+        assert_eq!(merged.sections[0].title, "Before reboot 2");
+        assert!(gap.expect("a gap").message.contains("before reboot 1"));
+    }
+
+    #[test]
+    fn a_source_failing_on_several_boots_is_a_gap_of_each() {
+        let with_failures = |failures: usize, gap: Option<Gap>| {
+            let mut report = ReportBuilder::new("mon", "1.0.0").build();
+            report.gaps.extend(gap);
+            let sources: Vec<_> = (0..failures)
+                .map(|n| json!({"id": format!("tool-{n}"), "failed": true}))
+                .collect();
+            report.sources = serde_json::from_value(sources.into()).expect("sources");
+            serde_json::to_vec(&report).expect("report encodes")
+        };
+        let merge = |first, last| -> Report {
+            let merged = merge_segment_reports(boots(vec![first, last])).expect("ok");
+            serde_json::from_slice(&merged).expect("merged report parses")
+        };
+        let slow = Gap::new(GapCode::TimeLimit, "ran out of time").source("tool-0");
+        let merged = merge(with_failures(1, Some(slow.clone())), with_failures(1, None));
+        let failed = Gap::new(
+            GapCode::ToolFailed,
+            "tool-0 failed; its results are missing",
+        )
+        .source("tool-0");
+        assert_eq!(merged.gaps, [failed, slow]);
+
+        // What the guest lists is not all kept.
+        let many = || with_failures(10 * MAX_REPORT_GAPS, None);
+        assert_eq!(merge(many(), many()).gaps.len(), 2 * MAX_REPORT_GAPS);
     }
 
     #[tokio::test]

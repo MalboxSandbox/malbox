@@ -6,6 +6,7 @@
 
 use crate::Viewer;
 use crate::error::{ArtifactError, DatabaseError, Result};
+use crate::outcome::{CancelCause, DropReason};
 use serde::Serialize;
 use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgExecutor, PgPool, QueryBuilder};
 use std::collections::HashMap;
@@ -64,13 +65,13 @@ pub struct TaskArtifact {
     /// Lifecycle state (`artifact_state` enum as text, e.g. `"stored"`).
     pub state: String,
     /// Why the artifact was dropped, when `state` is `"dropped"`.
-    pub drop_reason: Option<String>,
+    pub drop_reason: Option<DropReason>,
     /// Scheduling priority; higher runs first.
     pub priority: i64,
     /// Time after which pending analysis of the artifact is abandoned.
     pub deadline: Option<OffsetDateTime>,
-    /// Who canceled the artifact's analysis, if anyone.
-    pub canceled_by: Option<String>,
+    /// What canceled the artifact's analysis, if anything did.
+    pub canceled_by: Option<CancelCause>,
     /// Task created when the artifact was promoted to its own analysis.
     pub promoted_task_id: Option<i32>,
     /// Whether dynamic analysis may run despite the recursion limit.
@@ -135,7 +136,7 @@ pub struct NewArtifact<'a> {
     /// Initial `artifact_state` literal.
     pub state: &'a str,
     /// Why the artifact was dropped, for dropped artifacts.
-    pub drop_reason: Option<&'a str>,
+    pub drop_reason: Option<DropReason>,
     /// Scheduling priority; higher runs first.
     pub priority: i64,
     /// Whether a plugin explicitly asked for analysis.
@@ -486,8 +487,8 @@ pub async fn update_artifact_state(
     conn: impl PgExecutor<'_>,
     id: i64,
     state: &str,
-    drop_reason: Option<&str>,
-    canceled_by: Option<&str>,
+    drop_reason: Option<DropReason>,
+    canceled_by: Option<CancelCause>,
 ) -> Result<()> {
     sqlx::query(
         "update task_artifacts set state = $2::artifact_state, drop_reason = $3, \
@@ -535,7 +536,7 @@ pub async fn upgrade_artifact_to_analysed(
 pub async fn set_artifact_admission_dropped(
     conn: impl PgExecutor<'_>,
     id: i64,
-    reason: &str,
+    reason: DropReason,
 ) -> Result<()> {
     sqlx::query("update task_artifacts set state = 'dropped', drop_reason = $2 where id = $1")
         .bind(id)

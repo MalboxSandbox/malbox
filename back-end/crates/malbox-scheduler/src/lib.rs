@@ -37,6 +37,8 @@ mod error;
 mod executor;
 /// Fetching samples by hash from the fetch connectors.
 pub mod fetch;
+/// What a task's results are missing.
+pub mod gaps;
 mod ingest;
 mod interest;
 mod jobctx;

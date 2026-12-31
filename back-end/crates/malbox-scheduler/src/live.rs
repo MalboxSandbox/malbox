@@ -10,8 +10,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use malbox_database::outcome::{
+    CancelCause, DetonationEnd, DropReason, ErrorCode, JobGap, SkipReason,
+};
 use malbox_database::repositories::artifacts::TaskArtifact;
-use malbox_database::repositories::jobs::Job;
+use malbox_database::repositories::jobs::{Job, JobEnd};
 use malbox_database::repositories::tasks::TaskState;
 use malbox_plugin_manager::manager::handle::{ProgressSink, TaskProgress};
 use serde::Serialize;
@@ -44,13 +47,11 @@ pub struct ArtifactChanged {
     pub artifact_id: i64,
     /// New artifact state: `stored`, `dropped`, `pending`, `running`, `done` or `canceled`.
     pub state: String,
-    /// Which limit prevented analysis (`too_large`, `max_depth`, `max_artifacts`
-    /// or `max_total_bytes`), or `discarded` (blob not stored because an
-    /// artifact rule discards it); `null` when no limit applied.
-    pub drop_reason: Option<String>,
-    /// What canceled the artifact (`user`, `parent_canceled`, `task_canceled`,
-    /// `task_deadline` or `artifact_deadline`); `null` unless it was canceled.
-    pub canceled_by: Option<String>,
+    /// Which limit prevented analysis, or `discarded` (blob not stored
+    /// because an artifact rule discards it); `null` when none did.
+    pub drop_reason: Option<DropReason>,
+    /// What canceled the artifact; `null` unless it was canceled.
+    pub canceled_by: Option<CancelCause>,
 }
 
 /// A job's state changed, including a retry moving it back to `ready`.
@@ -69,10 +70,47 @@ pub struct JobChanged {
     pub state: String,
     /// Attempts started so far.
     pub attempt: i16,
-    /// Failure category (`recoverable`, `nonrecoverable`, `timeout` or
-    /// `machine_lost`) when the job failed or is retrying after a failure;
-    /// `null` otherwise.
-    pub error_class: Option<String>,
+    /// Why the job failed or is retrying after a failure; `null` otherwise.
+    pub error_code: Option<ErrorCode>,
+    /// Why the job was closed without running; `null` unless it was skipped.
+    pub skip_reason: Option<SkipReason>,
+    /// What canceled the job; `null` unless it was canceled.
+    pub canceled_by: Option<CancelCause>,
+    /// Detail of the failure, skip or cancel.
+    pub error_message: Option<String>,
+    /// What the completed run is missing.
+    #[schema(schema_with = job_gaps_schema)]
+    pub gaps: Vec<JobGap>,
+    /// How a detonation's observation ended; `null` for other jobs and
+    /// before it ended.
+    pub detonation_end: Option<DetonationEnd>,
+}
+
+/// An array of `JobGap`, a component malbox-http registers.
+fn job_gaps_schema() -> utoipa::openapi::schema::Array {
+    utoipa::openapi::schema::ArrayBuilder::new()
+        .items(utoipa::openapi::Ref::from_schema_name("JobGap"))
+        .build()
+}
+
+impl JobChanged {
+    /// The state in `job`.
+    fn of(job: &Job) -> Self {
+        Self {
+            task_id: job.task_id,
+            job_id: job.id,
+            artifact_id: job.artifact_id,
+            plugin: job.analyzer.clone(),
+            state: job.state.clone(),
+            attempt: job.attempts,
+            error_code: job.error_code,
+            skip_reason: job.skip_reason,
+            canceled_by: job.canceled_by,
+            error_message: job.error_message.clone(),
+            gaps: job.gaps.0.clone(),
+            detonation_end: job.detonation_end.map(|end| end.0),
+        }
+    }
 }
 
 /// Progress a plugin reported for a running job.
@@ -168,26 +206,42 @@ impl LiveEvent {
             task_id: a.task_id,
             artifact_id: a.id,
             state: a.state.clone(),
-            drop_reason: a.drop_reason.clone(),
-            canceled_by: a.canceled_by.clone(),
+            drop_reason: a.drop_reason,
+            canceled_by: a.canceled_by,
         })
     }
 
     /// A job event for the state in `job`.
     pub(crate) fn job(job: &Job) -> Self {
-        Self::job_state(job, &job.state, job.error_class.as_deref())
+        Self::Job(JobChanged::of(job))
     }
 
-    /// A job event for `job` moved to `state`.
-    pub(crate) fn job_state(job: &Job, state: &str, error_class: Option<&str>) -> Self {
+    /// A job event for running `job`, put back in the queue; `failure` is
+    /// why, unless its plugin deferred it.
+    pub(crate) fn job_requeued(job: &Job, failure: Option<(ErrorCode, &str)>) -> Self {
         Self::Job(JobChanged {
-            task_id: job.task_id,
-            job_id: job.id,
-            artifact_id: job.artifact_id,
-            plugin: job.analyzer.clone(),
-            state: state.to_string(),
-            attempt: job.attempts,
-            error_class: error_class.map(str::to_string),
+            state: "ready".to_string(),
+            error_code: failure.map(|(code, _)| code),
+            error_message: failure.map(|(_, message)| message.to_string()),
+            ..JobChanged::of(job)
+        })
+    }
+
+    /// A job event for running `job`, closed with `end`.
+    pub(crate) fn job_ended(
+        job: &Job,
+        end: JobEnd,
+        message: Option<&str>,
+        gaps: Vec<JobGap>,
+    ) -> Self {
+        Self::Job(JobChanged {
+            state: end.state().to_string(),
+            error_code: end.error_code(),
+            skip_reason: end.skip_reason(),
+            canceled_by: end.canceled_by(),
+            error_message: message.map(str::to_string),
+            gaps,
+            ..JobChanged::of(job)
         })
     }
 }
@@ -473,7 +527,12 @@ mod tests {
             plugin: "pe".into(),
             state: state.into(),
             attempt: 1,
-            error_class: None,
+            error_code: None,
+            skip_reason: None,
+            canceled_by: None,
+            error_message: None,
+            gaps: Vec::new(),
+            detonation_end: None,
         })
     }
 

@@ -9,6 +9,7 @@ pub use sqlx::error::DatabaseError;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
 pub mod error;
+pub mod outcome;
 pub mod repositories;
 pub mod utc_rfc3339;
 mod viewer;

@@ -35,6 +35,7 @@ mod auth;
 mod dto;
 mod error;
 mod events;
+mod gaps;
 mod hunts;
 mod identify;
 mod images;

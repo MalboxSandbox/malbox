@@ -16,6 +16,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use malbox_config::OrchestrationConfig;
 use malbox_database::connect_and_migrate;
+use malbox_database::outcome::{
+    CancelCause, DetonationEnd, DropReason, ErrorCode, SkipReason, StopReason,
+};
 use malbox_database::repositories::artifacts::{self, TaskArtifact};
 use malbox_database::repositories::job_logs;
 use malbox_database::repositories::jobs::{self, Job, NewJob};
@@ -27,9 +30,10 @@ use malbox_file_identification::{Identification, Identify, IdentifyTrace};
 use malbox_plugin_core::artifact::{ArtifactMeta, ArtifactRelation};
 use malbox_plugin_core::job_config;
 use malbox_plugin_core::manifest::{ConnectorConfig, Stage};
-use malbox_plugin_core::report::{Classification, ReportBuilder, ReportEntry};
+use malbox_plugin_core::report::{Classification, Gap, GapCode, ReportBuilder, ReportEntry};
 use malbox_plugin_manager::manager::handle::{OutputFormat, PluginOutput, TaskProgress};
 use malbox_scheduler::fetch::FetchError;
+use malbox_scheduler::gaps::{TaskGap, TaskGapCause, task_gaps};
 use malbox_scheduler::routing::anchored;
 use malbox_scheduler::{
     AcquireResult, AnalyzerSpec, ArtifactAction, ArtifactMatch, ArtifactRule, CacheUse,
@@ -398,9 +402,19 @@ impl DetonationRunner for FakeDetonationRunner {
         DetonationRun {
             result: Ok(out),
             guest_logs: std::mem::take(&mut *self.guest_logs.lock().unwrap()),
+            gaps: vec![],
+            end: Some(OBSERVED),
         }
     }
 }
+
+/// How a fake detonation ends.
+const OBSERVED: DetonationEnd = DetonationEnd {
+    reason: StopReason::Timeout,
+    observed_secs: 9,
+    window_secs: 10,
+    sample_running: Some(true),
+};
 
 // ----- outputs and routing ----------------------------------------------------
 
@@ -427,6 +441,17 @@ fn report(plugin: &str, labels: &[&str]) -> PluginOutput {
     PluginOutput {
         result_name: "report".into(),
         data: serde_json::to_vec(&body).unwrap(),
+        format: OutputFormat::Json,
+        artifact: None,
+        log: false,
+    }
+}
+
+/// A report declaring `gap`.
+fn gap_report(plugin: &str, gap: Gap) -> PluginOutput {
+    PluginOutput {
+        result_name: "report".into(),
+        data: serde_json::to_vec(&ReportBuilder::new(plugin, "1.0.0").gap(gap).build()).unwrap(),
         format: OutputFormat::Json,
         artifact: None,
         log: false,
@@ -754,6 +779,14 @@ impl Env {
     async fn jobs(&self, task_id: i32) -> Vec<Job> {
         jobs::fetch_task_jobs(self.pool(), task_id).await.unwrap()
     }
+
+    /// What the task's results are missing.
+    async fn gaps(&self, task_id: i32) -> Vec<TaskGap> {
+        let artifacts = artifacts::fetch_task_artifacts(self.pool(), task_id)
+            .await
+            .unwrap();
+        task_gaps(&artifacts, &self.jobs(task_id).await)
+    }
 }
 
 fn jobs_on<'a>(jobs: &'a [Job], artifact: &TaskArtifact) -> Vec<&'a Job> {
@@ -869,7 +902,7 @@ async fn depth_limit_drops() {
     let level2 = &arts["in-in-a.zip"];
     assert_eq!(level2.depth, 2);
     assert_eq!(level2.state, "dropped");
-    assert_eq!(level2.drop_reason.as_deref(), Some("max_depth"));
+    assert_eq!(level2.drop_reason, Some(DropReason::MaxDepth));
     assert!(!level2.analyze);
     assert_eq!(arts.len(), 3);
     env.finish(run).await;
@@ -936,7 +969,7 @@ async fn retried_detonation_admits_only_the_successful_capture() {
             PluginOutputs {
                 plugin: "mon".into(),
                 result: if retry {
-                    Err(JobRunError::Timeout("collector timeout".into()))
+                    Err(JobRunError::failed(ErrorCode::Timeout, "collector timeout"))
                 } else {
                     Ok(vec![])
                 },
@@ -1019,7 +1052,7 @@ async fn failed_detonation_keeps_guest_logs() {
     let runner = FakeDetonationRunner::slots(lease, 1, |_| {
         vec![PluginOutputs {
             plugin: "mon".into(),
-            result: Err(JobRunError::Nonrecoverable("boom".into())),
+            result: Err(JobRunError::failed(ErrorCode::PluginError, "boom")),
         }]
     });
     runner.set_guest_logs(vec![GuestLogCapture {
@@ -1043,6 +1076,8 @@ async fn failed_detonation_keeps_guest_logs() {
     let jobs = env.jobs(id).await;
     let detonation = jobs.iter().find(|j| j.kind == "detonation").unwrap();
     assert_eq!(detonation.state, "failed");
+    assert_eq!(detonation.error_code, Some(ErrorCode::PluginError));
+    assert_eq!(detonation.detonation_end.map(|end| end.0), Some(OBSERVED));
     let logs = job_logs::fetch_job_logs(env.pool(), detonation.id)
         .await
         .unwrap();
@@ -1095,14 +1130,16 @@ async fn job_log_budget_truncates_then_drops() {
         ),
         (4, true, "text")
     );
-    assert!(
-        logger
-            .error_message
-            .as_deref()
-            .unwrap_or_default()
-            .contains("1 logs not stored: max_job_log_bytes reached"),
-        "{:?}",
-        logger.error_message
+    assert_eq!(logger.error_message, None);
+    let [gap] = logger.gaps.as_slice() else {
+        panic!("one gap expected: {:?}", logger.gaps);
+    };
+    assert_eq!(gap.plugin, "logger");
+    assert_eq!(
+        gap.gap,
+        Gap::new(GapCode::LogLimit, "1 log cut short, 1 not stored")
+            .count(2)
+            .setting("max_job_log_bytes")
     );
     env.finish(run).await;
 }
@@ -1114,7 +1151,7 @@ async fn recoverable_retry() {
     };
     let host = FakeHostRunner::new(|_, _, n| {
         if n < 2 {
-            Reply::Fail(JobRunError::Recoverable("flaky".into()))
+            Reply::Fail(JobRunError::failed(ErrorCode::Internal, "flaky"))
         } else {
             Reply::Outputs(vec![])
         }
@@ -1237,7 +1274,7 @@ async fn nonrecoverable_fails_job_not_task() {
     };
     let host = FakeHostRunner::new(|analyzer, name, n| {
         if analyzer == "pe" {
-            Reply::Fail(JobRunError::Nonrecoverable("bad".into()))
+            Reply::Fail(JobRunError::failed(ErrorCode::PluginError, "bad"))
         } else {
             extract_two(analyzer, name, n)
         }
@@ -1256,8 +1293,232 @@ async fn nonrecoverable_fails_job_not_task() {
     let jobs = env.jobs(task_id).await;
     let pe = job(&jobs, &arts["x.exe"], "pe");
     assert_eq!(pe.state, "failed");
-    assert_eq!(pe.error_class.as_deref(), Some("nonrecoverable"));
+    assert_eq!(pe.error_code, Some(ErrorCode::PluginError));
     assert_eq!(pe.attempts, 1);
+    assert!(task.partial, "the results of `pe` are missing");
+    let gaps = env.gaps(task_id).await;
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert_eq!(
+        gaps[0].cause,
+        TaskGapCause::JobFailed(ErrorCode::PluginError)
+    );
+    assert_eq!(gaps[0].plugin.as_deref(), Some("pe"));
+    assert_eq!(gaps[0].message, "bad");
+    assert_eq!(gaps[0].job_id, Some(pe.id));
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_plugins_failure_code_decides_on_a_retry() {
+    let Some(env) = Env::new(|c| c.max_attempts = 3).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, _, n| match analyzer {
+        "strict" => Reply::Fail(JobRunError::failed(ErrorCode::InvalidInput, "truncated")),
+        "remote" if n == 0 => Reply::Fail(JobRunError::failed(ErrorCode::Unavailable, "503")),
+        _ => Reply::Outputs(vec![]),
+    });
+    let run = env
+        .start(
+            routing(
+                vec![
+                    spec("strict", Stage::Static, ".*"),
+                    spec("remote", Stage::Static, ".*"),
+                ],
+                vec![],
+            ),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let task_id = env
+        .submit(&run, b"MZ c", "c.exe", SubmissionParams::default())
+        .await;
+    assert!(env.wait_terminal(task_id).await.partial);
+
+    assert_eq!(host.calls("strict", "c.exe"), 1);
+    assert_eq!(host.calls("remote", "c.exe"), 2);
+    let root = &env.artifacts(task_id).await["root"];
+    let jobs = env.jobs(task_id).await;
+    let strict = job(&jobs, root, "strict");
+    assert_eq!(strict.state, "failed");
+    assert_eq!(strict.error_code, Some(ErrorCode::InvalidInput));
+    let remote = job(&jobs, root, "remote");
+    assert_eq!(remote.state, "completed");
+    assert_eq!(remote.error_code, None);
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn declared_gap_makes_the_task_partial_and_is_not_cached() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let gap = Gap::new(GapCode::TimeLimit, "Emulation stopped after 5 s").setting("timeout");
+    let declared = gap.clone();
+    let host = FakeHostRunner::new(move |analyzer, _, n| {
+        Reply::Outputs(vec![if n == 0 {
+            gap_report(analyzer, declared.clone())
+        } else {
+            report(analyzer, &[])
+        }])
+    });
+    let run = env
+        .start(
+            routing(vec![spec("pe", Stage::Static, ".*")], vec![]),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let first = env
+        .submit(&run, b"MZ g", "g.exe", SubmissionParams::default())
+        .await;
+    assert!(env.wait_terminal(first).await.partial);
+    let jobs = env.jobs(first).await;
+    assert_eq!(jobs[0].state, "completed");
+    assert_eq!(jobs[0].gaps.len(), 1);
+    assert_eq!(jobs[0].gaps[0].plugin, "pe");
+    assert_eq!(jobs[0].gaps[0].gap, gap);
+    let gaps = env.gaps(first).await;
+    assert_eq!(gaps.len(), 1);
+    assert_eq!(gaps[0].cause, TaskGapCause::Gap(GapCode::TimeLimit));
+    assert_eq!(gaps[0].setting.as_deref(), Some("timeout"));
+
+    // The second task runs the job again and, complete, stores its result.
+    for (calls, state) in [(2, "completed"), (2, "cached")] {
+        let task_id = env
+            .submit(&run, b"MZ g", "g.exe", SubmissionParams::default())
+            .await;
+        assert!(!env.wait_terminal(task_id).await.partial);
+        assert_eq!(host.calls("pe", "g.exe"), calls);
+        assert_eq!(env.jobs(task_id).await[0].state, state);
+    }
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn failed_plugin_of_a_completed_detonation_is_a_gap() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let lease = env.seed_machine().await;
+    let runner = FakeDetonationRunner::slots(lease, 1, |_| {
+        let mut outputs = mon(vec![report("mon", &[])]);
+        outputs.push(PluginOutputs {
+            plugin: "net".into(),
+            result: Err(JobRunError::failed(ErrorCode::Timeout, "no answer")),
+        });
+        outputs
+    });
+    let run = env
+        .start(
+            routing(vec![], vec![profile("dyn", ".*")]),
+            FakeHostRunner::new(|_, _, _| Reply::Outputs(vec![])),
+            runner,
+        )
+        .await;
+    let task_id = env
+        .submit(&run, b"MZ p", "p.exe", SubmissionParams::default())
+        .await;
+    let task = env.wait_terminal(task_id).await;
+
+    assert_eq!(task.status, TaskState::Completed);
+    assert!(task.partial);
+    let jobs = env.jobs(task_id).await;
+    assert_eq!(jobs[0].state, "completed");
+    assert_eq!(jobs[0].error_message, None);
+    assert_eq!(jobs[0].detonation_end.map(|end| end.0), Some(OBSERVED));
+    let [gap] = jobs[0].gaps.as_slice() else {
+        panic!("one gap expected: {:?}", jobs[0].gaps);
+    };
+    assert_eq!(gap.plugin, "net");
+    assert_eq!(gap.gap.code, GapCode::PluginFailed);
+    assert_eq!(gap.gap.message, "no answer");
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn artifacts_over_the_job_limit_are_a_gap() {
+    let Some(env) = Env::new(|c| c.max_artifacts_per_job = 1).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|_, _, _| {
+        Reply::Outputs(
+            ["a", "b", "c"]
+                .map(|n| artifact(n, n.as_bytes(), ArtifactRelation::Output))
+                .into(),
+        )
+    });
+    let run = env
+        .start(
+            routing(vec![spec("pe", Stage::Static, "executable/.*")], vec![]),
+            host,
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let task_id = env
+        .submit(&run, b"MZ l", "l.exe", SubmissionParams::default())
+        .await;
+    assert!(env.wait_terminal(task_id).await.partial);
+
+    assert_eq!(env.artifacts(task_id).await.len(), 2, "the root and one");
+    let gaps = env.gaps(task_id).await;
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert_eq!(gaps[0].cause, TaskGapCause::Gap(GapCode::FileLimit));
+    assert_eq!(gaps[0].count, Some(2));
+    assert_eq!(gaps[0].setting.as_deref(), Some("max_artifacts_per_job"));
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_the_user_or_a_plugin_chose_to_leave_out_is_no_gap() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|_, _, _| {
+        Reply::Outputs(vec![
+            artifact("junk.txt", b"junk", ArtifactRelation::Extracted),
+            PluginOutput {
+                result_name: malbox_plugin_core::DROP_RESULT_NAME.into(),
+                data: b"{}".to_vec(),
+                format: OutputFormat::Json,
+                artifact: None,
+                log: false,
+            },
+        ])
+    });
+    let run = env
+        .start(
+            routing(
+                vec![
+                    spec("filter", Stage::Extract, "executable/.*"),
+                    spec("pe", Stage::Static, "executable/.*"),
+                ],
+                vec![],
+            ),
+            Arc::clone(&host),
+            FakeDetonationRunner::none(),
+        )
+        .await;
+    let params: SubmissionParams = serde_json::from_value(json!({
+        "artifact_rules": [{"match": {}, "action": "discard"}],
+    }))
+    .unwrap();
+    let task_id = env.submit(&run, b"MZ n", "n.exe", params).await;
+    let task = env.wait_terminal(task_id).await;
+
+    let arts = env.artifacts(task_id).await;
+    assert_eq!(arts["junk.txt"].drop_reason, Some(DropReason::Discarded));
+    let jobs = env.jobs(task_id).await;
+    let pe = job(&jobs, &arts["root"], "pe");
+    assert_eq!(pe.state, "skipped");
+    assert_eq!(pe.skip_reason, Some(SkipReason::DroppedByPlugin));
+    assert_eq!(
+        pe.error_message.as_deref(),
+        Some("skipped: dropped by filter")
+    );
+    assert_eq!(env.gaps(task_id).await, []);
+    assert!(!task.partial);
     env.finish(run).await;
 }
 
@@ -1266,8 +1527,9 @@ async fn root_all_failed_fails_task() {
     let Some(env) = Env::new(|_| {}).await else {
         return;
     };
-    let host =
-        FakeHostRunner::new(|_, _, _| Reply::Fail(JobRunError::Nonrecoverable("bad".into())));
+    let host = FakeHostRunner::new(|_, _, _| {
+        Reply::Fail(JobRunError::failed(ErrorCode::PluginError, "bad"))
+    });
     let run = env
         .start(
             routing(vec![spec("pe", Stage::Static, "executable/.*")], vec![]),
@@ -1375,11 +1637,68 @@ async fn cancel_child_keeps_siblings() {
     assert!(task.partial);
     let arts = env.artifacts(task_id).await;
     assert_eq!(arts["x.exe"].state, "canceled");
-    assert_eq!(arts["x.exe"].canceled_by.as_deref(), Some("user"));
+    assert_eq!(arts["x.exe"].canceled_by, Some(CancelCause::User));
     let jobs = env.jobs(task_id).await;
-    assert_eq!(job(&jobs, &arts["x.exe"], "pe").state, "canceled");
+    let pe = job(&jobs, &arts["x.exe"], "pe");
+    assert_eq!(pe.state, "canceled");
+    assert_eq!(pe.canceled_by, Some(CancelCause::User));
+    assert_eq!(
+        pe.error_message.as_deref(),
+        Some("artifact canceled by user")
+    );
     assert_eq!(arts["y.txt"].state, "done");
     assert_eq!(job(&jobs, &arts["y.txt"], "strings").state, "completed");
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn artifact_deadline_cancels_jobs_with_a_reason() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, _, _| match analyzer {
+        "pe" => Reply::Block,
+        _ => Reply::Outputs(vec![]),
+    });
+    let routing = routing(
+        vec![
+            spec("pe", Stage::Static, "executable/.*"),
+            spec("late", Stage::Review, "executable/.*"),
+        ],
+        vec![],
+    );
+    let run = env.start(routing, host, FakeDetonationRunner::none()).await;
+    let params = SubmissionParams {
+        max_artifact_time_secs: Some(1),
+        ..Default::default()
+    };
+    let task_id = env.submit(&run, b"MZ r", "r.exe", params).await;
+    let task = env.wait_terminal(task_id).await;
+
+    assert_eq!(task.status, TaskState::Completed);
+    assert!(task.partial);
+    let arts = env.artifacts(task_id).await;
+    assert_eq!(arts["root"].state, "canceled");
+    assert_eq!(
+        arts["root"].canceled_by,
+        Some(CancelCause::ArtifactDeadline)
+    );
+    let jobs = env.jobs(task_id).await;
+    // `pe` was running (canceled through its token), `late` never started.
+    for analyzer in ["pe", "late"] {
+        let j = job(&jobs, &arts["root"], analyzer);
+        assert_eq!(j.state, "canceled", "{analyzer}");
+        assert_eq!(
+            j.canceled_by,
+            Some(CancelCause::ArtifactDeadline),
+            "{analyzer}"
+        );
+        assert_eq!(
+            j.error_message.as_deref(),
+            Some("artifact deadline reached (max_artifact_time_secs)"),
+            "{analyzer}"
+        );
+    }
     env.finish(run).await;
 }
 
@@ -1624,7 +1943,7 @@ async fn unserviceable_detonation() {
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].kind, "detonation");
     assert_eq!(jobs[0].state, "failed");
-    assert_eq!(jobs[0].error_class.as_deref(), Some("nonrecoverable"));
+    assert_eq!(jobs[0].error_code, Some(ErrorCode::NoMachine));
     assert_eq!(jobs[0].error_message.as_deref(), Some("no machine"));
     assert_eq!(task.status, TaskState::Failed);
     env.finish(run).await;
@@ -1824,7 +2143,7 @@ async fn artifact_rules_store_and_discard() {
     assert_eq!(arts["a.exe"].artifact_rule, None);
     let png = &arts["b.png"];
     assert_eq!(png.state, "dropped");
-    assert_eq!(png.drop_reason.as_deref(), Some("discarded"));
+    assert_eq!(png.drop_reason, Some(DropReason::Discarded));
     assert_eq!(png.storage_path, None);
     assert_eq!(png.artifact_rule, Some(0));
     assert!(jobs_on(&jobs, png).is_empty());
@@ -1895,7 +2214,7 @@ async fn cache_replay_attaching_a_blob_respects_the_byte_budget() {
     let arts = env.artifacts(second).await;
     let x = &arts["x.exe"];
     assert_eq!(x.storage_path, None, "no blob beyond the budget");
-    assert_eq!(x.drop_reason.as_deref(), Some("discarded"));
+    assert_eq!(x.drop_reason, Some(DropReason::Discarded));
     let jobs = env.jobs(second).await;
     assert_eq!(job(&jobs, &arts["root"], "carve").state, "completed");
     assert_eq!(
@@ -2404,6 +2723,10 @@ async fn unanswered_indicators_fail_and_relations_stay_out_of_the_report() {
         ],
         "a score over 100 is read as 100; an unanswered indicator fails"
     );
+    let gaps = env.gaps(task_id).await;
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert_eq!(gaps[0].cause, TaskGapCause::Gap(GapCode::ToolFailed));
+    assert_eq!(gaps[0].message, "The lookup of 1 of 2 indicators failed");
     let report = intel_report(&env, task_id).await;
     assert_eq!(report.indicators, json!([]));
     let sighted: Vec<String> = sqlx::query_scalar(
@@ -2769,7 +3092,7 @@ async fn failing_task_connector_keeps_the_task_completed() {
         return;
     };
     let host = FakeHostRunner::new(|analyzer, name, n| match analyzer {
-        "push" => Reply::Fail(JobRunError::Nonrecoverable("push refused".into())),
+        "push" => Reply::Fail(JobRunError::failed(ErrorCode::PluginError, "push refused")),
         _ => extract_two(analyzer, name, n),
     });
     let run = env
@@ -2797,7 +3120,10 @@ async fn failed_task_does_not_push() {
         return;
     };
     let host = FakeHostRunner::new(|analyzer, _, _| match analyzer {
-        "extractor" => Reply::Fail(JobRunError::Nonrecoverable("broken archive".into())),
+        "extractor" => Reply::Fail(JobRunError::failed(
+            ErrorCode::InvalidInput,
+            "broken archive",
+        )),
         _ => Reply::Outputs(vec![]),
     });
     let run = env
@@ -2933,5 +3259,60 @@ async fn fetch_without_connectors() {
         run.handle.fetch_sample(&"a".repeat(64)).await,
         Err(FetchError::NoConnector)
     ));
+    env.finish(run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn detonation_end_is_stored_with_the_outcome() {
+    let Some(env) = Env::new(|c| c.retry_backoff_secs = 3600).await else {
+        return;
+    };
+    // Rejects an end on a job that is still running.
+    for sql in [
+        "create function reject_early_end() returns trigger language plpgsql as \
+         $$ begin raise exception 'detonation_end of a running job'; end $$",
+        "create trigger reject_early_end before update on jobs for each row \
+         when (new.state = 'running' and new.detonation_end is not null) \
+         execute function reject_early_end()",
+    ] {
+        sqlx::query(sql).execute(env.pool()).await.unwrap();
+    }
+    let lease = env.seed_machine().await;
+    let runner = FakeDetonationRunner::slots(lease, 1, |name| {
+        vec![PluginOutputs {
+            plugin: "mon".into(),
+            result: match name {
+                "ok.exe" => Ok(vec![]),
+                _ => Err(JobRunError::failed(ErrorCode::Timeout, "collector timeout")),
+            },
+        }]
+    });
+    let run = env
+        .start(
+            routing(vec![], vec![profile("dyn", "executable/.*")]),
+            FakeHostRunner::new(|_, _, _| Reply::Outputs(vec![])),
+            runner,
+        )
+        .await;
+    for (name, state) in [("ok.exe", "completed"), ("retried.exe", "ready")] {
+        let task_id = env
+            .submit(&run, name.as_bytes(), name, SubmissionParams::default())
+            .await;
+        let job = loop {
+            let job = env.jobs(task_id).await.into_iter().next();
+            if let Some(job) = job
+                && job.state == state
+                && job.attempts == 1
+            {
+                break job;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        assert_eq!(
+            job.detonation_end.map(|end| end.0),
+            Some(OBSERVED),
+            "{name}"
+        );
+    }
     env.finish(run).await;
 }

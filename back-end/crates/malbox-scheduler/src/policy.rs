@@ -8,8 +8,6 @@ use regex::Regex;
 use crate::params::{ArtifactAction, ArtifactRule, ChildDetonate};
 use crate::routing::anchored;
 
-/// `drop_reason` of an artifact an artifact rule discarded.
-pub(crate) const DISCARDED: &str = "discarded";
 /// Most rules a submission may carry.
 pub(crate) const MAX_ARTIFACT_RULES: usize = 64;
 /// Most `match.name` patterns one rule may carry.

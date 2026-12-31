@@ -116,7 +116,8 @@ struct TaskSummary {
     /// it completes, fails or is canceled.
     #[schema(format = DateTime, example = "2026-12-14T14:08:40Z")]
     completed_on: Option<String>,
-    /// Whether some analysis was skipped or failed, so results are incomplete.
+    /// Whether the results are incomplete; `gaps` of `GET /v1/tasks/{id}` says
+    /// what is missing.
     partial: bool,
     /// Number of jobs that failed.
     error_count: i32,
@@ -495,6 +496,7 @@ async fn get_sample_plugin_report(
         report: view.report,
         synthesized: view.synthesized,
         failed: view.failed,
+        outcome: view.outcome,
         artifacts: view.artifacts,
     }))
 }

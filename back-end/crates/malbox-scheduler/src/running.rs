@@ -1,15 +1,25 @@
 //! Cancellation tokens of running jobs.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
+use malbox_database::outcome::CancelCause;
 use tokio_util::sync::CancellationToken;
+
+/// A request to cancel a job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CancelRequest {
+    pub(crate) cause: CancelCause,
+    /// The canceled job's error message.
+    pub(crate) message: &'static str,
+}
 
 #[derive(Default)]
 struct RunningInner {
     tokens: HashMap<i64, CancellationToken>,
-    /// Cancels that arrived between a job's claim and its registration.
-    pending_cancel: HashSet<i64>,
+    /// Jobs asked to cancel, kept until the job is removed. A job here
+    /// without a token was canceled between its claim and its registration.
+    requests: HashMap<i64, CancelRequest>,
 }
 
 pub(crate) struct RunningJobs {
@@ -36,30 +46,38 @@ impl RunningJobs {
     pub(crate) fn register(&self, job_id: i64) -> CancellationToken {
         let token = self.parent.child_token();
         let mut inner = self.lock();
-        if inner.pending_cancel.remove(&job_id) {
+        if inner.requests.contains_key(&job_id) {
             token.cancel();
         }
         inner.tokens.insert(job_id, token.clone());
         token
     }
 
-    /// Cancel a job's token, or remember the cancel until it registers.
-    /// Returns `true` when a registered token was cancelled.
-    pub(crate) fn cancel(&self, job_id: i64) -> bool {
+    /// Cancel a job's token for `request`, or remember the cancel until it
+    /// registers. The first request sticks. Returns `true` when a
+    /// registered token was cancelled.
+    pub(crate) fn cancel(&self, job_id: i64, request: CancelRequest) -> bool {
         let mut inner = self.lock();
-        if let Some(token) = inner.tokens.get(&job_id) {
-            token.cancel();
-            true
-        } else {
-            inner.pending_cancel.insert(job_id);
-            false
+        inner.requests.entry(job_id).or_insert(request);
+        match inner.tokens.get(&job_id) {
+            Some(token) => {
+                token.cancel();
+                true
+            }
+            None => false,
         }
+    }
+
+    /// The request to cancel the job, if there was one: a shutdown cancels
+    /// without.
+    pub(crate) fn cancel_request(&self, job_id: i64) -> Option<CancelRequest> {
+        self.lock().requests.get(&job_id).copied()
     }
 
     pub(crate) fn remove(&self, job_id: i64) {
         let mut inner = self.lock();
         inner.tokens.remove(&job_id);
-        inner.pending_cancel.remove(&job_id);
+        inner.requests.remove(&job_id);
     }
 
     pub(crate) fn cancel_all(&self) {
@@ -73,21 +91,34 @@ impl RunningJobs {
 mod tests {
     use super::*;
 
+    const USER: CancelRequest = CancelRequest {
+        cause: CancelCause::User,
+        message: "stop",
+    };
+    const DEADLINE: CancelRequest = CancelRequest {
+        cause: CancelCause::TaskDeadline,
+        message: "late",
+    };
+
     #[test]
     fn cancel_before_register_is_remembered() {
         let r = RunningJobs::new(CancellationToken::new());
-        assert!(!r.cancel(7));
+        assert!(!r.cancel(7, USER));
         assert!(r.register(7).is_cancelled());
+        assert_eq!(r.cancel_request(7), Some(USER));
         r.remove(7);
         assert!(!r.register(7).is_cancelled());
+        assert_eq!(r.cancel_request(7), None);
     }
 
     #[test]
     fn cancel_registered_token() {
         let r = RunningJobs::new(CancellationToken::new());
         let t = r.register(1);
-        assert!(r.cancel(1));
+        assert!(r.cancel(1, USER));
+        assert!(r.cancel(1, DEADLINE));
         assert!(t.is_cancelled());
+        assert_eq!(r.cancel_request(1), Some(USER));
     }
 
     #[test]
@@ -97,5 +128,6 @@ mod tests {
         let t = r.register(1);
         parent.cancel();
         assert!(t.is_cancelled());
+        assert_eq!(r.cancel_request(1), None);
     }
 }

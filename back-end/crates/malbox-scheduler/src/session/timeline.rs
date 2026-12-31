@@ -1,6 +1,7 @@
 //! What happened during a detonation session, reported as the
 //! `malbox.detonation` plugin report.
 
+use malbox_database::outcome::{DetonationEnd, StopReason};
 use malbox_plugin_core::report::{KvPair, ReportBuilder, TimelineEvent};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -24,6 +25,20 @@ pub(crate) struct LifecycleSummary {
     pub(crate) argv: Vec<String>,
     pub(crate) cwd: Option<String>,
     pub(crate) pid: Option<u32>,
+}
+
+/// Why the observation ended, for the user.
+fn ended(reason: StopReason) -> &'static str {
+    match reason {
+        StopReason::Timeout => "the observation window ran out",
+        StopReason::SampleExited => "every process of the sample had exited",
+        StopReason::Rule => "a rule of the detonation package ended it",
+        StopReason::RunnerEnded => "the plugin running the detonation ended it",
+        StopReason::LaunchFailed => "the sample could not be started",
+        StopReason::RebootFailed => "the guest did not come back from a reboot",
+        StopReason::Canceled => "the job was canceled",
+        StopReason::Failed => "the session failed",
+    }
 }
 
 /// Wall-clock log of one session.
@@ -77,7 +92,7 @@ impl Timeline {
 
     /// The session as a JSON plugin report: one `Detonation lifecycle`
     /// section with the lifecycle facts and the timeline.
-    pub(crate) fn report(&self, summary: &LifecycleSummary) -> Vec<u8> {
+    pub(crate) fn report(&self, summary: &LifecycleSummary, end: &DetonationEnd) -> Vec<u8> {
         let text = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_string());
         let pair = |key: &str, value: String, mono: bool| KvPair {
             key: key.to_string(),
@@ -96,6 +111,21 @@ impl Timeline {
                     .pid
                     .map_or_else(|| "-".to_string(), |p| p.to_string()),
                 true,
+            ),
+            pair("Ended", ended(end.reason).to_string(), false),
+            pair(
+                "Observed",
+                format!(
+                    "{} s of {} s{}",
+                    end.observed_secs,
+                    end.window_secs,
+                    if end.sample_running == Some(true) {
+                        ", sample still running"
+                    } else {
+                        ""
+                    }
+                ),
+                false,
             ),
         ];
         let events: Vec<TimelineEvent> = self
@@ -136,12 +166,20 @@ mod tests {
         let mut timeline = Timeline::default();
         timeline.push("launch", "pid 7".into());
         timeline.error("resume", "no such process".into());
-        let data = timeline.report(&LifecycleSummary {
-            package: Some("exe".into()),
-            argv: vec!["a.exe".into(), "/x".into()],
-            pid: Some(7),
-            ..LifecycleSummary::default()
-        });
+        let data = timeline.report(
+            &LifecycleSummary {
+                package: Some("exe".into()),
+                argv: vec!["a.exe".into(), "/x".into()],
+                pid: Some(7),
+                ..LifecycleSummary::default()
+            },
+            &DetonationEnd {
+                reason: StopReason::Timeout,
+                observed_secs: 118,
+                window_secs: 120,
+                sample_running: Some(true),
+            },
+        );
         let report: Report = serde_json::from_slice(&data).expect("valid report");
         assert_eq!(report.schema_version, SCHEMA_VERSION);
         assert_eq!(report.schema_version, 3);
@@ -151,6 +189,11 @@ mod tests {
         assert!(text.contains("launch: pid 7"), "{text}");
         assert!(text.contains("\"severity\":\"error\""), "{text}");
         assert!(text.contains("a.exe /x"), "{text}");
+        assert!(text.contains("the observation window ran out"), "{text}");
+        assert!(
+            text.contains("118 s of 120 s, sample still running"),
+            "{text}"
+        );
     }
 
     #[test]

@@ -3597,6 +3597,7 @@ name = "malbox-database"
 version = "0.1.0"
 dependencies = [
  "malbox-config",
+ "malbox-plugin-core",
  "serde",
  "serde_json",
  "sqlx",
