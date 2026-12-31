@@ -92,8 +92,9 @@ pub(crate) struct JobFinished {
 }
 
 pub(crate) enum JobOutcome {
-    /// Outputs were ingested. The job is `completed`, or `failed` when the
-    /// report was invalid or the sample could not be launched.
+    /// Outputs were ingested. The job is `completed`, `failed` when the
+    /// report was invalid or the sample could not be launched, or `canceled`
+    /// when a cancel ended a detonation's observation.
     Completed(IngestSummary),
     Failed {
         code: ErrorCode,

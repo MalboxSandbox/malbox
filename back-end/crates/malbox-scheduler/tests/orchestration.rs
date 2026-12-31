@@ -249,6 +249,9 @@ struct FakeDetonationRunner {
     companions: Mutex<Vec<(String, Vec<String>)>>,
     /// Guest logs the next run returns.
     guest_logs: Mutex<Vec<GuestLogCapture>>,
+    /// When set, a run lasts until its job is canceled, and its observation
+    /// ends for this reason.
+    until_canceled: Mutex<Option<StopReason>>,
 }
 
 impl FakeDetonationRunner {
@@ -261,6 +264,7 @@ impl FakeDetonationRunner {
             runs: Mutex::default(),
             companions: Mutex::default(),
             guest_logs: Mutex::default(),
+            until_canceled: Mutex::default(),
         }
     }
 
@@ -289,6 +293,7 @@ impl FakeDetonationRunner {
             runs: Mutex::default(),
             companions: Mutex::default(),
             guest_logs: Mutex::default(),
+            until_canceled: Mutex::default(),
         })
     }
 
@@ -340,7 +345,7 @@ impl DetonationRunner for FakeDetonationRunner {
         &self,
         _lease: Lease,
         req: DetonationJobRequest,
-        _cancel: CancellationToken,
+        cancel: CancellationToken,
     ) -> DetonationRun {
         let name = req.base_config[job_config::ARTIFACT_NAME].clone();
         self.runs.lock().unwrap().push(name.clone());
@@ -351,13 +356,19 @@ impl DetonationRunner for FakeDetonationRunner {
                 .map(|c| c.guest_path.clone())
                 .collect(),
         ));
+        let mut end = OBSERVED;
+        let until_canceled = *self.until_canceled.lock().unwrap();
+        if let Some(reason) = until_canceled {
+            cancel.cancelled().await;
+            end.reason = reason;
+        }
         let out = (self.script)(&name);
         *self.free.lock().unwrap() += 1;
         DetonationRun {
             result: Ok(out),
             guest_logs: std::mem::take(&mut *self.guest_logs.lock().unwrap()),
             gaps: vec![],
-            end: Some(OBSERVED),
+            end: Some(end),
         }
     }
 }
@@ -3313,6 +3324,101 @@ async fn fetch_without_connectors() {
         Err(FetchError::NoConnector)
     ));
     env.finish(run).await;
+}
+
+/// Run a detonation of plugins that report `result` until its job is
+/// canceled and the observation ends for `reason`; the task and its job.
+async fn canceled_detonation(
+    env: &Env,
+    reason: StopReason,
+    result: impl Fn() -> Result<Vec<PluginOutput>, JobRunError> + Send + Sync + 'static,
+) -> (Task, Job) {
+    let lease = env.seed_machine().await;
+    let runner = FakeDetonationRunner::slots(lease, 1, move |_| {
+        vec![PluginOutputs {
+            plugin: "mon".into(),
+            result: result(),
+        }]
+    });
+    *runner.until_canceled.lock().unwrap() = Some(reason);
+    let run = env
+        .start(
+            routing(vec![], vec![profile("dyn", "executable/.*")]),
+            FakeHostRunner::new(|_, _, _| Reply::Outputs(vec![])),
+            Arc::<FakeDetonationRunner>::clone(&runner),
+        )
+        .await;
+    let task_id = env
+        .submit(&run, b"MZ c", "c.exe", SubmissionParams::default())
+        .await;
+    while runner.runs().is_empty() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let id = env.jobs(task_id).await[0].id;
+    run.handle.cancel_job(task_id, id).await.expect("cancel");
+    let task = env.wait_terminal(task_id).await;
+    let job = env.jobs(task_id).await.swap_remove(0);
+    assert_eq!(runner.runs().len(), 1, "not detonated again");
+    run.token.cancel();
+    run.join.await.expect("orchestrator join");
+    (task, job)
+}
+
+/// What a plugin that stopped cleanly returns: a report and a dropped file.
+fn mon_results() -> Vec<PluginOutput> {
+    vec![
+        report("mon", &["seen"]),
+        artifact("dropped.txt", b"dropped", ArtifactRelation::Dropped),
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn canceled_detonation_keeps_what_its_plugins_returned() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let (task, job) = canceled_detonation(&env, StopReason::Canceled, || Ok(mon_results())).await;
+    assert_eq!(job.state, "canceled");
+    assert_eq!(job.canceled_by, Some(CancelCause::User));
+    assert_eq!(job.error_message.as_deref(), Some("job canceled by user"));
+    assert_eq!(
+        job.detonation_end.map(|end| end.reason),
+        Some(StopReason::Canceled)
+    );
+    assert!(task.partial);
+    let reports = plugin_reports::fetch_plugin_reports_for_task(env.pool(), task.id)
+        .await
+        .unwrap();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].labels, ["seen"]);
+    let dropped = env.artifacts(task.id).await["dropped.txt"].clone();
+    assert!(dropped.analyze, "admitted: {dropped:?}");
+    assert_eq!(dropped.state, "done");
+    env.db.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancel_after_the_observation_ended_keeps_the_completion() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let (task, job) = canceled_detonation(&env, StopReason::Timeout, || Ok(mon_results())).await;
+    assert_eq!(job.state, "completed");
+    assert_eq!(job.canceled_by, None);
+    assert!(!task.partial);
+    env.db.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn canceled_detonation_is_not_retried() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let failed = || Err(JobRunError::failed(ErrorCode::Timeout, "collector timeout"));
+    let (_, job) = canceled_detonation(&env, StopReason::Timeout, failed).await;
+    assert_eq!(job.state, "canceled");
+    assert_eq!(job.canceled_by, Some(CancelCause::User));
+    env.db.drop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

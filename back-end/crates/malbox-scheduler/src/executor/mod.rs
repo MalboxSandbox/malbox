@@ -8,7 +8,7 @@ pub(crate) mod host;
 use std::sync::Arc;
 
 use malbox_database::PgConnection;
-use malbox_database::outcome::{ErrorCode, JobGap, SkipReason};
+use malbox_database::outcome::{ErrorCode, JobGap, SkipReason, StopReason};
 use malbox_database::repositories::artifacts::{self, TaskArtifact};
 use malbox_database::repositories::jobs::{self, Job, JobEnd};
 use malbox_database::repositories::result_cache;
@@ -270,6 +270,13 @@ async fn finish_inner(
         gaps: run_gaps,
     } = run;
 
+    // The plugins of a canceled detonation can still stop cleanly. A cancel
+    // that came once the observation had ended cut nothing short.
+    let canceled = job
+        .detonation_end
+        .as_ref()
+        .is_some_and(|end| end.reason == StopReason::Canceled);
+
     // A failed run stores its guests' logs before returning; a successful
     // one after the plugins' own logs, which they must not crowd out.
     let mut logs = LogBudget::new(core.settings.max_job_log_bytes);
@@ -277,6 +284,7 @@ async fn finish_inner(
         Ok(per_plugin) => per_plugin,
         Err(e) => {
             ingest_guest_logs(core, ctx, guest_logs, &mut logs).await;
+            let e = if canceled { JobRunError::Canceled } else { e };
             return handle_error(shared, job, e).await;
         }
     };
@@ -300,9 +308,10 @@ async fn finish_inner(
     }
     if !any_ok {
         ingest_guest_logs(core, ctx, guest_logs, &mut logs).await;
-        if per_plugin
-            .iter()
-            .all(|p| matches!(p.result, Err(JobRunError::Canceled)))
+        if canceled
+            || per_plugin
+                .iter()
+                .all(|p| matches!(p.result, Err(JobRunError::Canceled)))
         {
             return cancel(shared, job).await;
         }
@@ -322,6 +331,10 @@ async fn finish_inner(
         }
     }
     ingest_guest_logs(core, ctx, guest_logs, &mut logs).await;
+    if canceled {
+        cancel(shared, job).await?;
+        return Ok(Some(JobOutcome::Completed(summary)));
+    }
     summary.gaps.extend(
         run_gaps
             .into_iter()
@@ -456,8 +469,11 @@ pub(crate) fn retry_wait(
 }
 
 async fn handle_error(shared: &Shared, job: &Job, e: JobRunError) -> Result<Option<JobOutcome>> {
+    // A retry would not know of the cancel meant for this attempt.
+    let canceled = shared.running.cancel_request(job.id).is_some();
     let (code, message) = match e {
         JobRunError::Canceled => return cancel(shared, job).await,
+        JobRunError::RetryAfter { .. } if canceled => return cancel(shared, job).await,
         JobRunError::RetryAfter { after, message } => {
             // Waiting is not failing: no attempt is consumed. The artifact and
             // task deadlines bound the total wait.
@@ -477,6 +493,9 @@ async fn handle_error(shared: &Shared, job: &Job, e: JobRunError) -> Result<Opti
         JobRunError::Failed { code, message } => (code, message),
     };
     if code.is_retryable() && job.attempts < job.max_attempts {
+        if canceled {
+            return cancel(shared, job).await;
+        }
         let backoff = shared
             .core
             .settings
