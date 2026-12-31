@@ -542,7 +542,7 @@ async fn load_git(
     }
     let Some(state) = dir.followed(url, &reference) else {
         return Err(format!(
-            "registry '{name}' has not been fetched; run malbox daemon plugin registry update"
+            "registry '{name}' has not been fetched; run malbox plugin registry refresh"
         ));
     };
     let catalog = load_catalog(dir.snapshot(&state.rev))

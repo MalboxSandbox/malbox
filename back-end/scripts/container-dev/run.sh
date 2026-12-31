@@ -207,7 +207,7 @@ build_host_plugin() {
     install -D -m 0755 "$target/x86_64-unknown-linux-gnu/release/$name" "$STATE/plugins/$name/$name"
 }
 
-# Install an example Python host plugin through `malbox daemon plugin
+# Install an example Python host plugin through `malbox plugin
 # install`, which creates its .venv with uv from the plugin's
 # [runtime.python] table; the Python SDK wheel is built into $STATE/python.
 install_python_plugin() {
@@ -222,7 +222,7 @@ install_python_plugin() {
     MALBOX_CONFIG=$STATE/malbox.toml MALBOX_PYTHON_SDK_WHEEL=$STATE/python \
         XDG_CONFIG_HOME=$STATE/xdg/config XDG_DATA_HOME=$STATE/xdg/data \
         XDG_CACHE_HOME=$STATE/xdg/cache XDG_STATE_HOME=$STATE/xdg/state \
-        "$MALBOX_BIN" daemon plugin install "$BACKEND/examples/plugins/$name" --force >/dev/null
+        "$MALBOX_BIN" plugin install "$BACKEND/examples/plugins/$name" --force >/dev/null
 }
 
 register_image() {
@@ -414,7 +414,7 @@ cmd_submit() {
     snap=$(snapshot_id "$id")
     [[ -n $snap ]] || die "snapshot '$SNAPSHOT' missing; run '$0 up'"
 
-    submit_and_wait get "$1" --platform linux --snapshot-id "$snap"
+    submit_and_wait show "$1" --platform linux --snapshot "$snap"
 }
 
 # Like submit, but detonation comes from [[orchestration.detonation_profiles]].
@@ -432,12 +432,8 @@ submit_and_wait() {
     local view=$1 file=$2
     shift 2
     local out task status
-    out=$(malbox task submit "$file" "$@" --timeout "$TIMEOUT" 2>&1) || {
-        echo "$out" >&2
-        die "task submission failed"
-    }
-    echo "$out"
-    task=$(grep -oE 'ID: [0-9]+' <<<"$out" | grep -oE '[0-9]+')
+    out=$(malbox submit "$file" "$@" --timeout "$TIMEOUT" --json) || die "task submission failed"
+    task=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["task_id"])' <<<"$out")
 
     log "Waiting for task $task (up to $((TIMEOUT + 120))s; '$0 logs' shows progress)"
     local deadline=$((SECONDS + TIMEOUT + 120))
@@ -466,7 +462,7 @@ cmd_status() {
         echo
         malbox machine list
         echo
-        malbox machine snapshot list "$MACHINE" || true
+        malbox snapshot list "$MACHINE" || true
     fi
 }
 

@@ -5,9 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::command::Command;
-use crate::context::Context;
+use crate::context::{Context, print_json};
 use crate::error::{CliError, Result};
-use crate::types::OutputFormat;
 use clap::Parser;
 use malbox_config::storage::PathConfig;
 use malbox_plugin_core::manifest::{ConnectorConfig, PluginManifest, parse_manifest};
@@ -23,7 +22,7 @@ use malbox_plugin_wasm::{
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::commands::daemon::plugin::load_plugin_config;
+use crate::commands::plugin::local::load_plugin_config;
 
 /// Timeout when neither `--timeout` nor `[routing] timeout` sets one.
 const DEFAULT_TIMEOUT_SECS: u64 = 60;
@@ -32,8 +31,9 @@ const MAX_FOLLOW_RUNS: u32 = 100;
 /// Longest pause between two `--follow` runs.
 const MAX_FOLLOW_WAIT_SECS: u64 = 2;
 
+/// Run a connector once on this machine, through the daemon's WASM runtime.
 #[derive(Parser)]
-pub(crate) struct TestCommand {
+pub(crate) struct ConnectorCommand {
     /// Connector directory: `plugin.toml` and its component
     dir: PathBuf,
 
@@ -109,7 +109,7 @@ struct Run {
     drop: bool,
 }
 
-impl Command for TestCommand {
+impl Command for ConnectorCommand {
     async fn execute(self, ctx: &Context) -> Result<()> {
         let manifest = parse_manifest(&self.dir.join("plugin.toml"))
             .map_err(|e| CliError::CommandFailed(e.to_string()))?;
@@ -153,15 +153,15 @@ impl Command for TestCommand {
         if let (Outcome::Sample(data), Some(out)) = (&run.outcome, &self.out) {
             std::fs::write(out, data)?;
         }
-        match ctx.format {
-            OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&run_json(&run))?),
-            _ => print_run(&run)?,
+        if ctx.json() {
+            print_json(&run_json(&run))
+        } else {
+            print_run(&run)
         }
-        Ok(())
     }
 }
 
-impl TestCommand {
+impl ConnectorCommand {
     /// Fail unless the flag of `connector`'s trigger was given.
     fn check_trigger_flag(&self, connector: &ConnectorConfig) -> Result<()> {
         let (given, flag) = match connector {
@@ -344,7 +344,7 @@ fn run_error(e: &RunError, timeout: Duration) -> String {
         RunError::Transient { after, reason } => {
             format!("transient: retry in {}s: {reason}", after.as_secs())
         }
-        RunError::Failed(_, message) => format!("failed: {message}"),
+        RunError::Failed(code, message) => format!("failed ({code}): {message}"),
         RunError::Timeout => format!("timed out after {}s", timeout.as_secs()),
         RunError::Violation(message) => format!("violation: {message}"),
         other => other.to_string(),

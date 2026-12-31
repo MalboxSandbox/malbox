@@ -57,7 +57,7 @@ impl Palette {
             success: Brand::success(),
             error: Brand::error(),
             dim: Brand::dim(),
-            primary: Brand::primary(),
+            primary: Style::new(),
             border_dim: Style::new().color256(237),
         }
     }

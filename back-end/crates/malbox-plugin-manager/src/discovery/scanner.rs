@@ -284,7 +284,7 @@ impl Scanner {
             && !interpreter.is_file()
         {
             return Err(invalid(format!(
-                "Python environment missing ({}); install the plugin with `malbox daemon plugin install` to create it",
+                "Python environment missing ({}); install the plugin with `malbox plugin install` to create it",
                 interpreter.display()
             )));
         }

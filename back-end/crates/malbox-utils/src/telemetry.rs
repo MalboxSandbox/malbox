@@ -1,7 +1,9 @@
 //! Shared tracing setup for malbox binaries: log-level parsing and subscriber initialisation.
 
 use tracing::level_filters::LevelFilter;
-use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
+use tracing_subscriber::{
+    EnvFilter, fmt::MakeWriter, layer::SubscriberExt, util::SubscriberInitExt,
+};
 
 /// Parse a log-level string ("error" | "warn" | "info" | "debug" | "trace",
 /// case-insensitive) into a `LevelFilter`.
@@ -22,14 +24,28 @@ pub fn parse_log_level(s: &str) -> Result<LevelFilter, String> {
     }
 }
 
-/// Initialise the global tracing subscriber.
+/// Initialise the global tracing subscriber, writing to stdout.
 ///
 /// `default_level` is the fallback filter used when `RUST_LOG` is not set.
 /// `RUST_LOG` always wins when present.
 pub fn init_tracing(default_level: LevelFilter) {
+    init_with_writer(default_level, std::io::stdout);
+}
+
+/// [`init_tracing`] for command-line tools: writes to stderr, so logs never
+/// mix with a command's output.
+pub fn init_cli_tracing(default_level: LevelFilter) {
+    init_with_writer(default_level, std::io::stderr);
+}
+
+fn init_with_writer<W>(default_level: LevelFilter, writer: W)
+where
+    W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
+{
     use tracing_error::ErrorLayer;
 
     let fmt_layer = tracing_subscriber::fmt::layer()
+        .with_writer(writer)
         .with_ansi(true)
         .with_file(true)
         .with_line_number(true);

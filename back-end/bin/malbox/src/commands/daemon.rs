@@ -6,9 +6,7 @@ use clap::{Parser, Subcommand};
 pub(crate) mod config;
 mod guest;
 pub(crate) mod install;
-pub(crate) mod plugin;
 pub(crate) mod provider;
-mod search;
 mod start;
 pub(crate) mod upgrade;
 
@@ -34,12 +32,15 @@ fn refuse_in_container(command: &str) -> Result<()> {
     Ok(())
 }
 
+/// Install and run the daemon on this host.
 #[derive(Parser)]
 #[command(
-    about = "Manage the malbox daemon",
-    long_about = "Manage the malbox daemon installation, configuration, providers, and plugins.\n\n\
-                  These commands run on the analysis host and manage the local daemon installation.\n\
-                  For analysis operations, use the top-level commands (task, machine, image)."
+    long_about = "Install and run the daemon on this host.\n\n\
+                  These commands manage the local installation; they do not reach a remote daemon.",
+    after_help = "Examples:\n  \
+                  malbox daemon install\n  \
+                  malbox daemon upgrade\n  \
+                  malbox daemon provider install libvirt"
 )]
 pub(crate) struct DaemonCommand {
     #[command(subcommand)]
@@ -58,11 +59,7 @@ pub(crate) enum DaemonCommands {
     Config(config::ConfigCommand),
     /// Manage virtualization providers
     Provider(provider::ProviderCommand),
-    /// Manage installed plugins on this host
-    Plugin(plugin::PluginCommand),
-    /// Inspect and rebuild the search index
-    Search(search::SearchCommand),
-    /// Preview guest profiles
+    /// Preview guest profiles and build guest plugin variants
     Guest(guest::GuestCommand),
 }
 
@@ -75,7 +72,7 @@ impl DaemonCommands {
             Self::Install(_) => Some("install"),
             Self::Upgrade(_) => Some("upgrade"),
             Self::Provider(cmd) => cmd.bare_metal_name(),
-            Self::Config(_) | Self::Plugin(_) | Self::Search(_) | Self::Guest(_) => None,
+            Self::Config(_) | Self::Guest(_) => None,
         }
     }
 }
@@ -91,8 +88,6 @@ impl Command for DaemonCommand {
             DaemonCommands::Upgrade(cmd) => cmd.execute(ctx).await,
             DaemonCommands::Config(cmd) => cmd.execute(ctx).await,
             DaemonCommands::Provider(cmd) => cmd.execute(ctx).await,
-            DaemonCommands::Plugin(cmd) => cmd.execute(ctx).await,
-            DaemonCommands::Search(cmd) => cmd.execute(ctx).await,
             DaemonCommands::Guest(cmd) => cmd.execute(ctx).await,
         }
     }
@@ -125,7 +120,6 @@ mod tests {
             ),
             (&["provider", "rebuild"], Some("provider rebuild")),
             (&["provider", "list"], None),
-            (&["plugin", "list"], None),
             (&["config", "init"], None),
         ];
         for &(args, want) in cases {

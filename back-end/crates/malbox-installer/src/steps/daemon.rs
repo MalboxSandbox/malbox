@@ -130,7 +130,7 @@ pub async fn execute(
 
 /// Where the Python plugin SDK wheel goes for binaries installed into
 /// `install_dir`: `<install_dir>/../share/malbox/python`, one of the places
-/// `malbox daemon plugin install` looks for it.
+/// `malbox plugin install` looks for it.
 #[must_use]
 pub fn python_sdk_dir(install_dir: &Path) -> PathBuf {
     install_dir

@@ -110,7 +110,7 @@ async fn git_registry_is_fetched_and_follows_its_branch() {
     assert!(offline.registries.is_empty());
     assert_eq!(
         offline.warnings,
-        ["registry 'team' has not been fetched; run malbox daemon plugin registry update"]
+        ["registry 'team' has not been fetched; run malbox plugin registry refresh"]
     );
 
     let set = RegistrySet::open(&sources, &cache, RefreshMode::Force)

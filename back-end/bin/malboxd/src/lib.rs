@@ -657,7 +657,7 @@ fn start_plugin_reload(
 /// the configured git registries right away and then every
 /// `registry_refresh_secs` until shutdown. A failed fetch keeps the previous
 /// copy and is logged; a rolled-back registry is resolved by an operator
-/// with `malbox daemon plugin registry update --reset`.
+/// with `malbox plugin registry refresh --reset`.
 fn start_registry_refresh(config: &Config, shutdown_token: &CancellationToken) {
     use malbox_plugin_registry::registries::{Rollback, refresh};
     let secs = config.plugins.registry_refresh_secs;

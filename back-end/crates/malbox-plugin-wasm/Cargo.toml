@@ -6,7 +6,7 @@ description = "Sandboxed WebAssembly component plugins for malbox, run by wasmti
 
 [features]
 # `Runtime::with_redirect`: serve granted hosts from local servers, for tests
-# and `malbox connector test`.
+# and `malbox dev connector`.
 redirect = []
 
 [dependencies]

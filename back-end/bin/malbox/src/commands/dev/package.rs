@@ -1,14 +1,17 @@
-use super::failed;
 use crate::command::Command;
-use crate::context::Context;
+use crate::commands::plugin::local::failed;
+use crate::context::{Context, print_json};
 use crate::error::Result;
-use crate::types::OutputFormat;
+use crate::output::format::{self, INDENT};
+use crate::output::table::Detail;
+use crate::output::text::bytes;
 use crate::utils::install_renderer::InstallRenderer;
 use clap::Parser;
 use malbox_plugin_registry::package::{PackageOptions, PackageOutcome, describe, package_plugin};
 use malbox_plugin_registry::target::Target;
 use std::path::PathBuf;
 
+/// Build and package a plugin into release archives.
 #[derive(Parser)]
 pub(crate) struct PackageCommand {
     /// Plugin source directory (holds plugin.toml)
@@ -56,23 +59,22 @@ fn target_path(value: &str) -> std::result::Result<(Target, PathBuf), String> {
 
 impl Command for PackageCommand {
     async fn execute(self, ctx: &Context) -> Result<()> {
-        let json = matches!(ctx.format, OutputFormat::Json);
-
         let plan = describe(&self.path).map_err(failed)?;
         if self.list_targets {
-            if json {
-                println!("{}", serde_json::to_string_pretty(&plan)?);
+            if ctx.json() {
+                print_json(&plan)?;
             } else {
-                println!("  name:     {}", plan.name);
-                println!("  version:  {}", plan.version);
-                println!("  kind:     {}", plan.kind.as_str());
-                println!("  targets:  {}", target_list(&plan));
+                Detail::new()
+                    .field("Name", &plan.name)
+                    .field("Version", &plan.version)
+                    .field("Kind", plan.kind.as_str())
+                    .field("Targets", target_list(&plan))
+                    .print();
             }
             return Ok(());
         }
 
-        let renderer =
-            InstallRenderer::new(format!("\u{27d0} Packaging {} {}", plan.name, plan.version));
+        let renderer = InstallRenderer::new(format!("Packaging {} {}", plan.name, plan.version));
         let options = PackageOptions {
             out_dir: self.out,
             commit: self.commit,
@@ -85,19 +87,18 @@ impl Command for PackageCommand {
             .await
             .map_err(failed)?;
 
-        if json {
-            println!("{}", serde_json::to_string_pretty(&outcome)?);
-            return Ok(());
+        if ctx.json() {
+            return print_json(&outcome);
         }
-        println!();
         for asset in &outcome.assets {
-            println!(
-                "  {}  sha256:{}  {} bytes",
-                asset.file, asset.sha256, asset.size
-            );
+            let size = bytes(i64::try_from(asset.size).unwrap_or(i64::MAX));
+            format::success(format!("{}  {size}", asset.file));
+            println!("{INDENT}  sha256 {}", asset.sha256);
         }
         if let Some(draft) = &outcome.draft {
-            println!("  {}", draft.display());
+            Detail::new()
+                .field("Release draft", draft.display())
+                .print();
         }
         Ok(())
     }

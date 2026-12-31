@@ -1,8 +1,8 @@
 #!/bin/sh
 # Harmless test sample for the container provider. Submit it as a Linux task:
 #
-#   malbox task submit scripts/container-dev/test-sample.sh \
-#     --platform linux --snapshot-id <active snapshot id> --timeout 30
+#   malbox submit scripts/container-dev/test-sample.sh \
+#     --platform linux --snapshot <active snapshot id> --timeout 30
 #
 # It records who ran it and where, then keeps running so guest plugins that
 # inspect processes (guest-exec-checker) see it at the end of the analysis.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the example Python plugins' tests in uv environments like the ones
-# `malbox daemon plugin install` creates for [runtime.python]: the SDK wheel
+# `malbox plugin install` creates for [runtime.python]: the SDK wheel
 # plus the plugin's requirements.txt, on a uv-managed Python that satisfies
 # its requires_python.
 #

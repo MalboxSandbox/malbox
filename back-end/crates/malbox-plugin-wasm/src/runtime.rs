@@ -80,7 +80,7 @@ impl Runtime {
 
     /// [`Runtime::new`], with requests for each granted host in `redirect`
     /// sent to its base URL instead (plain http allowed). For tests and
-    /// `malbox connector test`, which serve a plugin's API locally.
+    /// `malbox dev connector`, which serve a plugin's API locally.
     ///
     /// # Errors
     ///

@@ -1,79 +1,239 @@
+//! The command tree.
+
 use crate::context::Context;
 use crate::error::Result;
 use crate::types::OutputFormat;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
+use std::fmt::Write as _;
 
-pub(crate) mod auth;
-pub(crate) mod completion;
-pub(crate) mod connector;
-pub(crate) mod daemon;
-pub(crate) mod image;
-pub(crate) mod machine;
-pub(crate) mod plugin;
-pub(crate) mod task;
-pub(crate) mod user;
+mod artifact;
+mod auth;
+mod completion;
+mod daemon;
+mod dev;
+mod image;
+mod index;
+mod indicator;
+mod key;
+mod machine;
+mod plugin;
+mod report;
+mod sample;
+mod search;
+mod snapshot;
+mod status;
+mod submit;
+mod task;
+mod user;
 
+pub(crate) use crate::command::Command;
+
+/// Submit samples, read reports and administer the malbox sandbox.
 #[derive(Parser)]
 #[command(
+    name = "malbox",
     author,
     version,
-    about = "malbox - malware analysis sandbox",
-    long_about = "malbox - malware analysis sandbox\n\nSubmit samples, manage analysis tasks, and administer the sandbox.\nUse 'malbox daemon' for host-local daemon management.",
-    after_help = "Use 'malbox <command> --help' for more information about a command."
+    disable_help_subcommand = true,
+    after_help = "Examples:\n  \
+                  malbox submit invoice.exe --watch\n  \
+                  malbox task report 412\n  \
+                  malbox plugin browse\n\n\
+                  Run 'malbox <command> --help' for a command's options and examples."
 )]
 pub(crate) struct Cli {
-    #[arg(long, global = true, default_value = "text")]
-    pub format: OutputFormat,
+    /// Output format
+    #[arg(
+        long,
+        global = true,
+        value_enum,
+        default_value = "text",
+        hide_possible_values = true,
+        value_name = "text|json",
+        help_heading = "Global options"
+    )]
+    format: OutputFormat,
 
-    #[arg(long, global = true)]
+    /// Same as --format json
+    #[arg(long, global = true, help_heading = "Global options")]
+    json: bool,
+
+    /// Daemon URL; only `MALBOX_TOKEN` is sent to it [default: from cli.toml]
+    #[arg(
+        long,
+        global = true,
+        value_name = "URL",
+        help_heading = "Global options"
+    )]
     pub api_url: Option<String>,
 
-    #[arg(short, long, global = true)]
-    pub verbose: bool,
-
-    #[arg(short, long, global = true)]
+    /// Answer confirmation prompts with yes
+    #[arg(short, long, global = true, help_heading = "Global options")]
     pub yes: bool,
+
+    /// Log what the CLI does to stderr
+    #[arg(short, long, global = true, help_heading = "Global options")]
+    pub verbose: bool,
 
     #[command(subcommand)]
     pub command: Commands,
 }
 
+impl Cli {
+    /// The output format asked for.
+    pub(crate) fn format(&self) -> OutputFormat {
+        if self.json {
+            OutputFormat::Json
+        } else {
+            self.format
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Commands {
-    /// Manage analysis tasks
+    /// Submit samples for analysis
+    Submit(Box<submit::SubmitCommand>),
+    /// List, follow and control analysis tasks
     Task(task::TaskCommand),
+    /// Download, rescan and control files a task produced
+    Artifact(artifact::ArtifactCommand),
+    /// Search samples and look them up by hash
+    Sample(sample::SampleCommand),
+    /// Browse, look up and refresh indicators
+    Indicator(indicator::IndicatorCommand),
+    /// Search samples, tasks, results and indicators
+    Search(search::SearchCommand),
+
+    /// List and provision analysis machines
+    Machine(machine::MachineCommand),
+    /// List and delete machine snapshots
+    Snapshot(snapshot::SnapshotCommand),
     /// Manage VM images
     Image(image::ImageCommand),
-    /// Manage analysis machines
-    Machine(machine::MachineCommand),
-    /// View analysis plugins
-    Plugin(plugin::PluginCommand),
-    /// Inspect the CLI's credentials
+    /// Browse the marketplace and manage plugins
+    Plugin(Box<plugin::PluginCommand>),
+    /// Inspect and rebuild the search index
+    Index(index::IndexCommand),
+
+    /// Save an API key and manage your account
     Auth(auth::AuthCommand),
-    /// Manage user accounts
+    /// Manage your API keys
+    Key(key::KeyCommand),
+    /// Manage accounts and account requests
     User(user::UserCommand),
-    /// Manage the malbox daemon
+
+    /// Show the daemon's health at a glance
+    Status(status::StatusCommand),
+    /// Install and run the daemon on this host
     Daemon(daemon::DaemonCommand),
-    /// Develop connectors
-    Connector(connector::ConnectorCommand),
+    /// Develop plugins and maintain registries
+    Dev(dev::DevCommand),
     /// Generate shell completions
     Completion(completion::CompletionCommand),
 }
 
-pub(crate) use crate::command::Command;
+impl Commands {
+    /// How to do the same without a daemon, for commands with `--local`.
+    pub(crate) fn local_hint(&self) -> Option<&'static str> {
+        match self {
+            Self::Plugin(_) => {
+                Some("Work on this host's plugins directory without a daemon: add --local")
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Sections of `malbox --help`.
+const GROUPS: [(&str, &[&str]); 4] = [
+    (
+        "Analyze",
+        &[
+            "submit",
+            "task",
+            "artifact",
+            "sample",
+            "indicator",
+            "search",
+        ],
+    ),
+    (
+        "Configure",
+        &["machine", "snapshot", "image", "plugin", "index"],
+    ),
+    ("Accounts", &["auth", "key", "user"]),
+    ("System", &["status", "daemon", "dev", "completion"]),
+];
+
+/// The clap command, with the subcommands of `--help` grouped.
+pub(crate) fn cli() -> clap::Command {
+    let command = Cli::command();
+    let mut groups = String::new();
+    for (title, names) in GROUPS {
+        let _ = writeln!(groups, "{title}:");
+        for name in names {
+            let about = command
+                .find_subcommand(name)
+                .and_then(clap::Command::get_about)
+                .map_or_default(ToString::to_string);
+            let _ = writeln!(groups, "  {name:<12}{about}");
+        }
+        groups.push('\n');
+    }
+    command.help_template(format!(
+        "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{groups}Options:\n{{options}}{{after-help}}"
+    ))
+}
 
 impl Command for Cli {
     async fn execute(self, ctx: &Context) -> Result<()> {
         match self.command {
+            Commands::Submit(cmd) => cmd.execute(ctx).await,
             Commands::Task(cmd) => cmd.execute(ctx).await,
-            Commands::Image(cmd) => cmd.execute(ctx).await,
+            Commands::Artifact(cmd) => cmd.execute(ctx).await,
+            Commands::Sample(cmd) => cmd.execute(ctx).await,
+            Commands::Indicator(cmd) => cmd.execute(ctx).await,
+            Commands::Search(cmd) => cmd.execute(ctx).await,
             Commands::Machine(cmd) => cmd.execute(ctx).await,
+            Commands::Snapshot(cmd) => cmd.execute(ctx).await,
+            Commands::Image(cmd) => cmd.execute(ctx).await,
             Commands::Plugin(cmd) => cmd.execute(ctx).await,
+            Commands::Index(cmd) => cmd.execute(ctx).await,
             Commands::Auth(cmd) => cmd.execute(ctx).await,
+            Commands::Key(cmd) => cmd.execute(ctx).await,
             Commands::User(cmd) => cmd.execute(ctx).await,
+            Commands::Status(cmd) => cmd.execute(ctx).await,
             Commands::Daemon(cmd) => cmd.execute(ctx).await,
-            Commands::Connector(cmd) => cmd.execute(ctx).await,
+            Commands::Dev(cmd) => cmd.execute(ctx).await,
             Commands::Completion(cmd) => cmd.execute(ctx).await,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_tree_is_valid() {
+        cli().debug_assert();
+    }
+
+    #[test]
+    fn help_lists_every_command_once() {
+        let mut grouped: Vec<&str> = GROUPS
+            .iter()
+            .flat_map(|(_, names)| *names)
+            .copied()
+            .collect();
+        grouped.sort_unstable();
+        let command = Cli::command();
+        let mut all: Vec<&str> = command
+            .get_subcommands()
+            .map(clap::Command::get_name)
+            .collect();
+        all.sort_unstable();
+        assert_eq!(grouped, all);
     }
 }

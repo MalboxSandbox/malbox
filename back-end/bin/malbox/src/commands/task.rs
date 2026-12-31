@@ -1,29 +1,33 @@
-use crate::api::ApiClient;
-use crate::api::tasks::{ArtifactInfo, SubmitTaskRequest, TaskTree};
-use crate::commands::Command;
-use crate::context::Context;
+pub(crate) mod outcome;
+mod tree;
+pub(crate) mod watch;
+
+use crate::api::Query;
+use crate::api::tasks::{ArtifactInfo, JobInfo, JobLogInfo, TASK_PAGES, TaskInfo, TaskTree};
+use crate::commands::{Command, report};
+use crate::context::{Context, print_json};
 use crate::error::{CliError, Result};
-use crate::output::format::{self, Detail, Table, styled_status};
-use crate::output::progress::Spinner;
-use crate::types::TaskVisibility;
-use clap::{Parser, Subcommand};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::output::content::{ContentKind, write_content};
+use crate::output::format::{self, fuzzy_select, job_state, status, verdict};
+use crate::output::table::{Detail, Table};
+use crate::output::text::{age, bytes, elapsed, join, time, view};
+use crate::types::{LimitArgs, Moment, Platform, TaskVisibility};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use reqwest::Method;
+use serde::Deserialize;
+use serde_json::json;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
+/// List, follow and control analysis tasks.
 #[derive(Parser)]
-#[command(
-    about = "Manage analysis tasks",
-    long_about = "Submit samples for analysis, inspect task status, and retrieve artifacts.",
-    after_help = "Examples:\n  \
-                  malbox task list\n  \
-                  malbox task get 7\n  \
-                  malbox task get 7 --artifact 12\n  \
-                  malbox task tree 7\n  \
-                  malbox task cancel 7\n  \
-                  malbox task submit sample.exe --timeout 120"
-)]
+#[command(after_help = "Examples:\n  \
+                  malbox task list --status running,pending\n  \
+                  malbox task list --since 2h --tag phishing\n  \
+                  malbox task watch 7\n  \
+                  malbox task report 7\n  \
+                  malbox task logs 7 42 --log 3")]
 pub(crate) struct TaskCommand {
     #[command(subcommand)]
     command: TaskCommands,
@@ -31,764 +35,586 @@ pub(crate) struct TaskCommand {
 
 #[derive(Subcommand)]
 enum TaskCommands {
-    /// List all tasks
-    List,
-    /// Get details and artifacts of a specific task
-    #[command(after_help = "Examples:\n  \
-                            malbox task get 7\n  \
-                            malbox task get 7 --artifact 12\n  \
-                            malbox task get 7 --artifact 12 > output.bin")]
-    Get(GetArgs),
-    /// Submit a file for analysis
-    #[command(after_help = "Examples:\n  \
-                            malbox task submit malware.exe\n  \
-                            malbox task submit sample.bin --platform linux --snapshot-id <uuid> --timeout 300\n  \
-                            malbox task submit archive.zip --password infected --param host-archive-extractor.passwords='[\"x\"]'\n  \
-                            malbox task submit kit.zip --pick '*.exe'\n  \
-                            malbox task submit doc.pdf --tags phishing campaign-2024 --priority 5")]
-    Submit(Box<SubmitArgs>),
-    /// Cancel a task
-    Cancel {
-        /// Task ID
-        id: i32,
-    },
+    /// List tasks, newest first
+    List(ListArgs),
+    /// Count tasks per status
+    Count(FilterArgs),
+    /// Show a task and its artifacts
+    Show(TaskArg),
+    /// Show what the plugins found
+    Report(ReportArgs),
+    /// List a task's indicators with their current verdicts
+    Indicators(TaskArg),
     /// Show a task's artifact tree with its jobs
-    Tree {
-        /// Task ID
-        id: i32,
-    },
-    /// List a job's logs or print one
+    Tree(TaskArg),
+    /// Follow a task until it finishes
     #[command(after_help = "Examples:\n  \
-                            malbox task logs 7 42\n  \
+                            malbox task watch 7\n  \
+                            malbox task watch --all\n  \
+                            malbox task watch 7 --json    one JSON event per line")]
+    Watch(WatchArgs),
+    /// List a task's job logs or print one
+    #[command(after_help = "Examples:\n  \
+                            malbox task logs 7            jobs that have logs\n  \
+                            malbox task logs 7 42         logs of job 42\n  \
                             malbox task logs 7 42 --log 3")]
     Logs(LogsArgs),
+    /// Cancel tasks, or one job of a task
+    Cancel(CancelArgs),
+    /// Set who may see a task besides its owner
+    Visibility {
+        /// Task ID
+        id: i32,
+        /// private or instance
+        #[arg(value_enum, hide_possible_values = true)]
+        visibility: TaskVisibility,
+    },
 }
 
-#[derive(Parser)]
+#[derive(Args)]
+struct TaskArg {
+    /// Task ID (pick from a list if omitted)
+    id: Option<i32>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum TaskStatus {
+    Pending,
+    Running,
+    Completed,
+    Failed,
+    Canceled,
+}
+
+#[derive(Args)]
+struct FilterArgs {
+    /// Only these statuses: pending, running, completed, failed, canceled
+    #[arg(long, value_enum, value_delimiter = ',', hide_possible_values = true)]
+    status: Vec<TaskStatus>,
+    /// Only tasks for this guest platform
+    #[arg(long, value_enum)]
+    platform: Option<Platform>,
+    /// Only tasks submitted by this user
+    #[arg(long, value_name = "USERNAME")]
+    owner: Option<String>,
+    /// Only tasks with this tag
+    #[arg(long)]
+    tag: Option<String>,
+    /// Only tasks submitted since then: an age (2h, 7d) or a date
+    #[arg(long, value_name = "WHEN")]
+    since: Option<Moment>,
+    /// Only tasks submitted until then: an age (2h, 7d) or a date
+    #[arg(long, value_name = "WHEN")]
+    until: Option<Moment>,
+}
+
+impl FilterArgs {
+    fn query(self) -> Query {
+        let status: Vec<String> = self
+            .status
+            .iter()
+            .filter_map(ValueEnum::to_possible_value)
+            .map(|value| value.get_name().to_owned())
+            .collect();
+        Query::default()
+            .with("status", (!status.is_empty()).then(|| status.join(",")))
+            .with("platform", self.platform)
+            .with("owner", self.owner)
+            .with("tag", self.tag)
+            .with("after", self.since)
+            .with("before", self.until)
+    }
+}
+
+#[derive(Args)]
+struct ListArgs {
+    #[command(flatten)]
+    filter: FilterArgs,
+    #[command(flatten)]
+    limit: LimitArgs,
+}
+
+#[derive(Args)]
+struct ReportArgs {
+    #[command(flatten)]
+    task: TaskArg,
+    /// Only this plugin's report, with all its sections
+    #[arg(long, value_name = "NAME")]
+    plugin: Option<String>,
+    /// Report on this artifact instead of the submitted sample
+    #[arg(long, value_name = "ID")]
+    artifact: Option<i64>,
+    /// Include the sections of every plugin's report
+    #[arg(long, conflicts_with = "plugin")]
+    full: bool,
+}
+
+#[derive(Args)]
+struct WatchArgs {
+    #[command(flatten)]
+    task: TaskArg,
+    /// Follow every task you can see
+    #[arg(long, conflicts_with = "id")]
+    all: bool,
+}
+
+#[derive(Args)]
 struct LogsArgs {
     /// Task ID
     id: i32,
-    /// Job ID (shown by `malbox task tree`)
-    job: i64,
-    /// Print the content of this log
-    #[arg(long)]
+    /// Job ID; lists the jobs that have logs if omitted
+    job: Option<i64>,
+    /// Print this log
+    #[arg(long, value_name = "ID", requires = "job")]
     log: Option<i64>,
+    /// Write the log to this file
+    #[arg(short, long, value_name = "FILE", requires = "log")]
+    output: Option<PathBuf>,
 }
 
-#[derive(Parser)]
-struct GetArgs {
-    /// Task ID (interactive selection if omitted)
-    id: Option<i32>,
-    /// Fetch and print the content of an artifact by its ID.
-    /// JSON artifacts are pretty-printed to a terminal (raw when piped);
-    /// binary artifacts are written raw when piped and refused on a TTY.
-    #[arg(long)]
-    artifact: Option<i64>,
-}
-
-#[derive(Parser)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each bool is an independent clap flag"
-)]
-struct SubmitArgs {
-    /// Path to the file to analyze
-    file: String,
-    /// Detonation timeout in seconds
-    #[arg(long)]
-    timeout: Option<i64>,
-    /// Task priority (higher = more urgent)
-    #[arg(long)]
-    priority: Option<i64>,
-    /// Tags for the task
-    #[arg(long, num_args = 1..)]
-    tags: Option<Vec<String>>,
-    /// Who may see the task (default: the daemon's configured default)
-    #[arg(long, value_enum)]
-    visibility: Option<TaskVisibility>,
-    /// Guest platform; with --snapshot-id the task runs on a machine
-    #[arg(long, value_parser = ["linux", "windows"])]
-    platform: Option<String>,
-    /// Machine snapshot ID to analyse on (see `malbox machine snapshot list`)
-    #[arg(long)]
-    snapshot_id: Option<uuid::Uuid>,
-    /// Machine ID to detonate on
-    #[arg(long)]
-    machine_id: Option<i32>,
-    /// Plugins to run
-    #[arg(long, num_args = 1..)]
-    plugins: Option<Vec<String>>,
-    /// Plugin to skip (repeatable)
-    #[arg(long = "exclude-plugin")]
-    exclude_plugin: Vec<String>,
-    /// Sample file name inside the guest (defaults to the local file name)
-    #[arg(long)]
-    target_filename: Option<String>,
-    /// Never detonate (host analysis only)
-    #[arg(long)]
-    no_detonate: bool,
-    /// Shortcut for a final catch-all rule: none = never, all = profile
-    #[arg(long, value_parser = ["extracted", "none", "all"])]
-    detonate_children: Option<String>,
-    /// JSON file holding an array of artifact rules (the submission's `artifact_rules`
-    /// parameter); checked before --pick / --detonate-children
-    #[arg(long)]
-    artifact_rules: Option<PathBuf>,
-    /// Maximum number of detonations for this task
-    #[arg(long)]
-    max_detonations: Option<u32>,
-    /// Ask plugins for a deeper (slower) scan
-    #[arg(long)]
-    deep_scan: bool,
-    /// Do not reuse cached host plugin results
-    #[arg(long)]
-    ignore_cache: bool,
-    /// Password to try on encrypted content (repeatable)
-    #[arg(long = "password")]
-    passwords: Vec<String>,
-    /// Detonate only artifacts whose name matches (repeatable); shortcut for a submission rule
-    /// plus a final never rule
-    #[arg(long = "pick", conflicts_with = "detonate_children")]
-    pick: Vec<String>,
-    /// Detonate files without their archive siblings
-    #[arg(long)]
-    detonate_alone: bool,
-    /// Keep analysing archives after extraction
-    #[arg(long)]
-    continue_after_extract: bool,
-    /// Plugin parameter as plugin.key=value; value is JSON or a plain string
-    /// (repeatable). `malbox plugin info <plugin>` lists a plugin's parameters
-    #[arg(long = "param")]
-    params: Vec<String>,
+#[derive(Args)]
+struct CancelArgs {
+    /// Task IDs
+    #[arg(required = true)]
+    ids: Vec<i32>,
+    /// Cancel only this job of the task
+    #[arg(long, value_name = "ID")]
+    job: Option<i64>,
 }
 
 impl Command for TaskCommand {
     async fn execute(self, ctx: &Context) -> Result<()> {
         match self.command {
-            TaskCommands::List => list(&ctx.api).await,
-            TaskCommands::Get(args) => get(ctx, args).await,
-            TaskCommands::Submit(args) => submit(&ctx.api, *args).await,
-            TaskCommands::Cancel { id } => cancel(&ctx.api, id).await,
-            TaskCommands::Tree { id } => tree(&ctx.api, id).await,
-            TaskCommands::Logs(args) => logs(&ctx.api, args).await,
+            TaskCommands::List(args) => list(ctx, args).await,
+            TaskCommands::Count(filter) => count(ctx, filter).await,
+            TaskCommands::Show(task) => show(ctx, pick(ctx, task).await?).await,
+            TaskCommands::Report(args) => show_report(ctx, args).await,
+            TaskCommands::Indicators(task) => indicators(ctx, pick(ctx, task).await?).await,
+            TaskCommands::Tree(task) => show_tree(ctx, pick(ctx, task).await?).await,
+            TaskCommands::Watch(WatchArgs { all: true, .. }) => watch::all(ctx).await,
+            TaskCommands::Watch(args) => {
+                let id = pick(ctx, args.task).await?;
+                let mode = if ctx.json() {
+                    watch::Mode::Events
+                } else {
+                    watch::Mode::Tree
+                };
+                let task = watch::follow(ctx, id, mode).await?;
+                if !ctx.json() {
+                    watch::print_outcome(&task);
+                }
+                Ok(())
+            }
+            TaskCommands::Logs(args) => logs(ctx, args).await,
+            TaskCommands::Cancel(args) => cancel(ctx, args).await,
+            TaskCommands::Visibility { id, visibility } => {
+                set_visibility(ctx, id, visibility).await
+            }
         }
     }
 }
 
-async fn select_task(api: &ApiClient) -> Result<i32> {
-    let tasks = api.list_tasks().await?;
-    if tasks.is_empty() {
-        return Err(CliError::InvalidArgument("no tasks available".to_string()));
+/// The given task ID, or one picked from the newest tasks.
+async fn pick(ctx: &Context, task: TaskArg) -> Result<i32> {
+    if let Some(id) = task.id {
+        return Ok(id);
     }
+    let listing = ctx
+        .api
+        .list(&["tasks"], &Query::default(), TASK_PAGES, Some(200))
+        .await?;
+    let tasks: Vec<TaskInfo> = view(&listing.items)?;
     let items: Vec<String> = tasks
         .iter()
-        .map(|t| format!("#{} {} [{}] ({})", t.id, t.target, t.status, t.created_on))
+        .map(|t| {
+            format!(
+                "{}  {}  {}  {}",
+                t.id,
+                t.target,
+                t.status,
+                age(&t.created_on)
+            )
+        })
         .collect();
-
-    let selection = format::fuzzy_select("Select task", &items).ok_or_else(|| {
-        CliError::InvalidArgument("task selection required (not a terminal?)".to_string())
-    })?;
-
-    Ok(tasks[selection].id)
+    fuzzy_select("Task", &items)?
+        .map(|index| tasks[index].id)
+        .ok_or_else(|| CliError::InvalidArgument("name a task ID".into()))
 }
 
-async fn list(api: &ApiClient) -> Result<()> {
-    let tasks = api.list_tasks().await?;
-
-    if tasks.is_empty() {
-        format::empty_with_hint(
-            "No tasks found.",
-            "Run 'malbox task submit <file>' to submit a sample for analysis.",
-        );
-        return Ok(());
-    }
-
-    let mut table = Table::new(&[
-        "ID",
-        "STATUS",
-        "TARGET",
-        "PLATFORM",
-        "PRIORITY",
-        "ARTIFACTS",
-        "ERRORS",
-        "CREATED",
-    ]);
-
-    for t in &tasks {
-        let status = if t.partial {
-            format!("{} (partial)", styled_status(&t.status))
-        } else {
-            styled_status(&t.status)
-        };
-        table.add_row(vec![
-            t.id.to_string(),
-            status,
-            t.target.clone(),
-            t.platform.clone(),
-            t.priority.to_string(),
-            t.artifact_count.to_string(),
-            t.error_count.to_string(),
-            format::format_time(&t.created_on),
-        ]);
-    }
-
-    table.print();
-    format::total(tasks.len(), "task");
-    Ok(())
-}
-
-async fn get(ctx: &Context, args: GetArgs) -> Result<()> {
-    let task_id = match args.id {
-        Some(id) => id,
-        None => select_task(&ctx.api).await?,
+async fn list(ctx: &Context, args: ListArgs) -> Result<()> {
+    let query = args.filter.query();
+    let listing = ctx
+        .api
+        .list(&["tasks"], &query, TASK_PAGES, args.limit.max())
+        .await?;
+    // Counted only when the list does not show it.
+    let total = if listing.more && !ctx.json() {
+        let count = ctx.api.get_with(&["tasks", "count"], &query).await?;
+        count["total"].as_u64()
+    } else {
+        None
     };
+    ctx.render(&listing.items, |tasks: Vec<TaskInfo>| {
+        if tasks.is_empty() {
+            format::empty_with_hint("No tasks found.", "malbox submit <file>");
+            return;
+        }
+        let mut table = Table::new(&[
+            "ID", "STATUS", "VERDICT", "TARGET", "OWNER", "FILES", "ERRORS", "CREATED",
+        ]);
+        for column in [0, 1, 2] {
+            table.pin(column);
+        }
+        for t in &tasks {
+            let mut state = status(&t.status);
+            if t.partial {
+                state.push_str(" (incomplete)");
+            }
+            table.row([
+                t.id.to_string(),
+                state,
+                task_verdict(t),
+                t.target.clone(),
+                t.owner.clone().unwrap_or_else(|| "-".into()),
+                t.artifact_count.to_string(),
+                t.error_count.to_string(),
+                age(&t.created_on),
+            ]);
+        }
+        table.print();
+        if let Some(total) = total {
+            format::note(format!(
+                "{} of {total} tasks; use --limit or --all for more",
+                tasks.len()
+            ));
+        }
+    })
+}
 
-    if let Some(artifact_id) = args.artifact {
-        return print_artifact_content(&ctx.api, task_id, artifact_id).await;
+/// The task's verdict and score for display.
+pub(crate) fn task_verdict(task: &TaskInfo) -> String {
+    let v = task.verdict.as_ref();
+    verdict(
+        v.map(|v| v.classification.as_str()),
+        v.and_then(|v| v.score),
+    )
+}
+
+async fn count(ctx: &Context, filter: FilterArgs) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Count {
+        total: u64,
+        by_status: BTreeMap<String, u64>,
     }
+    let count = ctx
+        .api
+        .get_with(&["tasks", "count"], &filter.query())
+        .await?;
+    ctx.render(&count, |count: Count| {
+        let mut detail = Detail::new();
+        for (state, n) in &count.by_status {
+            detail.field(&status(state), n);
+        }
+        detail.field("total", count.total).print();
+    })
+}
 
-    let task = ctx.api.get_task(task_id).await?;
-
-    let tags_display = task
-        .tags
-        .as_ref()
-        .filter(|t| !t.is_empty())
-        .map(|t| t.join(", "));
+async fn show(ctx: &Context, id: i32) -> Result<()> {
+    let raw = ctx.api.task(id).await?;
+    if ctx.json() {
+        return print_json(&raw);
+    }
+    let task: TaskInfo = view(&raw)?;
+    let tree = ctx.api.task_tree(id).await?;
 
     let mut detail = Detail::new();
     detail
-        .field("ID", task.id)
-        .field_status("Status", &task.status)
-        .field("Target", &task.target)
-        .field("Platform", &task.platform)
-        .field("Timeout", format!("{}s", task.timeout))
-        .field("Priority", task.priority)
+        .field("Task", task.id)
+        .field("Status", status(&task.status))
+        .field("Verdict", task_verdict(&task))
+        .field("Target", &task.target);
+    if let Some(sample) = &task.sample {
+        detail
+            .field("Type", &sample.file_type)
+            .field("Size", bytes(sample.file_size))
+            .field("SHA-256", &sample.sha256);
+    }
+    detail
+        .field_opt("Platform", Some(&task.platform).filter(|p| !p.is_empty()))
+        .field_opt("Machine", task.machine_id)
+        .field_list("Tags", task.tags.as_deref().unwrap_or_default())
         .field_opt("Owner", task.owner.as_deref())
         .field("Visibility", &task.visibility)
-        .field_opt("Machine", task.machine_id)
-        .field_opt("Tags", tags_display)
-        .field("Artifacts", task.artifact_count)
+        .field("Priority", task.priority)
+        .field("Timeout", format!("{}s", task.timeout))
         .field("Errors", task.error_count)
-        .field("Partial", task.partial)
-        .field("Created", format::format_time(&task.created_on))
-        .field_opt(
-            "Completed",
-            task.completed_on.as_deref().map(format::format_time),
-        );
+        .field_opt("Detonated", detonations(&tree))
+        .field("Submitted", time(&task.created_on))
+        .field_opt("Finished", task.completed_on.as_deref().map(time))
+        .field_opt("Took", took(&task));
     detail.print();
 
-    let tree = ctx.api.get_task_tree(task_id).await?;
-    format::section_header(&format!("Artifacts ({})", tree.artifacts.len()));
-
+    let missing = outcome::missing(&task);
+    if !missing.is_empty() {
+        format::section_header("Incomplete");
+        for reason in missing {
+            println!("{}{reason}", format::INDENT);
+        }
+    }
     if !tree.artifacts.is_empty() {
-        let mut table = Table::new(&["ID", "NAME", "TYPE", "STATE", "SIZE"]);
-        table.set_indent(2);
-
+        format::section_header(&format!("Artifacts ({})", tree.artifacts.len()));
+        let mut table = Table::new(&["ID", "NAME", "TYPE", "STATE", "VERDICT", "SIZE"]);
+        table.pin(0);
         for a in &tree.artifacts {
-            table.add_row(vec![
+            let v = a.verdict.as_ref();
+            table.row([
                 a.id.to_string(),
-                sanitize_name(&a.name),
+                a.name.clone(),
                 a.artifact_type.clone(),
-                styled_status(&a.state),
-                format::bytes(a.size_bytes),
+                artifact_state(a),
+                verdict(
+                    v.map(|v| v.classification.as_str()),
+                    v.and_then(|v| v.score),
+                ),
+                bytes(a.size_bytes),
             ]);
         }
-
         table.print();
     }
-
-    Ok(())
-}
-
-async fn print_artifact_content(api: &ApiClient, task_id: i32, artifact_id: i64) -> Result<()> {
-    let tree = api.get_task_tree(task_id).await?;
-    let artifact = tree
-        .artifacts
-        .iter()
-        .find(|a| a.id == artifact_id)
-        .ok_or_else(|| {
-            CliError::InvalidArgument(format!(
-                "artifact {artifact_id} not found for task {task_id}"
-            ))
-        })?;
-    if artifact.content_url.is_none() {
-        return Err(CliError::InvalidArgument(format!(
-            "artifact {artifact_id} has no stored content"
-        )));
-    }
-
-    let content = api.get_artifact_content(task_id, artifact_id).await?;
-    let stdout = std::io::stdout();
-    let is_tty = stdout.is_terminal();
-    let is_json = artifact.mime == "application/json";
-
-    if is_json && is_tty {
-        match serde_json::from_slice::<serde_json::Value>(&content) {
-            Ok(v) => println!("{}", serde_json::to_string_pretty(&v)?),
-            Err(e) => {
-                eprintln!("warning: artifact labeled json but failed to parse ({e}); writing raw");
-                stdout.lock().write_all(&content)?;
-            }
-        }
-    } else if is_json || !is_tty {
-        stdout.lock().write_all(&content)?;
+    if task.finished() {
+        format::hint(format!("malbox task report {id}"));
     } else {
-        eprintln!(
-            "Artifact {} ({}): {} of binary data.",
-            artifact.id,
-            sanitize_name(&artifact.name),
-            format::bytes(artifact.size_bytes),
-        );
-        eprintln!("Redirect to a file to save it, e.g.:");
-        eprintln!(
-            "  malbox task get {} --artifact {} > {}",
-            task_id, artifact_id, artifact.sha256,
-        );
-    }
-
-    Ok(())
-}
-
-async fn logs(api: &ApiClient, args: LogsArgs) -> Result<()> {
-    let LogsArgs { id, job, log } = args;
-    let logs = api.list_job_logs(id, job).await?;
-    let Some(log_id) = log else {
-        if logs.is_empty() {
-            println!("No logs.");
-        }
-        for l in &logs {
-            println!(
-                "{}  {}  {}  {}  {}{}",
-                l.id,
-                l.plugin,
-                sanitize_name(&l.name),
-                l.format,
-                format::bytes(l.size_bytes),
-                if l.truncated { " (truncated)" } else { "" },
-            );
-        }
-        return Ok(());
-    };
-    let entry = logs.iter().find(|l| l.id == log_id).ok_or_else(|| {
-        CliError::InvalidArgument(format!("log {log_id} not found for job {job}"))
-    })?;
-
-    let content = api.get_job_log_content(id, job, log_id).await?;
-    let stdout = std::io::stdout();
-    let is_tty = stdout.is_terminal();
-    match entry.format.as_str() {
-        "json" if is_tty => match serde_json::from_slice::<serde_json::Value>(&content) {
-            Ok(v) => println!("{}", serde_json::to_string_pretty(&v)?),
-            Err(e) => {
-                eprintln!("warning: log labeled json but failed to parse ({e}); writing raw");
-                stdout.lock().write_all(&content)?;
-            }
-        },
-        "bytes" if is_tty => {
-            let name = sanitize_name(&entry.name);
-            eprintln!(
-                "Log {} ({}, attempt {}): {} of binary data.",
-                entry.id,
-                name,
-                entry.attempt,
-                format::bytes(entry.size_bytes),
-            );
-            eprintln!("Redirect to a file to save it, e.g.:");
-            eprintln!("  malbox task logs {id} {job} --log {log_id} > {name}");
-        }
-        _ => stdout.lock().write_all(&content)?,
+        format::hint(format!("malbox task watch {id}"));
     }
     Ok(())
 }
 
-/// Artifact names come from archive entries; control characters are replaced
-/// so they cannot drive the terminal.
-fn sanitize_name(name: &str) -> String {
-    name.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
-        .collect()
-}
-
-async fn cancel(api: &ApiClient, id: i32) -> Result<()> {
-    api.cancel_task(id).await?;
-    format::success(format!("Task {id} canceled"));
-    Ok(())
-}
-
-async fn tree(api: &ApiClient, id: i32) -> Result<()> {
-    let tree = api.get_task_tree(id).await?;
-    for line in render_tree(&tree) {
-        println!("{line}");
-    }
-    Ok(())
-}
-
-/// Depth-first rendering: each artifact appears once, under its earliest
-/// parent edge (edges arrive ordered by creation), siblings ordered by id.
-fn render_tree(tree: &TaskTree) -> Vec<String> {
-    let artifacts: HashMap<i64, &ArtifactInfo> = tree.artifacts.iter().map(|a| (a.id, a)).collect();
-    let mut placed: HashSet<i64> = HashSet::new();
-    let mut children: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
-    if let Some(root) = tree.root_artifact_id {
-        placed.insert(root);
-    }
-    for e in &tree.edges {
-        if placed.insert(e.child_artifact_id) {
-            children
-                .entry(e.parent_artifact_id)
-                .or_default()
-                .push(e.child_artifact_id);
-        }
-    }
-    for list in children.values_mut() {
-        list.sort_unstable();
-    }
-
-    let mut lines = Vec::new();
-    let Some(root) = tree.root_artifact_id else {
-        return lines;
-    };
-    let mut stack = vec![(root, 0usize)];
-    let mut visited = HashSet::new();
-    while let Some((id, level)) = stack.pop() {
-        if !visited.insert(id) {
-            continue;
-        }
-        let Some(a) = artifacts.get(&id) else {
-            continue;
-        };
-        let indent = "  ".repeat(level);
-        let mut line = format!(
-            "{indent}{} {} [{}] {}",
-            a.relation,
-            sanitize_name(&a.name),
-            a.artifact_type,
-            a.state
-        );
-        if let Some(v) = &a.verdict {
-            line.push(' ');
-            line.push_str(&v.classification);
-        }
-        if let Some(r) = &a.drop_reason {
-            let _ = write!(line, " ({r})");
-        }
-        if let Some(n) = a.artifact_rule {
-            let _ = write!(line, " (rule {})", i32::from(n) + 1);
-        }
-        lines.push(line);
-        for j in tree.jobs.iter().filter(|j| j.artifact_id == id) {
-            let mut job_line = format!("{indent}  - #{} {} {}", j.id, j.analyzer, j.state);
-            if j.log_count > 0 {
-                let _ = write!(job_line, " ({} logs)", j.log_count);
-            }
-            if let Some(m) = &j.error_message {
-                job_line.push(' ');
-                job_line.push_str(m);
-            }
-            lines.push(job_line);
-        }
-        if let Some(kids) = children.get(&id) {
-            for kid in kids.iter().rev() {
-                stack.push((*kid, level + 1));
-            }
-        }
-    }
-    lines
-}
-
-/// Builds the `params` JSON from the submit flags; only given keys are set.
-fn build_params(args: &SubmitArgs) -> Result<Option<serde_json::Value>> {
-    let mut params = serde_json::Map::new();
-    if args.no_detonate {
-        params.insert("detonate".into(), "never".into());
-    }
-    let rules = artifact_rules(args)?;
-    if !rules.is_empty() {
-        params.insert("artifact_rules".into(), rules.into());
-    }
-    if let Some(n) = args.max_detonations {
-        params.insert("max_detonations".into(), n.into());
-    }
-    if args.deep_scan {
-        params.insert("deep_scan".into(), true.into());
-    }
-    if args.ignore_cache {
-        params.insert("ignore_cache".into(), true.into());
-    }
-    if !args.passwords.is_empty() {
-        params.insert(
-            "initial_data".into(),
-            serde_json::json!({ "passwords": args.passwords }),
-        );
-    }
-    if args.detonate_alone {
-        params.insert("detonate_alone".into(), true.into());
-    }
-    let mut plugin_params: BTreeMap<String, serde_json::Map<String, serde_json::Value>> =
-        BTreeMap::new();
-    if args.continue_after_extract {
-        plugin_params
-            .entry("host-archive-extractor".into())
-            .or_default()
-            .insert("continue_after_extract".into(), true.into());
-    }
-    for raw in &args.params {
-        let (plugin, key, value) = parse_param(raw)?;
-        plugin_params.entry(plugin).or_default().insert(key, value);
-    }
-    if !plugin_params.is_empty() {
-        params.insert("plugin_params".into(), serde_json::to_value(plugin_params)?);
-    }
-    Ok((!params.is_empty()).then_some(serde_json::Value::Object(params)))
-}
-
-/// `params.artifact_rules` from the flags: the `--artifact-rules` file's
-/// rules, then the `--pick` and `--detonate-children` shortcuts.
-fn artifact_rules(args: &SubmitArgs) -> Result<Vec<serde_json::Value>> {
-    let mut rules: Vec<serde_json::Value> = match &args.artifact_rules {
-        Some(path) => {
-            let text = std::fs::read_to_string(path).map_err(|e| {
-                CliError::InvalidArgument(format!(
-                    "cannot read --artifact-rules {}: {e}",
-                    path.display()
-                ))
-            })?;
-            serde_json::from_str(&text).map_err(|e| {
-                CliError::InvalidArgument(format!(
-                    "--artifact-rules must hold a JSON array of rules: {e}"
-                ))
-            })?
-        }
-        None => Vec::new(),
-    };
-    let catch_all = |detonate: &str| serde_json::json!({"match": {}, "detonate": detonate});
-    if !args.pick.is_empty() {
-        rules.push(serde_json::json!({"match": {"name": args.pick}, "detonate": "submission"}));
-        rules.push(catch_all("never"));
-    }
-    match args.detonate_children.as_deref() {
-        Some("none") => rules.push(catch_all("never")),
-        Some("all") => rules.push(catch_all("profile")),
-        _ => {}
-    }
-    Ok(rules)
-}
-
-fn parse_param(raw: &str) -> Result<(String, String, serde_json::Value)> {
-    let invalid = || CliError::InvalidArgument("invalid --param, expected plugin.key=value".into());
-    let (path, value) = raw.split_once('=').ok_or_else(invalid)?;
-    let (plugin, key) = path.split_once('.').ok_or_else(invalid)?;
-    if plugin.is_empty() || key.is_empty() {
-        return Err(invalid());
-    }
-    let value = serde_json::from_str(value)
-        .unwrap_or_else(|_| serde_json::Value::String(value.to_string()));
-    Ok((plugin.to_string(), key.to_string(), value))
-}
-
-async fn submit(api: &ApiClient, args: SubmitArgs) -> Result<()> {
-    let params = build_params(&args)?;
-    let file_display = args.file.clone();
-    let spinner = Spinner::start(format!("Submitting '{file_display}'..."));
-
-    let response = api
-        .submit_task(SubmitTaskRequest {
-            file_path: args.file,
-            timeout: args.timeout,
-            priority: args.priority,
-            tags: args.tags,
-            visibility: args.visibility,
-            platform: args.platform,
-            snapshot_id: args.snapshot_id.map(|id| id.to_string()),
-            machine_id: args.machine_id,
-            plugins: args.plugins,
-            excluded_plugins: (!args.exclude_plugin.is_empty()).then_some(args.exclude_plugin),
-            target_filename: args.target_filename,
-            params,
+/// How each detonation of the task ended, one line each.
+fn detonations(tree: &TaskTree) -> Option<String> {
+    let lines: Vec<String> = tree
+        .jobs
+        .iter()
+        .filter_map(|j| {
+            let end = outcome::detonation_end(j.detonation_end.as_ref()?);
+            Some(format!("{}, #{}: {end}", j.analyzer, j.artifact_id))
         })
-        .await?;
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
 
-    drop(spinner);
-    format::success(format!("Task submitted (ID: {})", response.task_id));
+/// How long the task ran, or has been running.
+pub(crate) fn took(task: &TaskInfo) -> Option<String> {
+    elapsed(task.started_on.as_deref()?, task.completed_on.as_deref())
+}
+
+/// An artifact's state with what canceled or dropped it.
+fn artifact_state(a: &ArtifactInfo) -> String {
+    let mut state = status(&a.state);
+    if let Some(why) = outcome::artifact_reason(a) {
+        let _ = write!(state, " ({why})");
+    }
+    state
+}
+
+async fn show_report(ctx: &Context, args: ReportArgs) -> Result<()> {
+    let id = pick(ctx, args.task).await?;
+    let task = id.to_string();
+    let query = Query::default().with("artifact_id", args.artifact);
+    if let Some(plugin) = &args.plugin {
+        let path = ["tasks", &task, "report", "plugins", plugin];
+        let value = ctx.api.get_with(&path, &query).await?;
+        return ctx.render(&value, |r| report::plugin_page(&r).print());
+    }
+    let query = query.with("include", args.full.then_some("sections"));
+    let value = ctx
+        .api
+        .get_with(&["tasks", &task, "report"], &query)
+        .await?;
+    ctx.render(&value, |report: report::TaskReport| {
+        let subject = args.artifact.map_or_else(
+            || "the submitted file".to_owned(),
+            |id| format!("artifact {id}"),
+        );
+        report::task_page(&report, &subject).print();
+    })
+}
+
+async fn indicators(ctx: &Context, id: i32) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Indicators {
+        indicators: Vec<Indicator>,
+        total: usize,
+    }
+    #[derive(Deserialize)]
+    struct Indicator {
+        #[serde(rename = "indicator_id")]
+        id: i64,
+        kind: String,
+        value: String,
+        verdict: Option<String>,
+        score: Option<i64>,
+        changes: Vec<Change>,
+    }
+    #[derive(Deserialize)]
+    struct Change {
+        connector: String,
+        analysis_verdict: Option<String>,
+        live_verdict: Option<String>,
+    }
+    let value = ctx
+        .api
+        .get(&["tasks", &id.to_string(), "indicators"])
+        .await?;
+    ctx.render(&value, |list: Indicators| {
+        if list.indicators.is_empty() {
+            format::note("No indicators.");
+            return;
+        }
+        let mut table = Table::new(&["ID", "KIND", "VALUE", "VERDICT", "CHANGED SINCE"]);
+        table.pin(0);
+        for i in &list.indicators {
+            let changes: Vec<String> = i
+                .changes
+                .iter()
+                .map(|c| {
+                    let name = |v: &Option<String>| v.clone().unwrap_or_else(|| "none".into());
+                    format!(
+                        "{}: {} \u{2192} {}",
+                        c.connector,
+                        name(&c.analysis_verdict),
+                        name(&c.live_verdict)
+                    )
+                })
+                .collect();
+            table.row([
+                i.id.to_string(),
+                i.kind.clone(),
+                i.value.clone(),
+                verdict(i.verdict.as_deref(), i.score),
+                join(&changes),
+            ]);
+        }
+        table.print();
+        if list.total > list.indicators.len() {
+            format::note(format!("{} of {}", list.indicators.len(), list.total));
+        }
+    })
+}
+
+async fn show_tree(ctx: &Context, id: i32) -> Result<()> {
+    let value = ctx.api.get(&["tasks", &id.to_string(), "tree"]).await?;
+    ctx.render(&value, |tree: TaskTree| {
+        for line in tree::lines(&tree, &tree::Progress::default()) {
+            println!("{}{line}", format::INDENT);
+        }
+    })
+}
+
+async fn logs(ctx: &Context, args: LogsArgs) -> Result<()> {
+    let id = args.id.to_string();
+    let Some(job) = args.job else {
+        let jobs = ctx.api.get(&["tasks", &id, "jobs"]).await?;
+        return ctx.render(&jobs, |jobs: Vec<JobInfo>| {
+            let mut table = Table::new(&["JOB", "PLUGIN", "STATE", "LOGS"]);
+            let with_logs = jobs.iter().filter(|j| j.log_count > 0);
+            let mut any = false;
+            for j in with_logs {
+                any = true;
+                table.row([
+                    j.id.to_string(),
+                    j.analyzer.clone(),
+                    status(job_state(&j.state)),
+                    j.log_count.to_string(),
+                ]);
+            }
+            table.print();
+            if any {
+                format::hint(format!("malbox task logs {id} <JOB>"));
+            } else {
+                format::note("No job of this task stored a log.");
+            }
+        });
+    };
+    let job = job.to_string();
+    let listing = ctx.api.get(&["tasks", &id, "jobs", &job, "logs"]).await?;
+    let Some(log) = args.log else {
+        return ctx.render(&listing, |logs: Vec<JobLogInfo>| {
+            if logs.is_empty() {
+                format::note("No logs.");
+                return;
+            }
+            let mut table = Table::new(&["LOG", "PLUGIN", "NAME", "FORMAT", "SIZE", "ATTEMPT"]);
+            table.pin(0);
+            for l in &logs {
+                let mut size = bytes(l.size_bytes);
+                if l.truncated {
+                    size.push_str(" (cut)");
+                }
+                table.row([
+                    l.id.to_string(),
+                    l.plugin.clone(),
+                    l.name.clone(),
+                    l.format.clone(),
+                    size,
+                    l.attempt.to_string(),
+                ]);
+            }
+            table.print();
+            format::hint(format!("malbox task logs {id} {job} --log <LOG>"));
+        });
+    };
+    let entry = view::<Vec<JobLogInfo>>(&listing)?
+        .into_iter()
+        .find(|l| l.id == log)
+        .ok_or_else(|| CliError::NotFound(format!("job {job} has no log {log}")))?;
+    let path = [
+        "tasks",
+        &id,
+        "jobs",
+        &job,
+        "logs",
+        &log.to_string(),
+        "content",
+    ];
+    let content = ctx.api.download(&path).await?;
+    let kind = match entry.format.as_str() {
+        "json" => ContentKind::Json,
+        "bytes" => ContentKind::Binary,
+        _ => ContentKind::Text,
+    };
+    write_content(&content, kind, args.output.as_deref())
+}
+
+async fn cancel(ctx: &Context, args: CancelArgs) -> Result<()> {
+    if let Some(job) = args.job {
+        let [id] = args.ids[..] else {
+            return Err(CliError::InvalidArgument("--job takes one task ID".into()));
+        };
+        let path = ["tasks", &id.to_string(), "jobs", &job.to_string(), "cancel"];
+        ctx.api.send(Method::POST, &path, None).await?;
+        ctx.done(format!("Job {job} of task {id} canceled"));
+        return Ok(());
+    }
+    for id in args.ids {
+        ctx.api
+            .send(Method::POST, &["tasks", &id.to_string(), "cancel"], None)
+            .await?;
+        ctx.done(format!("Task {id} canceled"));
+    }
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::api::tasks::{EdgeInfo, JobInfo};
-
-    fn artifact(id: i64, relation: &str, name: &str, state: &str) -> ArtifactInfo {
-        ArtifactInfo {
-            id,
-            sha256: format!("{id:064}"),
-            size_bytes: 1,
-            artifact_type: "text/plain".into(),
-            mime: "text/plain".into(),
-            state: state.into(),
-            drop_reason: None,
-            artifact_rule: None,
-            name: name.into(),
-            relation: relation.into(),
-            verdict: None,
-            content_url: None,
-        }
-    }
-
-    fn job(id: i64, artifact_id: i64, analyzer: &str, state: &str, log_count: i64) -> JobInfo {
-        JobInfo {
-            id,
-            log_count,
-            artifact_id,
-            analyzer: analyzer.into(),
-            state: state.into(),
-            error_message: None,
-        }
-    }
-
-    #[test]
-    fn renders_tree_depth_first() {
-        let tree = TaskTree {
-            root_artifact_id: Some(1),
-            artifacts: vec![
-                artifact(1, "root", "sample.zip", "done"),
-                artifact(2, "extracted", "test-sample.sh", "done"),
-                ArtifactInfo {
-                    drop_reason: Some("discarded".into()),
-                    artifact_rule: Some(0),
-                    ..artifact(3, "extracted", "logo.png", "dropped")
-                },
-            ],
-            edges: vec![
-                EdgeInfo {
-                    parent_artifact_id: 1,
-                    child_artifact_id: 2,
-                },
-                EdgeInfo {
-                    parent_artifact_id: 1,
-                    child_artifact_id: 3,
-                },
-            ],
-            jobs: vec![
-                job(10, 1, "x", "completed", 0),
-                job(11, 2, "linux-dev", "completed", 3),
-            ],
+async fn set_visibility(ctx: &Context, id: i32, visibility: TaskVisibility) -> Result<()> {
+    let body = json!({ "visibility": visibility.to_string() });
+    let task = ctx
+        .api
+        .send(Method::PATCH, &["tasks", &id.to_string()], Some(&body))
+        .await?;
+    ctx.render(&task, |_: serde_json::Value| {
+        let who = match visibility {
+            TaskVisibility::Private => "only its owner",
+            TaskVisibility::Instance => "every user",
         };
-        assert_eq!(
-            render_tree(&tree),
-            vec![
-                "root sample.zip [text/plain] done",
-                "  - #10 x completed",
-                "  extracted test-sample.sh [text/plain] done",
-                "    - #11 linux-dev completed (3 logs)",
-                "  extracted logo.png [text/plain] dropped (discarded) (rule 1)",
-            ]
-        );
-    }
-
-    #[test]
-    fn parses_params() {
-        assert_eq!(
-            parse_param("p.k=[\"a\"]").unwrap(),
-            ("p".into(), "k".into(), serde_json::json!(["a"]))
-        );
-        assert_eq!(
-            parse_param("p.k=plain").unwrap().2,
-            serde_json::json!("plain")
-        );
-        assert!(parse_param("nokey=1").is_err());
-        assert!(parse_param("p.k").is_err());
-    }
-
-    #[test]
-    fn builds_extraction_params() {
-        let args = SubmitArgs::try_parse_from([
-            "submit",
-            "kit.zip",
-            "--pick",
-            "*.exe",
-            "--detonate-alone",
-            "--continue-after-extract",
-            "--param",
-            "host-archive-extractor.passwords=[\"x\"]",
-        ])
-        .unwrap();
-        assert_eq!(
-            build_params(&args).unwrap(),
-            Some(serde_json::json!({
-                "artifact_rules": [
-                    {"match": {"name": ["*.exe"]}, "detonate": "submission"},
-                    {"match": {}, "detonate": "never"},
-                ],
-                "detonate_alone": true,
-                "plugin_params": {"host-archive-extractor": {
-                    "continue_after_extract": true,
-                    "passwords": ["x"],
-                }},
-            }))
-        );
-
-        let args = SubmitArgs::try_parse_from([
-            "submit",
-            "kit.zip",
-            "--continue-after-extract",
-            "--param",
-            "host-archive-extractor.continue_after_extract=false",
-        ])
-        .unwrap();
-        assert_eq!(
-            build_params(&args).unwrap(),
-            Some(serde_json::json!({
-                "plugin_params": {"host-archive-extractor": {"continue_after_extract": false}},
-            }))
-        );
-    }
-
-    #[test]
-    fn detonate_children_all_is_a_profile_catch_all() {
-        let args = SubmitArgs::try_parse_from(["submit", "kit.zip", "--detonate-children", "all"])
-            .unwrap();
-        assert_eq!(
-            build_params(&args).unwrap(),
-            Some(serde_json::json!({
-                "artifact_rules": [{"match": {}, "detonate": "profile"}],
-            }))
-        );
-    }
-
-    #[test]
-    fn host_and_guest_params_keep_their_types() {
-        let args = SubmitArgs::try_parse_from([
-            "submit",
-            "sample.elf",
-            "--param",
-            "guest-exec-checker.include_process_listing=false",
-            "--param",
-            "host-archive-extractor.passwords=[\"x\"]",
-            "--param",
-            "guest-exec-checker.limit=-7",
-            "--param",
-            "guest-exec-checker.label=\"true\"",
-        ])
-        .unwrap();
-        assert_eq!(
-            build_params(&args).unwrap(),
-            Some(serde_json::json!({
-                "plugin_params": {
-                    "guest-exec-checker": {
-                        "include_process_listing": false,
-                        "label": "true",
-                        "limit": -7,
-                    },
-                    "host-archive-extractor": {"passwords": ["x"]},
-                },
-            }))
-        );
-    }
-
-    #[test]
-    fn sanitizes_control_characters() {
-        assert_eq!(sanitize_name("a\x1b[31mb\n.exe"), "a?[31mb?.exe");
-        assert_eq!(sanitize_name("plain.txt"), "plain.txt");
-    }
+        format::success(format!("Task {id} is now visible to {who}"));
+    })
 }

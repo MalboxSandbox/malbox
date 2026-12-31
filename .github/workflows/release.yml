@@ -84,7 +84,7 @@ jobs:
     - uses: actions/checkout@v7
 
     # One abi3 wheel serves every Python >= 3.10. `malbox daemon install`
-    # puts it in share/malbox/python, where `malbox daemon plugin install`
+    # puts it in share/malbox/python, where `malbox plugin install`
     # finds it for plugins declaring [runtime.python].
     - name: Build abi3 wheel (manylinux_2_28)
       uses: PyO3/maturin-action@v1

@@ -1,7 +1,7 @@
 use crate::commands::Command;
 use crate::context::Context;
 use crate::error::{CliError, Result};
-use crate::output::format::{self, Brand};
+use crate::output::format::Brand;
 use crate::utils::provider_config::ProvidersEdit;
 use clap::Parser;
 use console::style;
@@ -24,10 +24,7 @@ pub(crate) struct UninstallCommand {
 impl Command for UninstallCommand {
     async fn execute(self, ctx: &Context) -> Result<()> {
         let prompt = format!("Uninstall provider '{}'?", self.name);
-        if !ctx.yes && !format::confirm(&prompt) {
-            format::empty("Cancelled.");
-            return Ok(());
-        }
+        ctx.confirm(&prompt)?;
 
         let mut edit = ProvidersEdit::load()?;
         if !edit.remove(&self.name) {

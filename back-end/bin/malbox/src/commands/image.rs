@@ -1,22 +1,22 @@
-use crate::api::ApiClient;
-use crate::api::images::RegisterImageRequest;
 use crate::commands::Command;
 use crate::context::Context;
 use crate::error::Result;
-use crate::output::format::{self, Detail, Table, display_json, display_value};
+use crate::output::format::{self, Tone};
 use crate::output::progress::Spinner;
-use clap::{Parser, Subcommand};
+use crate::output::table::{Detail, Table};
+use crate::output::text::{age, time};
+use crate::types::Platform;
+use clap::{Args, Parser, Subcommand};
+use serde::Deserialize;
+use serde_json::json;
 
+/// Manage VM images.
 #[derive(Parser)]
-#[command(
-    about = "Manage VM images",
-    long_about = "Register, inspect, and manage base VM images used for analysis machines.",
-    after_help = "Examples:\n  \
+#[command(after_help = "Examples:\n  \
                   malbox image list\n  \
-                  malbox image get win10-x64\n  \
+                  malbox image show win10-x64\n  \
                   malbox image register --name win10-x64 --platform windows --arch x64 --path /vms/win10.qcow2\n  \
-                  malbox image delete win10-x64"
-)]
+                  malbox image delete win10-x64")]
 pub(crate) struct ImageCommand {
     #[command(subcommand)]
     command: ImageCommands,
@@ -24,150 +24,136 @@ pub(crate) struct ImageCommand {
 
 #[derive(Subcommand)]
 enum ImageCommands {
-    /// Register a new VM image
-    #[command(after_help = "Examples:\n  \
-                            malbox image register --name win10-x64 --platform windows --arch x64 --path /vms/win10.qcow2\n  \
-                            malbox image register --name ubuntu-22 --platform linux --arch x64 --path /vms/ubuntu.qcow2 --description 'Ubuntu 22.04 LTS'")]
-    Register(RegisterArgs),
     /// List all registered images
     List,
-    /// Get details of a specific image
-    Get(GetArgs),
+    /// Show an image
+    Show {
+        /// Image name
+        name: String,
+    },
+    /// Register an image file that is on the daemon's host
+    Register(RegisterArgs),
     /// Delete an image
-    #[command(
-        after_help = "Examples:\n  malbox image delete win10-x64\n  malbox image delete win10-x64 -y"
-    )]
-    Delete(DeleteArgs),
+    Delete {
+        /// Image name
+        name: String,
+    },
 }
 
-#[derive(Parser)]
+#[derive(Args)]
 struct RegisterArgs {
     /// Image name
     #[arg(long)]
     name: String,
-    /// Platform (windows or linux)
-    #[arg(long)]
-    platform: String,
-    /// Architecture (x64 or x86)
-    #[arg(long)]
+    /// Guest platform
+    #[arg(long, value_enum)]
+    platform: Platform,
+    /// Architecture
+    #[arg(long, value_parser = ["x64", "x86"])]
     arch: String,
-    /// Path to the image file
+    /// Path of the image file on the daemon's host
     #[arg(long)]
     path: String,
     /// Image format (e.g. qcow2, vmdk)
-    #[arg(long)]
+    #[arg(long, value_name = "FORMAT")]
     image_format: Option<String>,
     /// Description
-    #[arg(long)]
+    #[arg(long, value_name = "TEXT")]
     description: Option<String>,
 }
 
-#[derive(Parser)]
-struct GetArgs {
-    /// Image name
+#[derive(Deserialize)]
+struct Image {
+    id: String,
     name: String,
+    platform: String,
+    arch: String,
+    format: String,
+    description: Option<String>,
+    path: String,
+    available: bool,
+    created_at: String,
 }
 
-#[derive(Parser)]
-struct DeleteArgs {
-    /// Image name
-    name: String,
+impl Image {
+    fn state(&self) -> String {
+        if self.available {
+            Tone::Good.label("available")
+        } else {
+            Tone::Bad.label("file missing")
+        }
+    }
 }
 
 impl Command for ImageCommand {
     async fn execute(self, ctx: &Context) -> Result<()> {
         match self.command {
-            ImageCommands::Register(args) => register(&ctx.api, args).await,
-            ImageCommands::List => list(&ctx.api).await,
-            ImageCommands::Get(args) => get(&ctx.api, args).await,
-            ImageCommands::Delete(args) => delete(ctx, args).await,
+            ImageCommands::List => list(ctx).await,
+            ImageCommands::Show { name } => {
+                let value = ctx.api.get(&["images", &name]).await?;
+                ctx.render(&value, |i: Image| {
+                    Detail::new()
+                        .field("Image", &i.name)
+                        .field("ID", &i.id)
+                        .field("State", i.state())
+                        .field("Platform", format!("{} {}", i.platform, i.arch))
+                        .field("Format", &i.format)
+                        .field_opt("Description", i.description.as_deref())
+                        .field("Path", &i.path)
+                        .field("Registered", time(&i.created_at))
+                        .print();
+                })
+            }
+            ImageCommands::Register(args) => register(ctx, args).await,
+            ImageCommands::Delete { name } => {
+                ctx.confirm(&format!("Delete image '{name}'?"))?;
+                ctx.api.delete(&["images", &name]).await?;
+                ctx.done(format!("Image '{name}' deleted"));
+                Ok(())
+            }
         }
     }
 }
 
-async fn register(api: &ApiClient, args: RegisterArgs) -> Result<()> {
-    let spinner = Spinner::start("Registering image...");
-    let image = api
-        .register_image(RegisterImageRequest {
-            name: args.name,
-            platform: args.platform,
-            arch: args.arch,
-            path: args.path,
-            format: args.image_format,
-            description: args.description,
-        })
-        .await?;
+async fn register(ctx: &Context, args: RegisterArgs) -> Result<()> {
+    let spinner = Spinner::start(format!("Registering {}", args.name));
+    let body = json!({
+        "name": args.name,
+        "platform": args.platform.to_string(),
+        "arch": args.arch,
+        "path": args.path,
+        "format": args.image_format,
+        "description": args.description,
+    });
+    let value = ctx.api.post(&["images"], &body).await?;
     drop(spinner);
-
-    format::success("Image registered.");
-    print_image(&image);
-    Ok(())
+    ctx.render(&value, |image: serde_json::Value| {
+        format::success(format!("Image '{}' registered", args.name));
+        if let Some(path) = image["path"].as_str() {
+            Detail::new().field("Path", path).print();
+        }
+    })
 }
 
-async fn list(api: &ApiClient) -> Result<()> {
-    let images = api.list_images().await?;
-
-    if images.is_empty() {
-        format::empty_with_hint(
-            "No images found.",
-            "Run 'malbox image register' to add a VM image.",
-        );
-        return Ok(());
-    }
-
-    let mut table = Table::new(&["ID", "NAME", "PLATFORM", "ARCH", "FORMAT", "AVAILABLE"]);
-
-    for img in &images {
-        table.add_row(vec![
-            display_value(img.id.as_ref()),
-            img.name.clone(),
-            display_value(img.platform.as_ref()),
-            display_value(img.arch.as_ref()),
-            img.format.as_deref().unwrap_or("-").to_string(),
-            img.available
-                .map_or("-", |a| if a { "yes" } else { "no" })
-                .to_string(),
-        ]);
-    }
-
-    table.print();
-    format::total(images.len(), "image");
-    Ok(())
-}
-
-async fn get(api: &ApiClient, args: GetArgs) -> Result<()> {
-    let image = api.get_image(&args.name).await?;
-    print_image(&image);
-    Ok(())
-}
-
-async fn delete(ctx: &Context, args: DeleteArgs) -> Result<()> {
-    let prompt = format!("Delete image '{}'?", args.name);
-    if !ctx.yes && !format::confirm(&prompt) {
-        format::empty("Cancelled.");
-        return Ok(());
-    }
-
-    let spinner = Spinner::start(format!("Deleting image '{}'...", args.name));
-    ctx.api.delete_image(&args.name).await?;
-    drop(spinner);
-    format::success(format!("Image '{}' deleted.", args.name));
-    Ok(())
-}
-
-fn print_image(img: &crate::api::images::Image) {
-    let mut detail = Detail::new();
-    detail
-        .field_opt("ID", img.id.as_ref().map(display_json))
-        .field("Name", &img.name)
-        .field_opt("Platform", img.platform.as_ref().map(display_json))
-        .field_opt("Arch", img.arch.as_ref().map(display_json))
-        .field_opt("Format", img.format.as_deref())
-        .field_opt("Description", img.description.as_deref())
-        .field_opt("Path", img.path.as_deref())
-        .field_opt(
-            "Available",
-            img.available.map(|a| if a { "yes" } else { "no" }),
-        );
-    detail.print();
+async fn list(ctx: &Context) -> Result<()> {
+    let value = ctx.api.get(&["images"]).await?;
+    ctx.render(&value, |images: Vec<Image>| {
+        if images.is_empty() {
+            format::empty_with_hint("No images found.", "malbox image register --help");
+            return;
+        }
+        let mut table = Table::new(&["NAME", "PLATFORM", "ARCH", "FORMAT", "STATE", "REGISTERED"]);
+        table.pin(0);
+        for i in &images {
+            table.row([
+                i.name.clone(),
+                i.platform.clone(),
+                i.arch.clone(),
+                i.format.clone(),
+                i.state(),
+                age(&i.created_at),
+            ]);
+        }
+        table.print();
+    })
 }

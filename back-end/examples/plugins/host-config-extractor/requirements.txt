@@ -1,3 +1,3 @@
-# Installed into the plugin's .venv by `malbox daemon plugin install` ([runtime.python]).
+# Installed into the plugin's .venv by `malbox plugin install` ([runtime.python]).
 configextractor-py==1.2.1
 maco==1.4.0

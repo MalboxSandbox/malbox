@@ -3524,7 +3524,6 @@ dependencies = [
  "chrono",
  "clap",
  "clap_complete",
- "color-eyre",
  "console",
  "dialoguer",
  "getrandom 0.3.4",

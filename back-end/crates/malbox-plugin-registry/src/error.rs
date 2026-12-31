@@ -225,7 +225,7 @@ pub enum RegistryError {
 
     /// A registry's branch no longer contains the revision fetched before.
     #[error(
-        "registry '{registry}' was rolled back: {to} does not contain the previously fetched {from}; run malbox daemon plugin registry update --reset to accept it"
+        "registry '{registry}' was rolled back: {to} does not contain the previously fetched {from}; run malbox plugin registry refresh --reset to accept it"
     )]
     RegistryRollback {
         /// Registry that moved backwards.

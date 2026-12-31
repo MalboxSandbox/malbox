@@ -22,18 +22,22 @@ use malbox_installer::steps::postgres::{self, POSTGRES_CONTAINER, test_connectio
 use malbox_installer::{GITHUB_OWNER, GITHUB_REPO};
 
 #[derive(Parser)]
-#[command(about = "Install and set up Malbox")]
+#[command(
+    about = "Install and set up Malbox",
+    long_about = "Install and set up Malbox.\n\n\
+                  With -y, install with defaults: nightly channel, default features, prebuilt\n\
+                  binaries when available, managed PostgreSQL (native when its server packages\n\
+                  are installed, else in a container) and a systemd unit."
+)]
 pub(crate) struct InstallCommand {
-    /// Skip prompts and install with defaults (nightly channel, default
-    /// features, prebuilt binaries when available, managed `PostgreSQL` -
-    /// native when its server packages are installed, else in a container -
-    /// systemd unit)
-    #[arg(long)]
+    /// Whether the global `-y` was given.
+    #[arg(skip)]
     yes: bool,
 }
 
 impl Command for InstallCommand {
-    async fn execute(self, _ctx: &Context) -> Result<()> {
+    async fn execute(mut self, ctx: &Context) -> Result<()> {
+        self.yes = ctx.yes;
         print_banner();
 
         let manifest_path = Manifest::default_path();

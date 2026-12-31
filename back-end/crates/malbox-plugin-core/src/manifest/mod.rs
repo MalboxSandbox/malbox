@@ -67,7 +67,7 @@ pub struct PluginManifest {
     /// How the plugin takes part in a detonation.
     #[serde(default)]
     pub detonation: DetonationConfig,
-    /// How the plugin is built from source: by `malbox daemon plugin package`,
+    /// How the plugin is built from source: by `malbox dev package`,
     /// source installs and, for guest plugins, `malbox daemon guest build`.
     #[serde(default)]
     pub build: Option<BuildConfig>,

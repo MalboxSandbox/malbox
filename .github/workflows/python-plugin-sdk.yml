@@ -78,7 +78,7 @@ jobs:
 
   # The release ships one abi3 wheel; check it loads on the oldest and newest
   # supported Pythons, and that the example Python plugins pass against it in
-  # the kind of environment `malbox daemon plugin install` creates with uv.
+  # the kind of environment `malbox plugin install` creates with uv.
   abi3-wheel:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     defaults:

@@ -1,23 +1,24 @@
 use crate::api::ApiClient;
-use crate::api::machines::ProvisionRequest;
 use crate::commands::Command;
 use crate::context::Context;
 use crate::error::{CliError, Result};
-use crate::output::format::{self, Detail, Table, display_json, styled_status};
+use crate::output::format::{self, fuzzy_select, status};
 use crate::output::progress::Spinner;
-use clap::{Parser, Subcommand};
+use crate::output::table::{Detail, Table};
+use crate::output::text::{age_or_dash, time, view};
+use clap::{Args, Parser, Subcommand};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 
+/// List and provision analysis machines.
 #[derive(Parser)]
 #[command(
-    about = "Manage analysis machines",
-    long_about = "Manage analysis machines - list, inspect, provision, and manage snapshots.\n\n\
-                  Machines can be referenced by name or numeric ID.",
+    long_about = "List and provision analysis machines, named by name or ID.",
     after_help = "Examples:\n  \
                   malbox machine list\n  \
-                  malbox machine get threatforge-test-2\n  \
+                  malbox machine show win10-dev\n  \
                   malbox machine provision win10-dev --provisioner ansible --snapshot with-yara\n  \
-                  malbox machine snapshot list win10-dev\n  \
-                  malbox machine snapshot delete win10-dev with-yara"
+                  malbox machine runs win10-dev"
 )]
 pub(crate) struct MachineCommand {
     #[command(subcommand)]
@@ -28,356 +29,252 @@ pub(crate) struct MachineCommand {
 enum MachineCommands {
     /// List all machines
     List,
-    /// Get details of a specific machine
-    Get(GetArgs),
-    /// Manage snapshots for a machine
-    #[command(subcommand)]
-    Snapshot(SnapshotCommands),
-    /// Run a provisioning step against a machine
-    Provision(ProvisionArgs),
-    /// List provision run history for a machine
-    ProvisionHistory(ProvisionHistoryArgs),
+    /// Show a machine and its snapshots
+    Show(MachineArg),
+    /// Run a provisioning step on a machine
+    Provision(Box<ProvisionArgs>),
+    /// List a machine's provisioning runs
+    Runs(MachineArg),
 }
 
-#[derive(Parser)]
-#[command(
-    after_help = "Examples:\n  malbox machine get threatforge-test-2\n  malbox machine get 3"
-)]
-struct GetArgs {
-    /// Machine name or ID (interactive selection if omitted)
+#[derive(Args)]
+pub(super) struct MachineArg {
+    /// Machine name or ID (pick from a list if omitted)
     machine: Option<String>,
 }
 
-#[derive(Subcommand)]
-enum SnapshotCommands {
-    /// List snapshots for a machine
-    #[command(after_help = "Examples:\n  malbox machine snapshot list win10-dev")]
-    List(SnapshotListArgs),
-    /// Delete a snapshot (and its associated provision runs)
-    #[command(after_help = "Examples:\n  malbox machine snapshot delete win10-dev with-yara")]
-    Delete(SnapshotDeleteArgs),
-}
-
-#[derive(Parser)]
-struct SnapshotListArgs {
-    /// Machine name or ID (interactive selection if omitted)
-    machine: Option<String>,
-}
-
-#[derive(Parser)]
-struct SnapshotDeleteArgs {
-    /// Machine name or ID
-    machine: Option<String>,
-    /// Snapshot name (interactive selection if omitted)
-    snapshot_name: Option<String>,
-}
-
-#[derive(Parser)]
-struct ProvisionHistoryArgs {
-    /// Machine name or ID (interactive selection if omitted)
-    machine: Option<String>,
-}
-
-#[derive(Parser)]
+#[derive(Args)]
 #[command(after_help = "Examples:\n  \
                   malbox machine provision win10-dev --provisioner ansible --snapshot with-yara\n  \
                   malbox machine provision win10-dev --provisioner ansible --config '{\"playbook\": \"setup.yml\"}'\n  \
-                  malbox machine provision win10-dev --provisioner ansible --plugins yara capa")]
+                  malbox machine provision win10-dev --provisioner ansible --plugins yara,capa")]
 struct ProvisionArgs {
-    /// Machine name or ID
-    machine: Option<String>,
-    /// Provisioner type (e.g., "ansible")
-    #[arg(long)]
+    #[command(flatten)]
+    machine: MachineArg,
+    /// Provisioner that runs the step, such as ansible
+    #[arg(long, value_name = "NAME")]
     provisioner: String,
-    /// Snapshot name to create after provisioning
-    #[arg(long)]
+    /// Snapshot to create after provisioning
+    #[arg(long, value_name = "NAME")]
     snapshot: Option<String>,
-    /// Snapshot to revert to before provisioning (defaults to "base")
-    #[arg(long)]
+    /// Snapshot to revert to before provisioning [default: base]
+    #[arg(long, value_name = "NAME")]
     revert_to: Option<String>,
     /// Provisioner config as JSON (e.g., '{"playbook": "setup.yml"}')
-    #[arg(long)]
+    #[arg(long, value_name = "JSON")]
     config: Option<String>,
-    /// Guest plugin names to deploy (resolved from daemon's plugin registry)
-    #[arg(long, num_args = 1..)]
-    plugins: Option<Vec<String>>,
+    /// Guest plugins to deploy (comma-separated or repeated)
+    #[arg(long, value_delimiter = ',', value_name = "NAME")]
+    plugins: Vec<String>,
     /// Guest profile template for the snapshot's guest names (default: the
     /// base snapshot's guest profile, else the daemon's `[guest] default_profile`)
-    #[arg(long)]
+    #[arg(long, value_name = "NAME")]
     guest_profile: Option<String>,
+}
+
+/// An analysis machine.
+#[derive(Deserialize)]
+pub(super) struct Machine {
+    id: Option<i32>,
+    pub(super) name: String,
+    pub(super) platform: String,
+    arch: String,
+    pub(super) status: String,
+    ip: Option<String>,
+    tags: Option<Vec<String>>,
+    provider: Option<String>,
+    provider_id: Option<String>,
+    image_name: Option<String>,
+    cpus: Option<i64>,
+    memory_mb: Option<i64>,
+    current_task_id: Option<i32>,
+    error_message: Option<String>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Run {
+    status: String,
+    provisioner: String,
+    error_message: Option<String>,
+    snapshot_id: Option<String>,
+    created_at: Option<String>,
 }
 
 impl Command for MachineCommand {
     async fn execute(self, ctx: &Context) -> Result<()> {
         match self.command {
-            MachineCommands::List => list(&ctx.api).await,
-            MachineCommands::Get(args) => get(ctx, args).await,
-            MachineCommands::Snapshot(cmd) => match cmd {
-                SnapshotCommands::List(args) => snapshot_list(ctx, args).await,
-                SnapshotCommands::Delete(args) => snapshot_delete(ctx, args).await,
-            },
-            MachineCommands::Provision(args) => provision(ctx, args).await,
-            MachineCommands::ProvisionHistory(args) => provision_history(ctx, args).await,
+            MachineCommands::List => list(ctx).await,
+            MachineCommands::Show(args) => show(ctx, args).await,
+            MachineCommands::Provision(args) => provision(ctx, *args).await,
+            MachineCommands::Runs(args) => runs(ctx, args).await,
         }
     }
 }
 
-async fn select_machine(api: &ApiClient) -> Result<i32> {
-    let machines = api.list_machines().await?;
-    if machines.is_empty() {
-        return Err(CliError::InvalidArgument(
-            "no machines available".to_string(),
-        ));
-    }
-    let items: Vec<String> = machines
+pub(super) async fn machines(api: &ApiClient) -> Result<Vec<Machine>> {
+    view(&api.get(&["machines"]).await?)
+}
+
+/// ID and name of the machine named `name_or_id`; names win over IDs.
+pub(super) async fn resolve(ctx: &Context, name_or_id: &str) -> Result<(i32, String)> {
+    let machines = machines(&ctx.api).await?;
+    let id = name_or_id.parse().ok();
+    machines
         .iter()
-        .map(|m| {
-            let status = display_json(&m.status);
-            let id = m.id.map_or_default(|i| i.to_string());
-            format!("{} ({}) [{}]", m.name, id, status)
-        })
-        .collect();
-
-    let selection = format::fuzzy_select("Select machine", &items).ok_or_else(|| {
-        CliError::InvalidArgument("machine selection required (not a terminal?)".to_string())
-    })?;
-
-    machines[selection]
-        .id
-        .ok_or_else(|| CliError::InvalidArgument("selected machine has no ID".to_string()))
+        .find(|m| m.name.eq_ignore_ascii_case(name_or_id))
+        .or_else(|| machines.iter().find(|m| id.is_some() && m.id == id))
+        .and_then(|m| Some((m.id?, m.name.clone())))
+        .ok_or_else(|| CliError::NotFound(format!("no machine is named '{name_or_id}'")))
 }
 
-async fn resolve_machine(ctx: &Context, machine: Option<String>) -> Result<i32> {
-    match machine {
-        Some(ref name_or_id) => ctx.api.resolve_machine_id(name_or_id).await,
-        None => select_machine(&ctx.api).await,
-    }
-}
-
-async fn list(api: &ApiClient) -> Result<()> {
-    let machines = api.list_machines().await?;
-
-    if machines.is_empty() {
-        format::empty_with_hint(
-            "No machines found.",
-            "Run 'malbox daemon provider install' to set up a provider first.",
-        );
-        return Ok(());
-    }
-
-    let mut table = Table::new(&["ID", "NAME", "PLATFORM", "ARCH", "STATUS", "IP"]);
-
-    for m in &machines {
-        let status = display_json(&m.status);
-        table.add_row(vec![
-            m.id.map_or_default(|id| id.to_string()),
-            m.name.clone(),
-            display_json(&m.platform),
-            display_json(&m.arch),
-            styled_status(&status),
-            m.ip.as_deref().unwrap_or("-").to_string(),
-        ]);
-    }
-
-    table.print();
-    format::total(machines.len(), "machine");
-    Ok(())
-}
-
-async fn get(ctx: &Context, args: GetArgs) -> Result<()> {
-    let id = resolve_machine(ctx, args.machine).await?;
-    let machine = ctx.api.get_machine(id).await?;
-    print_machine(&machine);
-    Ok(())
-}
-
-async fn snapshot_list(ctx: &Context, args: SnapshotListArgs) -> Result<()> {
-    let machine_id = resolve_machine(ctx, args.machine).await?;
-    let snaps = ctx.api.list_snapshots(machine_id).await?;
-
-    if snaps.is_empty() {
-        format::empty("No snapshots for this machine.");
-        return Ok(());
-    }
-
-    let mut table = Table::new(&["ACTIVE", "ID", "NAME", "TAGS", "CREATED"]);
-    table.pin(1);
-
-    for s in &snaps {
-        let active = if s.is_active {
-            "\u{25cf}".to_string()
-        } else {
-            String::new()
-        };
-        let tags = s
-            .tags
-            .as_ref()
-            .map_or_else(|| "-".to_string(), |t| t.join(", "));
-        let created = s.created_at.as_ref().map_or_else(
-            || "-".to_string(),
-            |v| format::format_time(&display_json(v)),
-        );
-
-        table.add_row(vec![
-            active,
-            display_json(&s.id),
-            s.name.clone(),
-            tags,
-            created,
-        ]);
-    }
-
-    table.print();
-    format::total(snaps.len(), "snapshot");
-    Ok(())
-}
-
-async fn snapshot_delete(ctx: &Context, args: SnapshotDeleteArgs) -> Result<()> {
-    let machine_id = resolve_machine(ctx, args.machine).await?;
-
-    let snapshot_name = if let Some(name) = args.snapshot_name {
-        name
-    } else {
-        let snaps = ctx.api.list_snapshots(machine_id).await?;
-        if snaps.is_empty() {
-            return Err(CliError::InvalidArgument(
-                "no snapshots available on this machine".to_string(),
-            ));
+impl MachineArg {
+    /// ID and name of the given machine, or of one picked from a list.
+    pub(super) async fn resolve(self, ctx: &Context) -> Result<(i32, String)> {
+        if let Some(name) = self.machine {
+            return resolve(ctx, &name).await;
         }
-        let items: Vec<String> = snaps.iter().map(|s| s.name.clone()).collect();
-        let selection =
-            format::fuzzy_select("Select snapshot to delete", &items).ok_or_else(|| {
-                CliError::InvalidArgument(
-                    "snapshot selection required (not a terminal?)".to_string(),
-                )
-            })?;
-        items[selection].clone()
-    };
-
-    let prompt = format!("Delete snapshot '{snapshot_name}'?");
-    if !ctx.yes && !format::confirm(&prompt) {
-        format::empty("Cancelled.");
-        return Ok(());
+        let machines = machines(&ctx.api).await?;
+        let items: Vec<String> = machines
+            .iter()
+            .map(|m| format!("{}  {}  {}", m.name, m.platform, m.status))
+            .collect();
+        fuzzy_select("Machine", &items)?
+            .and_then(|index| Some((machines[index].id?, machines[index].name.clone())))
+            .ok_or_else(|| CliError::InvalidArgument("name a machine".into()))
     }
-
-    let spinner = Spinner::start(format!("Deleting snapshot '{snapshot_name}'..."));
-    ctx.api.delete_snapshot(machine_id, &snapshot_name).await?;
-    drop(spinner);
-    format::success(format!("Snapshot '{snapshot_name}' deleted."));
-    Ok(())
 }
 
-fn print_machine(m: &crate::api::machines::Machine) {
-    let status = display_json(&m.status);
-    let tags_display = m
-        .tags
-        .as_ref()
-        .filter(|t| !t.is_empty())
-        .map(|t| t.join(", "));
+async fn list(ctx: &Context) -> Result<()> {
+    let value = ctx.api.get(&["machines"]).await?;
+    ctx.render(&value, |machines: Vec<Machine>| {
+        if machines.is_empty() {
+            format::empty_with_hint(
+                "No machines found.",
+                "Machines are configured on the daemon's host: \
+                 https://docs.malbox.app/machines/provisioning",
+            );
+            return;
+        }
+        let mut table = Table::new(&["ID", "NAME", "PLATFORM", "ARCH", "STATUS", "TASK", "IP"]);
+        table.pin(0);
+        table.pin(1);
+        let dash = || "-".to_owned();
+        for m in &machines {
+            table.row([
+                m.id.map_or_else(dash, |id| id.to_string()),
+                m.name.clone(),
+                m.platform.clone(),
+                m.arch.clone(),
+                status(&m.status),
+                m.current_task_id.map_or_else(dash, |id| id.to_string()),
+                m.ip.clone().unwrap_or_else(dash),
+            ]);
+        }
+        table.print();
+        for m in &machines {
+            if let Some(error) = &m.error_message {
+                format::warn(format!("{}: {error}", m.name));
+            }
+        }
+    })
+}
 
-    let mut detail = Detail::new();
-    detail
-        .field("ID", m.id.map_or_default(|id| id.to_string()))
-        .field("Name", &m.name)
-        .field("Platform", display_json(&m.platform))
-        .field("Arch", display_json(&m.arch))
-        .field_status("Status", &status)
-        .field("IP", m.ip.as_deref().unwrap_or("-"))
-        .field_opt("Provider", m.provider.as_deref())
-        .field_opt("Provider ID", m.provider_id.as_deref())
-        .field_opt("Task", m.current_task_id)
-        .field_opt("Error", m.error_message.as_deref())
-        .field_opt("Tags", tags_display)
-        .field_opt(
-            "Created",
-            m.created_at
-                .as_ref()
-                .map(|v| format::format_time(&display_json(v))),
-        )
-        .field_opt(
-            "Updated",
-            m.updated_at
-                .as_ref()
-                .map(|v| format::format_time(&display_json(v))),
-        );
-
-    detail.print();
+async fn show(ctx: &Context, args: MachineArg) -> Result<()> {
+    let (id, name) = args.resolve(ctx).await?;
+    let value = ctx.api.get(&["machines", &id.to_string()]).await?;
+    ctx.render(&value, |m: Machine| {
+        Detail::new()
+            .field("Machine", &m.name)
+            .field("ID", id)
+            .field("Status", status(&m.status))
+            .field_opt("Error", m.error_message.as_deref())
+            .field("Platform", format!("{} {}", m.platform, m.arch))
+            .field_opt("IP", m.ip.as_deref())
+            .field_opt("Task", m.current_task_id)
+            .field_opt("Provider", m.provider.as_deref())
+            .field_opt("Provider ID", m.provider_id.as_deref())
+            .field_opt("Image", m.image_name.as_deref())
+            .field_opt("CPUs", m.cpus)
+            .field_opt("Memory", m.memory_mb.map(|mb| format!("{mb} MB")))
+            .field_list("Tags", m.tags.as_deref().unwrap_or_default())
+            .field_opt("Created", m.created_at.as_deref().map(time))
+            .field_opt("Updated", m.updated_at.as_deref().map(time))
+            .print();
+        format::hint(format!("malbox snapshot list {name}"));
+    })
 }
 
 async fn provision(ctx: &Context, args: ProvisionArgs) -> Result<()> {
-    let machine_id = resolve_machine(ctx, args.machine).await?;
-
-    let config = args
-        .config
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()
-        .map_err(|e| CliError::InvalidArgument(format!("invalid --config JSON: {e}")))?;
-
-    let request = ProvisionRequest {
-        provisioner: args.provisioner,
-        config,
-        plugins: args.plugins,
-        guest_profile: args.guest_profile,
-        snapshot: args.snapshot,
-        revert_to: args.revert_to,
-    };
-
-    let spinner = Spinner::start("Running provisioning...");
-    let result = ctx.api.provision_machine(machine_id, request).await?;
-    drop(spinner);
-
-    let mut detail = Detail::new();
-    detail
-        .field_status("Status", &result.status)
-        .field_opt("Error", result.error_message.as_deref())
-        .field_opt("Snapshot", result.snapshot_id.as_ref().map(display_json));
-
-    if result.status.eq_ignore_ascii_case("completed")
-        || result.status.eq_ignore_ascii_case("success")
-    {
-        format::success("Provisioning completed.");
-    } else {
-        println!(
-            "Provisioning finished with status: {}",
-            styled_status(&result.status)
-        );
+    let mut body = Map::from_iter([("provisioner".to_owned(), args.provisioner.into())]);
+    if let Some(config) = args.config {
+        let config: Value = serde_json::from_str(&config)
+            .map_err(|e| CliError::InvalidArgument(format!("--config is not JSON: {e}")))?;
+        body.insert("config".into(), config);
     }
-    detail.print();
+    if !args.plugins.is_empty() {
+        body.insert("plugins".into(), json!(args.plugins));
+    }
+    for (key, value) in [
+        ("guest_profile", args.guest_profile),
+        ("snapshot", args.snapshot),
+        ("revert_to", args.revert_to),
+    ] {
+        if let Some(value) = value {
+            body.insert(key.into(), value.into());
+        }
+    }
+    let (id, name) = args.machine.resolve(ctx).await?;
 
+    let spinner = Spinner::start(format!("Provisioning {name}, which can take minutes"));
+    let value = ctx
+        .api
+        .post(&["machines", &id.to_string(), "provision"], &body.into())
+        .await?;
+    drop(spinner);
+    let run: Run = view(&value)?;
+    if ctx.json() {
+        crate::context::print_json(&value)?;
+    }
+    if !run.status.eq_ignore_ascii_case("success") {
+        // The daemon answers 200 for a step that ran and failed.
+        return Err(CliError::CommandFailed(format!(
+            "provisioning {name} ended as {}: {}",
+            run.status.to_lowercase(),
+            run.error_message.as_deref().unwrap_or("no reason given")
+        )));
+    }
+    if !ctx.json() {
+        format::success(format!("{name} provisioned"));
+        if let Some(snapshot) = &run.snapshot_id {
+            Detail::new().field("Snapshot", snapshot).print();
+        }
+    }
     Ok(())
 }
 
-async fn provision_history(ctx: &Context, args: ProvisionHistoryArgs) -> Result<()> {
-    let machine_id = resolve_machine(ctx, args.machine).await?;
-    let runs = ctx.api.list_provision_runs(machine_id).await?;
-
-    if runs.is_empty() {
-        format::empty("No provision runs for this machine.");
-        return Ok(());
-    }
-
-    let mut table = Table::new(&["STATUS", "PROVISIONER", "SNAPSHOT", "CREATED"]);
-
-    for r in &runs {
-        let snapshot = r
-            .snapshot_id
-            .as_ref()
-            .map_or_else(|| "-".to_string(), display_json);
-        let created = r.created_at.as_ref().map_or_else(
-            || "-".to_string(),
-            |v| format::format_time(&display_json(v)),
-        );
-
-        table.add_row(vec![
-            styled_status(&r.status),
-            r.provisioner.clone(),
-            snapshot,
-            created,
-        ]);
-    }
-
-    table.print();
-    format::total(runs.len(), "run");
-    Ok(())
+async fn runs(ctx: &Context, args: MachineArg) -> Result<()> {
+    let (id, name) = args.resolve(ctx).await?;
+    let value = ctx
+        .api
+        .get(&["machines", &id.to_string(), "provisions"])
+        .await?;
+    ctx.render(&value, |runs: Vec<Run>| {
+        if runs.is_empty() {
+            format::note(format!("{name} was never provisioned."));
+            return;
+        }
+        let mut table = Table::new(&["STATUS", "PROVISIONER", "STARTED", "SNAPSHOT", "ERROR"]);
+        for r in &runs {
+            table.row([
+                status(&r.status.to_lowercase()),
+                r.provisioner.clone(),
+                age_or_dash(r.created_at.as_deref()),
+                r.snapshot_id.clone().unwrap_or_else(|| "-".into()),
+                r.error_message.clone().unwrap_or_default(),
+            ]);
+        }
+        table.print();
+    })
 }

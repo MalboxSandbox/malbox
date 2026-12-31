@@ -1,6 +1,6 @@
 //! Building a plugin source directory into the files of an installed plugin.
 //!
-//! One implementation serves `malbox daemon plugin package`, source installs
+//! One implementation serves `malbox dev package`, source installs
 //! and local installs: [`build_target`] stages what one [`Target`] of the
 //! plugin consists of.
 

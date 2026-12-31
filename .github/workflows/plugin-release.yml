@@ -1,5 +1,5 @@
 # Shared release workflow of malbox plugins. A plugin repository calls it on
-# a release tag; it packages the plugin with `malbox daemon plugin package`,
+# a release tag; it packages the plugin with `malbox dev package`,
 # attests the build of every archive, publishes them as a GitHub release, and
 # asks the plugin registry to pick the release up.
 #
@@ -56,7 +56,7 @@ jobs:
       - name: Plan the build
         id: plan
         run: |
-          malbox --format json daemon plugin package "$P" --list-targets > plan.json
+          malbox --format json dev package "$P" --list-targets > plan.json
           {
             echo "name=$(jq -r .name plan.json)"
             echo "kind=$(jq -r .kind plan.json)"
@@ -86,7 +86,7 @@ jobs:
           # WASM, Python and guest targets build here: the dev shell has
           # wasm32-wasip2, musl and mingw.
           # shellcheck disable=SC2086
-          nix develop ./.malbox-src#backend --command malbox daemon plugin package "$P" \
+          nix develop ./.malbox-src#backend --command malbox dev package "$P" \
             --out dist --commit "$GITHUB_SHA" --expect-tag "$TAG" ${ARTIFACT_ARGS:-}
 
       - name: Attest the build

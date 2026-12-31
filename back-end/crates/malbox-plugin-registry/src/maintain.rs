@@ -474,7 +474,7 @@ fn hash_locked(requirements: &str) -> bool {
         .all(|line| line.contains("--hash="))
 }
 
-/// Add the release `draft` (from `malbox daemon plugin package`) to the
+/// Add the release `draft` (from `malbox dev package`) to the
 /// registry in `dir`, its archives hosted under `url_base`.
 ///
 /// # Errors

@@ -1,7 +1,9 @@
 use crate::commands::Command;
 use crate::context::Context;
 use crate::error::{CliError, Result};
-use crate::output::format::{self, Table};
+use crate::output::format;
+use crate::output::table::Table;
+use crate::output::text::plural;
 use crate::utils::install_renderer::InstallRenderer;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use malbox_config::GuestConfig;
@@ -198,7 +200,7 @@ async fn installed_plugin_source(
     dest: &std::path::Path,
     renderer: &InstallRenderer,
 ) -> Result<PathBuf> {
-    use crate::commands::daemon::plugin::{failed, load_plugin_config};
+    use crate::commands::plugin::local::{failed, load_plugin_config};
     use malbox_plugin_registry::lockfile::Lockfile;
     use malbox_plugin_registry::resolve::SourceRef;
 
@@ -243,7 +245,7 @@ async fn build(args: BuildArgs) -> Result<()> {
         (None, None) => String::new(),
     };
     let renderer = InstallRenderer::new(format!(
-        "\u{27d0} Building guest variants of {what} with build preset {name}"
+        "Building guest variants of {what} with build preset {name}"
     ));
     // Keeps the checkout of an installed plugin's sources for the build.
     let checkout;
@@ -269,15 +271,15 @@ async fn build(args: BuildArgs) -> Result<()> {
         &renderer,
     )
     .await
-    .map_err(crate::commands::daemon::plugin::failed)?;
-    renderer.finish_line(&format!(
-        "{} variants stored in {}",
-        variants.len(),
+    .map_err(crate::commands::plugin::local::failed)?;
+    format::note(format!(
+        "{} stored in {}",
+        plural(variants.len(), "variant"),
         store.dir().display()
     ));
     let mut table = Table::new(&["ID", "PLATFORM", "BUILD PRESET", "SHA256"]);
     for v in &variants {
-        table.add_row(vec![
+        table.row([
             v.id().to_string(),
             v.meta.platform.clone(),
             v.meta.build_preset.clone(),
@@ -317,7 +319,7 @@ async fn variants(args: VariantsArgs) -> Result<()> {
     if variants.is_empty() {
         format::empty_with_hint(
             "No guest variants found.",
-            "Run 'malbox daemon guest build' to build some.",
+            "malbox daemon guest build --help",
         );
         return Ok(());
     }
@@ -335,7 +337,7 @@ async fn variants(args: VariantsArgs) -> Result<()> {
             malbox_guest::build::VariantKind::Agent => "agent",
             _ => "helper",
         };
-        table.add_row(vec![
+        table.row([
             v.meta.plugin.clone(),
             v.meta.plugin_version.clone(),
             v.meta.platform.clone(),
@@ -346,6 +348,5 @@ async fn variants(args: VariantsArgs) -> Result<()> {
         ]);
     }
     table.print();
-    format::total(variants.len(), "variant");
     Ok(())
 }
