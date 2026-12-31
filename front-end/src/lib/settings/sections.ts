@@ -45,12 +45,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 		icon: 'images'
 	},
 	{
-		href: '/settings/plugins',
-		title: 'Installed plugins',
-		description: 'Guest and host plugins registered with the analysis daemon.',
-		icon: 'plugin'
-	},
-	{
 		href: '/settings/identification',
 		title: 'Identification',
 		description: 'File type rules, mappings and Magika used to route artifacts.',

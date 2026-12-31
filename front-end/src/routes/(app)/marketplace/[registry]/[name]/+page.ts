@@ -1,16 +1,9 @@
-import { error } from '@sveltejs/kit';
-import { getMarketplacePlugin } from '#lib/api/marketplace.ts';
-import { isApiError } from '#lib/api/errors.ts';
+import { redirect } from '@sveltejs/kit';
+import { entryKey } from '#lib/marketplace/browse.ts';
 import type { PageLoad } from './$types';
 
-export const load: PageLoad = async ({ fetch, params, depends }) => {
-	depends('malbox:marketplace');
-	try {
-		return { detail: await getMarketplacePlugin(fetch, params.registry, params.name) };
-	} catch (err) {
-		if (isApiError(err) && err.status === 404) {
-			throw error(404, `Plugin ${params.name} not found in registry ${params.registry}`);
-		}
-		throw err;
-	}
+// Plugins are shown in the marketplace itself; this old plugin URL opens it there.
+export const load: PageLoad = ({ params }) => {
+	const key = entryKey(params.registry, params.name);
+	redirect(307, `/marketplace?plugin=${encodeURIComponent(key)}`);
 };

@@ -12,7 +12,6 @@
 		MenuIcon,
 		PanelLeftCloseIcon,
 		PanelLeftOpenIcon,
-		PlugIcon,
 		ScanSearchIcon,
 		ScrollTextIcon,
 		SearchIcon,
@@ -59,7 +58,6 @@
 		'/settings/audit': ScrollTextIcon,
 		'/settings/machines': ServerIcon,
 		'/settings/images': DiscIcon,
-		'/settings/plugins': PlugIcon,
 		'/settings/identification': ScanSearchIcon,
 		'/settings/transforms': BlocksIcon,
 		'/settings/context-menu': MenuIcon

@@ -1,8 +1,5 @@
-import { listPlugins } from '#lib/api/plugins.ts';
+import { redirect } from '@sveltejs/kit';
 import type { PageLoad } from './$types';
 
-export const load: PageLoad = async ({ fetch, depends }) => {
-	depends('malbox:plugins');
-	const plugins = await listPlugins(fetch);
-	return { plugins };
-};
+// Installed plugins are listed in the marketplace.
+export const load: PageLoad = () => redirect(307, '/marketplace');

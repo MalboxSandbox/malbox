@@ -48,37 +48,27 @@ const registry: MarketplaceRegistry = {
 };
 
 describe('marketplace page load', () => {
-	it('loads plugins and registries', async () => {
-		const { fetch, calls } = fakeFetch((path) =>
-			path === '/v1/marketplace/plugins'
-				? { status: 200, body: [plugin] }
-				: { status: 200, body: [registry] }
-		);
+	it('loads the registries, their plugins and the installed ones', async () => {
+		const bodies: Record<string, unknown> = {
+			'/v1/marketplace/plugins': [plugin],
+			'/v1/marketplace/registries': [registry],
+			'/v1/plugins': []
+		};
+		const { fetch, calls } = fakeFetch((path) => ({ status: 200, body: bodies[path] }));
 		const depends: string[] = [];
-		const event = { fetch, depends: (dep: string) => depends.push(dep) };
+		const event = { fetch, depends: (...deps: string[]) => depends.push(...deps) };
 		const data = await load(event as unknown as Parameters<typeof load>[0]);
-		expect(data).toEqual({ plugins: [plugin], registries: [registry] });
-		expect([...calls].sort()).toEqual(['/v1/marketplace/plugins', '/v1/marketplace/registries']);
-		expect(depends).toEqual(['malbox:marketplace']);
+		expect(data).toEqual({ plugins: [plugin], registries: [registry], loaded: [] });
+		expect([...calls].sort()).toEqual(Object.keys(bodies));
+		expect(depends).toEqual(['malbox:marketplace', 'malbox:plugins']);
 	});
 });
 
-describe('marketplace plugin page load', () => {
-	const run = (route: Route) => {
-		const { fetch, calls } = fakeFetch(route);
-		const event = { fetch, params: { registry: 'official', name: 'file-info' }, depends: () => {} };
-		return { calls, result: loadDetail(event as unknown as Parameters<typeof loadDetail>[0]) };
-	};
-
-	it('loads the plugin of its registry', async () => {
-		const detail = { plugin, releases: [], requires: [] };
-		const { calls, result } = run(() => ({ status: 200, body: detail }));
-		expect(await result).toEqual({ detail });
-		expect(calls).toEqual(['/v1/marketplace/plugins/official/file-info']);
-	});
-
-	it('maps a missing plugin to a 404', async () => {
-		const { result } = run(() => ({ status: 404, body: { error: 'Plugin not found' } }));
-		await expect(result).rejects.toMatchObject({ status: 404 });
+describe('old plugin URL', () => {
+	it('opens the plugin in the marketplace', () => {
+		const event = { params: { registry: 'official', name: 'file-info' } };
+		expect(() => loadDetail(event as unknown as Parameters<typeof loadDetail>[0])).toThrow(
+			expect.objectContaining({ status: 307, location: '/marketplace?plugin=official%2Ffile-info' })
+		);
 	});
 });

@@ -1,7 +1,11 @@
 <script lang="ts">
+	import { ChevronRightIcon, XIcon } from '@lucide/svelte';
 	import { installPlugin } from '#lib/api/marketplace.ts';
 	import { isApiError } from '#lib/api/errors.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
+	import SelectMenu from '#lib/components/submission/SelectMenu.svelte';
+	import Access from './Access.svelte';
+	import { DEFAULT_BRANCH, defaultRelease } from '#lib/marketplace/browse.ts';
 	import type {
 		InstallPluginRequest,
 		InstallStrategy,
@@ -15,7 +19,7 @@
 		/** The registry plugin to install; `null` installs from a repository or path. */
 		plugin: MarketplacePluginDetail | null;
 		onclose: () => void;
-		onstarted: (op: PluginOperation) => void;
+		onstarted: (op: PluginOperation, request: InstallPluginRequest) => void;
 	}
 
 	let { open, plugin, onclose, onstarted }: Props = $props();
@@ -33,6 +37,7 @@
 	let selector = $state<Selector>('release');
 	let selectorValue = $state('');
 	let strategy = $state<InstallStrategy>('auto');
+	let advanced = $state(false);
 	let pre = $state(false);
 	let ignoreApi = $state(false);
 	let force = $state(false);
@@ -40,44 +45,36 @@
 	let busy = $state(false);
 	let fieldErrors = $state<Record<string, string[]>>({});
 
-	const STRATEGIES: { id: InstallStrategy; label: string }[] = [
-		{ id: 'auto', label: 'Prebuilt if available' },
-		{ id: 'prebuilt', label: 'Prebuilt only' },
-		{ id: 'source', label: 'Build from source' }
+	const STRATEGIES: { value: InstallStrategy; label: string }[] = [
+		{ value: 'auto', label: 'Prebuilt if available' },
+		{ value: 'prebuilt', label: 'Prebuilt only' },
+		{ value: 'source', label: 'Build from source' }
 	];
-	const SELECTORS: { id: Selector; label: string; placeholder: string }[] = [
-		{ id: 'release', label: 'Release', placeholder: 'Latest when empty, e.g. 1.2.0' },
-		{ id: 'branch', label: 'Branch', placeholder: 'main' },
-		{ id: 'rev', label: 'Commit', placeholder: '40 hex digits' }
+	const SELECTORS: { id: Selector; label: string; field: string; placeholder: string }[] = [
+		{ id: 'release', label: 'Release', field: 'Version', placeholder: 'Latest' },
+		{ id: 'branch', label: 'Branch', field: 'Branch', placeholder: 'main' },
+		{ id: 'rev', label: 'Commit', field: 'Commit', placeholder: '40 hex digits' }
 	];
 	const FIELDS = ['plugin', 'release', 'branch', 'rev', 'path', 'strategy'];
 
-	/** The release an install picks by default: the latest one this daemon supports. */
-	function defaultRelease(detail: MarketplacePluginDetail): string {
-		const latest = detail.plugin.latest;
-		if (latest && latest.compatible && !latest.yanked) return latest.version;
-		return (
-			detail.releases.find((r) => r.compatible && !r.yanked)?.version ??
-			detail.releases.find((r) => !r.yanked)?.version ??
-			''
-		);
-	}
-
-	/** Whether a registry plugin has a release to pick; without one it installs from a branch or commit. */
-	const hasReleases = $derived(!!plugin?.releases.some((r) => r.yanked === null));
+	const releases = $derived(plugin?.releases.filter((r) => r.yanked === null) ?? []);
+	const selectors = $derived(
+		SELECTORS.filter((s) => s.id !== 'release' || !plugin || releases.length > 0)
+	);
+	const current = $derived(SELECTORS.find((s) => s.id === selector)!);
+	const installed = $derived(plugin?.plugin.installed != null);
+	/** A directory on the daemon host is installed as it is: it takes no version or build. */
+	const isPath = $derived(!plugin && specifier.trim().startsWith('/'));
 	const selected = $derived<MarketplaceRelease | null>(
-		selector === 'release' ? (plugin?.releases.find((r) => r.version === release) ?? null) : null
+		selector === 'release' ? (releases.find((r) => r.version === release) ?? null) : null
 	);
 	/** Prebuilt strategies are off for a release without a fitting archive and for branch/commit builds. */
-	const prebuiltDisabled = $derived(
-		selector !== 'release' || (!!selected && !selected.installable)
-	);
+	const sourceOnly = $derived(selector !== 'release' || (!!selected && !selected.installable));
+	const chosenStrategy = $derived<InstallStrategy>(sourceOnly ? 'source' : strategy);
 	/** A branch or commit needs a value; an empty release means the latest, except for a registry plugin. */
 	const incomplete = $derived(
-		selector === 'release' ? plugin !== null && !release : !selectorValue.trim()
-	);
-	const buildsFromSource = $derived(
-		strategy === 'source' || (strategy === 'auto' && !!selected && !selected.installable)
+		(!plugin && !specifier.trim()) ||
+			(!isPath && (selector === 'release' ? plugin !== null && !release : !selectorValue.trim()))
 	);
 	const otherErrors = $derived(
 		Object.entries(fieldErrors).filter(
@@ -85,21 +82,22 @@
 		)
 	);
 
-	$effect(() => {
-		if (prebuiltDisabled && strategy !== 'source') strategy = 'source';
-	});
-
 	function reset() {
 		release = plugin ? defaultRelease(plugin) : '';
 		specifier = '';
 		subdir = '';
-		selector = plugin && !hasReleases ? 'branch' : 'release';
-		selectorValue = '';
+		pick(plugin && releases.length === 0 ? 'branch' : 'release');
 		strategy = 'auto';
+		advanced = false;
 		pre = false;
 		ignoreApi = false;
-		force = plugin?.plugin.installed != null;
+		force = installed;
 		fieldErrors = {};
+	}
+
+	function pick(id: Selector) {
+		selector = id;
+		selectorValue = id === 'branch' && plugin ? DEFAULT_BRANCH : '';
 	}
 
 	$effect(() => {
@@ -113,16 +111,12 @@
 	});
 
 	function request(): InstallPluginRequest {
-		const flags = { strategy, pre, ignore_api: ignoreApi, force };
+		if (isPath) return { plugin: specifier.trim(), ignore_api: ignoreApi, force };
+		const flags = { strategy: chosenStrategy, pre, ignore_api: ignoreApi, force };
 		const value = selector === 'release' && plugin ? release : selectorValue.trim();
 		const ref = value ? { [selector]: value } : {};
 		if (plugin) {
-			return {
-				plugin: plugin.plugin.name,
-				registry: plugin.plugin.registry,
-				...ref,
-				...flags
-			};
+			return { plugin: plugin.plugin.name, registry: plugin.plugin.registry, ...ref, ...flags };
 		}
 		return {
 			plugin: specifier.trim(),
@@ -134,13 +128,14 @@
 
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
-		if (busy) return;
+		if (busy || incomplete) return;
 		busy = true;
 		fieldErrors = {};
+		const req = request();
 		try {
-			const op = await installPlugin(fetch, request());
+			const op = await installPlugin(fetch, req);
 			dialogEl?.close();
-			onstarted(op);
+			onstarted(op, req);
 		} catch (err) {
 			if (isApiError(err) && err.kind === 'validation' && err.fieldErrors) {
 				fieldErrors = err.fieldErrors;
@@ -157,14 +152,16 @@
 		if (e.target === dialogEl) dialogEl?.close();
 	}
 
-	const INPUT =
-		'w-full rounded-lg bg-[var(--color-bg-card)] px-4 py-2 text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]/30';
-	const LABEL = 'mb-1 block text-xs text-[var(--color-text-secondary)]';
+	const FOCUS = 'focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]';
+	const INPUT = `h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] px-3 text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-secondary)] ${FOCUS}`;
+	const LABEL = 'heading-label mb-1.5 block';
+	const BUTTON = `h-8 rounded-lg px-3 text-[13px] font-medium transition-colors ${FOCUS}`;
+	const CHECK = 'size-[15px] accent-[var(--color-accent)] [color-scheme:dark]';
 </script>
 
 {#snippet errors(field: string)}
 	{#if fieldErrors[field]}
-		<span class="mt-1 block text-xs text-red-400">{fieldErrors[field].join(', ')}</span>
+		<span class="mt-1 block text-xs text-red-300">{fieldErrors[field].join(', ')}</span>
 	{/if}
 {/snippet}
 
@@ -172,170 +169,195 @@
 	bind:this={dialogEl}
 	{onclose}
 	onclick={handleBackdropClick}
-	class="m-auto max-h-[90vh] w-[90vw] max-w-xl rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] p-0"
+	aria-labelledby="install-title"
+	class="m-auto max-h-[calc(100dvh-3rem)] w-[480px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-0 text-[13px] leading-5 text-[var(--color-text-primary)] shadow-lg shadow-black/25"
 >
-	<form onsubmit={handleSubmit} class="space-y-5 p-6">
-		<div class="flex items-start justify-between gap-4">
-			<h2 class="heading-2">
-				{plugin ? `Install ${plugin.plugin.name}` : 'Install from repository'}
+	<form onsubmit={handleSubmit}>
+		<div class="flex items-center gap-3 pt-4 pr-3 pb-3 pl-5">
+			<h2 id="install-title" class="heading-2 min-w-0 flex-1 break-words">
+				{#if !plugin}
+					Install from repository
+				{:else if installed}
+					Change version of {plugin.plugin.name}
+				{:else}
+					Install {plugin.plugin.name}
+				{/if}
 			</h2>
 			<button
 				type="button"
 				onclick={() => dialogEl?.close()}
 				aria-label="Close"
-				class="rounded-lg p-1.5 text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-card)] hover:text-[var(--color-text-primary)]"
+				class="flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-card)] hover:text-[var(--color-text-primary)] {FOCUS}"
 			>
-				<svg class="size-5" viewBox="0 0 20 20" fill="currentColor">
-					<path
-						d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"
-					/>
-				</svg>
+				<XIcon size={16} />
 			</button>
 		</div>
 
-		{#if !plugin}
-			<div>
-				<label for="install-plugin" class={LABEL}>owner/repo or local path</label>
-				<input
-					id="install-plugin"
-					type="text"
-					bind:value={specifier}
-					required
-					placeholder="owner/repo, owner/repo@1.0.0 or /path/on/daemon"
-					class={INPUT}
-				/>
-				{@render errors('plugin')}
-			</div>
-			<div>
-				<label for="install-path" class={LABEL}>Subdirectory</label>
-				<input
-					id="install-path"
-					type="text"
-					bind:value={subdir}
-					placeholder="plugins/my-plugin (owner/repo only)"
-					class={INPUT}
-				/>
-				{@render errors('path')}
-			</div>
-		{/if}
-
-		<div>
-			<div class="mb-1 flex gap-4 text-xs text-[var(--color-text-secondary)]">
-				{#each SELECTORS as s (s.id)}
-					<label class="flex items-center gap-1.5">
+		<div class="flex flex-col gap-4 px-5 pt-1 pb-5">
+			{#if !plugin}
+				<div>
+					<label for="install-plugin" class={LABEL}>Repository or path</label>
+					<input
+						id="install-plugin"
+						type="text"
+						bind:value={specifier}
+						required
+						autocomplete="off"
+						placeholder="owner/repo or /path/on/daemon"
+						class={INPUT}
+					/>
+					{@render errors('plugin')}
+				</div>
+				{#if !isPath}
+					<div>
+						<label for="install-path" class={LABEL}>Subdirectory</label>
 						<input
-							type="radio"
-							name="install-selector"
-							value={s.id}
-							bind:group={selector}
-							disabled={s.id === 'release' && plugin !== null && !hasReleases}
+							id="install-path"
+							type="text"
+							bind:value={subdir}
+							autocomplete="off"
+							placeholder="plugins/my-plugin"
+							class={INPUT}
 						/>
-						{s.label}
-					</label>
-				{/each}
-			</div>
-			{#if plugin && selector === 'release'}
-				<select aria-label="Release" bind:value={release} class={INPUT}>
-					{#each plugin.releases as r (r.version)}
-						<option value={r.version} disabled={r.yanked !== null}>
-							{r.version} (plugin API {r.api}){r.yanked !== null
-								? ' — yanked'
-								: !r.compatible
-									? ' — incompatible'
-									: ''}
-						</option>
-					{/each}
-				</select>
-			{:else}
-				<input
-					type="text"
-					aria-label={SELECTORS.find((s) => s.id === selector)?.label}
-					bind:value={selectorValue}
-					required={selector !== 'release'}
-					placeholder={SELECTORS.find((s) => s.id === selector)?.placeholder}
-					class={INPUT}
-				/>
+						{@render errors('path')}
+					</div>
+				{/if}
 			{/if}
-			{#if plugin && !hasReleases}
-				<p class="mt-1 text-xs text-[var(--color-text-secondary)]">
-					No releases published yet: install from a branch or commit.
+
+			{#if !isPath}
+				<div>
+					<span class={LABEL} id="install-source">Source</span>
+					<div
+						class="flex gap-0.5 rounded-[9px] bg-[var(--color-bg-primary)] p-[3px]"
+						role="group"
+						aria-labelledby="install-source"
+					>
+						{#each selectors as s (s.id)}
+							<button
+								type="button"
+								aria-pressed={selector === s.id}
+								onclick={() => pick(s.id)}
+								class="h-7 flex-1 rounded-[7px] font-medium transition-colors {FOCUS} {selector ===
+								s.id
+									? 'bg-[var(--color-tab-active)] text-[var(--color-text-primary)]'
+									: 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'}"
+							>
+								{s.label}
+							</button>
+						{/each}
+					</div>
+				</div>
+				<div class="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
+					<div class="min-w-0">
+						<label for="install-ref" class={LABEL}>{current.field}</label>
+						{#if plugin && selector === 'release'}
+							<SelectMenu
+								label="Version"
+								value={release}
+								choices={releases.map((r) => ({
+									value: r.version,
+									label: r.version,
+									description: r.compatible ? undefined : `Needs plugin API ${r.api}`
+								}))}
+								onchange={(v) => (release = v)}
+								class="w-full"
+							/>
+						{:else}
+							<input
+								id="install-ref"
+								type="text"
+								bind:value={selectorValue}
+								required={selector !== 'release'}
+								autocomplete="off"
+								placeholder={current.placeholder}
+								class={INPUT}
+							/>
+						{/if}
+						{@render errors('release')}
+						{@render errors('branch')}
+						{@render errors('rev')}
+					</div>
+					<div class="min-w-0">
+						<span class={LABEL}>Build</span>
+						<SelectMenu
+							label="Build"
+							value={chosenStrategy}
+							choices={STRATEGIES}
+							disabled={sourceOnly}
+							onchange={(v) => (strategy = v as InstallStrategy)}
+							class="w-full"
+						/>
+						{@render errors('strategy')}
+					</div>
+				</div>
+			{/if}
+
+			{#if selected && !selected.compatible}
+				<p class="text-amber-300">
+					Needs plugin API {selected.api}, which this daemon does not support.
 				</p>
 			{/if}
-			{@render errors('release')}
-			{@render errors('branch')}
-			{@render errors('rev')}
-		</div>
+			{#if selected?.provenance === 'none'}
+				<p class="text-amber-300">Unverified build: nothing ties its archives to the sources.</p>
+			{/if}
+			{#if !isPath && chosenStrategy === 'source'}
+				<p class="text-[var(--color-text-secondary)]">The build runs on the daemon host.</p>
+			{/if}
 
-		<div>
-			<label for="install-strategy" class={LABEL}>Strategy</label>
-			<select id="install-strategy" bind:value={strategy} class={INPUT}>
-				{#each STRATEGIES as s (s.id)}
-					<option value={s.id} disabled={s.id !== 'source' && prebuiltDisabled}>{s.label}</option>
-				{/each}
-			</select>
-			{@render errors('strategy')}
-		</div>
+			{#if selected?.capabilities}
+				<Access capabilities={selected.capabilities} />
+			{/if}
 
-		<div class="space-y-2 text-sm text-[var(--color-text-primary)]">
-			<label class="flex items-center gap-2">
-				<input type="checkbox" bind:checked={pre} />
-				Allow pre-releases
-			</label>
-			<label class="flex items-center gap-2">
-				<input type="checkbox" bind:checked={ignoreApi} />
-				Ignore plugin API check
-			</label>
-			<label class="flex items-center gap-2">
-				<input type="checkbox" bind:checked={force} />
-				Overwrite existing installation
-			</label>
-		</div>
-
-		{#if selected?.capabilities}
-			{@const caps = selected.capabilities}
-			<div class="space-y-1 rounded-lg bg-[var(--color-bg-card)] p-4 text-xs">
-				<p class="font-medium text-[var(--color-text-primary)]">Capabilities to be granted</p>
-				<ul class="space-y-0.5 text-[var(--color-text-secondary)]">
-					<li>Sample access: {caps.sample ? 'yes' : 'no'}</li>
-					<li>Network: {caps.egress.length ? caps.egress.join(', ') : 'none'}</li>
-					<li>Secrets: {caps.secrets.length ? caps.secrets.join(', ') : 'none'}</li>
-					{#if caps.rate.length}
-						<li>Rate limits: {caps.rate.join(', ')}</li>
-					{/if}
-					{#if caps.memory_mb !== null}
-						<li>Memory: {caps.memory_mb} MiB</li>
-					{/if}
-				</ul>
+			<div>
+				<button
+					type="button"
+					aria-expanded={advanced}
+					onclick={() => (advanced = !advanced)}
+					class="flex items-center gap-1.5 rounded font-medium text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)] {FOCUS}"
+				>
+					<ChevronRightIcon
+						size={14}
+						class="transition-transform {advanced ? 'rotate-90' : ''}"
+					/>Advanced
+				</button>
+				{#if advanced}
+					<div class="mt-2 flex flex-col gap-2">
+						{#if !isPath}
+							<label class="flex items-center gap-2.5">
+								<input type="checkbox" bind:checked={pre} class={CHECK} />Allow pre-releases
+							</label>
+						{/if}
+						<label class="flex items-center gap-2.5">
+							<input type="checkbox" bind:checked={ignoreApi} class={CHECK} />Ignore plugin API
+							check
+						</label>
+						{#if !installed}
+							<label class="flex items-center gap-2.5">
+								<input type="checkbox" bind:checked={force} class={CHECK} />Overwrite existing
+								installation
+							</label>
+						{/if}
+					</div>
+				{/if}
 			</div>
-		{/if}
 
-		{#if selected?.provenance === 'none'}
-			<p class="text-xs text-amber-300">
-				This release is an unverified build: nothing ties its archives to the plugin's sources.
-			</p>
-		{/if}
-		{#if buildsFromSource}
-			<p class="text-xs text-amber-300">
-				Building from source runs the plugin's build on the daemon host.
-			</p>
-		{/if}
+			{#each otherErrors as [field, messages] (field)}
+				<p class="text-red-300">{field}: {messages.join(', ')}</p>
+			{/each}
+		</div>
 
-		{#each otherErrors as [field, messages] (field)}
-			<p class="text-xs text-red-400">{field}: {messages.join(', ')}</p>
-		{/each}
-
-		<div class="flex justify-end gap-3">
+		<div class="flex justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3.5">
 			<button
 				type="button"
 				onclick={() => dialogEl?.close()}
-				class="rounded-lg bg-[var(--color-bg-card)] px-4 py-2 text-sm font-medium text-[var(--color-text-primary)] transition-colors hover:opacity-90"
+				class="{BUTTON} border border-[var(--color-border)] hover:bg-[var(--color-bg-tertiary)]"
 			>
 				Cancel
 			</button>
 			<button
 				type="submit"
 				disabled={busy || incomplete}
-				class="rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:opacity-90 disabled:opacity-50"
+				class="{BUTTON} bg-[var(--color-accent)] text-white hover:bg-[var(--color-accent-hover)] disabled:opacity-50"
 			>
 				{busy ? 'Starting…' : 'Install'}
 			</button>
