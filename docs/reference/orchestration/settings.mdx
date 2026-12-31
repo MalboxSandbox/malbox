@@ -41,6 +41,7 @@ detonation_decision_window_secs = 60
 cache_ttl_secs = 604800
 empty_result_cache_ttl_secs = 86400
 indicator_retention_days = 180
+sample_exit_grace_secs = 30
 create_process = "malbox.agent"
 packages_dir = "/etc/malbox/packages"
 ```
@@ -106,6 +107,7 @@ Before detonating a file extracted from an archive, Malbox copies the other file
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `create_process` | `string` | `malbox.agent` | Default [process creator](/reference/orchestration/detonators): `malbox.agent` or `malbox.exec`. Used when no plugin in the detonation creates the process. |
+| `sample_exit_grace_secs` | `integer` | `30` | Seconds every process of the sample must have been gone before a detonation [ends early](/reference/orchestration/detonation#ending-early). `0` always observes until the timeout. |
 | `packages_dir` | `string` | `packages` in the Malbox configuration directory | Directory containing your [detonation packages](#detonation-packages). The directory may be absent. |
 
 A detonation package defines what runs; the process creator creates that process. See [Detonation lifecycle](/orchestration/detonation) for the default sequence and when to customize it.

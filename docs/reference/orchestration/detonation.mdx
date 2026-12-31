@@ -44,7 +44,7 @@ With the default process creator, `malbox.agent`, the process is created suspend
 
 Required attach needs a process creator that guarantees a PID. Malbox rejects `malbox.exec` before launch when any guest plugin requires attach. Use `malbox.agent` for suspended creation.
 
-During observation, daemon and plugin events are available to package rules or to the plugin that runs the detonation. Root-process exit alone does not end a detonation. To stop on exit, use a package rule or a running plugin with a process creator that provides `exit`.
+During observation, daemon and plugin events are available to package rules or to the plugin that runs the detonation. The exit of the root process alone does not end a detonation: it [ends early](#ending-early) once every process of the sample is gone. To stop on the exit of the root process, use a package rule or a running plugin with a process creator that provides `exit`.
 
 ### Running the detonation and timeouts
 
@@ -52,7 +52,35 @@ A host plugin with the `RunDetonation` job replaces the built-in sequence and ha
 
 The timeout starts at sample launch without a running plugin, or when the running plugin is allowed to begin acting with one. Preparation extends the guest plugins' observation window by the prepare actions' total `timeout_secs` and `sleep_secs`.
 
-A detonation ends on timeout, an explicit stop from a package rule or the running plugin, `run_detonation` returning, or task cancellation. The daemon then stops the guest plugins, collects their results, and allows host plugins to finish.
+A detonation ends on timeout, [once every process of the sample has exited](#ending-early), on an explicit stop from a package rule or the running plugin, `run_detonation` returning, or task cancellation. The daemon then stops the guest plugins, collects their results, and allows host plugins to finish.
+
+### Ending early
+
+About once a second, the daemon reads the guest's process table through the guest agent. When no process of the sample has been running for [`sample_exit_grace_secs`](/reference/orchestration/settings#sample-launch) (30 seconds by default), it ends the detonation with the reason `sample_exited`. A new process of the sample starts the wait over.
+
+The sample's processes are its root process and everything descending from it. The daemon also counts:
+
+- a new process whose parent is unknown, because the parent may have started and exited between two reads;
+- a new process started by a system program that malware uses to start others on its behalf: the WMI provider host, the service control manager, the Task Scheduler and COM (`svchost.exe`), COM surrogates, Explorer, and on Linux `systemd`, `cron`, `dbus-daemon` and process 1. Windows' own maintenance programs, services and logon programs are left out, by their full path;
+- a process that a package rule's `exec` started;
+- a process a plugin names with a [`sample.process` event](/reference/orchestration/detonation-packages#events), such as an injection target. A target that never exits, like `explorer.exe`, keeps the detonation going until the timeout.
+
+The detonation always runs until the timeout when:
+
+- a plugin runs the detonation;
+- the guest was rebooted, so programs the sample configured to start on boot are observed;
+- the package has a rule that has not fired and whose event could still arrive;
+- the guest agent cannot list processes, because its plugin was built against a plugin API older than 3.7, or its process table could not be read before the first launch;
+- the guest reports more processes than the daemon follows: over 8,192 running at once, or over 1,024 named by plugins that are not running;
+- `sample_exit_grace_secs` is `0`, or the submission sets [`full_window`](/reference/orchestration/submission-parameters#fields).
+
+<Warning>
+A sample can exit and arrange to run again later, for example with a scheduled task or service due after the wait, or inside a system process no plugin reports. Submit it with `full_window` (`malbox submit --full-window`) when you expect such delays.
+</Warning>
+
+### Network
+
+A sample reaches nothing outside its machine unless its [network route](/reference/orchestration/network-routes) says otherwise. Set the route per submission, per profile, or for the daemon.
 
 ### Launch results and failures
 
@@ -60,7 +88,7 @@ Every detonation produces a `Detonation lifecycle` report from `malbox.detonatio
 
 - plugin readiness and missed acknowledgements;
 - prepare steps, process creation, and resume;
-- matched rules, plugin events, and process exit;
+- matched rules, plugin events, the exit of the root process, and the exit of the sample's last process;
 - the reason observation ended.
 
 If launch fails, the daemon still collects and stores the guest plugins' results and the detonation lifecycle report. The job then ends `failed` with `launch_failed`. It is not retried. Package resolution, parameter or template errors, missing process creator capabilities, and failed preparation can all prevent launch; see the [package reference](/reference/orchestration/detonation-packages).

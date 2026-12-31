@@ -65,7 +65,7 @@ A rule or the running plugin can [reboot the guest](/reference/orchestration/det
 
 ## Stop and collect results
 
-Observation ends when the timeout expires, a package rule or the running plugin stops it, `run_detonation` returns, or the task is canceled. The daemon stops the guest plugins and collects their results, then allows host plugins to finish.
+Observation ends when the timeout expires, [every process of the sample has exited](/reference/orchestration/detonation#ending-early), a package rule or the running plugin stops it, `run_detonation` returns, or the task is canceled. The daemon stops the guest plugins and collects their results, then allows host plugins to finish.
 
 Every detonation also produces a `Detonation lifecycle` report from `malbox.detonation`. It records the resolved command, process creator, and running plugin, readiness and process events, and why execution stopped. Use it to distinguish a sample that ran without visible behavior from one that could not be started.
 

@@ -224,6 +224,12 @@ If several rules match one event, they run in file order. A failed `exec` is rec
 
 Plugins publish events with [`ctx.emit`](/reference/plugins/sdk#detonation-events-and-jobs). The source is the plugin's name. Consult that plugin's documentation for its event kinds and fields.
 
+One plugin event also has a meaning to Malbox:
+
+| Event from a plugin | Fields | Effect |
+|---------------------|--------|--------|
+| `sample.process` | `pid` | The process counts as the sample's, with everything it starts, so the detonation does not [end early](/reference/orchestration/detonation#ending-early) while it runs. Publish it for a process the sample reached without starting it, such as an injection target. |
+
 ## Process creator capabilities
 
 Capabilities describe guarantees beyond process creation. Use them to ensure the selected [process creator](/reference/orchestration/detonators#process-creator-capabilities) can support the package's behavior.

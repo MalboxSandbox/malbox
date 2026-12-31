@@ -103,7 +103,7 @@ When the sample is created, every plugin receives `SampleCreated`. Returning fro
 
 ### Shutdown
 
-The detonation ends when its timeout expires, a package rule stops it, the running plugin calls `stop()` or returns from `run_detonation`, or the task is canceled. Plugins receive `DetonationStopped`, and other requests then fail with `stopped`.
+The detonation ends when its timeout expires, every process of the sample has [exited](/reference/orchestration/detonation#ending-early) (never while a plugin runs the detonation), a package rule stops it, the running plugin calls `stop()` or returns from `run_detonation`, or the task is canceled. Plugins receive `DetonationStopped`, and other requests then fail with `stopped`.
 
 If `run_detonation` returns an error, `run_detonation failed: <error>` is added to the timeline and the detonation stops. If `run_detonation`, `on_event` or `create_process` panics, the SDK stops the detonation and the plugin then crashes with the panic.
 
@@ -176,7 +176,7 @@ In package rules, these events are named `sample.created`, `process.exit`, `rebo
 
 `DetonationStopped` carries one of these reasons:
 
-- `timeout` or `rule`;
+- `timeout`, `sample_exited` or `rule`;
 - `run_detonation` when the running plugin calls `stop()`, or `run_detonation ended` when it returns;
 - `canceled`;
 - `reboot failed`, `launch failed` or `failed`;
