@@ -1,7 +1,7 @@
 ---
 title: "Create a C++ plugin"
 "og:title": "Malbox - Create a C++ plugin"
-description: "Build a Malbox analysis plugin in C++ with the plugin SDK: start from the template, write the manifest, build on Linux or Windows, and deploy it."
+description: "Build a Malbox analysis plugin in C++ with the plugin SDK. Start from the template, write the manifest, build on Linux or Windows, and deploy it."
 keywords: ["c++ plugin", "cpp plugin sdk", "malware analysis plugin", "plugin template", "malbox sdk"]
 icon: "file-code"
 ---
@@ -17,7 +17,7 @@ import BuildWindows from "/snippets/build-windows.mdx"
 
 ## Getting started
 
-Create a new repository from the [C++ plugin template](https://github.com/MalboxSandbox/malbox-plugin-template-cpp) by clicking **Use this template** on GitHub. Clone your new repository and rename the project in `CMakeLists.txt` and `plugin.toml` to match your plugin name.
+Create a new repository from the [C++ plugin template](https://github.com/MalboxSandbox/malbox-plugin-template-cpp) by clicking **Use this template** on GitHub. Clone your new repository. Then rename the project in `CMakeLists.txt` and `plugin.toml` to match your plugin name.
 
 The template gives you a working plugin with CMake configuration, a `plugin.toml` manifest, example source code, and CI already set up.
 
@@ -93,7 +93,7 @@ int main() {
 
 ## Handler methods
 
-Override virtual methods on the `malbox::HostPlugin` base class. To analyse artifacts, also derive from `malbox::AnalyzeArtifact`; a plugin without it is not planned as an analyser.
+Override virtual methods on the `malbox::HostPlugin` base class. To analyse artifacts, also derive from `malbox::AnalyzeArtifact`. A plugin without it is not planned as an analyser.
 
 | Method | Signature | Required |
 |--------|-----------|----------|
@@ -103,7 +103,7 @@ Override virtual methods on the `malbox::HostPlugin` base class. To analyse arti
 | `health_check` | `() -> HealthStatus` | No |
 | `on_event` | `(const Context&, const Event&) -> void` | No |
 
-Listed in a detonation's `plugins`, a C++ host plugin receives the detonation's events through `on_event` (switch on `event.tag()`), and can call `ctx.emit(kind, json)` and `ctx.note(text)`. It cannot run the detonation or create the process.
+When a detonation's `plugins` lists a C++ host plugin, the plugin receives the detonation's events through `on_event` (switch on `event.tag()`). The plugin can then also call `ctx.emit(kind, json)` and `ctx.note(text)`. It cannot run the detonation or create the process.
 
 ## Pushing results
 
@@ -140,7 +140,7 @@ ctx.results().push_artifact_file("strings.txt", "/tmp/strings.txt", opts);
 
 ## Job context
 
-The daemon describes the current job in the task config. Read it with `ctx.task().config_value(...)`; JSON values are strings you parse yourself:
+The daemon describes the current job in the task config. Read it with `ctx.task().config_value(...)`. JSON values are strings you parse yourself:
 
 | Key | Value |
 |-----|-------|
@@ -182,7 +182,7 @@ auto report = ReportBuilder("my-plugin", "0.1.0")
 ctx.results().push(into_plugin_result(report));
 ```
 
-Indicator kinds are typed (`IndicatorKind::NetworkDomain`, `IndicatorKind::HostMutex`, ...). For a plugin-specific kind use `Indicator::custom("my_tag", value)`, which emits `custom.my_tag` and throws `std::invalid_argument` if the name is not lowercase letters, digits, `_` and `.` (at most 64 bytes).
+Indicator kinds are typed (`IndicatorKind::NetworkDomain`, `IndicatorKind::HostMutex`, ...). For a plugin-specific kind, use `Indicator::custom("my_tag", value)`, which emits `custom.my_tag`. It throws `std::invalid_argument` if the name is not lowercase letters, digits, `_` and `.` (at most 64 bytes).
 
 ## Handling errors
 
@@ -218,7 +218,7 @@ See the [Events Reference](/reference/host-plugins/events) for the full list of 
 
 ## Thread safety
 
-When using `ExecutionContext::Parallel`, multiple `analyze_artifact` calls may execute concurrently. Protect shared mutable state with `std::mutex` or similar. Health checks may also arrive on a different thread regardless of execution context.
+When you use `ExecutionContext::Parallel`, multiple `analyze_artifact` calls may execute concurrently. Protect shared mutable state with `std::mutex` or similar. Health checks may also arrive on a different thread regardless of execution context.
 
 ## Build
 
@@ -245,7 +245,7 @@ See the [example plugins on GitHub](https://github.com/MalboxSandbox/malbox/tree
 
 ## Getting started
 
-Create a new repository from the [C++ plugin template](https://github.com/MalboxSandbox/malbox-plugin-template-cpp) by clicking **Use this template** on GitHub. Clone your new repository and rename the project in `CMakeLists.txt` and `plugin.toml` to match your plugin name.
+Create a new repository from the [C++ plugin template](https://github.com/MalboxSandbox/malbox-plugin-template-cpp) by clicking **Use this template** on GitHub. Clone your new repository. Then rename the project in `CMakeLists.txt` and `plugin.toml` to match your plugin name.
 
 The template gives you a working plugin with CMake configuration, a `plugin.toml` manifest, example source code, and CI already set up.
 
@@ -332,17 +332,17 @@ Override virtual methods on the `malbox::GuestPlugin` base class:
 | Method | Signature | Required |
 |--------|-----------|----------|
 | `on_event` | `(const Context&, const Event&) -> void` | No |
-| `on_start` | `(const std::unordered_map<std::string, std::string>&) -> void` | No; when the plugin process starts |
-| `on_stop` | `() -> void` | No; when the plugin process stops |
+| `on_start` | `(const std::unordered_map<std::string, std::string>&) -> void` | No. Runs when the plugin process starts |
+| `on_stop` | `() -> void` | No. Runs when the plugin process stops |
 | `health_check` | `() -> HealthStatus` | No |
 | `create_process` | `(const Context&, const PreparedLaunch&) -> std::optional<LaunchOutcome>` | With `malbox::CreateProcess` |
 | `resume_process` | `(const Context&, uint32_t) -> bool` | No |
 
 ### Sample launch
 
-Prepare your monitoring when `on_event` receives `DetonationStarted`; the daemon creates the sample after it returns. It then delivers `SampleCreated`: `event.sample()` holds the process ID, and if its `suspended` is `true`, you can attach before the sample executes. The daemon resumes the process once every plugin has returned, or after 10 seconds. `DetonationStopped` marks the end. See [Detonation lifecycle](/orchestration/detonation) for readiness and acknowledgement timing.
+Prepare your monitoring when `on_event` receives `DetonationStarted`. The daemon creates the sample after `on_event` returns. The daemon then delivers `SampleCreated`, where `event.sample()` holds the process ID. If its `suspended` is `true`, you can attach before the sample executes. The daemon resumes the process once every plugin has returned, or after 10 seconds. `DetonationStopped` marks the end. See [Detonation lifecycle](/orchestration/detonation) for readiness and acknowledgement timing.
 
-To create the process, also derive from `malbox::CreateProcess`. On Windows, include `<windows.h>` before the Malbox headers, because of the Win32 `CreateProcess` macro. The plugin creates the process when no other plugin in the detonation does. Its `PreparedLaunch` supplies the resolved `program`, `argv`, complete `env`, absolute `cwd` and requested suspension state. On Windows, it also supplies the quoted `command_line` for `CreateProcessW`. Use these values to create the process; do not reinterpret the package.
+To create the process, also derive from `malbox::CreateProcess`. On Windows, include `<windows.h>` before the Malbox headers, because of the Win32 `CreateProcess` macro. The plugin creates the process when no other plugin in the detonation does. Its `PreparedLaunch` supplies the resolved `program`, `argv`, complete `env`, absolute `cwd` and requested suspension state. On Windows, it also supplies the quoted `command_line` for `CreateProcessW`. Use these values to create the process. Do not reinterpret the package.
 
 Return `std::nullopt` to use the SDK's built-in creator. `resume_process` returns `true` once it resumed the process, or `false` for the built-in resume. See [Creating the sample process](/plugin-guides/creating-a-rust-plugin#creating-the-sample-process) for the contract.
 
@@ -364,7 +364,7 @@ ctx.results().push_file("name", "/path/to/file");
 
 Each result name should match an entry in your `plugin.toml` under `[results.*]`.
 
-To make files written during the detonation analysable child artifacts (for example, dropped files), push them with `ctx.results().push_artifact_file(...)`, or add `[[runtime.auto_collect.artifacts.rules]]` to `plugin.toml`. The generated runtime config carries the rules in `AutoCollectConfig::rules`.
+To turn files written during the detonation (for example, dropped files) into analysable child artifacts, push them with `ctx.results().push_artifact_file(...)`. Alternatively, add `[[runtime.auto_collect.artifacts.rules]]` to `plugin.toml`. The generated runtime config carries the rules in `AutoCollectConfig::rules`.
 
 ## Reports
 
@@ -387,7 +387,7 @@ auto report = ReportBuilder("my-plugin", "0.1.0")
 ctx.results().push(into_plugin_result(report));
 ```
 
-Indicator kinds are typed (`IndicatorKind::NetworkDomain`, `IndicatorKind::HostMutex`, ...). For a plugin-specific kind use `Indicator::custom("my_tag", value)`, which emits `custom.my_tag` and throws `std::invalid_argument` if the name is not lowercase letters, digits, `_` and `.` (at most 64 bytes).
+Indicator kinds are typed (`IndicatorKind::NetworkDomain`, `IndicatorKind::HostMutex`, ...). For a plugin-specific kind, use `Indicator::custom("my_tag", value)`, which emits `custom.my_tag`. It throws `std::invalid_argument` if the name is not lowercase letters, digits, `_` and `.` (at most 64 bytes).
 
 ## Handling errors
 
@@ -435,9 +435,9 @@ This produces a statically linked `.exe` binary with no runtime DLL dependencies
 
 ### Quiet builds
 
-Use the quiet SDK distribution when preparing guest binaries with logging disabled:
+Use the quiet SDK distribution when you prepare guest binaries with logging disabled:
 
-1. Build the SDK with `cargo xtask dist-cpp-sdk --quiet`, adding `--target windows` for Windows.
+1. Build the SDK with `cargo xtask dist-cpp-sdk --quiet`. For Windows, add `--target windows`.
 2. Point `CMAKE_PREFIX_PATH` at `dist-linux-quiet/` or `dist-windows-quiet/`.
 3. Declare `api = "3.0"` under `[plugin]` in `plugin.toml`, because quiet builds omit the embedded API record.
 

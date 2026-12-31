@@ -6,7 +6,7 @@ description: "See the Malbox roadmap: what we're building next, which features a
 keywords: ["roadmap", "features", "authentication", "access control", "malware sandbox"]
 ---
 
-Malbox is under active development. This is a broad overview, not an exhaustive list - priorities may shift as we learn from users and the community.
+Malbox is under active development. This is a broad overview, not an exhaustive list. Priorities may shift as we learn from users and the community.
 
 <Steps>
   <Step title="Foundation">
@@ -19,10 +19,10 @@ Malbox is under active development. This is a broad overview, not an exhaustive 
         Write analysis plugins in Rust, C++, or Python with SDK support for both host and guest environments.
       </Card>
       <Card title="Recursive analysis orchestration" icon="clock">
-        Extracted and dropped files are analysed in turn, with stage-ordered jobs routed by file type, detonation budgets, retries, result caching, and per-artifact control.
+        Extracted and dropped files are analysed in turn. Jobs run in stage order and are routed by file type, with detonation budgets, retries, result caching, and per-artifact control.
       </Card>
       <Card title="VM machinery framework" icon="server">
-        Pluggable providers and provisioners for managing virtual machine lifecycle across different hypervisors.
+        Pluggable providers and provisioners that manage the lifecycle of virtual machines across different hypervisors.
       </Card>
       <Card title="CLI tooling" icon="terminal">
         Purpose-built binaries for everyday use and administration, with interactive prompts and styled output.
@@ -88,10 +88,10 @@ Malbox is under active development. This is a broad overview, not an exhaustive 
         Automatic enrichment from external threat databases and indicator-of-compromise repositories.
       </Card>
       <Card title="VMI plugins" icon="cpu">
-        Host-only plugins that leverage virtual machine introspection to monitor guest behavior without in-guest agents.
+        Host-only plugins that use virtual machine introspection to monitor guest behavior without in-guest agents.
       </Card>
       <Card title="On-prem fleet management" icon="server">
-        Centralized management of on-premise analysis node clusters with health monitoring, load balancing, and automated scaling.
+        Centralized management of on-premise clusters of analysis nodes, with health monitoring, load balancing, and automated scaling.
       </Card>
     </Columns>
   </Step>

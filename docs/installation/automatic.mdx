@@ -11,7 +11,9 @@ icon: "zap"
 
 - A **Linux** host (x86\_64 or aarch64)
 - **curl** installed
-- **PostgreSQL 16\+** installed and running, or let the installer manage one for you: natively (needs your distribution's PostgreSQL server packages with `initdb` and `psql`) or in a container (needs **podman** or **docker**)
+- **PostgreSQL 16\+**, either installed and running or managed by the installer. The installer can manage it in two ways:
+  - Natively, which needs your distribution's PostgreSQL server packages with `initdb` and `psql`
+  - In a container, which needs **podman** or **docker**
 - Optional: **podman** or **docker**, if you want to run managed services in containers instead of natively
 
 <Note>
@@ -34,7 +36,7 @@ The bootstrap script downloads the `malbox` binary to `~/.local/bin` and verifie
     ```
   </Tab>
   <Tab title="non-interactive">
-    Piping into bash disables interactive prompts. Set the channel via an environment variable instead:
+    Piping into bash disables interactive prompts. Set the channel with an environment variable instead:
 
     ```bash
     MALBOX_CHANNEL=nightly curl -sSfL https://raw.githubusercontent.com/MalboxSandbox/malbox/dev/back-end/scripts/install.sh | bash
@@ -55,13 +57,13 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ## Run the installer
 
-Once the CLI is on your system, run the interactive installer:
+When the CLI is on your system, run the interactive installer:
 
 ```bash
 malbox daemon install
 ```
 
-The installer walks you through each step:
+The installer guides you through each step:
 
 <Steps>
   <Step title="Release channel">
@@ -71,35 +73,35 @@ The installer walks you through each step:
     Download a prebuilt binary or compile from source. Compiling from source lets you choose exactly which virtualization providers and machine provisioners to include.
   </Step>
   <Step title="PostgreSQL setup">
-    Connect to an existing PostgreSQL server, install a managed instance natively with `initdb`, or run one in a container (`postgres:16` with podman or docker). Only the options your host supports are listed, with a note explaining any that are missing. See [PostgreSQL setup](/reference/cli/malbox-daemon#postgresql-setup).
+    Connect to an existing PostgreSQL server, install a managed instance natively with `initdb`, or run one in a container (`postgres:16` with podman or docker). The installer lists only the options your host supports, with a note that explains any missing options. See [PostgreSQL setup](/reference/cli/malbox-daemon#postgresql-setup).
   </Step>
   <Step title="Systemd service">
-    Optionally install systemd user services so the daemon and any managed PostgreSQL or OpenSearch start automatically. Without systemd, managed services run for the current session only; start them manually after each reboot. See [Managed services and systemd](/reference/cli/malbox-daemon#managed-services-and-systemd).
+    Optionally install systemd user services so the daemon and any managed PostgreSQL or OpenSearch start automatically. Without systemd, managed services run for the current session only. In that case, start them manually after each reboot. See [Managed services and systemd](/reference/cli/malbox-daemon#managed-services-and-systemd).
   </Step>
   <Step title="Search backend">
-    Keep the built-in PostgreSQL search (recommended for local installs, no extra service), connect to an existing OpenSearch cluster, install OpenSearch natively from the official tarball, or run it in a container. See [Search backend](/reference/cli/malbox-daemon#search-backend).
+    Keep the built-in PostgreSQL search (recommended for local installs, no extra service), or use OpenSearch. For OpenSearch, connect to an existing cluster, install it natively from the official tarball, or run it in a container. See [Search backend](/reference/cli/malbox-daemon#search-backend).
   </Step>
   <Step title="Blob storage">
-    Store samples, artifacts, and reports on local disk (default) or in an S3-compatible bucket. This choice cannot be changed later with `--reconfigure`. See [Blob storage](/reference/cli/malbox-daemon#blob-storage).
+    Store samples, artifacts, and reports on local disk (default) or in an S3-compatible bucket. You cannot change this choice later with `--reconfigure`. See [Blob storage](/reference/cli/malbox-daemon#blob-storage).
   </Step>
 </Steps>
 
-Passwords and secret keys you enter are saved to files under `~/.config/malbox/secrets/` and referenced from `malbox.toml`, never stored in it.
+The installer saves the passwords and secret keys you enter to files under `~/.config/malbox/secrets/`. `malbox.toml` refers to these files and never contains the secrets themselves.
 
 The installer shows a live progress display as it downloads binaries, sets up the database, writes configuration, and configures services.
 
-If the install is interrupted, re-running `malbox daemon install` detects the incomplete state and offers to resume from where it stopped.
+If the install is interrupted, run `malbox daemon install` again. The installer detects the incomplete state and offers to resume from where it stopped.
 
 ### Non-interactive install
 
-Skip all prompts with `--yes`. This selects nightly channel, prebuilt binaries, a managed PostgreSQL instance, systemd, PostgreSQL search, and local blob storage:
+Skip all prompts with `--yes`. This selects the nightly channel, prebuilt binaries, a managed PostgreSQL instance, systemd, PostgreSQL search, and local blob storage:
 
 ```bash
 malbox daemon install --yes
 ```
 
 <Warning>
-  `--yes` installs PostgreSQL natively when `initdb` and `psql` are present, otherwise in a container when podman or docker is present. If neither is available, the command fails immediately with an error.
+  `--yes` installs PostgreSQL natively when `initdb` and `psql` are present. Otherwise, it installs PostgreSQL in a container when podman or docker is present. If neither option is available, the command fails immediately with an error.
 </Warning>
 
 ## Start the daemon
@@ -120,11 +122,11 @@ The daemon serves the web UI and HTTP API on `http://127.0.0.1:8080` by default.
 
 ## Sign in for the first time
 
-Prerequisite: the daemon is running. On a database without users, its first start creates the `admin` account and writes credentials under `~/.config/malbox/secrets/`.
+Prerequisite: the daemon is running. On a database without users, the first start of the daemon creates the `admin` account and writes credentials under `~/.config/malbox/secrets/`.
 
 <Steps>
   <Step title="Read the initial password">
-    On the daemon host, as the user running the daemon:
+    On the daemon host, run this command as the user that runs the daemon:
 
     ```bash
     cat ~/.config/malbox/secrets/initial-admin-password
@@ -133,7 +135,7 @@ Prerequisite: the daemon is running. On a database without users, its first star
     Startup logs show the credential file paths, not the secrets themselves.
   </Step>
   <Step title="Sign in and change your password">
-    Open `http://127.0.0.1:8080/auth/login` and sign in as `admin` with the initial password. The UI requires a password change before you can continue. Enter the initial password as **Current password**, choose a new password of 12 to 128 characters, confirm it, and select **Change password**. You then reach the dashboard.
+    Open `http://127.0.0.1:8080/auth/login` and sign in as `admin` with the initial password. The UI requires a password change before you can continue. Enter the initial password as **Current password**. Choose a new password of 12 to 128 characters and confirm it. Then select **Change password**. The UI opens the dashboard.
   </Step>
   <Step title="Check local CLI access">
     Run the CLI as the same host user:
@@ -147,7 +149,7 @@ Prerequisite: the daemon is running. On a database without users, its first star
 </Steps>
 
 <Warning>
-The bootstrap CLI key grants full administrative access. Keep the secrets private to the daemon's host user. Before exposing Malbox over a network, configure HTTPS and review [Accounts and access](/reference/configuration/auth). For another machine, create your own API key and follow [remote CLI authentication](/reference/cli/malbox#use-a-remote-daemon).
+The bootstrap CLI key grants full administrative access. Keep the secrets private to the daemon's host user. Before you expose Malbox over a network, configure HTTPS and review [Accounts and access](/reference/configuration/auth). For another machine, create your own API key. Then follow [remote CLI authentication](/reference/cli/malbox#use-a-remote-daemon).
 </Warning>
 
 ## What gets installed
@@ -174,7 +176,7 @@ Upgrade to the latest version on your current release channel:
 malbox daemon upgrade
 ```
 
-To change providers, switch channels, or change the search backend (including switching a managed OpenSearch between native and container) during an upgrade:
+Use `--reconfigure` to change providers, switch channels, or change the search backend during an upgrade. A search backend change can also switch a managed OpenSearch between native and container:
 
 ```bash
 malbox daemon upgrade --reconfigure
@@ -208,7 +210,7 @@ pg_ctl -D ~/.local/share/malbox/pgdata stop
 kill "$(cat ~/.local/share/malbox/opensearch/opensearch.pid)"
 ```
 
-Remove containers and volumes if you used the container runtime (use `docker` instead of `podman` if that is your engine):
+If you used the container runtime, remove the containers and volumes. If your engine is Docker, use `docker` instead of `podman`:
 
 ```bash
 podman rm -f malbox-postgres malbox-opensearch

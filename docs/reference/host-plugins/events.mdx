@@ -11,7 +11,7 @@ These event types belong to the native host plugin hook interface. For delivery 
 
 ## Task events
 
-Events fired during the task lifecycle. The `id` field carries the `task_id`.
+These events fire during the task lifecycle. The `id` field carries the `task_id`.
 
 | Event | Description |
 |-------|-------------|
@@ -23,7 +23,7 @@ Events fired during the task lifecycle. The `id` field carries the `task_id`.
 
 ## Plugin events
 
-Events related to plugin process lifecycle. The `id` field carries the `plugin_id`. Each host plugin publishes these events on its own per-plugin event channel.
+These events relate to the plugin process lifecycle. The `id` field carries the `plugin_id`. Each host plugin publishes these events on its own per-plugin event channel.
 
 | Event | Description |
 |-------|-------------|
@@ -32,12 +32,12 @@ Events related to plugin process lifecycle. The `id` field carries the `plugin_i
 
 ## Detonation events
 
-Delivered to plugins listed in a detonation's `plugins`, with the detonation's context. See [Detonation session API](/reference/orchestration/sessions#events) for payloads and timing.
+These events are delivered to plugins listed in a detonation's `plugins`, with the detonation's context. See [Detonation session API](/reference/orchestration/sessions#events) for payloads and timing.
 
 | Event | Description |
 |-------|-------------|
-| DetonationStarted | The detonation is starting; the plugin is ready when its handler returns |
-| SampleCreated | The sample's root process was created; returning acknowledges it |
+| DetonationStarted | The detonation is starting. The plugin is ready when its handler returns |
+| SampleCreated | The sample's root process was created. The handler acknowledges the event when it returns |
 | ProcessExited | A process of the detonation exited |
 | Reboot | The guest is rebooting (`begin`) or back (`done`) |
 | DetonationStopped | The detonation ended |
@@ -45,10 +45,10 @@ Delivered to plugins listed in a detonation's `plugins`, with the detonation's c
 
 ## System events
 
-Events for system-wide occurrences. Broadcast on the shared daemon event channel to all plugins.
+These events report system-wide occurrences. They are broadcast on the shared daemon event channel to all plugins.
 
 | Event | Description |
 |-------|-------------|
 | ConfigReloaded | System configuration has been reloaded |
 
-Daemon shutdown is handled by the SDK runtime, which stops the plugin; it is not delivered to `on_event`.
+The SDK runtime handles daemon shutdown and stops the plugin. Daemon shutdown is not delivered to `on_event`.

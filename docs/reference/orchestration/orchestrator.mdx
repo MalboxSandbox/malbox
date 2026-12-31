@@ -18,7 +18,7 @@ The coordinator receives submissions and control commands, including cancellatio
 On startup, the coordinator also restores work interrupted by a restart:
 
 1. Purges expired result-cache entries, and does so again every hour.
-2. Returns jobs that were running when the daemon stopped to the queue, or fails them if they have no attempts left.
+2. Returns to the queue the jobs that were running when the daemon stopped, or fails them if they have no attempts left.
 3. Starts a task actor for every task that is still `pending` or `running`.
 
 See [Retries](/reference/orchestration/jobs#retries) and [Error codes](/reference/orchestration/jobs#error-codes) for retry limits and eligible failures.
@@ -50,4 +50,4 @@ After a job finishes, its executor stores [reports](/reference/plugins/results#r
 
 Each running job has a cancellation token. Canceling a task, artifact, or job marks the affected queued jobs as canceled in the database and signals the affected running jobs. A canceled host plugin process is killed and, if persistent, restarted. A canceled detonation stops its guest plugins and releases the machine.
 
-During shutdown, the coordinator cancels running jobs and waits up to 20 seconds for the executors. On the next startup, interrupted jobs return to the queue only if they have attempts remaining; otherwise, they fail. They fail with the [error code](/reference/orchestration/jobs#error-codes) `interrupted`, and the same [retry rules](/reference/orchestration/jobs#retries) apply.
+During shutdown, the coordinator cancels running jobs and waits up to 20 seconds for the executors. On the next startup, interrupted jobs return to the queue only if they have attempts remaining. Otherwise, they fail with the [error code](/reference/orchestration/jobs#error-codes) `interrupted`. The same [retry rules](/reference/orchestration/jobs#retries) apply.

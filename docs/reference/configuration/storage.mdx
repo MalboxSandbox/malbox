@@ -34,7 +34,7 @@ Both backends use the same object keys:
 
 With `local`, the keys are paths relative to the data directory. Existing data needs no migration: reports stored by earlier releases stay at `results/{task_id}/{artifact_id}/{plugin_name}/report.json`.
 
-A rescan stores a new report. Malbox deletes the replaced one once no task shows it anymore.
+A rescan stores a new report. Malbox deletes the replaced report when no task shows it anymore.
 
 ## `[storage.s3]`
 
@@ -77,31 +77,31 @@ The credentials need these actions:
 | `s3:ListBucket` | The bucket (`arn:aws:s3:::malbox`) | Existence checks. Without it, AWS answers `403` instead of `404` for a missing key, so the startup reachability check and sample uploads fail. |
 | `s3:GetObject` | Objects in the bucket (`arn:aws:s3:::malbox/*`) | Reading samples, artifacts, reports, and job logs. |
 | `s3:PutObject` | Objects in the bucket (`arn:aws:s3:::malbox/*`) | Storing samples, artifacts, reports, and job logs. |
-| `s3:DeleteObject` | Reports in the bucket (`arn:aws:s3:::malbox/results/*`) | Deleting reports a rescan or retry replaced. Without it, they stay in the bucket and the daemon logs a warning. |
+| `s3:DeleteObject` | Reports in the bucket (`arn:aws:s3:::malbox/results/*`) | Deleting reports that a rescan or retry replaced. Without it, they stay in the bucket and the daemon logs a warning. |
 
 With a `prefix`, put it in front of `results/*`. Malbox deletes no other objects.
 
 ### Local cache
 
-Plugins and VMs need samples as local files. With S3, Malbox downloads a blob to `{cache_dir}/blobs/` the first time it needs a local copy, where `cache_dir` is `[paths] cache_dir` (by default `~/.cache/malbox`). When the cache grows past `cache_max_bytes`, the least recently used files are deleted.
+Plugins and VMs need samples as local files. With S3, Malbox downloads a blob to `{cache_dir}/blobs/` the first time it needs a local copy. `cache_dir` is `[paths] cache_dir` (by default `~/.cache/malbox`). When the cache grows past `cache_max_bytes`, the least recently used files are deleted.
 
 If a job cannot fetch a sample from S3 because of a network or store error, the job fails and is [retried](/reference/orchestration/jobs#retries).
 
 ## Choosing a backend
 
-`malbox daemon install` asks for the blob storage backend and writes this section. `malbox daemon upgrade --reconfigure` does not change it: there is no tool to move existing blobs between local disk and S3. To switch by hand, copy the blobs to the new location with the same keys, then edit this section and restart the daemon.
+`malbox daemon install` asks for the blob storage backend and writes this section. `malbox daemon upgrade --reconfigure` does not change it, because there is no tool to move existing blobs between local disk and S3. To switch by hand, copy the blobs to the new location with the same keys. Then edit this section and restart the daemon.
 
 ## Validation
 
 The daemon validates the section at startup and refuses to start if:
 
-- `backend = "s3"` has no `[storage.s3]` section;
-- `bucket` is empty;
-- only one of `access_key_id` and `secret_access_key_file` is set;
-- `endpoint` does not start with `http://` or `https://`;
-- `endpoint` starts with `http://` and `allow_http` is not `true`;
-- `cache_max_bytes` is below 1 GiB;
-- an unknown key appears anywhere in the section.
+- `backend = "s3"` has no `[storage.s3]` section.
+- `bucket` is empty.
+- Only one of `access_key_id` and `secret_access_key_file` is set.
+- `endpoint` does not start with `http://` or `https://`.
+- `endpoint` starts with `http://` and `allow_http` is not `true`.
+- `cache_max_bytes` is below 1 GiB.
+- An unknown key appears anywhere in the section.
 
 `[storage.s3]` is validated whenever it is present, even while `backend = "local"`.
 

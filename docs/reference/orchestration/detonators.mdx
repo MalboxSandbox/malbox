@@ -18,13 +18,13 @@ Program lookup, arguments, environment, and working directory are prepared consi
 |----------|----------|
 | `malbox.agent` | The default. Uses the guest agent already running in the snapshot. It creates the process suspended, lets plugins receive its process ID before resume, reports its exit, and supports killing it. No executable is copied into the guest. |
 | `malbox.exec` | Starts the command in the background through the machine's guest channel: the guest agent or provider guest access, such as `docker exec`, where available. It cannot suspend the process and guarantees neither a process ID nor exit reporting. |
-| `<plugin>` | A host plugin with the `CreateProcess` job, which receives launch requests through its [session](/reference/orchestration/sessions#creating-the-process); a guest plugin with a [helper](#guest-helpers); or a guest plugin with the `CreateProcess` job. |
+| `<plugin>` | A host plugin with the `CreateProcess` job, a guest plugin with a [helper](#guest-helpers), or a guest plugin with the `CreateProcess` job. The host plugin receives launch requests through its [session](/reference/orchestration/sessions#creating-the-process). |
 
-List a built-in name, a host plugin, or a helper guest plugin in a detonation's `plugins` to choose it. A guest plugin in `guest_plugins` that reports `CreateProcess` when ready is used when none is listed. Otherwise `[orchestration] create_process` applies. Two creators in one detonation are an error: `several plugins create the sample process: a, b`. See [setting scope](/orchestration/detonation-configuration#apply-settings-at-the-right-scope).
+List a built-in name, a host plugin, or a helper guest plugin in a detonation's `plugins` to choose it. If none is listed, a guest plugin in `guest_plugins` that reports `CreateProcess` when ready is used. Otherwise, `[orchestration] create_process` applies. Two creators in one detonation are an error: `several plugins create the sample process: a, b`. See [setting scope](/orchestration/detonation-configuration#apply-settings-at-the-right-scope).
 
 ## Process creator capabilities
 
-Packages can require [capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities). The process creator must provide every required capability or the launch is refused.
+Packages can require [capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities). If the process creator does not provide every required capability, the launch is refused.
 
 | Process creator | `suspend` | `pid` | `exit` | `kill` |
 |---------------|:---------:|:-----:|:------:|:------:|

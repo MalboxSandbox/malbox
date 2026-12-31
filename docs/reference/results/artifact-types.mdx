@@ -18,11 +18,11 @@ The stock mapping table assigns these common types. The first matching row wins.
 | `empty` | Zero-byte file |
 | `executable/windows/dotnet` | .NET assembly |
 | `executable/windows/dll64`, `executable/windows/dll32` | PE32+ / PE32 DLL |
-| `executable/windows/pe64`, `executable/windows/pe32` | PE32+ / PE32; MS-DOS executables are re-checked for a PE header (`executable/windows/dos` when there is none) |
+| `executable/windows/pe64`, `executable/windows/pe32` | PE32+ / PE32. MS-DOS executables are re-checked for a PE header (`executable/windows/dos` when there is none) |
 | `executable/linux/elf64`, `executable/linux/elf32` | 64-bit / 32-bit ELF |
 | `executable/macos/macho` | Mach-O |
 | `installer/windows/msi` | MSI installer |
-| `java/jar`, `android/apk`, `ios/ipa` | JAR/APK/IPA, also told apart from plain ZIPs by their members |
+| `java/jar`, `android/apk`, `ios/ipa` | JAR/APK/IPA, also distinguished from plain ZIPs by their members |
 | `document/office/word`, `document/office/excel`, `document/office/powerpoint` | OOXML or legacy Office documents |
 | `document/office/passwordprotected` | Encrypted Office documents |
 | `document/office/rtf` | RTF |
@@ -32,7 +32,7 @@ The stock mapping table assigns these common types. The first matching row wins.
 | `shortcut/windows` | Windows shortcut (`.lnk`) |
 | `archive/zip`, `archive/7-zip`, `archive/rar`, `archive/gzip`, `archive/bzip2`, `archive/xz`, `archive/tar`, `archive/cab`, `archive/iso` | Archive MIME types |
 | `network/pcap`, `network/pcapng` | Packet captures |
-| `code/powershell`, `code/javascript`, `code/vbs`, `code/batch`, `code/hta`, `code/python`, `code/shell` | Extensions, MIME types, or the stock YARA rules for files without a telling name |
+| `code/powershell`, `code/javascript`, `code/vbs`, `code/batch`, `code/hta`, `code/python`, `code/shell` | Extensions, MIME types, or the stock YARA rules for files whose name does not indicate the type |
 | `code/html` | HTML |
 | `text/json`, `text/xml`, `text/csv` | JSON, XML, CSV |
 | `image/<subtype>` | Any `image/*` MIME type, for example `image/png` |
@@ -48,6 +48,6 @@ Stock magic rules also identify the bundles that detonation collector plugins re
 | `metadata/sandbox/rustinel-recording` | `.mbxrstl` | Starts with `MBXRSTL\x01`. A Rustinel ETW recording from the `rustinel` plugin. |
 | `metadata/sandbox/cape-logs` | `.mbxcape` | Starts with `MBXCAPE\x01`. CAPE monitor logs from the `cape-monitor` plugin. |
 
-The type is stamped when the artifact is stored, so rule changes affect new artifacts only. Each artifact records which stage of identification decided its type, as `identification` in `GET /v1/tasks/{id}/tree`.
+Malbox records the type when it stores the artifact, so rule changes affect new artifacts only. Each artifact records which stage of identification decided its type, in the `identification` field of `GET /v1/tasks/{id}/tree`.
 
 For the commands used to run these types, see the [stock detonation packages](/reference/orchestration/detonation-packages#stock-packages).

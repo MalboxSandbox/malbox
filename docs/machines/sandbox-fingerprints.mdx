@@ -8,15 +8,15 @@ icon: "eye-off"
 tag: "WIP"
 ---
 
-Evasive samples can look for familiar sandbox accounts, processes, directories, or ports before deciding how to behave. Malbox lets you vary parts of its own guest footprint, but changing those identifiers does not make an analysis machine indistinguishable from a physical workstation.
+Evasive samples can look for familiar sandbox accounts, processes, directories, or ports before deciding how to behave. Malbox lets you vary parts of its own guest footprint. However, changing those identifiers does not make an analysis machine indistinguishable from a physical workstation.
 
 ## Scope and limits
 
 The operating system image and hypervisor still expose their own characteristics. Guest naming and binary build changes do not replace preparing the environment itself.
 
-Access restrictions also serve a different purpose from concealment. The [guest interface's authentication and address restrictions](/guest-plugins/agent#communication-and-authentication) limit who can use it; they do not hide its listening port, running process, or startup mechanism. The sample runs under the same account as the agent when you use the default process creator.
+Access restrictions also serve a different purpose from concealment. The [guest interface's authentication and address restrictions](/guest-plugins/agent#communication-and-authentication) limit who can use it. They do not hide its listening port, running process, or startup mechanism. The sample runs under the same account as the agent when you use the default process creator.
 
-Binary checks have narrower guarantees than absence of a footprint. Binary validation can reject known identifiers, but cannot prove that a binary contains no identifying text. The embedded configuration block's sealing keeps settings out of plaintext string searches, but its key is stored in the binary too. It is not protection against someone inspecting that binary.
+Binary checks do not guarantee the absence of a footprint. Their guarantees are narrower. Binary validation can reject known identifiers, but cannot prove that a binary contains no identifying text. The sealing of the embedded configuration block keeps settings out of plaintext string searches, but the binary also contains its key. The sealing is not protection against someone inspecting that binary.
 
 ## Practical priorities
 
@@ -28,7 +28,7 @@ Start with the environment the sample will see. Prepare device settings, install
 
 Use a [custom guest profile](/guest-plugins/guest-profiles) when fixed Malbox identifiers matter to your analysis. The built-in guest profile intentionally provides recognizable defaults rather than hiding them.
 
-Coherence matters as well as variation. A plausible vendor directory, process and startup entry may fit your image better than unrelated random names. Randomness reduces reliance on a fixed identifier; it does not guarantee that the result looks ordinary. Preserve sample extensions and account for detonation package path behavior when changing placement.
+Coherence matters as well as variation. A plausible vendor directory, process and startup entry may fit your image better than unrelated random names. Randomness reduces reliance on a fixed identifier. It does not guarantee that the result looks ordinary. When you change placement, keep sample extensions and consider detonation package path behavior.
 
 ### Address known binary identifiers
 
@@ -36,8 +36,8 @@ Use [build presets](/guest-plugins/build-presets) when you need build settings, 
 
 ### Review the deployed result
 
-Preview guest profile names before provisioning, inspect the resolved names and deployed binaries, and use the Detonation lifecycle report to review the sample's command line and working directory. Check binaries against your build preset's validation rules rather than treating a build preset selection as proof of concealment.
+Preview guest profile names before you provision. Then inspect the resolved names and deployed binaries. Use the Detonation lifecycle report to review the sample's command line and working directory. Check binaries against your build preset's validation rules. Do not treat a build preset selection as proof of concealment.
 
-Apply changes at the right lifetime: existing snapshot names do not change when you edit a template, and deployed binaries do not change when you rebuild the variant store. Re-provision snapshots to deploy the intended configuration.
+Apply changes at the right lifetime. Existing snapshot names do not change when you edit a template, and deployed binaries do not change when you rebuild the variant store. To deploy the intended configuration, re-provision snapshots.
 
 For the concrete setup steps, use [Preview and provision a guest profile](/guest-plugins/guest-profiles#preview-and-provision-a-guest-profile) and [Setting up variants](/guest-plugins/build-presets#setting-up-variants).

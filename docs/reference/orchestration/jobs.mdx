@@ -11,7 +11,7 @@ Malbox schedules jobs for each analysed artifact. This page describes how jobs a
 
 ## Job types
 
-A **host job** runs one [host plugin](/host-plugins/overview) on one artifact. A **detonation job** boots an analysis machine, copies the artifact into it, starts the selected [guest plugins](/guest-plugins/overview), launches the sample once, and collects the guest plugins' observations. An analysed artifact can have at most one detonation job. See [Detonation](/reference/orchestration/detonation) for selection and machine requirements.
+A **host job** runs one [host plugin](/host-plugins/overview) on one artifact. A **detonation job** boots an analysis machine, copies the artifact into it, and starts the selected [guest plugins](/guest-plugins/overview). It then launches the sample once and collects the guest plugins' observations. An analysed artifact can have at most one detonation job. See [Detonation](/reference/orchestration/detonation) for selection and machine requirements.
 
 ## Routing
 
@@ -59,9 +59,9 @@ A plugin can stop further analysis of its current artifact with [`drop_artifact(
 | `running` | Running now. |
 | `completed` | Finished successfully. |
 | `failed` | Failed and will not be retried. |
-| `skipped` | Not run; [`skip_reason`](#skip-reasons) says why. |
+| `skipped` | Not run. [`skip_reason`](#skip-reasons) says why. |
 | `cached` | Not run: the result was copied from an earlier identical job. |
-| `canceled` | Canceled; [`canceled_by`](#cancel-causes) says by what. |
+| `canceled` | Canceled. [`canceled_by`](#cancel-causes) gives the cause. |
 
 Jobs marked as `skipped` did not run. Jobs marked as `cached` reused an earlier identical job's [result](#result-cache).
 
@@ -73,10 +73,10 @@ Jobs marked as `skipped` did not run. Jobs marked as `cached` reused an earlier 
 |--------|---------|-------|
 | `dropped_by_plugin` | A plugin of an earlier stage asked to [stop analysing the artifact](#filtering). | |
 | `members_detonated` | The [archive's members](/reference/orchestration/detonation#archive-siblings) are detonated instead of the archive. | |
-| `detonation_budget` | The task used up its [detonation budget](/reference/orchestration/detonation#detonation-budget). | `max_detonations` |
+| `detonation_budget` | The task used all of its [detonation budget](/reference/orchestration/detonation#detonation-budget). | `max_detonations` |
 | `not_enough_time` | Too little time was left before the task deadline. | `task_deadline_secs` |
 | `task_incomplete` | The task did not complete, so its connectors did not run. | |
-| `no_indicators` | The artifact has no indicator the connector handles. | |
+| `no_indicators` | The artifact has no indicator that the connector handles. | |
 
 A job skipped by a limit leaves the task [incomplete](/reference/orchestration/tasks#incomplete-results). The other reasons mean that there was nothing for the job to do.
 
@@ -90,17 +90,17 @@ A job skipped by a limit leaves the task [incomplete](/reference/orchestration/t
 | `task_canceled` | A user canceled the task. |
 | `parent_canceled` | Every parent of the artifact was canceled. |
 | `task_deadline` | The task deadline (`task_deadline_secs`) passed. |
-| `artifact_deadline` | The artifact's time budget (`max_artifact_time_secs`) ran out. |
+| `artifact_deadline` | The artifact's time limit (`max_artifact_time_secs`) passed. |
 
 ## Retries
 
 The [error code](#error-codes) determines whether a failure can be retried. Retried jobs run up to `max_attempts` times, including the first attempt. The delay before a retry is `retry_backoff_secs` multiplied by the attempt count. See [Retries and re-runs](/reference/orchestration/settings#retries-and-re-runs) for configuration.
 
-After a restart, interrupted jobs return to the queue if they have attempts remaining; otherwise, they are marked as failed. See [Coordinator](/reference/orchestration/orchestrator#coordinator) for startup recovery.
+After a restart, interrupted jobs return to the queue if they have attempts remaining. Otherwise, they are marked as failed. See [Coordinator](/reference/orchestration/orchestrator#coordinator) for startup recovery.
 
 ## Error codes
 
-A failed job has an `error_code`, which says why it failed and decides whether it is eligible for a [retry](#retries). `error_message` describes the failure in words; its text can change between releases, so match on the code.
+A failed job has an `error_code`, which says why the job failed and decides whether the job is eligible for a [retry](#retries). `error_message` describes the failure in words. Its text can change between releases, so match on the code.
 
 The plugin reported the failure:
 
@@ -142,15 +142,15 @@ A failed job does not fail its task. A [task is `failed`](/reference/orchestrati
 
 An eligible host job can reuse the results of an earlier identical job. Malbox copies the earlier report and child artifacts and marks the new job as `cached`.
 
-Changing the plugin version or its pinned data prevents reuse of the earlier result. Recorded dataset checksums contribute to caching; see [Plugin datasets](/host-plugins/native#plugin-datasets).
+Changing the plugin version or its pinned data prevents reuse of the earlier result. Recorded dataset checksums contribute to caching. See [Plugin datasets](/host-plugins/native#plugin-datasets).
 
-Detonations are not cached. Neither are host jobs whose plugins set `cacheable = false`, set `uses_indicators = true`, or declare `monitored_keys` in [`[routing]`](/reference/plugins/manifest#routing).
+Detonations are not cached. Host jobs are also not cached if their plugins set `cacheable = false`, set `uses_indicators = true`, or declare `monitored_keys` in [`[routing]`](/reference/plugins/manifest#routing).
 
 Set `ignore_cache` in a submission's [parameters](/reference/orchestration/submission-parameters) to bypass the cache. Cache lifetimes, including the shorter lifetime for results with no report and no artifacts, are configured under [Result cache](/reference/orchestration/settings#result-cache).
 
 ## Shared data between plugins
 
-Plugins share information through a task-level JSON object without calling one another directly. A plugin writes a value with `shared_put(key, value)`, and later jobs read it through `shared()` on the task info. Arrays are unioned with the existing value; other values replace it.
+Plugins share information through a task-level JSON object without calling one another directly. A plugin writes a value with `shared_put(key, value)`, and later jobs read it through `shared()` on the task info. Arrays are unioned with the existing value. Other values replace the existing value.
 
 Passwords supplied in `initial_data.passwords` are placed under the shared `passwords` key. An archive extractor can monitor this key through [`monitored_keys`](/reference/plugins/manifest#routing). If a later plugin discovers and adds a password, the extractor runs again on the same artifact, up to [`max_reruns`](/reference/orchestration/settings#retries-and-re-runs) times. These re-runs are distinct from retries after a failure.
 

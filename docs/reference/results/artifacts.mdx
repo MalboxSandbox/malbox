@@ -15,7 +15,7 @@ Each edge from a parent artifact to a child has a relation. A plugin chooses the
 
 | Relation | Meaning | Analysed by default |
 |----------|---------|---------------------|
-| `root` | The submitted sample. Reserved; plugins cannot use it. | Yes |
+| `root` | The submitted sample. Reserved. Plugins cannot use it. | Yes |
 | `extracted` | Extracted from a container (archive, document, installer). | Yes |
 | `dropped` | Written to disk by the sample during detonation. | Yes |
 | `unpacked` | An unpacked or decrypted payload. | Yes |
@@ -33,7 +33,7 @@ Plugin outputs that are not reports, not [job logs](/reference/plugins/results#j
 |-------|---------|
 | `stored` | Kept, not analysed. |
 | `dropped` | A limit or an [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) prevented analysis, or prevented storing the content. `drop_reason` says which one. |
-| `pending` | Analysed; jobs are being planned. |
+| `pending` | Selected for analysis. Jobs are being planned. |
 | `running` | Has unfinished jobs. |
 | `done` | All jobs finished. |
 | `canceled` | Canceled by a user, a deadline, or a canceled parent. |
@@ -48,6 +48,6 @@ Plugin outputs that are not reports, not [job logs](/reference/plugins/results#j
 | `max_total_bytes` | Storing the content would exceed the task's byte budget. The artifact is recorded without content. |
 | `discarded` | An [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) discards it. The artifact is recorded without content. |
 
-An artifact an artifact rule decided carries the rule's index in `artifact_rule` (`null` when no rule matched).
+If an artifact rule decided how Malbox handles an artifact, the artifact carries the rule's index in `artifact_rule`. The value is `null` when no rule matched.
 
 Outputs beyond `max_artifacts_per_job` never become artifacts: they are discarded and counted in a [`file_limit` gap](/reference/orchestration/tasks#gap-codes) of the job. See [per-task limits](/reference/orchestration/settings#per-task-limits) for the limits behind these reasons.

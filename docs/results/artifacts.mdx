@@ -16,7 +16,7 @@ See the [Artifacts reference](/reference/results/artifacts) for relation values,
 Not every file needs its own analysis. An extracted executable may be passed to other plugins, while a log may only need to be kept alongside the findings:
 
 - An **analysed** artifact is registered as a sample and receives [jobs](/orchestration/overview#jobs) from matching plugins.
-- A **stored** artifact is kept for download without scheduling plugins to analyse it.
+- A **stored** artifact is kept for download, and Malbox does not schedule plugins to analyse it.
 
 A stored artifact can be analysed later through a [rescan or promotion](#per-artifact-control). See [Routing](/reference/orchestration/jobs#routing) for how jobs are selected and [Stages](/reference/orchestration/jobs#stages) for how they are ordered.
 
@@ -24,7 +24,7 @@ A stored artifact can be analysed later through a [rescan or promotion](#per-art
 
 Each parent-child link records how the child was produced. A file can be `extracted` from an archive, `dropped` by a running sample, or recovered as an `unpacked` payload. Plugins specify this relation when they [push an artifact](/reference/plugins/sdk).
 
-The relation determines whether the child is analysed by default. Extracted, dropped, unpacked, and downloaded files, as well as network captures and behaviour `telemetry` bundles, are selected for analysis. Memory dumps and general plugin outputs are stored without analysis. Outputs that are not [reports](/reference/plugins/results#reports) or [reserved control messages](/reference/plugins/results#how-the-daemon-stores-results), are not [job logs](/reference/plugins/results#job-logs), and are not explicitly pushed as artifacts, become `output` artifacts.
+The relation determines whether the child is analysed by default. Extracted, dropped, unpacked, and downloaded files, as well as network captures and behaviour `telemetry` bundles, are selected for analysis. Memory dumps and general plugin outputs are stored without analysis. An output becomes an `output` artifact unless it is a [report](/reference/plugins/results#reports), a [reserved control message](/reference/plugins/results#how-the-daemon-stores-results), a [job log](/reference/plugins/results#job-logs), or explicitly pushed as an artifact.
 
 See the [relations reference](/reference/results/artifacts#relations) for the full list and defaults.
 
@@ -45,7 +45,7 @@ The blob store can use local disk or an S3-compatible service:
 
 Both backends use the same object-key layout for samples and artifacts. Full plugin reports also use the blob store, but are stored separately from file content. VM images and plugin logs remain on local disk.
 
-See [Storage configuration](/reference/configuration/storage) for paths, object keys, S3 settings, and cache limits. Changing the backend setting does not move existing blobs; the reference also explains what is required when switching backends.
+See [Storage configuration](/reference/configuration/storage) for paths, object keys, S3 settings, and cache limits. Changing the backend setting does not move existing blobs. The reference also explains what is required when you switch backends.
 
 ### When limits affect storage
 
@@ -61,15 +61,15 @@ Reaching an analysis limit does not fail the whole task. The affected artifact i
 
 Malbox identifies a file when it is stored and assigns an artifact type, such as `archive/zip` or `executable/windows/pe32`. [Host plugins](/host-plugins/overview) and [detonation profiles](/reference/orchestration/settings#detonation-profiles) use that type for [routing](/reference/orchestration/jobs#routing).
 
-If the type isn't what you expected, see [File identification](/results/identification) to find out which check decided it and how to test the file with different rules. The task tree also records that decision in the `identification` field of `GET /v1/tasks/{id}/tree`. Changing the rules doesn't change the type of an existing artifact.
+If the type isn't what you expected, see [File identification](/results/identification). That page explains how to see which check decided the type, and how to test the file with different rules. The task tree also records that decision in the `identification` field of `GET /v1/tasks/{id}/tree`. Changing the rules doesn't change the type of an existing artifact.
 
-See [Artifact types](/reference/results/artifact-types) for the stock types and the [identification reference](/reference/results/identification) for the AssemblyLine 4-based checks and how to customise them.
+See [Artifact types](/reference/results/artifact-types) for the stock types. See the [identification reference](/reference/results/identification) for the AssemblyLine 4-based checks and how to customise them.
 
 ## Artifact states
 
 An artifact's state describes its analysis progress. A `stored` artifact is kept without analysis. An artifact selected for analysis moves through `pending` and `running` to `done`, or ends as `canceled` or `dropped`.
 
-The `dropped` state means a limit prevented analysis, and `drop_reason` identifies the reason. This is separate from the [`dropped` relation](#relations), which means the sample created the file during [detonation](/reference/orchestration/detonation).
+The `dropped` state means a limit prevented analysis, and `drop_reason` identifies the reason. This state is separate from the [`dropped` relation](#relations), which means the sample created the file during [detonation](/reference/orchestration/detonation).
 
 See [Artifact states](/reference/results/artifacts#artifact-states) for each state's meaning and the possible drop reasons.
 
@@ -86,7 +86,7 @@ You can inspect and manage individual artifacts through the [CLI](/reference/cli
 
 Rescan when you want the new analysis to remain part of the existing task. Promote when you want a separate task for that file.
 
-You can inspect artifacts only in tasks you can see. Downloading content also requires `artifact:download`. Canceling, reprioritizing, and rescanning require `task:control`; promotion requires `task:create`. All four changes require you to own the source task or hold `task:all`, even when it is shared with the instance.
+You can inspect artifacts only in tasks you can see. Downloading content also requires `artifact:download`. Canceling, reprioritizing, and rescanning require `task:control`. Promotion requires `task:create`. All four changes require you to own the source task or hold `task:all`, even when the task is shared with the instance.
 
 A promoted task belongs to you and inherits the source task's visibility unless you explicitly choose another. See [Task visibility](/reference/configuration/auth#task-visibility).
 

@@ -1,7 +1,7 @@
 ---
 title: "File identification"
 "og:title": "Malbox - File identification"
-description: "Learn how Malbox identifies files, how the file type affects analysis, and how to check why a sample appears as a different type than you expected."
+description: "Learn how Malbox identifies files, how the file type affects analysis, and how to check why a sample has a different type than you expected."
 keywords: ["file identification", "file types", "artifact types", "file extensions", "plugin routing", "identification rules"]
 icon: "scan-search"
 ---
@@ -14,7 +14,7 @@ Malbox records the result as the file's **artifact type**. The [orchestrator](/o
 
 ## File format detection
 
-Malbox assigns the type `empty` to zero-byte files. For all other files, it uses `libmagic` to get a description and a MIME type, such as `application/zip`. It then checks for distinctive patterns in the file. If none of its magic rules match, Malbox uses the description, MIME type and file extension to look up an [artifact type](/reference/results/artifact-types).
+Malbox assigns the type `empty` to zero-byte files. For all other files, it uses `libmagic` to get a description and a MIME type, such as `application/zip`. It then uses its magic rules to check for distinctive patterns in the file. If none of these rules match, Malbox uses the description, MIME type and file extension to look up an [artifact type](/reference/results/artifact-types).
 
 <IdentificationFlow />
 
@@ -41,7 +41,7 @@ Scripts often look like plain text. Malbox uses YARA rules to recognise patterns
 
 If the type is still `unknown` or `text/plain`, Malbox uses Magika, a machine learning model for file identification. Files smaller than 200 bytes skip Magika. If the format remains unclear, Malbox checks the MIME type against a [fallback table](/reference/results/identification#pipeline).
 
-If you see `text/plain`, Malbox recognised text but couldn't narrow it down further. `unknown` means it couldn't identify the format. To judge whether the file is malicious, look at the verdict and the findings in the report.
+If you see `text/plain`, Malbox recognised text but couldn't identify a more specific type. `unknown` means it couldn't identify the format. To judge whether the file is malicious, look at the verdict and the findings in the report.
 
 ## Check the identification
 
@@ -63,8 +63,8 @@ For a closer look, you can test the file without starting an analysis or saving 
 
 ## Test a rule change
 
-If you regularly analyse a format Malbox doesn't recognise, you can [add your own identification rules](/reference/results/identification). Before saving a rule, switch to **Test**, select **Include unsaved changes** and run **Identify**.
+If you regularly analyse a format Malbox doesn't recognise, you can [add your own identification rules](/reference/results/identification). Test the rule before you save it. Switch to **Test** and select **Include unsaved changes**. Then select **Identify**.
 
-Compare **Saved sources** and **With unsaved changes** for a file you want the rule to recognise. Then try a similar file that the rule should leave alone. For instance, a rule for a new ZIP-based format shouldn't change how Malbox identifies ordinary ZIP archives or Word documents.
+Compare **Saved sources** and **With unsaved changes** for a file you want the rule to recognise. Then test a similar file that the rule should not affect. For instance, a rule for a new ZIP-based format shouldn't change how Malbox identifies ordinary ZIP archives or Word documents.
 
 Malbox records the type when it stores each artifact. Saving a rule changes how Malbox identifies new artifacts. Existing reports keep the original result, so a test with today's rules can give a different answer for the same file.

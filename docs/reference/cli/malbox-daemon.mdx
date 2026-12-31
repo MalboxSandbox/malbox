@@ -14,7 +14,7 @@ Run these commands on the analysis host where the daemon is (or will be) install
 In the Malbox container images, `install`, `upgrade` and `start` refuse to run, as do `provider install`, `provider uninstall` and `provider rebuild`. Compose runs the daemon, and the image tag selects its version. See [Container installation](/installation/container).
 
 <Note>
-  Plugin commands moved from `malbox daemon plugin` to [`malbox plugin`](/reference/cli/malbox#plugin) and [`malbox dev`](/reference/cli/malbox#dev), and search index commands to [`malbox index`](/reference/cli/malbox#index). The standalone daemon process is called [`malboxd`](/reference/cli/malboxd).
+  Plugin commands moved from `malbox daemon plugin` to [`malbox plugin`](/reference/cli/malbox#plugin) and [`malbox dev`](/reference/cli/malbox#dev). Search index commands moved to [`malbox index`](/reference/cli/malbox#index). The standalone daemon process is called [`malboxd`](/reference/cli/malboxd).
 </Note>
 
 ## Global flags
@@ -31,9 +31,9 @@ malbox daemon install [options]
 
 | Flag | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `-y`, `--yes` | - | No | `false` | Skip prompts and install with defaults (nightly channel, default features, prebuilt binaries when available, managed PostgreSQL, systemd unit, PostgreSQL search, local blob storage). The managed PostgreSQL is installed natively when `initdb` and `psql` are present, otherwise in a container when podman or docker is present; with neither, the command fails before downloading anything. |
+| `-y`, `--yes` | - | No | `false` | Skip prompts and install with defaults. The defaults are the nightly channel, default features, prebuilt binaries when available, managed PostgreSQL, systemd unit, PostgreSQL search, and local blob storage. The managed PostgreSQL is installed natively when `initdb` and `psql` are present. Otherwise, it is installed in a container when podman or docker is present. If neither method is possible, the command fails before it downloads anything. |
 
-The wizard walks you through:
+The wizard guides you through these steps:
 
 1. Release channel (stable or nightly)
 2. Provider selection (`libvirt`, `container`)
@@ -44,17 +44,17 @@ The wizard walks you through:
 7. Search backend (see [Search backend](#search-backend))
 8. Blob storage (see [Blob storage](#blob-storage))
 
-If a previous installation stopped partway through, the wizard offers to resume from the last completed step or start over.
+If a previous installation stopped before it was complete, the wizard offers to resume from the last completed step or to start again.
 
 ### PostgreSQL setup
 
 | Choice | What it does |
 | --- | --- |
-| Use existing server | Prompts for a connection URL (default `postgres://postgres@localhost:5432`) and tests it right away. |
+| Use existing server | Prompts for a connection URL (default `postgres://postgres@localhost:5432`) and tests it immediately. |
 | Install natively | Creates a cluster with `initdb` from your distribution's PostgreSQL packages in `~/.local/share/malbox/pgdata`. Requires `initdb` and `psql`. |
-| Install in container | Runs `docker.io/library/postgres:16` with podman or docker (podman is preferred), data in the `malbox-postgres-data` volume, published on `127.0.0.1:5432` with trust authentication. The superuser is your OS user name. Fails if another server already listens on that port. |
+| Install in container | Runs `docker.io/library/postgres:16` with podman or docker (podman is preferred). The data is in the `malbox-postgres-data` volume. The server is published on `127.0.0.1:5432` with trust authentication. The superuser is your OS user name. Fails if another server already listens on that port. |
 
-Only the options this host supports are listed. When one is missing, the wizard prints why: `Native install unavailable: PostgreSQL server packages not found` or `Container install unavailable: podman or docker not found`. The preselected option is native when available, otherwise the container.
+The wizard lists only the options that this host supports. When one is missing, the wizard prints why: `Native install unavailable: PostgreSQL server packages not found` or `Container install unavailable: podman or docker not found`. The wizard preselects the native option when it is available, and the container option otherwise.
 
 The PostgreSQL setup cannot be changed later with `--reconfigure`.
 
@@ -77,22 +77,22 @@ Without systemd, the installer starts managed services for the current session o
 | OpenSearch, container | `podman start malbox-opensearch` (or `docker`) |
 | Malbox | `malbox daemon start` |
 
-On hosts where the session is not in a systemd cgroup, such as WSL, add `-Dopensearch.cgroups.hierarchy.override=<cgroup>` to `OPENSEARCH_JAVA_OPTS` for the native OpenSearch. Set `<cgroup>` to the path after `0::` in `/proc/self/cgroup` (for example `/non-systemd`). Without it, OpenSearch's security policy blocks the JVM from reading its memory limit and the node aborts at startup.
+On hosts where the session is not in a systemd cgroup, such as WSL, add `-Dopensearch.cgroups.hierarchy.override=<cgroup>` to `OPENSEARCH_JAVA_OPTS` for the native OpenSearch. Set `<cgroup>` to the path after `0::` in `/proc/self/cgroup` (for example `/non-systemd`). Without this option, OpenSearch's security policy blocks the JVM from reading its memory limit, and the node aborts at startup.
 
-After the install, the wizard writes your search and storage choices to the `[search]` and `[storage]` sections of `malbox.toml`. This also applies when a `malbox.toml` already existed, in which case only those two sections are replaced.
+After the install, the wizard writes your search and storage choices to the `[search]` and `[storage]` sections of `malbox.toml`. This also applies when a `malbox.toml` already existed. In that case, the wizard replaces only those two sections.
 
 ### Search backend
 
 | Choice | What it does |
 | --- | --- |
-| Use PostgreSQL (built-in) | Default. Search runs on the Malbox database; no extra service. |
-| Use existing OpenSearch | Prompts for the URL (default `https://localhost:9200`), an optional username and password, and an optional CA certificate path, then tests the connection. If the test fails, you can re-enter the settings or keep them; the daemon retries in the background until the cluster is reachable. |
+| Use PostgreSQL (built-in) | Default. Search runs on the Malbox database, with no extra service. |
+| Use existing OpenSearch | Prompts for the URL (default `https://localhost:9200`), an optional username and password, and an optional CA certificate path. Then tests the connection. If the test fails, you can enter the settings again or keep them. The daemon retries in the background until the cluster is reachable. |
 | Install OpenSearch natively | Downloads the official OpenSearch 3.10.1 tarball (about 1.1 GB, with a bundled JDK), verifies it against the published SHA-512 checksum, and installs it under `~/.local/share/malbox/opensearch/`. Offered on x86_64 and aarch64. |
 | Install OpenSearch in container | Runs `docker.io/opensearchproject/opensearch:3.10.1` with podman or docker (podman is preferred). Offered when one of them is installed. |
 
-The managed options are listed only when the host supports them. When one is missing, the wizard prints why: `Native install unavailable: requires x86_64 or aarch64` or `Container install unavailable: podman or docker not found`. A managed OpenSearch needs about 4 GB of RAM, and the native install downloads about 1.1 GB. Neither option requires the systemd service: see [Managed services and systemd](#managed-services-and-systemd).
+The wizard lists the managed options only when the host supports them. When one is missing, the wizard prints why: `Native install unavailable: requires x86_64 or aarch64` or `Container install unavailable: podman or docker not found`. A managed OpenSearch needs about 4 GB of RAM, and the native install downloads about 1.1 GB. Neither option requires the systemd service: see [Managed services and systemd](#managed-services-and-systemd).
 
-Both managed runtimes run a single node with a 1 GiB JVM heap and listen only on `127.0.0.1:9200`. The OpenSearch security plugin is disabled, so there is no authentication, like the managed PostgreSQL's local trust authentication.
+Both managed runtimes run a single node with a 1 GiB JVM heap and listen only on `127.0.0.1:9200`. The OpenSearch security plugin is disabled, so there is no authentication. This is similar to the managed PostgreSQL's local trust authentication.
 
 | Item | Native | Container |
 | --- | --- | --- |
@@ -101,7 +101,7 @@ Both managed runtimes run a single node with a 1 GiB JVM heap and listen only on
 | Logs | `~/.local/share/malbox/opensearch/logs/` | `podman logs malbox-opensearch` (or `docker`) |
 | Configuration | `opensearch-3.10.1/config/opensearch.yml`, rewritten by the installer | Environment variables set by the installer |
 
-OpenSearch performs best with `vm.max_map_count` at 262144 or higher. If it is lower, the managed instance runs with mmap disabled and the install summary tells you how to raise it:
+OpenSearch performs best with `vm.max_map_count` at 262144 or higher. If the value is lower, the managed instance runs with mmap disabled, and the install summary tells you how to raise it:
 
 ```bash
 sudo sysctl -w vm.max_map_count=262144
@@ -109,7 +109,7 @@ echo 'vm.max_map_count=262144' | sudo tee /etc/sysctl.d/99-malbox-opensearch.con
 malbox daemon upgrade --reconfigure
 ```
 
-Re-run `--reconfigure` and keep the same managed choice: the installer then reconfigures and restarts the instance with mmap enabled.
+Run `--reconfigure` again and keep the same managed choice. The installer then reconfigures and restarts the instance with mmap enabled.
 
 See the [`[search]` reference](/reference/results/search) for the resulting configuration.
 
@@ -118,13 +118,13 @@ See the [`[search]` reference](/reference/results/search) for the resulting conf
 | Choice | What it does |
 | --- | --- |
 | Local disk | Default. Samples, artifacts, and reports are stored under the data directory. |
-| S3-compatible bucket | Prompts for the bucket, an optional endpoint URL (empty for AWS S3), the region (default `us-east-1`), and an optional access key ID. With an access key ID, it also asks for the secret access key; leave the ID empty to use AWS environment or instance credentials. An `http://` endpoint sets `allow_http = true`. |
+| S3-compatible bucket | Prompts for the bucket, an optional endpoint URL (empty for AWS S3), the region (default `us-east-1`), and an optional access key ID. With an access key ID, it also asks for the secret access key. Leave the ID empty to use AWS environment or instance credentials. An `http://` endpoint sets `allow_http = true`. |
 
-The wizard does not test the bucket; the daemon checks it at startup and refuses to start if it is unreachable. Blob storage can only be chosen at install time. See the [`[storage]` reference](/reference/configuration/storage).
+The wizard does not test the bucket. The daemon checks the bucket at startup and refuses to start if the bucket is unreachable. You can choose blob storage only at install time. See the [`[storage]` reference](/reference/configuration/storage).
 
 ### Secrets
 
-Passwords and keys you enter are never written to `malbox.toml` or the installation manifest. They are stored in files under `~/.config/malbox/secrets/` (directory mode `0700`, file mode `0600`), and the configuration references the file:
+Passwords and keys that you enter are never written to `malbox.toml` or the installation manifest. They are stored in files under `~/.config/malbox/secrets/` (directory mode `0700`, file mode `0600`), and the configuration references the file:
 
 | Secret | File | Referenced by |
 | --- | --- | --- |
@@ -133,7 +133,7 @@ Passwords and keys you enter are never written to `malbox.toml` or the installat
 
 ### Non-interactive install
 
-`--yes` skips every prompt and uses sensible defaults. This is what the published `curl | bash` installer runs:
+`--yes` skips every prompt and uses the defaults. The published `curl | bash` installer runs this command:
 
 ```bash
 malbox daemon install --yes
@@ -150,22 +150,22 @@ malbox daemon upgrade [options]
 | Flag | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--force` | - | No | `false` | Force reinstall even if already up to date |
-| `--reconfigure` | - | No | `false` | Re-prompt the build-related choices (channel, daemon features, binary source) and the search backend, then rebuild |
+| `--reconfigure` | - | No | `false` | Prompt again for the build-related choices (channel, daemon features, binary source) and the search backend, then rebuild |
 | `--rollback` | - | No | `false` | Roll back to the previous version |
 
 ### Changing the search backend
 
 `--reconfigure` offers the same [search backend](#search-backend) choices as the installer, including both managed runtimes, and preselects the current one. If you change it:
 
-- the old managed instance is stopped and, with systemd, its `malbox-opensearch.service` unit is disabled and removed. Its data (the `malbox-opensearch-data` volume or `~/.local/share/malbox/opensearch/data/`) is kept;
-- choosing a managed runtime installs it (downloading the tarball or pulling the image) and either installs the unit or, without systemd, starts it for the current session. Switching between native and container works the same way;
-- choosing an existing cluster tests the connection and only warns if it fails.
+- The old managed instance is stopped. With systemd, its `malbox-opensearch.service` unit is also disabled and removed. The data of the old instance (the `malbox-opensearch-data` volume or `~/.local/share/malbox/opensearch/data/`) is kept.
+- If you choose a managed runtime, the command downloads the tarball or pulls the image to install the runtime. It then either installs the unit or, without systemd, starts the runtime for the current session. Switching between native and container works the same way.
+- If you choose an existing cluster, the command tests the connection and only warns if the test fails.
 
-The new choice is written to `[search]` in `malbox.toml` before the daemon restarts. The daemon then rebuilds the search index in the background after a backend change, or when it finds its indices missing on a new OpenSearch instance. The native and container runtimes do not share data.
+The new choice is written to `[search]` in `malbox.toml` before the daemon restarts. After a backend change, the daemon then rebuilds the search index in the background. It also does this when it finds its indices missing on a new OpenSearch instance. The native and container runtimes do not share data.
 
 `--reconfigure` does not change the PostgreSQL setup. Its connectivity check for a container PostgreSQL runs `pg_isready` inside the container, so it does not need `psql` on the host.
 
-Blob storage is not offered: it is chosen at install time, and a hand-edited `[storage]` section is left untouched.
+`--reconfigure` does not offer blob storage, because you choose it at install time. A `[storage]` section that you edited by hand stays unchanged.
 
 ## start
 
@@ -179,7 +179,7 @@ malbox daemon start [options]
 | --- | --- | --- | --- | --- |
 | `--log-level` | `string` | No | `info` | Log level passed to `malboxd` (`error`, `warn`, `info`, `debug`, or `trace`) |
 
-In production the daemon is normally launched by the systemd unit installed by `malbox daemon install`. Use `malbox daemon start` for ad-hoc runs and local development.
+In production, the systemd unit that `malbox daemon install` installs normally starts the daemon. Use `malbox daemon start` for ad-hoc runs and local development.
 
 ## config
 
@@ -204,11 +204,11 @@ This command also writes a `cli.toml` alongside the daemon configuration so the 
 
 Manage which virtualization providers are compiled into the daemon.
 
-Providers are toggled in the `[providers]` section of the daemon config and compiled in as Cargo features. Every enabled provider must be compiled in, and the daemon can be built with more providers than the config enables. Enabling a provider the installed binaries were not built with requires rebuilding them from the installed version's source.
+You enable and disable providers in the `[providers]` section of the daemon config. Providers are compiled into the daemon as Cargo features. Every enabled provider must be compiled in, and the daemon can be built with more providers than the config enables. If you enable a provider that the installed binaries were not built with, you must rebuild them from the installed version's source.
 
 ### provider list
 
-List the providers enabled in the daemon config, marking the default. On a bare-metal install, it also flags enabled providers the installed binary was not built with.
+List the providers enabled in the daemon config, and mark the default. On a bare-metal install, the command also flags enabled providers that the installed binary was not built with.
 
 ```bash
 malbox daemon provider list
@@ -225,7 +225,7 @@ malbox daemon provider install <name> [options]
 | Argument / Flag | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `name` | `string` | Yes | - | Provider name (`libvirt` or `container`) |
-| `--no-rebuild` | - | No | `false` | Update the config only; do not rebuild now |
+| `--no-rebuild` | - | No | `false` | Update the config only. Do not rebuild now. |
 
 ### provider uninstall
 
@@ -238,7 +238,7 @@ malbox daemon provider uninstall <name> [options]
 | Argument / Flag | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `name` | `string` | Yes | - | Provider name |
-| `--no-rebuild` | - | No | `false` | Update the config only; do not rebuild now |
+| `--no-rebuild` | - | No | `false` | Update the config only. Do not rebuild now. |
 
 ### provider rebuild
 
@@ -266,14 +266,14 @@ malbox daemon guest profile <name> [--platform windows|linux] [--machine <name>]
 | --- | --- | --- | --- | --- |
 | `name` | `string` | Yes | - | Guest profile template name. `default` is the built-in one unless `profiles_dir` holds a `default.toml`. |
 | `--platform` | `windows` \| `linux` | No | `windows` | Guest platform to resolve for. |
-| `--machine` | `string` | No | `machine` | Machine name; its DNS label becomes `{machine_label}`. |
+| `--machine` | `string` | No | `machine` | Machine name. Its DNS label becomes `{machine_label}`. |
 | `--plugins` | `string[]` | No | `plugin` | Guest plugins to place in the snapshot. |
 
 Each run selects new random values. The task instance uses example guest folders, such as `C:\Users\u\AppData\Local\Temp` or `/tmp` for `{temp}`, rather than querying a machine. An invalid template produces an error and a non-zero exit status.
 
 ### guest build
 
-Build multiple binaries from a guest plugin's source using a [build preset](/reference/guest-plugins/build-presets), then save the successful variants in the variant store. Pass an installed guest plugin to build it from the source commit recorded at install time, or `--source` for a local source directory. The source must contain the plugin's `plugin.toml` and meet the build preset's [build prerequisites](/reference/guest-plugins/build-presets#building-variants).
+Build multiple binaries from a guest plugin's source using a [build preset](/reference/guest-plugins/build-presets), then save the successful variants in the variant store. To build an installed guest plugin from the source commit recorded at install time, pass the plugin. To build from a local source directory, pass `--source`. The source must contain the plugin's `plugin.toml` and meet the build preset's [build prerequisites](/reference/guest-plugins/build-presets#building-variants).
 
 ```bash
 malbox daemon guest build <plugin> [--build-preset <name>] [--platform windows-x64|linux-x64]... [--count <n>]
@@ -285,7 +285,7 @@ malbox daemon guest build --source <dir> [--build-preset <name>] [--platform win
 | `plugin` | `string` | One of `plugin`, `--source` | - | Installed guest plugin. It must have a recorded source commit, as registry releases and source builds do. |
 | `--source` | `path` | One of `plugin`, `--source` | - | Guest plugin source directory, with its `plugin.toml`. |
 | `--build-preset` | `string` | No | `[guest] default_build_preset` | Build preset. |
-| `--platform` | `windows-x64` \| `linux-x64` | No | the plugin's [`[build] platforms`](/reference/plugins/manifest#build) | Platform to build for. Repeat for several. |
+| `--platform` | `windows-x64` \| `linux-x64` | No | the plugin's [`[build] platforms`](/reference/plugins/manifest#build) | Platform to build for. Repeat the flag for several platforms. |
 | `--count` | `integer` | No | `4` | Variants to build per platform. |
 
 For each stored variant, the command prints its ID, platform, build preset and SHA-256. A build or verification failure stops the command. See [Building variants](/reference/guest-plugins/build-presets#building-variants) for the build sequence.
@@ -317,7 +317,7 @@ malbox daemon guest variants [plugin]
 | --- | --- | --- | --- | --- |
 | `plugin` | `string` | No | all | Only this plugin's variants. |
 
-The output identifies each variant's plugin, version, platform, build preset, kind (`agent` or `helper`), ID and build time. See [Variant selection](/reference/guest-plugins/build-presets#variant-selection) before retiring old variants: deployment can select any matching stored version.
+The output identifies each variant's plugin, version, platform, build preset, kind (`agent` or `helper`), ID and build time. See [Variant selection](/reference/guest-plugins/build-presets#variant-selection) before you retire old variants, because deployment can select any matching stored version.
 
 ## Related configuration
 

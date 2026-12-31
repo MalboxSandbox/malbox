@@ -12,7 +12,7 @@ This page documents the `[orchestration]` section of `malbox.toml`. For how task
 The whole section is optional. Every key has a default, so you only list the values you want to change.
 
 <Warning>
-Earlier releases configured a worker pool through `[analysis]` and the `general.max_workers`, `general.min_workers`, and `general.idle_timeout_ms` keys. Those keys no longer exist. A `malbox.toml` that still contains them fails to load with an `unknown field` error. Remove them, and add an `[orchestration]` section if you need non-default values.
+Earlier releases configured a worker pool through `[analysis]` and the `general.max_workers`, `general.min_workers`, and `general.idle_timeout_ms` keys. Those keys no longer exist. A `malbox.toml` that still contains them fails to load with an `unknown field` error. Remove them. If you need non-default values, add an `[orchestration]` section.
 </Warning>
 
 ## `[orchestration]`
@@ -48,7 +48,7 @@ packages_dir = "/etc/malbox/packages"
 
 ### Per-task limits
 
-These are the defaults for every task. A submission can lower them through its [`params`](/reference/orchestration/submission-parameters), but never raise them above the configured value.
+These are the defaults for every task. A submission can lower them through its [`params`](/reference/orchestration/submission-parameters), but can never raise them above the configured value.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -57,10 +57,10 @@ These are the defaults for every task. A submission can lower them through its [
 | `max_artifacts_per_job` | `integer` | `1000` | Maximum number of artifacts of any kind that one job may emit. Extra outputs are discarded and recorded as a [`file_limit` gap](/reference/orchestration/tasks#gap-codes). |
 | `max_detonations` | `integer` | `3` | Maximum number of detonation jobs per task. |
 | `max_total_bytes` | `integer` | `2147483648` (2 GiB) | Maximum total size of stored artifacts per task. An artifact that would exceed it is recorded without content (`max_total_bytes`). |
-| `max_job_log_bytes` | `integer` | `67108864` (64 MiB) | Maximum total size of [job logs](/reference/plugins/results#job-logs) stored per job run, counting plugin-pushed logs and guest log streams together. A log that does not fit is truncated, and later logs are dropped; the job then has a [`log_limit` gap](/reference/orchestration/tasks#gap-codes). Logs do not count toward `max_total_bytes`. |
+| `max_job_log_bytes` | `integer` | `67108864` (64 MiB) | Maximum total size of [job logs](/reference/plugins/results#job-logs) stored per job run, counting plugin-pushed logs and guest log streams together. A log that does not fit is truncated, and later logs are dropped. The job then has a [`log_limit` gap](/reference/orchestration/tasks#gap-codes). Logs do not count toward `max_total_bytes`. |
 | `max_file_size` | `integer` | `104857600` (100 MiB) | Artifacts larger than this are kept but not analysed (`too_large`). |
 | `task_deadline_secs` | `integer` | `7200` | Wall-clock limit for a task. When it passes, every unfinished job is canceled and the task completes with [incomplete results](/reference/orchestration/tasks#incomplete-results). |
-| `max_artifact_time_secs` | `integer` | `1800` | Time limit for one artifact's jobs, counted from when its jobs are planned. When it passes, the artifact is canceled; its children continue. |
+| `max_artifact_time_secs` | `integer` | `1800` | Time limit for one artifact's jobs, counted from when its jobs are planned. When it passes, the artifact is canceled, but its children continue. |
 
 ### Archive siblings
 
@@ -100,21 +100,21 @@ Before detonating a file extracted from an archive, Malbox copies the other file
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `indicator_retention_days` | `integer` | `180` | Days an indicator no task, lookup or relation refers to is kept, with its stored enrichments. `0` keeps them forever. |
+| `indicator_retention_days` | `integer` | `180` | How many days an indicator is kept, with its stored enrichments, when no task, lookup or relation refers to it. `0` keeps such indicators forever. |
 
 ### Sample launch
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `create_process` | `string` | `malbox.agent` | Default [process creator](/reference/orchestration/detonators): `malbox.agent` or `malbox.exec`. Used when no plugin in the detonation creates the process. |
-| `sample_exit_grace_secs` | `integer` | `30` | Seconds every process of the sample must have been gone before a detonation [ends early](/reference/orchestration/detonation#ending-early). `0` always observes until the timeout. |
+| `sample_exit_grace_secs` | `integer` | `30` | How many seconds every process of the sample must have been gone before a detonation [ends early](/reference/orchestration/detonation#ending-early). `0` always observes until the timeout. |
 | `packages_dir` | `string` | `packages` in the Malbox configuration directory | Directory containing your [detonation packages](#detonation-packages). The directory may be absent. |
 
-A detonation package defines what runs; the process creator creates that process. See [Detonation lifecycle](/orchestration/detonation) for the default sequence and when to customize it.
+A detonation package defines what runs, and the process creator creates that process. See [Detonation lifecycle](/orchestration/detonation) for the default sequence and when to customize it.
 
 ## Detonation profiles
 
-Use detonation profiles to select an environment and launch settings for an artifact [type](/reference/results/artifact-types). Malbox uses the first matching profile in file order. Without profiles, automatic detonation is disabled; submissions can still request a platform, snapshot, or machine explicitly. See [detonation selection](/reference/orchestration/detonation#selection) for submission overrides.
+Use detonation profiles to select an environment and launch settings for an artifact [type](/reference/results/artifact-types). Malbox uses the first matching profile in file order. Without profiles, automatic detonation is disabled, but submissions can still request a platform, snapshot, or machine explicitly. See [detonation selection](/reference/orchestration/detonation#selection) for submission overrides.
 
 ```toml
 [[orchestration.detonation_profiles]]
@@ -141,7 +141,7 @@ plugins = ["clicker", "net-capture"]
 | `route` | `string` | No | `[network] default_route` | [Network route](/reference/orchestration/network-routes) of the profile's detonations. |
 | `plugins` | `string[]` | No | `[]` | Host plugins taking part in the detonation. May also name a helper guest plugin, `malbox.agent`, or `malbox.exec` to choose the [process creator](/reference/orchestration/detonators). |
 
-Every listed host plugin receives the detonation's events. At most one may run the detonation and at most one may create the process; the package's `plugins` are added to the list. A submission's `params.detonation.plugins` replaces the profile's list. Guest plugins other than helpers belong in `guest_plugins`. A plugin's jobs come from its code; a host plugin also analyses artifacts only if it does the `AnalyzeArtifact` job. See [Detonation configuration](/orchestration/detonation-configuration#apply-settings-at-the-right-scope).
+Every listed host plugin receives the detonation's events. At most one may run the detonation, and at most one may create the process. The package's `plugins` are added to the list. A submission's `params.detonation.plugins` replaces the profile's list. Guest plugins other than helpers belong in `guest_plugins`. A plugin's jobs come from its code. A host plugin also analyses artifacts only if it does the `AnalyzeArtifact` job. See [Detonation configuration](/orchestration/detonation-configuration#apply-settings-at-the-right-scope).
 
 ### Machine tags
 
@@ -154,17 +154,17 @@ name = "win10-office"
 tags = ["office"]
 ```
 
-Changing tags updates the machine in place; it does not recreate it.
+Changing tags updates the machine in place and does not recreate it.
 
 ## Validation
 
-The daemon validates the section at startup and refuses to start if:
+The daemon validates the section at startup and refuses to start if any of these conditions is true:
 
-- `max_attempts`, `host_concurrency`, `max_concurrent_vm_boots`, or `max_running_jobs_per_task` is 0;
-- `create_process` is not `malbox.agent` or `malbox.exec`;
-- a file in `packages_dir` is not a valid detonation package;
-- two profiles share a `name`;
-- a profile's `accepts` is not a valid regular expression.
+- `max_attempts`, `host_concurrency`, `max_concurrent_vm_boots`, or `max_running_jobs_per_task` is 0
+- `create_process` is not `malbox.agent` or `malbox.exec`
+- a file in `packages_dir` is not a valid detonation package
+- two profiles share a `name`
+- a profile's `accepts` is not a valid regular expression
 
 ## Detonation packages
 

@@ -36,7 +36,7 @@ The default process creator runs the sample under the same account as the agent.
 
 ## Provisioned configuration
 
-Provisioning writes each plugin's listen address, port, directories, and TLS credentials into a copy of its binary. The plugin does not need adjacent configuration or certificate files; an unprovisioned binary exits with code 2.
+Provisioning writes each plugin's listen address, port, directories, and TLS credentials into a copy of its binary. The plugin does not need adjacent configuration or certificate files. An unprovisioned binary exits with code 2.
 
 The names and ports come from the snapshot's [guest profile](/guest-plugins/guest-profiles). The [embedded configuration block](/guest-plugins/build-presets#the-embedded-configuration-block) holds the provisioned settings, whether you deploy an installed plugin binary or a build preset variant.
 
@@ -50,4 +50,4 @@ Guest plugins communicate over gRPC rather than the shared-memory IPC used by na
 
 Guest connections use credentials prepared for the machine. Guest plugins require a client certificate trusted by the daemon's guest CA. They also reject connections from loopback and the guest's own address before the TLS handshake. Setting the profile's `bind` to `"machine-ip"` limits the listening address to the machine IP known to the daemon.
 
-These measures restrict access to the guest interface; they do not hide the listening port, running process, or startup mechanism. See [Guest plugin authentication](/machines/provisioning#guest-plugin-authentication) for environment setup and [Sandbox fingerprints](/machines/sandbox-fingerprints) for the limits of footprint changes.
+These measures restrict access to the guest interface. They do not hide the listening port, running process, or startup mechanism. See [Guest plugin authentication](/machines/provisioning#guest-plugin-authentication) for environment setup and [Sandbox fingerprints](/machines/sandbox-fingerprints) for the limits of footprint changes.

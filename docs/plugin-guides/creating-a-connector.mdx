@@ -15,7 +15,7 @@ A connector is a [WASM plugin](/plugin-guides/creating-a-wasm-plugin) with a [`[
 | Trigger | Called with | Use it to |
 |---------|-------------|-----------|
 | `artifact` | Each artifact `[routing]` selects | Look a file up by hash, or submit it to a service |
-| `indicator` | Each indicator of the kinds in `kinds` that plugins of earlier stages reported on an artifact, unless a fresh answer is stored; and manual lookups | Enrich domains, addresses, URLs or hashes; the answers are stored per indicator and each task gets a report from them |
+| `indicator` | Each indicator of the kinds in `kinds` that plugins of earlier stages reported on an artifact, unless a fresh answer is stored. Also called with manual lookups | Enrich domains, addresses, URLs or hashes. The answers are stored per indicator and each task gets a report from them |
 | `task` | The summary of each task that completed | Push results to a SIEM, ticketing system or threat-intelligence platform |
 | `fetch` | A hash submitted with `POST /v1/tasks` that Malbox does not have | Download the sample from a repository |
 
@@ -114,15 +114,21 @@ malbox_wasm_sdk::export_connector!(IntelLookup);
 
 ### Stored answers
 
-Malbox stores every answer per indicator and connector, whether found, not found or failed. It asks a connector only about indicators without a fresh answer: one it has none for, one past `ttl_secs` (found) or `ttl_missing_secs` (not found or failed), or one an older version of the connector gave. `0` asks again at every task. Operators can override both with `enrichment_ttl_secs` and `enrichment_ttl_missing_secs` in `[plugins.overrides.<name>]`. Values are canonical: domains lowercased without a trailing dot, addresses in standard notation, hashes lowercased.
+Malbox stores every answer per indicator and connector, whether found, not found or failed. It asks a connector only about indicators without a fresh answer. An indicator has no fresh answer from a connector in these cases:
 
-When the job runs, Malbox builds the task's report from the stored found answers and does not rewrite it later. The report has the worst classification and highest score with low confidence, the summary `N of M indicators known`, and one section per known indicator under the [Threat intelligence](/reference/plugins/results#topics) topic, with when its answer was `fetched` and the indicators it relates. Without a known indicator, nothing is reported. With no matching indicator on an artifact, the job is skipped.
+- Malbox has no answer for it.
+- The answer is past `ttl_secs` (found) or `ttl_missing_secs` (not found or failed).
+- An older version of the connector gave the answer.
 
-The answers are shared by every task and user, so an indicator connector cannot set `[capabilities] sample`, and its parameters must have `scope = "admin"`. Each answer echoes its indicator exactly as it was asked; the SDK does this. A score above 100 is read as 100.
+With a TTL of `0`, Malbox asks again at every task. Operators can override both TTLs with `enrichment_ttl_secs` and `enrichment_ttl_missing_secs` in `[plugins.overrides.<name>]`. Values are canonical: domains lowercased without a trailing dot, addresses in standard notation, hashes lowercased.
 
-`Err(Failure::retry(secs, reason))` stops the batch. Malbox stores the answers already given and runs the job again after `secs` (at least the scheduler's retry backoff, and 1 second), asking only about the rest, however short the TTLs. `Err(Failure::Failed(message))` stores a failed answer for that indicator only; an earlier found or not-found answer is kept. An indicator the connector leaves unanswered without asking for a retry gets a failed answer, `no answer`. Indicators an answer relates (`Enrichment::related`) are stored as relations, listed in the indicator's section, and never looked up on their own nor reported as the task's indicators.
+When the job runs, Malbox builds the task's report from the stored found answers and does not rewrite it later. The report has the worst classification and highest score with low confidence, and the summary `N of M indicators known`. It also has one section per known indicator under the [Threat intelligence](/reference/plugins/results#topics) topic. Each section shows when its answer was `fetched` and the indicators that the answer relates. If no indicator is known, nothing is reported. If an artifact has no matching indicator, the job is skipped.
 
-Users with `indicator:lookup` can also look an indicator up, or refresh it, from its page or with `POST /v1/indicators/lookup` and `POST /v1/indicators/{id}/refresh`. Each user can make 30 lookups and refreshes a minute. These lookups run outside any task (`ctx.task_id` is 0). When an answer makes an indicator suspicious or malicious, the tasks it appears in get an `indicator` event on `GET /v1/events` and their report page marks the indicator as changed.
+The answers are shared by every task and user, so an indicator connector cannot set `[capabilities] sample`, and its parameters must have `scope = "admin"`. Each answer echoes its indicator exactly as it was asked. The SDK does this. A score above 100 is read as 100.
+
+`Err(Failure::retry(secs, reason))` stops the batch. Malbox stores the answers already given and runs the job again after `secs` (at least the scheduler's retry backoff, and 1 second). It then asks only about the remaining indicators, however short the TTLs are. `Err(Failure::Failed(message))` stores a failed answer for that indicator only. An earlier found or not-found answer is kept. If the connector leaves an indicator unanswered and does not ask for a retry, the indicator gets a failed answer, `no answer`. Indicators that an answer relates (`Enrichment::related`) are stored as relations and listed in the indicator's section. They are never looked up on their own, and never reported as the task's indicators.
+
+Users with `indicator:lookup` can also look up or refresh an indicator from its page, or with `POST /v1/indicators/lookup` and `POST /v1/indicators/{id}/refresh`. Each user can make 30 lookups and refreshes a minute. These lookups run outside any task (`ctx.task_id` is 0). When an answer makes an indicator suspicious or malicious, the tasks it appears in get an `indicator` event on `GET /v1/events`. The report page of each of these tasks then marks the indicator as changed.
 
 ## Triggers
 
@@ -135,19 +141,19 @@ Users with `indicator:lookup` can also look an indicator up, or refresh it, from
 
 Every method may return `Err(Failure::retry(secs, reason))` to be retried later, or `Err(Failure::failed(code, message))` to fail with an [error code](/reference/orchestration/jobs#error-codes) (`Failure::Failed(message)` fails with `plugin_error`). A method of another trigger fails with a message pointing at `[connector] trigger`.
 
-`ctx.params::<T>()` and `ctx.state::<T>()` read the parameters and the state of the last deferral; `ctx.report()` starts a report builder carrying the connector's name and version. `cache::cached(key, ttl_secs, || ...)` caches any successful answer in the key/value store.
+`ctx.params::<T>()` and `ctx.state::<T>()` read the parameters and the state of the last deferral. `ctx.report()` starts a report builder that carries the connector's name and version. `cache::cached(key, ttl_secs, || ...)` caches any successful answer in the key/value store.
 
 ### Task connectors
 
-A task connector runs once all other jobs of a task are done, as a job in the `final` stage on the task's root artifact, and the task completes after it. It runs only for tasks that completed: not for failed or canceled tasks, nor after the task's deadline. Its failure leaves the task completed and does not count in the task's error count. A rescan that completes the task again runs it again. The task's plugin selection does not apply to task connectors; `excluded_plugins` does.
+A task connector runs as a job in the `final` stage on the task's root artifact. It runs after all other jobs of the task are done, and the task completes after it. It runs only for tasks that completed. It does not run for failed or canceled tasks, or after the task's deadline. If it fails, the task stays completed and the failure does not count in the task's error count. A rescan that completes the task again runs the connector again. The task's plugin selection does not apply to task connectors, but `excluded_plugins` does.
 
 The summary carries `task_id`, `target`, `sha256`, `tags`, the worst `verdict` and highest `score`, and the deduplicated `labels`, `indicators` and `ttps` of every report except those of final-stage jobs.
 
-A task connector can also read the full reports: `malbox_wasm_sdk::reports::index()` lists every report of the task except those of final-stage jobs (`id`, `plugin`, `artifact`, `stage`, `classification`, `score`, `labels`, `summary`), and `malbox_wasm_sdk::reports::get(id)` returns one full report. Outside a task connector both fail.
+A task connector can also read the full reports. `malbox_wasm_sdk::reports::index()` lists every report of the task except those of final-stage jobs (`id`, `plugin`, `artifact`, `stage`, `classification`, `score`, `labels`, `summary`). `malbox_wasm_sdk::reports::get(id)` returns one full report. Both functions fail outside a task connector.
 
 ### Fetch connectors
 
-Submitting `{"source": {"hash": "<md5, sha1 or sha256>"}}` to `POST /v1/tasks` uses the stored sample when there is one. Otherwise the daemon asks the fetch connectors in `priority` order, highest first, checks the digest of each returned sample, and submits the first that matches. The request answers:
+When you submit `{"source": {"hash": "<md5, sha1 or sha256>"}}` to `POST /v1/tasks`, Malbox uses the stored sample if there is one. Otherwise the daemon asks the fetch connectors in `priority` order, highest first. It checks the digest of each returned sample and submits the first sample that matches. The request answers:
 
 | Status | When |
 |--------|------|
@@ -156,11 +162,11 @@ Submitting `{"source": {"hash": "<md5, sha1 or sha256>"}}` to `POST /v1/tasks` u
 | 501 | No fetch connector is installed |
 | 503 | No connector had the sample and at least one failed or returned a sample with another digest |
 
-The fetch runs within the request, bounded by each connector's `[routing] timeout`; responses are capped at 16 MiB.
+The fetch runs within the request, bounded by each connector's `[routing] timeout`. Responses are capped at 16 MiB.
 
 ## Test locally
 
-[`malbox dev connector`](/reference/cli/malbox#dev-connector) runs a connector through the same runtime as the daemon, with `--redirect` sending a granted host to a local mock server:
+[`malbox dev connector`](/reference/cli/malbox#dev-connector) runs a connector through the same runtime as the daemon. Use `--redirect` to send a granted host to a local mock server:
 
 ```bash
 cargo build --release --target wasm32-wasip2
@@ -177,7 +183,7 @@ A connector implements the `connector` world of `malbox:plugin@1.0.0` in `back-e
 
 - `ctx`: `task-id` and `job-id` (0 for `fetch` and for lookups outside a task), `params` (JSON object), `state`.
 - `event`: `artifact(artifact)`, `indicators({indicators})` (a JSON array of the indicators to look up, with canonical values), `task({artifact, summary})` (JSON), or `fetch(hash)`.
-- `outcome`: `report(json)`, `nothing`, `deferred({state, after-secs})`, `sample(bytes)` (`fetch` only; a fetch connector returns a sample or nothing), or `answers(json)` (`indicators` only, and the only outcome an indicator connector returns): a JSON `{"answers": [{"indicator": {...}, "status": "found" | "not_found" | "failed", "enrichment": {...}, "error": "..."}], "retry": {"after_secs": n, "reason": "..."}}`.
+- `outcome`: `report(json)`, `nothing`, `deferred({state, after-secs})`, `sample(bytes)`, or `answers(json)`. `sample(bytes)` is for `fetch` only, and a fetch connector returns a sample or nothing. `answers(json)` is for `indicators` only, and is the only outcome an indicator connector returns. It is a JSON `{"answers": [{"indicator": {...}, "status": "found" | "not_found" | "failed", "enrichment": {...}, "error": "..."}], "retry": {"after_secs": n, "reason": "..."}}`.
 
 ## Examples
 
@@ -185,9 +191,9 @@ One example per trigger, in `back-end/examples/plugins`:
 
 | Example | Trigger | What it does |
 |---------|---------|--------------|
-| `wasm-malwarebazaar` | `artifact` | Looks the submitted sample up on MalwareBazaar, with an API key secret, a rate limit and a day-long cache. |
-| `wasm-urlhaus` | `indicator` | Looks domains, IPv4 addresses and URLs up on URLhaus: malicious while a URL is online, suspicious otherwise, with threat tags as labels and payload hashes as related indicators. |
-| `wasm-slack-notify` | `task` | Posts tasks whose verdict is at least `min_verdict` to a Slack incoming webhook, whose secret path the host fills into the URL, with a link to the web UI. |
-| `wasm-malwarebazaar-fetch` | `fetch` | Downloads samples from MalwareBazaar, resolving an MD5 or SHA-1 to the SHA-256 first, and unpacks the `infected` archive. |
+| `wasm-malwarebazaar` | `artifact` | Looks up the submitted sample on MalwareBazaar, with an API key secret, a rate limit and a day-long cache. |
+| `wasm-urlhaus` | `indicator` | Looks up domains, IPv4 addresses and URLs on URLhaus. The verdict is malicious while a URL is online and suspicious otherwise, with threat tags as labels and payload hashes as related indicators. |
+| `wasm-slack-notify` | `task` | Posts tasks whose verdict is at least `min_verdict` to a Slack incoming webhook, with a link to the web UI. The host fills the webhook's secret path into the URL. |
+| `wasm-malwarebazaar-fetch` | `fetch` | Downloads samples from MalwareBazaar. It resolves an MD5 or SHA-1 to the SHA-256 first, and unpacks the `infected` archive. |
 
 The two MalwareBazaar examples show how one service with two triggers is installed as two connectors.

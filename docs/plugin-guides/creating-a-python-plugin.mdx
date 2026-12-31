@@ -12,7 +12,7 @@ import ReportsGuide from "/snippets/reports-guide.mdx"
 
 ## Getting started
 
-Create a plugin directory with a `plugin.toml` manifest, a `main.py` entry script and, if you need third-party packages, a `requirements.txt`. That's it - no Rust toolchain, no compilation step per plugin. When you install the plugin, Malbox gives it its own Python environment with the SDK and your requirements.
+Create a plugin directory with a `plugin.toml` manifest, a `main.py` entry script and, if you need third-party packages, a `requirements.txt`. You do not need a Rust toolchain or a compilation step per plugin. When you install the plugin, Malbox gives it its own Python environment with the SDK and your requirements.
 
 ## Prerequisites
 
@@ -32,7 +32,7 @@ Create a plugin directory with a `plugin.toml` manifest, a `main.py` entry scrip
 
 ### `plugin.toml`
 
-Every plugin needs a manifest alongside its entry script. This tells the daemon how to manage your plugin.
+Every plugin needs a manifest alongside its entry script. The manifest tells the daemon how to manage your plugin.
 
 ```toml
 [plugin]
@@ -56,10 +56,10 @@ The `binary` field tells the daemon which file to execute. For Python plugins th
 
 The `[runtime.python]` table makes Malbox create a `.venv` for the plugin at install time and run `main.py` with its interpreter. See [`[runtime.python]`](/reference/plugins/manifest#runtime-python) for the options.
 
-The `api` field is required for Python plugins: it declares the plugin API (`"MAJOR.MINOR"`) your plugin targets, and the daemon refuses to load a plugin whose API it does not support. Set it to the value of `malbox_plugin_sdk.PLUGIN_API` for the SDK version you develop against.
+The `api` field is required for Python plugins. It declares the plugin API (`"MAJOR.MINOR"`) your plugin targets. The daemon refuses to load a plugin whose API it does not support. Set it to the value of `malbox_plugin_sdk.PLUGIN_API` for the SDK version you develop against.
 
 <Warning>
-Python plugins are always host plugins - they run on the daemon machine and communicate via shared-memory IPC.
+Python plugins are always host plugins. They run on the daemon machine and communicate via shared-memory IPC.
 </Warning>
 
 ### `main.py`
@@ -94,12 +94,12 @@ chmod +x main.py
 
 ## Handler methods
 
-Subclass `malbox.HostPlugin` and override the methods of the jobs your plugin does. A job counts as implemented when its method is overridden; the base class versions raise `NotImplementedError`. The other methods have default no-op implementations. The daemon learns the jobs by running `main.py --describe`.
+Subclass `malbox.HostPlugin` and override the methods of the jobs your plugin does. A job counts as implemented when its method is overridden. The base class versions raise `NotImplementedError`. The other methods have default no-op implementations. The daemon learns the jobs by running `main.py --describe`.
 
 | Method | Signature | Job |
 |--------|-----------|----------|
 | `analyze_artifact` | `(self, ctx: Context) -> None` | `AnalyzeArtifact`: analyse artifacts. Without it the plugin is not planned as an analyser. |
-| `run_detonation` | `(self, ctx: Context, detonation: Detonation) -> None` | `RunDetonation`: run the whole detonation; see [Detonation session API](/reference/orchestration/sessions) |
+| `run_detonation` | `(self, ctx: Context, detonation: Detonation) -> None` | `RunDetonation`: run the whole detonation. See [Detonation session API](/reference/orchestration/sessions) |
 | `create_process` | `(self, ctx: Context, spec: dict) -> LaunchOutcome` | `CreateProcess`, with `resume_process` |
 | `resume_process` | `(self, ctx: Context, pid: int) -> None` | `CreateProcess` |
 | `on_start` | `(self, config: dict[str, str]) -> None` | - |
@@ -107,7 +107,7 @@ Subclass `malbox.HostPlugin` and override the methods of the jobs your plugin do
 | `health_check` | `(self) -> HealthStatus` | - |
 | `on_event` | `(self, ctx: Context, event: Event) -> None` | - |
 
-Overriding `create_process` without `resume_process` makes `run` raise `TypeError` when the plugin loads, so `main.py --describe` fails and the daemon marks the plugin invalid.
+If you override `create_process` without `resume_process`, `run` raises `TypeError` when the plugin loads. As a result, `main.py --describe` fails and the daemon marks the plugin invalid.
 
 ### Async handlers
 
@@ -193,7 +193,7 @@ ctx.results().push_artifact("strings.txt", path="/tmp/strings.txt",
                             relation="output", analyze=False)
 ```
 
-Pass exactly one of `data` or `path`. `relation` is one of `extracted`, `dropped`, `unpacked`, `memdump`, `downloaded`, `pcap`, `output`, or `telemetry`; it decides whether the artifact is [analysed by default](/reference/results/artifacts#relations), and `analyze` overrides that. Once the job's artifact budget is spent, `push_artifact` raises `malbox.ArtifactLimitError`.
+Pass exactly one of `data` or `path`. `relation` is one of `extracted`, `dropped`, `unpacked`, `memdump`, `downloaded`, `pcap`, `output`, or `telemetry`. It decides whether the artifact is [analysed by default](/reference/results/artifacts#relations), and `analyze` overrides that. Once the job's artifact budget is spent, `push_artifact` raises `malbox.ArtifactLimitError`.
 
 ## Reports
 
@@ -219,7 +219,7 @@ report.section("findings", "Findings", [
 ctx.results().push(report.build())
 ```
 
-The indicator `kind` must be a typed dotted kind such as `hash.sha256`, `network.ipv4` or `network.domain`, or `custom.<name>` for plugin-specific kinds; any other string raises `ValueError`.
+The indicator `kind` must be a typed dotted kind such as `hash.sha256`, `network.ipv4` or `network.domain`, or `custom.<name>` for plugin-specific kinds. Any other string raises `ValueError`.
 
 ## Context methods
 
@@ -249,10 +249,10 @@ malbox.error("failed to parse header")
 
 Python exceptions in handlers are caught and reported to the daemon:
 
-- `malbox.TaskError(code, message)` in `analyze_artifact` fails the job with that [error code](/reference/orchestration/jobs#error-codes), which decides whether the job runs again: `unavailable` is retried. An unknown code raises `ValueError`
-- Any other exception in `analyze_artifact` fails the job with `plugin_error`, without a retry
-- Exceptions in `on_start` prevent the plugin from reaching `Ready` state
-- Tracebacks are captured and included in error messages
+- `malbox.TaskError(code, message)` in `analyze_artifact` fails the job with that [error code](/reference/orchestration/jobs#error-codes), which decides whether the job runs again: `unavailable` is retried. An unknown code raises `ValueError`.
+- Any other exception in `analyze_artifact` fails the job with `plugin_error`, without a retry.
+- Exceptions in `on_start` prevent the plugin from reaching `Ready` state.
+- Tracebacks are captured and included in error messages.
 
 ```python
 def analyze_artifact(self, ctx: malbox.Context):
@@ -266,7 +266,7 @@ def analyze_artifact(self, ctx: malbox.Context):
 
 ## Handling events
 
-Override `on_event` to react to system-wide or plugin lifecycle events. Listed in a detonation's `plugins`, the plugin also receives detonation events such as `DetonationStarted` and `SampleCreated`:
+Override `on_event` to react to system-wide or plugin lifecycle events. When a detonation's `plugins` lists the plugin, it also receives detonation events such as `DetonationStarted` and `SampleCreated`:
 
 ```python
 def on_event(self, ctx: malbox.Context, event: malbox.Event):
@@ -280,7 +280,7 @@ See the [Events Reference](/reference/host-plugins/events) for the full list of 
 
 ## Holding state
 
-Your plugin class can hold any instance attributes. For `execution = "parallel"` where multiple `analyze_artifact` calls may execute concurrently, use threading locks for shared mutable state:
+Your plugin class can hold any instance attributes. With `execution = "parallel"`, multiple `analyze_artifact` calls may execute concurrently, so use threading locks for shared mutable state:
 
 ```python
 import threading
@@ -323,15 +323,15 @@ See the [example plugins on GitHub](https://github.com/MalboxSandbox/malbox/tree
 
 ### Config extractor
 
-The `host-config-extractor` example extracts malware configurations, like AssemblyLine's ConfigExtractor service. It runs community MACO, MWCP and CAPE parsers through [configextractor-py](https://github.com/CybercentreCanada/configextractor-py) on executables, installers, Java and Android packages, scripts, plain text and unknown files. Each configuration it finds becomes a report section, sets a **Malicious** verdict labelled with the malware family, and adds typed indicators: C2 URLs, IP addresses, domains, ports, emails, user agents, mutexes, pipes, file paths, registry keys, services, wallets, families and campaigns. The plugin lists connections the parser marks as decoys but does not turn them into indicators. It pushes payloads a parser returns as `unpacked` child artifacts, and other binaries as `extracted`. It lists parser errors in the report, and they do not fail the job.
+The `host-config-extractor` example extracts malware configurations, like AssemblyLine's ConfigExtractor service. It runs community MACO, MWCP and CAPE parsers through [configextractor-py](https://github.com/CybercentreCanada/configextractor-py) on executables, installers, Java and Android packages, scripts, plain text and unknown files. Each configuration it finds becomes a report section, sets a **Malicious** verdict labelled with the malware family, and adds typed indicators. The indicator types are C2 URLs, IP addresses, domains, ports, emails, user agents, mutexes, pipes, file paths, registry keys, services, wallets, families and campaigns. The plugin lists connections the parser marks as decoys but does not turn them into indicators. It pushes payloads a parser returns as `unpacked` child artifacts, and other binaries as `extracted`. It lists parser errors in the report, and they do not fail the job.
 
-Install it with Malbox, which creates its `.venv` with the SDK and `requirements.txt` (Python 3.11 to 3.14: maco needs 3.11, and configextractor-py does not run on 3.15 yet):
+The example needs Python 3.11 to 3.14: maco needs 3.11, and configextractor-py does not run on 3.15 yet. Install it with Malbox, which creates its `.venv` with the SDK and `requirements.txt`:
 
 ```bash
 malbox plugin install ./examples/plugins/host-config-extractor
 ```
 
-Clone the parsers you want and list their directories in `MALBOX_CX_PARSER_DIRS`, separated by `:`, in the daemon's environment:
+Clone the parsers you want. Then list their directories, separated by `:`, in `MALBOX_CX_PARSER_DIRS` in the daemon's environment:
 
 ```bash
 git clone https://github.com/CAPESandbox/community /opt/parsers/cape-community

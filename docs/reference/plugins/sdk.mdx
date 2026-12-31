@@ -24,7 +24,7 @@ For a step-by-step walkthrough on building a plugin, see the [Create a Rust plug
 
 The SDK routes `tracing` events through a `tracing_subscriber::EnvFilter`. The filter compiled into the plugin is only a default. Guest plugins use the `log_filter` value from `[runtime]` in `plugin.toml`, and host plugins use `info`.
 
-Set `RUST_LOG` to a valid `EnvFilter` directive to override that default at runtime. You don't need to rebuild the plugin. If `RUST_LOG` is unset or invalid, the SDK falls back to the compiled-in default.
+Set `RUST_LOG` to a valid `EnvFilter` directive to override that default at runtime. You don't need to rebuild the plugin. If `RUST_LOG` is unset or invalid, the SDK uses the compiled-in default.
 
 ```bash
 RUST_LOG="debug,hyper=warn"
@@ -38,9 +38,9 @@ IOX2_LOG_LEVEL=Debug
 
 ## Guest runtime startup
 
-Deploy guest plugins through provisioning before running them. Provisioning writes the listen address, port, five runtime directories and TLS credentials into the embedded configuration block of each deployed binary. The snapshot's [guest profile](/reference/guest-plugins/guest-profiles) supplies the address, port and directory settings; no adjacent configuration or credential files are required.
+Deploy guest plugins through provisioning before you run them. Provisioning writes the listen address, port, five runtime directories and TLS credentials into the embedded configuration block of each deployed binary. The snapshot's [guest profile](/reference/guest-plugins/guest-profiles) supplies the address, port and directory settings. No adjacent configuration or credential files are required.
 
-At startup, the runtime reads this configuration and serves gRPC over mutual TLS. It accepts client certificates issued by the guest CA. An unprovisioned binary exits with code 2 without opening the service; a runtime error exits with code 1.
+At startup, the runtime reads this configuration and serves gRPC over mutual TLS. It accepts client certificates issued by the guest CA. An unprovisioned binary exits with code 2 without opening the service. After a runtime error, the binary exits with code 1.
 
 The service uses gRPC package `rpc.v1` and plugin API 3.1. API 2.x binaries lack the reserved area and must be rebuilt with the current SDK.
 
@@ -50,9 +50,9 @@ Use `malbox-plugin-sdk/quiet` to remove logging text and SDK identification from
 
 With this feature:
 
-- `tracing` events in the plugin and SDK are compiled out, so `log_filter` and `RUST_LOG` have no effect;
-- the SDK produces no stderr output;
-- the embedded plugin API record is omitted, so you must declare [`[plugin] api`](/reference/plugins/manifest#plugin-api) in the manifest.
+- `tracing` events in the plugin and SDK are compiled out, so `log_filter` and `RUST_LOG` have no effect.
+- The SDK produces no stderr output.
+- The embedded plugin API record is omitted, so you must declare [`[plugin] api`](/reference/plugins/manifest#plugin-api) in the manifest.
 
 Enable the feature for the guest build only, not as a permanent dependency feature in a workspace that also builds host plugins. Cargo unifies the logging features across a build, which can disable logging in host code too.
 
@@ -72,11 +72,11 @@ ArtifactOpts::new(ArtifactRelation::Extracted)  // analyze: relation default
 
 Push a diagnostic log of the job, such as a status JSON or a tool's log file, with `ResultSink::push_log(result: PluginResult) -> Result<()>`. Logs are stored with the job and are never artifacts. See [Job logs](/reference/plugins/results#job-logs).
 
-`ArtifactRelation` has the variants `Extracted`, `Dropped`, `Unpacked`, `Memdump`, `Downloaded`, `Pcap`, `Output`, and `Telemetry` (wire value 8, analysed by default; `Root` is reserved and rejected). WASM plugins cannot emit `telemetry`. Pushes that request analysis count against the job's artifact budget; once it is spent, `push_artifact` returns `SdkError::ArtifactLimit { limit }` and sends nothing.
+`ArtifactRelation` has the variants `Extracted`, `Dropped`, `Unpacked`, `Memdump`, `Downloaded`, `Pcap`, `Output`, and `Telemetry` (wire value 8, analysed by default). `Root` is reserved and rejected. WASM plugins cannot emit `telemetry`. Pushes that request analysis count against the job's artifact budget. Once the budget is spent, `push_artifact` returns `SdkError::ArtifactLimit { limit }` and sends nothing.
 
 | `Context` method | Description |
 |------------------|-------------|
-| `shared_put(key, value: serde_json::Value)` | Merge `{key: value}` into the task-wide shared data. Arrays are unioned with the existing value; other values overwrite it. |
+| `shared_put(key, value: serde_json::Value)` | Merge `{key: value}` into the task-wide shared data. Arrays are unioned with the existing value. Other values overwrite it. |
 | `drop_artifact()` | Skip the current artifact's remaining stages. |
 
 | `TaskInfo` method | Return type | Description |
@@ -90,16 +90,16 @@ Push a diagnostic log of the job, such as a status JSON or a tool's log file, wi
 | `shared()` | `serde_json::Map<String, Value>` | Task-wide shared data written by earlier plugins. |
 | `indicators()` | `Vec<Indicator>` | Indicators from earlier reports on this artifact and its ancestors. Only sent to plugins with `uses_indicators = true`. |
 | `params()` | `serde_json::Map<String, Value>` | Resolved `[parameters]`: manifest defaults overlaid with submission overrides. |
-| `parse_params::<T>()` | `Result<T>` | The resolved `[parameters]` decoded into `T`; `{}` when the daemon sent none. Fails on invalid JSON or a value that does not fit `T`. |
+| `parse_params::<T>()` | `Result<T>` | The resolved `[parameters]` decoded into `T`. `{}` is used when the daemon sent none. Fails on invalid JSON or a value that does not fit `T`. |
 | `report_index()` | `Result<Vec<ReportEntry>>` | Final-stage plugins only: every report of the task except those of other final-stage jobs, ordered by artifact then plugin. Each entry has the report's `id`, `plugin`, `display_name`, `version`, `artifact` (`sha256`, `kind`, `name`, `depth`), `stage`, `classification`, `score`, `labels` and `summary`. |
 | `report(id)` | `Result<Report>` | Final-stage plugins only: the full report `id` from `report_index()`. |
-| `report_json(id)` | `Result<String>` | As `report(id)`, but the stored JSON text, keeping fields this SDK does not know. |
+| `report_json(id)` | `Result<String>` | As `report(id)`, but returns the stored JSON text, which keeps fields this SDK does not know. |
 
 Each accessor except `parse_params`, `report_index` and `report` returns its default (`None`, `false`, or empty) when the daemon did not send the value. `report_index` and `report` fail with `SdkError::InvalidContext` outside a [final-stage](/reference/orchestration/jobs#stages) job.
 
 ## Detonation events and jobs
 
-`#[malbox::handlers]` on the plugin's `impl` block is the only plugin macro. `plugin.toml`'s `[plugin] type` decides the plugin kind and needs the matching SDK cargo feature (`host` or `guest`) enabled; the plugin type must implement `Default`. Mark methods with:
+`#[malbox::handlers]` on the plugin's `impl` block is the only plugin macro. In `plugin.toml`, `[plugin] type` decides the plugin kind and needs the matching SDK cargo feature (`host` or `guest`) enabled. The plugin's Rust type must implement `Default`. Mark methods with:
 
 | Marker | Signature | Kind |
 |--------|-----------|------|
@@ -109,16 +109,27 @@ Each accessor except `parse_params`, `report_index` and `report` returns its def
 | `on_event(Variant)` | `(&self)`, `(&self, ctx: &Context)`, or `(&self, ctx: &Context, payload)` | both |
 | `analyze_artifact` | `(&self, ctx: &Context)` | host |
 | `run_detonation` | `(&self, ctx: &Context, detonation: &Detonation<'_>)` | host |
-| `create_process` | host: `(&self, ctx: &Context, spec: &LaunchSpec) -> Result<LaunchOutcome>`; guest: `(&self, ctx: &Context, launch: &PreparedLaunch) -> Result<LaunchOutcome>` | both |
-| `resume_process` | `(&self, ctx: &Context, pid: u32)` | both; requires `create_process`, and a host `create_process` requires it |
+| `create_process` | Host: `(&self, ctx: &Context, spec: &LaunchSpec) -> Result<LaunchOutcome>`. Guest: `(&self, ctx: &Context, launch: &PreparedLaunch) -> Result<LaunchOutcome>` | both |
+| `resume_process` | `(&self, ctx: &Context, pid: u32)` | both. Requires `create_process`, and a host `create_process` requires it |
 
-Handlers other than `health_check` and `create_process` may return nothing or `Result<()>`; an error is propagated. Markers take no arguments, are each allowed once, and may be written with any path (`#[malbox::on_stop]`, `#[on_stop]`, `#[malbox_plugin_sdk::on_stop]`). A guest `create_process` without `resume_process` uses the built-in resume.
+Handlers other than `health_check` and `create_process` may return nothing or `Result<()>`. An error is propagated. Markers take no arguments, are each allowed once, and may be written with any path (`#[malbox::on_stop]`, `#[on_stop]`, `#[malbox_plugin_sdk::on_stop]`). A guest `create_process` without `resume_process` uses the built-in resume.
 
-`on_event` variants and their payloads are `TaskCreated`, `TaskStarting`, `TaskCompleted`, `TaskFailed`, `TaskCanceled` (task id, `i32`), `PluginStarted`, `PluginStopped` (plugin id, `i32`), `ConfigReloaded`, `DetonationStarted` (no payload), `SampleCreated` (`&SampleProcess`), `ProcessExited` (`&ProcessExit`), `Reboot` (`RebootPhase`), `DetonationStopped` (`&DetonationStop`) and `Custom` (`&CustomEvent`). Variants without a payload accept only the first two signatures. `Custom` accepts `kind = "..."` and `source = "..."` filters, e.g. `#[malbox::on_event(Custom, kind = "window.opened")]`; the handler runs only when both given filters match. Several handlers may share a variant; they run in source order.
+`on_event` has these variants and payloads:
+
+- `TaskCreated`, `TaskStarting`, `TaskCompleted`, `TaskFailed`, `TaskCanceled`: task id, `i32`
+- `PluginStarted`, `PluginStopped`: plugin id, `i32`
+- `ConfigReloaded`, `DetonationStarted`: no payload
+- `SampleCreated`: `&SampleProcess`
+- `ProcessExited`: `&ProcessExit`
+- `Reboot`: `RebootPhase`
+- `DetonationStopped`: `&DetonationStop`
+- `Custom`: `&CustomEvent`
+
+Variants without a payload accept only the first two signatures. `Custom` accepts `kind = "..."` and `source = "..."` filters, e.g. `#[malbox::on_event(Custom, kind = "window.opened")]`. The handler runs only when both given filters match. Several handlers may share a variant. They run in source order.
 
 `on_start` and `on_stop` run when the plugin process starts and stops. Per-detonation setup belongs in `DetonationStarted`, and flushing in `DetonationStopped`. The SDK reports the plugin ready when the `DetonationStarted` handler returns, and acknowledges sample creation when the `SampleCreated` handler returns.
 
-`ctx.emit(kind, data)` publishes a custom event into the current detonation. The JSON-encoded `data` plus `kind` may take at most `malbox_plugin_transport::MAX_SESSION_EVENT_BYTES` (65536) bytes; a larger event fails with `SdkError::SessionEventTooLarge`. Outside a detonation, including a host plugin's `analyze_artifact`, it fails with `SdkError::InvalidContext`. `ctx.note(text)` adds to the detonation timeline; it is available to host plugins only.
+`ctx.emit(kind, data)` publishes a custom event into the current detonation. The JSON-encoded `data` plus `kind` may take at most `malbox_plugin_transport::MAX_SESSION_EVENT_BYTES` (65536) bytes. A larger event fails with `SdkError::SessionEventTooLarge`. Outside a detonation, including a host plugin's `analyze_artifact`, the call fails with `SdkError::InvalidContext`. `ctx.note(text)` adds to the detonation timeline. It is available to host plugins only.
 
 Running a host plugin with `--describe` prints its jobs as `{"jobs":[...]}` and exits. See [Detonation session API](/reference/orchestration/sessions) for the `Detonation` API, events, errors, and unit testing with `Detonation::from_fn`.
 
@@ -132,7 +143,7 @@ Complete API reference for the Malbox C++20 Plugin SDK. For a step-by-step walkt
 
 <Tabs>
   <Tab title="Host">
-    Every host plugin subclasses `malbox::HostPlugin`. To analyse artifacts, also derive from `malbox::AnalyzeArtifact`; a plugin without it is not planned as an analyser. All `HostPlugin` methods have default no-op implementations.
+    Every host plugin subclasses `malbox::HostPlugin`. To analyse artifacts, also derive from `malbox::AnalyzeArtifact`. A plugin without it is not planned as an analyser. All `HostPlugin` methods have default no-op implementations.
 
     ```cpp
     #include <malbox/plugin.hpp>
@@ -191,7 +202,7 @@ Complete API reference for the Malbox C++20 Plugin SDK. For a step-by-step walkt
     C++ host plugins cannot run the detonation or create the sample process.
   </Tab>
   <Tab title="Guest">
-    Guest plugins run inside a sandbox VM and communicate via gRPC. Subclass `malbox::GuestPlugin`; to create the sample process, also derive from `malbox::CreateProcess`.
+    Guest plugins run inside a sandbox VM and communicate via gRPC. Subclass `malbox::GuestPlugin`. To create the sample process, also derive from `malbox::CreateProcess`.
 
     ```cpp
     #include <malbox/plugin.hpp>
@@ -269,7 +280,7 @@ ResultSink results() const;
 
 ### `progress()`
 
-Reports task progress to the runtime. The web UI shows it live as a percentage on the file in the sample page's **Artifacts** tab, and it is streamed to [`GET /v1/events`](/reference/api/events/stream-events). Updates are limited to four per second per job; the latest one is still shown, and `1.0` is always delivered immediately.
+Reports task progress to the runtime. The web UI shows it live as a percentage on the file in the sample page's **Artifacts** tab. The progress is also streamed to [`GET /v1/events`](/reference/api/events/stream-events). Updates are limited to four per second per job. The latest one is still shown, and `1.0` is always delivered immediately.
 
 ```cpp
 void progress(double pct, const char* message) const;
@@ -292,7 +303,7 @@ void warn(const char* message) const;
 
 ### `emit()`
 
-Publishes a custom event into the current detonation. Every plugin in it receives the event. `data_json` must be valid JSON; `nullptr` means JSON `null`.
+Publishes a custom event into the current detonation. Every plugin in it receives the event. `data_json` must be valid JSON. `nullptr` means JSON `null`.
 
 ```cpp
 void emit(const char* kind, const char* data_json = nullptr) const;
@@ -317,7 +328,7 @@ void mark_collected(const std::filesystem::path& path) const;
 
 ### `shared_put()`
 
-Merges `{key: value}` into the task-wide shared data. `json_value` must be a valid JSON document. Arrays are unioned with the existing value; other values overwrite it.
+Merges `{key: value}` into the task-wide shared data. `json_value` must be a valid JSON document. Arrays are unioned with the existing value. Other values overwrite it.
 
 ```cpp
 void shared_put(std::string_view key, std::string_view json_value) const;
@@ -378,7 +389,7 @@ nlohmann::json params() const;
 #endif
 ```
 
-The plugin's resolved `[parameters]` as a JSON object, `{}` when the daemon sent none. With `MALBOX_HAS_NLOHMANN_JSON` defined and `nlohmann/json.hpp` on the include path, `params()` returns them parsed.
+The plugin's resolved `[parameters]` as a JSON object, or `{}` when the daemon sent none. With `MALBOX_HAS_NLOHMANN_JSON` defined and `nlohmann/json.hpp` on the include path, `params()` returns them parsed.
 
 ### `report_index_json()` and `report_json()`
 
@@ -391,7 +402,7 @@ nlohmann::json report(int32_t id) const;
 #endif
 ```
 
-Final-stage plugins only. `report_index_json()` returns a JSON array with one entry per report of the task, except those of other final-stage jobs; `report_json(id)` returns the full report with that entry's `id`. Both throw `malbox::Error` outside a [final-stage](/reference/orchestration/jobs#stages) job.
+Final-stage plugins only. `report_index_json()` returns a JSON array with one entry per report of the task, except those of other final-stage jobs. `report_json(id)` returns the full report with that entry's `id`. Both throw `malbox::Error` outside a [final-stage](/reference/orchestration/jobs#stages) job.
 
 ## ResultSink
 
@@ -494,7 +505,7 @@ enum class IndicatorKind {
 };
 ```
 
-`IndicatorKind` covers the typed [indicator kinds](/reference/plugins/results#indicator-kinds); `Indicator(kind, value)` throws `std::invalid_argument` for a value outside the enum. For a plugin-specific kind use `Indicator::custom(name, value)`, which produces `custom.<name>` and throws `std::invalid_argument` if `name` is invalid.
+`IndicatorKind` covers the typed [indicator kinds](/reference/plugins/results#indicator-kinds). `Indicator(kind, value)` throws `std::invalid_argument` for a value outside the enum. For a plugin-specific kind, use `Indicator::custom(name, value)`, which produces `custom.<name>` and throws `std::invalid_argument` if `name` is invalid.
 
 ```cpp
 struct Verdict {
@@ -703,7 +714,7 @@ struct PluginMeta {
     | Value | Description |
     |-------|-------------|
     | `PluginState::Persistent` | Stays running between tasks |
-    | `PluginState::Ephemeral` | Spawned per task, torn down after |
+    | `PluginState::Ephemeral` | Spawned per task, stopped after |
     | `PluginState::Scoped` | Lives for a batch of related tasks |
   </Tab>
   <Tab title="ExecutionContext">
@@ -730,7 +741,7 @@ struct HealthStatus {
 
 ## RuntimeConfig
 
-Runtime configuration baked into the plugin binary at build time. Used by guest plugins. The listen port, the directories and the TLS credentials are not part of it: provisioning writes them into the binary from the machine's [guest profile](/reference/guest-plugins/guest-profiles).
+Runtime configuration embedded in the plugin binary at build time. Used by guest plugins. The listen port, the directories and the TLS credentials are not part of it: provisioning writes them into the binary from the machine's [guest profile](/reference/guest-plugins/guest-profiles).
 
 ```cpp
 struct RuntimeConfig {
@@ -787,7 +798,7 @@ malbox::test_run_plugin(
 
 All functions block until the runtime shuts down. They throw `malbox::Error` on failure.
 
-The guest runtime serves gRPC over mutual TLS only, with the listen address, directories and credentials that provisioning wrote into the binary (see [Guest plugin authentication](/machines/provisioning#guest-plugin-authentication)). It accepts only clients whose certificate the CA issued. A binary that was not provisioned exits with code 2 from `run_guest_plugin` without serving anything. The C++ plugin ABI is version 11; rebuild C++ plugins against the current SDK headers.
+The guest runtime serves gRPC over mutual TLS only. It uses the listen address, directories and credentials that provisioning wrote into the binary (see [Guest plugin authentication](/machines/provisioning#guest-plugin-authentication)). It accepts only clients whose certificate the CA issued. A binary that was not provisioned exits with code 2 from `run_guest_plugin` without serving anything. The C++ plugin ABI is version 11. Rebuild C++ plugins against the current SDK headers.
 
 ## Logging
 
@@ -813,7 +824,7 @@ MALBOX_LOG_ERROR("message");
 
 For quiet C++ builds, use the SDK distribution produced by `cargo xtask dist-cpp-sdk --quiet`, with `--target linux` or `--target windows` as needed. The output is `dist-linux-quiet/` or `dist-windows-quiet/`.
 
-Its library enables the Rust SDK's `quiet` feature, and its CMake target defines `MALBOX_QUIET` for your plugin. That definition removes `MALBOX_LOG_*` calls and their source paths from the binary. Point a [build preset's `sdk_dir`](/reference/guest-plugins/build-presets#cmake) at this distribution, and declare `[plugin] api` in the manifest because the quiet binary has no embedded API record.
+Its library enables the Rust SDK's `quiet` feature, and its CMake target defines `MALBOX_QUIET` for your plugin. That definition removes `MALBOX_LOG_*` calls and their source paths from the binary. Point a [build preset's `sdk_dir`](/reference/guest-plugins/build-presets#cmake) at this distribution. Also declare `[plugin] api` in the manifest, because the quiet binary has no embedded API record.
 
 ## Error handling
 
@@ -849,7 +860,7 @@ public:
 
 ## Thread safety
 
-When using `ExecutionContext::Parallel`, multiple `analyze_artifact` calls may execute concurrently. Protect shared mutable state with `std::mutex` or similar. The runtime guarantees that only one callback is active at a time unless you choose `ExecutionContext::Parallel`.
+When you use `ExecutionContext::Parallel`, multiple `analyze_artifact` calls may execute concurrently. Protect shared mutable state with `std::mutex` or similar. The runtime guarantees that only one callback is active at a time unless you choose `ExecutionContext::Parallel`.
 
 ## Headers
 
@@ -875,7 +886,7 @@ Complete API reference for the Malbox Python Plugin SDK. For a step-by-step walk
 
 ## Plugin base class
 
-Every host plugin subclasses `malbox_plugin_sdk.HostPlugin` and overrides the methods of the jobs it does. A job counts as implemented when its method is overridden; the base class versions raise `NotImplementedError`. The other methods have default no-op implementations. Handlers can be `def` (synchronous) or `async def` (asynchronous) - the runtime detects coroutines automatically.
+Every host plugin subclasses `malbox_plugin_sdk.HostPlugin` and overrides the methods of the jobs it does. A job counts as implemented when its method is overridden. The base class versions raise `NotImplementedError`. The other methods have default no-op implementations. Handlers can be `def` (synchronous) or `async def` (asynchronous). The runtime detects coroutines automatically.
 
 ```python
 import malbox_plugin_sdk as malbox
@@ -903,7 +914,7 @@ def analyze_artifact(self, ctx: Context) -> None
 
 #### `run_detonation`
 
-Runs the whole detonation when the plugin is listed in its `plugins`; returning ends it. See [Detonation session API](/reference/orchestration/sessions) for the `Detonation` API and examples.
+Runs the whole detonation when the plugin is listed in its `plugins`. The detonation ends when the method returns. See [Detonation session API](/reference/orchestration/sessions) for the `Detonation` API and examples.
 
 ```python
 def run_detonation(self, ctx: Context, detonation: Detonation) -> None
@@ -915,7 +926,7 @@ def run_detonation(self, ctx: Context, detonation: Detonation) -> None
 
 #### `create_process` and `resume_process`
 
-Create the sample process in the guest from outside it, and resume it when it was created suspended. Override both: overriding `create_process` alone makes `malbox.run` raise `TypeError`, so the plugin fails to load. `spec` is a dict with `argv`, `cwd`, `env`, `suspended` and `sample`.
+Create the sample process in the guest from outside the guest, and resume the process when it was created suspended. Override both methods. If you override `create_process` alone, `malbox.run` raises `TypeError`, so the plugin fails to load. `spec` is a dict with `argv`, `cwd`, `env`, `suspended` and `sample`.
 
 ```python
 def create_process(self, ctx: Context, spec: dict) -> LaunchOutcome
@@ -948,7 +959,7 @@ def health_check(self) -> HealthStatus
 
 #### `on_event`
 
-Receives system events and, when the plugin is listed in a detonation's `plugins`, detonation events. The sample is not launched before the `DetonationStarted` call has returned, nor resumed before the `SampleCreated` one has.
+Receives system events and, when the plugin is listed in a detonation's `plugins`, detonation events. The sample is not launched before the `DetonationStarted` call has returned. It is not resumed before the `SampleCreated` call has returned.
 
 ```python
 def on_event(self, ctx: Context, event: Event) -> None
@@ -1016,7 +1027,7 @@ Obtained via `ctx.results()`.
 | `push_file(name, path)` | Push a file reference |
 | `push_all(results: list)` | Push a batch of results |
 | `push_log(result: PluginResult)` | Push a [job log](/reference/plugins/results#job-logs) |
-| `push_artifact(name, data=None, path=None, relation="extracted", analyze=None, allow_dynamic_recursion=False)` | Push a child artifact. Pass exactly one of `data` or `path`, or `ValueError` is raised. Raises `ArtifactLimitError` (a `RuntimeError`) once the job's artifact budget is spent. |
+| `push_artifact(name, data=None, path=None, relation="extracted", analyze=None, allow_dynamic_recursion=False)` | Push a child artifact. Pass exactly one of `data` or `path`. Otherwise, `ValueError` is raised. Raises `ArtifactLimitError` (a `RuntimeError`) once the job's artifact budget is spent. |
 
 ## PluginResult
 
@@ -1095,9 +1106,9 @@ report = malbox.ReportBuilder(plugin_id: str, plugin_version: str)
 | `ttp(ttp: Ttp)` | Add a MITRE ATT&CK technique |
 | `artifact(art: ArtifactRef)` | Reference a sibling result |
 | `source(src: ReportSource)` | Add a bundled tool as a [source](/reference/plugins/results#sources) |
-| `view(view: ReportView)` | Add a tab of the plugin's own to the report page; see [Views](/reference/plugins/results#views) |
-| `gap(gap: Gap)` | Declare something the analysis is missing; see [Gaps](/reference/plugins/results#gaps) |
-| `section(id, title, blocks: list[Block], source?, collapsed?, view?, topic?, children?)` | Add a presentation section; `source` names a `ReportSource` id, `collapsed=True` starts it collapsed, `view` names a `ReportView` id, `topic` names a [topic](/reference/plugins/results#topics), `children` is a list of nested `Section`s |
+| `view(view: ReportView)` | Add a tab of the plugin's own to the report page. See [Views](/reference/plugins/results#views) |
+| `gap(gap: Gap)` | Declare something the analysis is missing. See [Gaps](/reference/plugins/results#gaps) |
+| `section(id, title, blocks: list[Block], source?, collapsed?, view?, topic?, children?)` | Add a presentation section. `source` names a `ReportSource` id. `collapsed=True` starts the section collapsed. `view` names a `ReportView` id. `topic` names a [topic](/reference/plugins/results#topics). `children` is a list of nested `Section`s |
 | `raw(value: Any)` | Attach raw JSON data |
 | `build() -> PluginResult` | Finalize and return as a pushable result |
 
@@ -1114,7 +1125,7 @@ malbox.Confidence.Low / .Medium / .High
 malbox.Indicator(kind: str, value: str, context: str | None = None, first_seen: str | None = None)
 ```
 
-`kind` must be a typed dotted kind (`hash.sha256`, `network.ipv4`, `network.domain`, ...) or `custom.<name>`; any other string raises `ValueError`.
+`kind` must be a typed dotted kind (`hash.sha256`, `network.ipv4`, `network.domain`, ...) or `custom.<name>`. Any other string raises `ValueError`.
 
 ### Ttp
 
@@ -1145,7 +1156,7 @@ malbox.ArtifactRef(result_name: str, kind: str, description: str | None = None)
 | `Block.download(artifact, label)` | Download link for artifact |
 | `Block.iocs(items: list[Indicator])` | IOC display |
 | `Block.ttps(items: list[Ttp])` | TTP display |
-| `Block.tree(nodes: list[TreeNode], style?)` | Tree view; `style` is `"process"` (default) or `"plain"` |
+| `Block.tree(nodes: list[TreeNode], style?)` | Tree view. `style` is `"process"` (default) or `"plain"` |
 | `Block.timeline(events: list[TimelineEvent])` | Timeline |
 | `Block.graph(nodes, edges)` | Graph visualization |
 
@@ -1171,7 +1182,7 @@ malbox.Section(id: str, title: str, blocks: list[Block], collapsed: bool = False
 
 ## Error handling
 
-Raise `malbox.TaskError(code, message)` in a handler to fail the task. `code` is one of `plugin_error`, `configuration`, `invalid_input`, `unsupported_input`, `tool_failed`, `tool_timeout`, `resource_limit` or `unavailable`; see [error codes](/reference/orchestration/jobs#error-codes). Any other string raises `ValueError`. Any other exception fails the task with `plugin_error`.
+Raise `malbox.TaskError(code, message)` in a handler to fail the task. `code` is one of `plugin_error`, `configuration`, `invalid_input`, `unsupported_input`, `tool_failed`, `tool_timeout`, `resource_limit` or `unavailable`. Any other string raises `ValueError`. See [error codes](/reference/orchestration/jobs#error-codes). Any other exception fails the task with `plugin_error`.
 
 ## Logging
 
@@ -1195,6 +1206,6 @@ malbox.run(
 
 ## Thread safety
 
-When using `execution = "parallel"` in `plugin.toml`, multiple `analyze_artifact` calls may execute concurrently. Protect shared mutable state with `threading.Lock` or similar. The runtime releases the GIL during IPC operations, so Python code in handlers runs without contention from the event loop.
+When you use `execution = "parallel"` in `plugin.toml`, multiple `analyze_artifact` calls may execute concurrently. Protect shared mutable state with `threading.Lock` or similar. The runtime releases the GIL during IPC operations, so Python code in handlers runs without contention from the event loop.
 
 </View>

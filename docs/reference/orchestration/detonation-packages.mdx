@@ -8,10 +8,10 @@ icon: "package"
 tag: "NEW"
 ---
 
-A detonation package defines a command to run in the guest, optional preparation, and rules for responding to events. Use one to change how a file type is opened or executed without writing a host plugin. The [process creator](/reference/orchestration/detonators) remains responsible for creating the process; see [Detonation lifecycle](/orchestration/detonation) for the full sequence.
+A detonation package defines a command to run in the guest, optional preparation, and rules for responding to events. Use one to change how a file type is opened or executed without writing a host plugin. The [process creator](/reference/orchestration/detonators) remains responsible for creating the process. See [Detonation lifecycle](/orchestration/detonation) for the full sequence.
 
 ## Stock packages
-The stock packages map artifact types to commands for each guest platform. A package defines what runs, not how the process is created; that is the [process creator's](/reference/orchestration/detonators) responsibility.
+The stock packages map artifact types to commands for each guest platform. A package defines what runs, not how the process is created. That is the [process creator's](/reference/orchestration/detonators) responsibility.
 
 The table shows the default mapping. An explicit package choice takes precedence, and custom packages can add or replace mappings. See [package selection](/reference/orchestration/detonation-packages#how-a-package-is-chosen) for priority and tie-breaking rules. `<file>` below means the sample's placed path in the guest.
 
@@ -30,7 +30,7 @@ The table shows the default mapping. An explicit package choice takes precedence
 | Linux | `python` | `python3 <file>` | `code/python` |
 | Linux | `open` | `xdg-open <file>` | Everything else |
 
-To call another DLL export, set `params.detonation.package_params` to `{"function": "Run"}`. Use `params.detonation.package` to select a package explicitly. These overrides apply to the submitted sample and any artifact whose [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) says `detonate = "submission"` ([picked archive members](/reference/orchestration/detonation#picking-archive-members)); other descendants use their own type-based selection. See [Submission parameters](/reference/orchestration/submission-parameters).
+To call another DLL export, set `params.detonation.package_params` to `{"function": "Run"}`. Use `params.detonation.package` to select a package explicitly. These overrides apply to the submitted sample and any artifact whose [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) says `detonate = "submission"` ([picked archive members](/reference/orchestration/detonation#picking-archive-members)). Other descendants use their own type-based selection. See [Submission parameters](/reference/orchestration/submission-parameters).
 
 ## Package files
 
@@ -43,15 +43,15 @@ To add a package, place a TOML file under the appropriate platform directory in 
 
 The file name, without `.toml`, becomes the package name and may contain only lowercase letters, digits, `-`, and `_`. A package belongs to its platform directory, so Windows and Linux packages can share a name.
 
-Malbox loads these files alongside its [stock packages](/reference/orchestration/detonation-packages#stock-packages). A file with the same name and platform replaces the stock version. Files are loaded at daemon startup and plugin reload; invalid packages prevent startup. See [Validation](#validation) for the checks.
+Malbox loads these files alongside its [stock packages](/reference/orchestration/detonation-packages#stock-packages). A file with the same name and platform replaces the stock version. Files are loaded at daemon startup and plugin reload. Invalid packages prevent startup. See [Validation](#validation) for the checks.
 
 ## How a package is chosen
 
 Package selection uses the leased machine's platform, then follows this order:
 
-1. **Explicit choice:** use `params.detonation.package` when the submission names one. If it is unavailable on that platform, fail launch with `unknown package <name> for <platform>`.
-2. **Type match:** consider packages whose `accepts` expression matches the artifact type. Choose the highest `priority`; break ties in favor of your package over a stock package, then by name in ascending order.
-3. **Fallback:** use `open` if no package accepts the type.
+1. **Explicit choice:** Malbox uses `params.detonation.package` when the submission names one. If that package is unavailable on that platform, launch fails with `unknown package <name> for <platform>`.
+2. **Type match:** Malbox considers packages whose `accepts` expression matches the artifact type and chooses the highest `priority`. It breaks ties in favor of your package over a stock package, then by name in ascending order.
+3. **Fallback:** Malbox uses `open` if no package accepts the type.
 
 An explicit choice does not need to match `accepts`. A package without `accepts` can only be chosen explicitly.
 
@@ -61,7 +61,7 @@ An unknown package, invalid parameter value, or template rendering error prevent
 
 ## Fields
 
-These are the package's top-level fields. `[launch]` is required; preparation, parameters, and event rules are optional.
+These are the package's top-level fields. `[launch]` is required. Preparation, parameters, and event rules are optional.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -69,12 +69,12 @@ These are the package's top-level fields. `[launch]` is required; preparation, p
 | `priority` | `integer` | `0` | Selection priority among packages that accept the same type. Higher values win. |
 | `plugins` | `string[]` | `[]` | Plugins added to the detonation's [`plugins`](/reference/orchestration/settings#detonation-profiles): host plugins, a helper guest plugin, `malbox.agent`, or `malbox.exec`. |
 | `requires` | `string[]` | `[]` | Explicit [process creator capabilities](#process-creator-capabilities) required in addition to those inferred from rules. |
-| `[parameters.<name>]` | table | - | Declaration of a submission-settable [parameter](#parameters). |
+| `[parameters.<name>]` | table | - | Declares a [parameter](#parameters) that a submission can set. |
 | `prepare` | actions | `[]` | [Actions](#prepare-steps) performed in order before launch. |
 | `[launch]` | table | Required | Program, arguments, working directory, and environment. |
 | `[[on]]` | rules | `[]` | Event [rules](#rules) for detonations Malbox runs. |
 
-Unknown fields are rejected. The package's `plugins` are added to those of the profile or submission. The checks for conflicting runners and creators apply to the combined list.
+Unknown fields are rejected. The package's `plugins` are added to those of the profile or submission. The checks for conflicting process creators and for conflicting plugins that run the detonation apply to the combined list.
 
 ### `[launch]`
 
@@ -103,7 +103,7 @@ Program lookup starts with `argv[0]`:
 - A name containing a path separator is resolved relative to the working directory.
 - A bare program name is searched on `PATH`. On Windows, lookup also tries the `.exe` suffix, then the system and Windows directories.
 
-The program is started directly, without a shell. On Windows, a batch file cannot be `argv[0]`; invoke it through `cmd.exe /c`, as the stock `batch` package does. On Linux, Malbox first makes the sample executable.
+The program is started directly, without a shell. On Windows, a batch file cannot be `argv[0]`. Invoke it through `cmd.exe /c`, as the stock `batch` package does. On Linux, Malbox first makes the sample executable.
 
 `malbox.exec` uses a shell when the first argument is the sample itself: `cmd.exe /c <sample> <args>` on Windows, or `sh -c 'chmod +x ./<sample> && exec ./<sample> "$@"'` on Linux. Other command arrays run as given.
 
@@ -116,13 +116,13 @@ Use templates in `[launch]` strings (`argv`, `cwd`, and `env` values) and action
 | `{sample}` | Path to the placed file. With the default placement, it is relative to the launch working directory in `[launch]`, or to the guest plugins' sample directory in actions. For example, `cwd = "work"` gives `../install.sh` on Linux (`..\install.sh` on Windows). When the [guest profile](/reference/guest-plugins/guest-profiles#detonation-names) places the sample outside the agent's sample directory, the path is absolute everywhere. |
 | `{sample_name}` | The placed file name, including any rename made by the guest profile's [`[sample] name`](/reference/guest-plugins/guest-profiles#sample). |
 | `{<name>}` | The submission's value for parameter `<name>`, or its default. Booleans and integers become text. |
-| `{event.<field>}` | A top-level field from the triggering event, available only in rule-action `exec` arguments. Strings are unchanged; numbers and booleans become text. |
+| `{event.<field>}` | A top-level field from the triggering event, available only in rule-action `exec` arguments. Strings are unchanged. Numbers and booleans become text. |
 
-A `list` parameter expands into separate arguments. It must occupy a complete `argv` or `exec` element, such as `"{jvm_args}"`; an empty list adds no arguments. Lists cannot appear inside longer strings, in `cwd`, or in `env`.
+A `list` parameter expands into separate arguments. It must occupy a complete `argv` or `exec` element, such as `"{jvm_args}"`. An empty list adds no arguments. Lists cannot appear inside longer strings, in `cwd`, or in `env`.
 
 Write `{{` and `}}` for literal braces. A `note` is literal text, not a template.
 
-Templates are checked at package load using parameter defaults. Malformed templates and unknown variables are rejected. Event-field names are accepted at load time because the event is not yet available. At runtime, a missing event field, object, array, or `null` fails that action. The failure appears in the timeline, and the rule continues with its remaining actions.
+Templates are checked at package load using parameter defaults. Malformed templates and unknown variables are rejected. Event-field names are accepted at load time because the event is not yet available. At runtime, the action fails if the event field is missing, or if it is an object, an array, or `null`. The failure appears in the timeline, and the rule continues with its remaining actions.
 
 ## Parameters
 
@@ -146,19 +146,19 @@ Set values through `params.detonation.package_params`. Validation depends on whe
 
 ## Prepare steps
 
-Use `prepare` for ordered [actions](#actions) that must finish before the sample starts. Commands run in the guest plugins' sample directory, the guest profile's `sample_dir`, not in `[launch] cwd`.
+Use `prepare` for ordered [actions](#actions) that must finish before the sample starts. Commands run in the guest plugins' sample directory (the guest profile's `sample_dir`), not in `[launch] cwd`.
 
 An `exec` step must exit with code 0 within `timeout_secs`. Failure prevents launch, and the detonation lifecycle report identifies the step, exit code, and standard error. Preparation cannot contain `stop` or `reboot`.
 
 <Note>
-If the guest profile's [`[sample] dir`](/reference/guest-plugins/guest-profiles#sample) relocates the sample, prepare commands still run in `sample_dir`. Use `{sample}` to refer to the relocated file; it expands to an absolute path.
+If the guest profile's [`[sample] dir`](/reference/guest-plugins/guest-profiles#sample) relocates the sample, prepare commands still run in `sample_dir`. Use `{sample}` to refer to the relocated file. It expands to an absolute path.
 </Note>
 
 The guest plugins' observation window is extended by the sum of the steps' `timeout_secs` and `sleep_secs`, so preparation does not consume that window.
 
-With a plugin that [runs the detonation](/reference/orchestration/sessions), preparation runs once per detonation when it calls `run_package`, or `launch` without supplying a command. A plugin-supplied command skips it.
+If a plugin [runs the detonation](/reference/orchestration/sessions), preparation runs once per detonation when the plugin calls `run_package`, or `launch` without supplying a command. A plugin-supplied command skips preparation.
 
-Choose either an inline array or an array of tables for `prepare`; do not combine the forms in one file. These packages are equivalent:
+Choose either an inline array or an array of tables for `prepare`. Do not combine the forms in one file. These packages are equivalent:
 
 <CodeGroup>
 
@@ -199,7 +199,7 @@ Each action table must contain exactly one of `exec`, `sleep_secs`, or `note`. O
 
 ## Rules
 
-A `[[on]]` rule selects an event and runs actions when it matches. Rules are active only when no plugin runs the detonation, or when that plugin calls `run_package`; otherwise it handles events itself.
+A `[[on]]` rule selects an event and runs actions when it matches. Rules are active only when no plugin runs the detonation, or when the plugin that runs it calls `run_package`. Otherwise, that plugin handles events itself.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -209,7 +209,7 @@ A `[[on]]` rule selects an event and runs actions when it matches. Rules are act
 | `once` | `bool` | `true` | Disable the rule after its first match. |
 | `do` | actions | Required | Ordered [actions](#actions) to perform. |
 
-`where` patterns are case-insensitive, and `*` matches path separators (`/` and `\`) as well as other characters. Strings are matched directly; numbers and booleans are converted to text. Missing fields, objects, and arrays never match.
+`where` patterns are case-insensitive, and `*` matches path separators (`/` and `\`) as well as other characters. Strings are matched directly. Numbers and booleans are converted to text. Missing fields, objects, and arrays never match.
 
 If several rules match one event, they run in file order. A failed `exec` is recorded in the timeline but does not prevent the rule's remaining actions from running. This differs from a prepare failure, which prevents launch.
 
@@ -258,7 +258,7 @@ The selected process creator must satisfy every requirement. Checks happen at th
 | When | Result of an incompatible process creator |
 |------|-----------------------------------|
 | Startup or plugin reload | Reject a package whose own `plugins` conflict or choose a creator lacking a required capability. An incompatible profile produces a warning instead, since a submission can override its plugins. |
-| Submission | Reject an explicitly named package with HTTP 422 if every possible detonation lacks a required capability. The error belongs to `params.detonation.plugins` when the submission sets plugins, otherwise `params.detonation.package`. |
+| Submission | Reject an explicitly named package with HTTP 422 if every possible detonation lacks a required capability. The error belongs to `params.detonation.plugins` when the submission sets plugins. Otherwise, it belongs to `params.detonation.package`. |
 | Detonation | Do not launch the sample. Record the missing capability and its reason in the detonation lifecycle report. |
 
 For example, submission validation can return `{"params.detonation.package": ["process creator malbox.exec does not provide exit, which detonation package watch needs (rule 0 reacts to process.exit)"]}`. Runtime validation reports the same reason.
@@ -337,7 +337,7 @@ This rule requires the process creator's `exit` capability. The default, `malbox
 
 ### Prepare the guest before the launch
 
-With Word installed in the guest, you can enable macros before opening a document. Adjust the registry and executable paths to match the Office installation. This package replaces the `open` fallback for `document/office/word`; its priority of `10` wins over matching packages with lower priority:
+With Word installed in the guest, you can enable macros before opening a document. Adjust the registry and executable paths to match the Office installation. This package replaces the `open` fallback for `document/office/word`. Its priority of `10` wins over matching packages with lower priority:
 
 ```toml windows/word-macros.toml
 # Opens Word documents with every macro enabled. Adjust the Office
@@ -380,7 +380,7 @@ Because this package has no `accepts`, select it explicitly with `{"detonation":
 
 Adding `"package_params": {"mode": "--gui"}` changes the command to `sh ../install.sh --gui`. Adding `"env": {"LANG": "C"}` sets `LANG=C` alongside the package's environment. Submission `args` are ignored because `append_args = false`.
 
-This prepare step assumes the guest profile places the sample in the guest plugins' sample directory. If [`[sample] dir`](/reference/guest-plugins/guest-profiles#sample) relocates it, `{sample}` becomes absolute and launch `cwd` remains relative to the relocated directory, but `mkdir` still runs in the guest plugins' sample directory. Adapt the preparation before using this package with such a guest profile.
+This prepare step assumes the guest profile places the sample in the guest plugins' sample directory. If [`[sample] dir`](/reference/guest-plugins/guest-profiles#sample) relocates it, `{sample}` becomes absolute and launch `cwd` remains relative to the relocated directory. However, `mkdir` still runs in the guest plugins' sample directory. Adapt the preparation before using this package with such a guest profile.
 
 ### React to a guest plugin's events
 
@@ -406,13 +406,13 @@ once = false
 do = [{ exec = ["tasklist", "/FI", "PID eq {event.pid}"], timeout_secs = 10 }]
 ```
 
-The first rule matches paths such as `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`: matching ignores case, and `*` includes backslashes. It fires once. After reboot, Malbox does not relaunch the sample; anything it registered starts through the guest's normal startup behavior.
+The first rule matches paths such as `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`: matching ignores case, and `*` includes backslashes. It fires once. After reboot, Malbox does not relaunch the sample. Anything it registered starts through the guest's normal startup behavior.
 
 The second rule demonstrates event-field interpolation. On every `process.exit`, it runs `tasklist /FI "PID eq <pid>"` using that event's process id and records success or failure in the timeline.
 
 ### Hand the detonation to a host plugin
 
-With a host plugin that does the `RunDetonation` job installed, a package can delegate the detonation to it. The plugin decides when to launch; calling `launch` without a command starts the package's command:
+If a host plugin that does the `RunDetonation` job is installed, a package can delegate the detonation to it. The plugin decides when to launch. Calling `launch` without a command starts the package's command:
 
 ```toml windows/msi-gui.toml
 # Runs an MSI with its user interface and leaves the detonation to the

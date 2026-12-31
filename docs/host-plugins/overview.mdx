@@ -9,7 +9,7 @@ icon: "book-open"
 
 Host plugins perform analysis on the same server as the Malbox daemon. They can inspect files, extract their contents, apply detection rules or interpret findings from earlier plugins, without needing a VM for that work.
 
-A host plugin runs either as a native program or as a sandboxed WebAssembly component. Both participate in the same analysis workflow; their access to the host and the way they communicate with the daemon differ.
+A host plugin runs either as a native program or as a sandboxed WebAssembly component. Both participate in the same analysis workflow, but their access to the host and the way they communicate with the daemon differ.
 
 ## Role in analysis
 
@@ -23,7 +23,7 @@ This means a host plugin does not need to discover or launch other plugins itsel
 
 | Runtime | Access and environment | Use when |
 |---------|------------------------|----------|
-| [Native](/host-plugins/native) | Separate process with the daemon user's host access; shared-memory IPC | You need local tools, libraries, datasets or expensive resources kept loaded between jobs |
+| [Native](/host-plugins/native) | Separate process with the daemon user's host access and shared-memory IPC | You need local tools, libraries, datasets or expensive resources kept loaded between jobs |
 | [WASM](/host-plugins/wasm) | WebAssembly component inside the daemon, restricted by declared capabilities | Your file analysis fits the sandbox or you need controlled external-service access |
 
 [Connectors](/host-plugins/connectors) specialize the WASM runtime with artifact, indicator, task and fetch triggers. They are host plugins, not a third execution environment. [Guest plugins](/guest-plugins/overview) run inside the analysis VM instead.
@@ -40,12 +40,12 @@ For example, one plugin can recover a password and another can use it to retry e
 
 ## Taking part in detonations
 
-A native host plugin can also take part in a detonation from outside the VM when a detonation profile, package or submission lists it in `plugins`. It then receives the detonation's events, and can implement two more jobs: running the whole detonation (for example driving the guest's UI), or creating the sample process. A plugin without the artifact analysis job is not planned as an analyzer. See [Detonation configuration](/orchestration/detonation-configuration) and the [Detonation session API](/reference/orchestration/sessions).
+A native host plugin can also take part in a detonation from outside the VM when a detonation profile, package or submission lists it in `plugins`. It then receives the detonation's events, and can implement two more jobs. These jobs are running the whole detonation (for example driving the guest's UI) and creating the sample process. A plugin without the artifact analysis job is not planned as an analyzer. See [Detonation configuration](/orchestration/detonation-configuration) and the [Detonation session API](/reference/orchestration/sessions).
 
-Native host plugins can also observe task activity through [event hooks](/host-plugins/event-hooks). WASM plugins do not receive those hooks; use a [task connector](/host-plugins/connectors#task-connectors) when an external system needs the consolidated results.
+Native host plugins can also observe task activity through [event hooks](/host-plugins/event-hooks). WASM plugins do not receive those hooks. Use a [task connector](/host-plugins/connectors#task-connectors) when an external system needs the consolidated results.
 
 ## Next steps
 
-Use [Plugin configuration](/plugins/configuration) for routing and per-task parameters, [Loading and registry](/reference/plugins/loading) to manage discovery and reloads, and [Host runtime settings](/reference/host-plugins/settings) for daemon pool and sandbox limits.
+Use [Plugin configuration](/plugins/configuration) for routing and per-task parameters. Use [Loading and registry](/reference/plugins/loading) to manage discovery and reloads. Use [Host runtime settings](/reference/host-plugins/settings) for daemon pool and sandbox limits.
 
 Development guides are available for [Rust](/plugin-guides/creating-a-rust-plugin), [Python](/plugin-guides/creating-a-python-plugin), [C++](/plugin-guides/creating-a-cpp-plugin) and [WASM](/plugin-guides/creating-a-wasm-plugin) plugins.

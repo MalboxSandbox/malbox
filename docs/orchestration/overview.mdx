@@ -44,7 +44,7 @@ task #7
 
 </Visibility>
 
-In this example, `archive-extractor` extracts `invoice.exe` from the ZIP. The executable becomes a child artifact with two jobs: `static-analysis` inspects the file on the host, and `win10-default` runs a detonation in which the guest plugin `dynamic-analysis` observes its behavior.
+In this example, `archive-extractor` extracts `invoice.exe` from the ZIP. The executable becomes a child artifact with two jobs. The `static-analysis` job inspects the file on the host. The `win10-default` job runs a detonation in which the guest plugin `dynamic-analysis` observes the behavior of the executable.
 
 Files produced by those jobs can become inputs to further analysis. For example, a file dropped by `invoice.exe` can receive its own jobs within the same task. The result is a record of how the files relate to one another, along with the findings for each file.
 
@@ -77,11 +77,11 @@ Submission
 
 ### Work within a stage
 
-Most stages run **host jobs**, each running one plugin on the analysis server against the artifact. The `dynamic` stage instead uses a **detonation job**: the sample runs in an analysis VM, with guest plugins observing the same execution.
+Most stages run **host jobs**, each running one plugin on the analysis server against the artifact. The `dynamic` stage instead uses a **detonation job**: the sample runs in an analysis machine, with guest plugins observing the same execution.
 
-Jobs contribute reports and may produce child artifacts. Those new files return to the identification and analysis decision shown in the diagram. A child selected for analysis gets its own stages and jobs; it does not simply continue from its parent's current stage.
+Jobs contribute reports and may produce child artifacts. Those new files return to the identification and analysis decision shown in the diagram. A child selected for analysis gets its own stages and jobs. It does not simply continue from its parent's current stage.
 
-Plugins can also pass information through the task. For example, a password recovered by one plugin can let an archive extractor try a file again. The daemon coordinates this exchange; plugins do not need to call one another directly.
+Plugins can also pass information through the task. For example, a password recovered by one plugin can let an archive extractor try a file again. The daemon coordinates this exchange. Plugins do not need to call one another directly.
 
 For a task that completes normally, the [`final` stage](/reference/orchestration/jobs#stages) runs after the analysis jobs across the whole artifact tree have finished. It runs final-stage host plugins and task connectors once, on the root artifact, and they can read the task's reports. This is a task-level step before completion, not a stage repeated for every artifact.
 

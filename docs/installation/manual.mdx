@@ -67,7 +67,7 @@ SQLX_OFFLINE=true cargo build --release -p malboxd -p malbox
 
 ### Selecting features
 
-The daemon binary supports Cargo features for choosing which providers and provisioners to compile in. The default build includes `provider-libvirt` and `provisioner-ansible`. To select specific ones:
+Cargo features select which providers and provisioners are compiled into the daemon binary. The default build includes `provider-libvirt` and `provisioner-ansible`. To select specific ones:
 
 ```bash
 SQLX_OFFLINE=true cargo build --release -p malboxd \
@@ -144,7 +144,7 @@ user = "postgres"
 
 See the [orchestration reference](/reference/orchestration/settings) for analysis limits, concurrency, and detonation profiles.
 
-Search and blob storage work without configuration: search runs on PostgreSQL and blobs are stored under the data directory. To use OpenSearch or an S3-compatible bucket instead, add a [`[search]`](/reference/results/search) or [`[storage]`](/reference/configuration/storage) section. Store passwords and secret keys in files readable only by you (`chmod 600`) and reference them with `password_file` or `secret_access_key_file`.
+Search and blob storage work without configuration: search runs on PostgreSQL and blobs are stored under the data directory. To use OpenSearch or an S3-compatible bucket instead, add a [`[search]`](/reference/results/search) or [`[storage]`](/reference/configuration/storage) section. Store passwords and secret keys in files that only you can read (`chmod 600`). Reference these files with `password_file` or `secret_access_key_file`.
 
 ## Start the daemon
 
@@ -156,11 +156,11 @@ The daemon serves the web UI and HTTP API on `http://127.0.0.1:8080` by default.
 
 ## Sign in for the first time
 
-Prerequisite: the daemon is running. On a database without users, it creates the `admin` account and writes its initial password and a CLI API key under `~/.config/malbox/secrets/`.
+Prerequisite: the daemon is running. On a database without users, the daemon creates the `admin` account and writes its initial password and a CLI API key under `~/.config/malbox/secrets/`.
 
 <Steps>
   <Step title="Read the initial password">
-    As the host user running the daemon:
+    Run this command as the host user that runs the daemon:
 
     ```bash
     cat ~/.config/malbox/secrets/initial-admin-password
@@ -169,7 +169,7 @@ Prerequisite: the daemon is running. On a database without users, it creates the
     If you use a custom configuration directory, use the path shown in the daemon's startup log.
   </Step>
   <Step title="Sign in and choose a new password">
-    Open `http://127.0.0.1:8080/auth/login` and sign in as `admin` with the initial password. On **Change password**, enter that password as **Current password**, choose and confirm a new password of 12 to 128 characters, and select **Change password**. The UI then opens the dashboard.
+    Open `http://127.0.0.1:8080/auth/login` and sign in as `admin` with the initial password. On **Change password**, enter that password as **Current password**. Choose and confirm a new password of 12 to 128 characters. Then select **Change password**. The UI then opens the dashboard.
   </Step>
   <Step title="Check local CLI access">
     With the same host user and default local CLI configuration, run:
@@ -183,7 +183,7 @@ Prerequisite: the daemon is running. On a database without users, it creates the
 </Steps>
 
 <Warning>
-The bootstrap CLI key grants full administrative access. Keep both credential files readable only by the daemon's host user. Configure HTTPS before exposing Malbox over a network; see [Accounts and access](/reference/configuration/auth). Use a personal API key for [remote CLI access](/reference/cli/malbox#use-a-remote-daemon), not a copy of the bootstrap key.
+The bootstrap CLI key grants full administrative access. Keep both credential files readable only by the daemon's host user. Configure HTTPS before you expose Malbox over a network. See [Accounts and access](/reference/configuration/auth). Use a personal API key for [remote CLI access](/reference/cli/malbox#use-a-remote-daemon), not a copy of the bootstrap key.
 </Warning>
 
 ## Optional: systemd service

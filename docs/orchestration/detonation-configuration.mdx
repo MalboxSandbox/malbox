@@ -8,7 +8,7 @@ icon: "sliders-horizontal"
 tag: "NEW"
 ---
 
-Detonation configuration determines what Malbox starts and who controls its execution. A package defines the command, a process creator creates the process, and optional host plugins can run or follow the detonation. These choices extend the [detonation lifecycle](/orchestration/detonation); most analyses can use the stock packages and default process creator.
+Detonation configuration determines what Malbox starts and who controls its execution. A package defines the command, a process creator creates the process, and optional host plugins can run or follow the detonation. These choices extend the [detonation lifecycle](/orchestration/detonation). Most analyses can use the stock packages and default process creator.
 
 ## Choose the right control
 
@@ -22,7 +22,7 @@ Detonation configuration determines what Malbox starts and who controls its exec
 
 ## Detonation packages: what runs
 
-A **detonation package** is a TOML file containing the command, optional preparation steps, parameters, and event rules. Malbox ships packages for executables, DLLs, installers, and several script types. It chooses one for the artifact's type and the machine's platform, falling back to `open` when none matches.
+A **detonation package** is a TOML file containing the command, optional preparation steps, parameters, and event rules. Malbox ships packages for executables, DLLs, installers, and several script types. It chooses one for the artifact's type and the machine's platform. When none matches, it uses `open`.
 
 For example, the Windows `dll` package builds a `rundll32.exe` command and exposes a `function` parameter for the export to call. Changing that parameter changes the command without needing a new process creator.
 
@@ -48,7 +48,7 @@ Host plugins take part in a detonation when they are listed in its `plugins`. Ev
 
 Use a plugin with the `RunDetonation` job when the built-in sequence is insufficient, such as when an analysis needs to work through installer dialogs. It can decide when to launch, run guest commands, copy files, kill processes, reboot, and stop the detonation. At most one listed plugin may run the detonation.
 
-While it runs, package rules do not apply unless it asks Malbox to run the package, which launches the package's command with its prepare steps and rules. It can instead supply its own command and handle events itself. Returning from `run_detonation` ends observation.
+While it runs, package rules do not apply unless it asks Malbox to run the package. In that case, Malbox launches the package's command with its prepare steps and rules. The plugin can instead supply its own command and handle events itself. Returning from `run_detonation` ends observation.
 
 ### Create the process
 
@@ -60,7 +60,7 @@ The [detonation session API](/reference/orchestration/sessions) documents the ev
 
 A [detonation profile](/reference/orchestration/settings#detonation-profiles) selects an environment and reusable launch settings. A submission can override those choices for the submitted sample or explicitly picked archive members. Other descendants use their own type-based settings.
 
-A detonation's plugins are the submission's `params.detonation.plugins` if set, otherwise the profile's `plugins`, plus the selected package's `plugins`. The process creator is, in order:
+A detonation uses the submission's `params.detonation.plugins` if set, and otherwise the profile's `plugins`. In both cases, the selected package's `plugins` are added. The process creator is the first of these that applies:
 
 1. The listed plugin that creates the process.
 2. A guest plugin that reports the `CreateProcess` job when it is ready.

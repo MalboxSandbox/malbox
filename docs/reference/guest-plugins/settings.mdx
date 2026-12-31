@@ -8,13 +8,13 @@ icon: "folder-cog"
 tag: "NEW"
 ---
 
-Use this reference to configure the `[guest]` section of `malbox.toml`: where Malbox reads guest profile templates and build presets, where it stores built variants, and which names commands use when you omit an explicit selection. Both the daemon and `malbox daemon guest` use these settings. For the guest agent's role in analysis, start with [Guest agent](/guest-plugins/agent).
+Use this reference to configure the `[guest]` section of `malbox.toml`. The section sets where Malbox reads guest profile templates and build presets, and where it stores built variants. It also sets which names commands use when you omit an explicit selection. Both the daemon and `malbox daemon guest` use these settings. For the guest agent's role in analysis, start with [Guest agent](/guest-plugins/agent).
 
-The section is optional. Every field has a default; include only the values you need to change. Unknown keys are rejected.
+The section is optional. Every field has a default, so include only the values you need to change. Unknown keys are rejected.
 
 ## `[guest]`
 
-This example places templates under `/etc/malbox` and variants under `/var/lib/malbox`. Create the template files and build the required variants before selecting them for deployment.
+This example places templates under `/etc/malbox` and variants under `/var/lib/malbox`. Create the template files and build the required variants before you select them for deployment.
 
 ```toml
 [guest]
@@ -44,10 +44,10 @@ Missing template directories are not errors. Without files in `profiles_dir` or 
 | `default_profile` | `string` | `"default"` | `malbox machine provision` has no `--guest-profile` and the starting snapshot has no saved guest profile instance. |
 | `default_build_preset` | `string` | `"default"` | `malbox daemon guest build` or `malbox daemon guest validate` has no `--build-preset`. |
 
-These defaults serve different purposes. `default_profile` selects a template only when provisioning needs a new instance; it does not replace one already saved in the starting snapshot. `default_build_preset` selects build and validation settings, but does not enable variant deployment. To deploy variants, set `[profile] build_preset` in the selected guest profile.
+These defaults serve different purposes. `default_profile` selects a template only when provisioning needs a new instance. It does not replace an instance already saved in the starting snapshot. `default_build_preset` selects build and validation settings, but does not enable variant deployment. To deploy variants, set `[profile] build_preset` in the selected guest profile.
 
 ### Applying changes
 
-Guest profile and build preset files are read when used by provisioning steps and `malbox daemon guest` commands. Editing a file does not require a daemon restart, but it does not rewrite existing snapshots or stored binaries.
+Provisioning steps and `malbox daemon guest` commands read guest profile and build preset files when they use them. Editing a file does not require a daemon restart, but it does not rewrite existing snapshots or stored binaries.
 
-To apply guest profile changes, provision a new instance from a snapshot without a guest profile. To apply build changes, build new variants and retire any obsolete candidates in the [variant store](/reference/guest-plugins/build-presets#variant-store). Re-provision the snapshots that should contain the new binaries.
+To apply guest profile changes, provision a new instance from a snapshot without a guest profile. To apply build changes, build new variants. Then retire any obsolete candidates in the [variant store](/reference/guest-plugins/build-presets#variant-store). Re-provision the snapshots that should contain the new binaries.

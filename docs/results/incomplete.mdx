@@ -1,12 +1,12 @@
 ---
 title: "Incomplete results"
 "og:title": "Malbox - Incomplete results"
-description: "What it means when Malbox marks an analysis as incomplete, how to find out what is missing, and which settings to raise to get the rest."
+description: "What it means when Malbox marks an analysis as incomplete, how to find what is missing, and which settings to raise to get the rest."
 keywords: ["incomplete analysis", "gaps", "limits", "partial results", "missing results"]
 icon: "circle-dashed"
 ---
 
-An analysis is marked **Incomplete** when Malbox knows that its results miss something: data was cut off or lost, a job failed, or a limit or a cancel left work undone. Don't read a clean verdict on an incomplete analysis as proof that a file is harmless.
+Malbox marks an analysis **Incomplete** when it knows that the results miss something. This happens when data was truncated or lost, a job failed, or a limit or a cancel left work undone. Don't read a clean verdict on an incomplete analysis as proof that a file is harmless.
 
 ## See what is missing
 
@@ -23,16 +23,16 @@ The API returns the same list as [`gaps`](/reference/orchestration/tasks#incompl
 
 | What happened | What to do |
 |---------------|------------|
-| A job finished, but could not collect everything | Raise the limit it names, if it names one. The [gap code](/reference/orchestration/tasks#gap-codes) tells what kind of data is missing. |
-| A job failed | Look up its [error code](/reference/orchestration/jobs#error-codes), then [rescan the artifact](/results/artifacts#per-artifact-control) once the cause is fixed. |
-| A job was skipped, or a file was not analysed or stored | A limit was reached; raise it. |
+| A job finished, but could not collect everything | Raise the limit it names, if it names one. The [gap code](/reference/orchestration/tasks#gap-codes) shows what kind of data is missing. |
+| A job failed | Find its [error code](/reference/orchestration/jobs#error-codes). After the cause is fixed, [rescan the artifact](/results/artifacts#per-artifact-control). |
+| A job was skipped, or a file was not analysed or stored | A limit was reached. Raise that limit. |
 | Something was canceled | A user canceled it, or a time limit passed. |
 
-Files that your own [artifact rules](/reference/orchestration/submission-parameters#artifact-rules) left out don't make an analysis incomplete.
+Files that your own [artifact rules](/reference/orchestration/submission-parameters#artifact-rules) excluded don't make an analysis incomplete.
 
 ## Raise a limit
 
-When a limit is the reason, the list names the setting that raises it. A plugin's own setting is a [plugin parameter](/reference/orchestration/submission-parameters), which you can pass when you submit with `--param <plugin>.<setting>=<value>`. The others are in [`[orchestration]`](/reference/orchestration/settings#per-task-limits) of `malbox.toml`; a submission can lower them but not raise them.
+When a limit is the reason, the list names the setting that raises it. A plugin's own setting is a [plugin parameter](/reference/orchestration/submission-parameters). You can pass it with `--param <plugin>.<setting>=<value>` when you submit. The other settings are in [`[orchestration]`](/reference/orchestration/settings#per-task-limits) of `malbox.toml`. A submission can lower these settings but cannot raise them.
 
 | Setting | Raise it when |
 |---------|---------------|
@@ -41,8 +41,8 @@ When a limit is the reason, the list names the setting that raises it. A plugin'
 | `max_file_size` | A file was too large to analyse. |
 | `max_total_bytes` | Files were not stored because the task reached its storage limit. |
 | `max_artifacts_per_job` | A job produced more files than were kept. |
-| `max_job_log_bytes` | Logs were cut short or not stored. |
-| `max_detonations` | Files were not detonated because the budget was used up. |
+| `max_job_log_bytes` | Logs were truncated or not stored. |
+| `max_detonations` | Files were not detonated because the budget was exhausted. |
 | `max_artifact_time_secs` | The jobs of one file took too long. |
 | `task_deadline_secs` | The whole task took too long, or too little time was left to detonate. |
 

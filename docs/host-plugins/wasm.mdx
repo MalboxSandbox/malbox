@@ -43,7 +43,7 @@ A plugin allowed to read the sample and contact a service can send sample data t
 
 The sandbox provides no direct filesystem access, arbitrary sockets, environment variables or inherited standard input and output. A plugin cannot launch a local tool or browse the host's files. It receives sample access and HTTPS requests through Malbox's controlled interfaces instead.
 
-HTTPS requests are restricted to granted destinations. Loopback and link-local destinations, including common metadata-service addresses, are blocked; private-network services remain possible when explicitly granted. Redirects are returned to the plugin rather than followed automatically.
+HTTPS requests are restricted to granted destinations. Loopback and link-local destinations, including common metadata-service addresses, are blocked. Private-network services remain possible when explicitly granted. Redirects are returned to the plugin rather than followed automatically.
 
 Each job has fresh memory and is bounded by time, memory and output limits. Logging, progress updates, artifact emission and the plugin-local key/value store are available through the runtime. See the [capability reference](/reference/plugins/manifest#capabilities) for the individual grants.
 
@@ -57,9 +57,9 @@ The runtime also redacts exact secret values of at least four bytes from returne
 
 ## Deferral and transient failures
 
-Remote work may outlive one plugin run. A service might accept a file immediately but need several minutes to return an analysis. The plugin can **defer** its job, saving a small amount of continuation state, such as the remote job ID, and asking Malbox to run it again later.
+Remote work may outlive one plugin run. A service might accept a file immediately but need several minutes to return an analysis. The plugin can **defer** its job. It then saves a small amount of continuation state, such as the remote job ID, and asks Malbox to run the job again later.
 
-A **transient failure** means that the work should be tried again after a delay, for example because a service is temporarily unavailable or a request quota is exhausted. It preserves any state from the last deferral. A permanent failure ends the job instead.
+A **transient failure** means that the work should be tried again after a delay. For example, a service might be temporarily unavailable or a request quota might be exhausted. A transient failure preserves any state from the last deferral. A permanent failure ends the job instead.
 
 Deferrals and transient waits do not consume the job's attempt allowance, but they remain subject to artifact and task deadlines. They do not keep a plugin instance busy while waiting.
 
@@ -69,7 +69,7 @@ Deferring discards analysis outputs buffered during that run, but does not undo 
 
 The key/value store lets a WASM plugin reuse data across otherwise independent runs. It can cache a service response, remember that a lookup found nothing, or retain information that should survive a daemon restart. Entries can expire after a chosen lifetime.
 
-Rate limits serve a different purpose: they bound how often the plugin calls a service. They are shared across its instances and survive restarts, so adding concurrency does not give the plugin a separate quota for each worker.
+Rate limits serve a different purpose: they bound how often the plugin calls a service. They are shared across its instances and survive restarts, so adding concurrency does not give the plugin a separate quota for each instance.
 
 This service-response cache is also separate from Malbox's [result cache](/reference/orchestration/jobs#result-cache), which can reuse an entire earlier analysis result.
 

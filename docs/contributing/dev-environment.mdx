@@ -40,7 +40,7 @@ This automatically sets up:
 - Pre-commit hooks (cargo-check, clippy, rustfmt)
 
 <Note>
-  The first run takes a while as Nix downloads and builds all dependencies. Subsequent runs are near-instant.
+  The first run takes a while because Nix downloads and builds all dependencies. Subsequent runs are near-instant.
 </Note>
 
 The flake also provides specialized sub-shells if you only need a subset of tools:
@@ -64,7 +64,7 @@ process-compose up
 
 This initializes the data directory, starts PostgreSQL, and creates the `malbox_db` database automatically.
 
-The `DATABASE_URL` environment variable is set for you automatically by the flake:
+The flake sets the `DATABASE_URL` environment variable for you automatically:
 
 | Setting | Value |
 | --- | --- |
@@ -83,7 +83,7 @@ sqlx migrate run
 
 ## Running the backend
 
-Make sure PostgreSQL is running via `process-compose up` first (see [Database](#database)), then from the `back-end/` directory:
+First make sure that PostgreSQL is running through `process-compose up` (see [Database](#database)). Then start the daemon from the `back-end/` directory:
 
 ```bash
 cd back-end
@@ -168,7 +168,7 @@ cd back-end
 sqlx migrate add <migration_name>
 ```
 
-This creates a new SQL file in the migrations directory. After writing your migration, run it:
+This creates a new SQL file in the migrations directory. After you write your migration, run it:
 
 ```bash
 sqlx migrate run

@@ -10,7 +10,7 @@ tag: "NEW"
 
 A guest profile defines deployment names for guest plugins and placement rules for samples and launch helpers. Use this reference to write templates, understand their validation, or inspect the names saved with a snapshot. For how guest profiles fit into guest deployment, start with [Guest profiles](/guest-plugins/guest-profiles).
 
-Save each template as `<profiles_dir>/<name>.toml`, using the directory configured by [`[guest] profiles_dir`](/reference/guest-plugins/settings). Choose it with `malbox machine provision --guest-profile <name>`. Without that option, provisioning retains the starting snapshot's instance, or uses `[guest] default_profile` if the snapshot has none.
+Save each template as `<profiles_dir>/<name>.toml`, using the directory configured by [`[guest] profiles_dir`](/reference/guest-plugins/settings). Choose it with `malbox machine provision --guest-profile <name>`. Without that option, provisioning keeps the starting snapshot's instance, or uses `[guest] default_profile` if the snapshot has none.
 
 ## Scope and lifetime
 
@@ -19,9 +19,9 @@ A template is resolved at two points:
 | Scope | Resolved when | Values |
 |-------|---------------|--------|
 | Snapshot | Provisioning creates an instance | Account, directories, ports, executable paths, startup entries, firewall rule names, TLS server name, and `[vars]` |
-| Task | Each detonation uses the saved instance | Sample directory and name; launch-helper staging directory, helper name, and spec name |
+| Task | Each detonation uses the saved instance | Sample directory and name, launch-helper staging directory, helper name, and spec name |
 
-Random generators in snapshot slots run when the instance is drawn, not every time the snapshot is restored. Detonation patterns are saved in that instance and resolved for each detonation. A detonation pattern that refers to a `[vars]` value reuses the value drawn for the snapshot.
+Random generators in snapshot slots run when the instance is drawn, not every time the snapshot is restored. The instance also stores the detonation patterns, which are resolved for each detonation. A detonation pattern that refers to a `[vars]` value reuses the value drawn for the snapshot.
 
 A guest profile changes the configured names, not the underlying operating system or hypervisor artifacts.
 
@@ -29,7 +29,7 @@ A guest profile changes the configured names, not the underlying operating syste
 
 The built-in `default` guest profile is available without a template file. A `default.toml` in `profiles_dir` replaces it.
 
-This template preserves the historical account, paths, and ports. Its helper staging names vary per detonation, while the sample retains its original placement name. It does not select a build preset.
+This template preserves the historical account, paths, and ports. Its helper staging names vary per detonation, while the sample keeps its original placement name. It does not select a build preset.
 
 ```toml
 [profile]
@@ -82,7 +82,7 @@ name = "{original_name}"
 
 The required tables are `[profile]`, `[agent]`, `[stage]`, and `[sample]`, plus at least one platform table: `[agent.windows]` or `[agent.linux]`. Within those tables, all fields listed below are required except `[profile] build_preset` and `[agent] bind`. `[vars]` is optional.
 
-Every table rejects unknown keys. The guest profile name must match the file stem. Provisioning uses the machine's platform table and fails if that table is absent; a Windows-only guest profile does not need Linux fields.
+Every table rejects unknown keys. The guest profile name must match the file stem. Provisioning uses the machine's platform table and fails if that table is absent. A Windows-only guest profile does not need Linux fields.
 
 ### `[profile]`
 
@@ -108,7 +108,7 @@ root = "/var/lib/{code}"
 | Field | Type | Description |
 |-------|------|-------------|
 | `port_base` | integer or slot | Port of the snapshot's first guest plugin. Plugin `n` (0-based, in deployment order) listens on `port_base + n`. Must resolve to 1024–65535, and the last plugin's port must not exceed 65535. |
-| `bind` | `"any"` \| `"machine-ip"` | Address the guest plugins listen on: every interface (`0.0.0.0`), or only the machine's IP as the daemon knows it. Default `"any"`. Guest plugins refuse connections from the guest itself either way. |
+| `bind` | `"any"` \| `"machine-ip"` | Address the guest plugins listen on: every interface (`0.0.0.0`), or only the machine's IP as the daemon knows it. Default `"any"`. With either value, guest plugins refuse connections from the guest itself. |
 | `server_name` | slot | Name in the guest plugins' TLS certificate, which the daemon checks. Must resolve to a DNS name: labels of `a-z`, `0-9` and `-`, 1–63 characters each, not starting or ending with `-`. |
 
 ### `[agent.windows]` and `[agent.linux]`
@@ -120,16 +120,16 @@ These slots are resolved once for the snapshot. All fields marked for a platform
 | `user` | Yes | Yes | Account used to run guest plugins. The default process creator creates the sample under this account too. Must not be empty. |
 | `password` | Yes | Not allowed | The account's password, used for auto-login and the scheduled tasks. Must not be empty. |
 | `sample_dir` | Yes | Yes | Guest plugins' sample directory, where samples are placed by default. |
-| `artifact_dir` | Yes | Yes | Where plugins write output files; collected automatically. |
+| `artifact_dir` | Yes | Yes | Where plugins write output files. Collected automatically. |
 | `stash_dir` | Yes | Yes | Spill-over directory for large results. |
 | `log_dir` | Yes | Yes | The SDK's log overflow files. |
-| `external_log_dir` | Yes | Yes | Logs from drivers and other tools; collected automatically. |
+| `external_log_dir` | Yes | Yes | Logs from drivers and other tools. Collected automatically. |
 
 The remaining platform fields are resolved separately for each deployed guest plugin. They can use `{plugin}`, `{index}`, and `{port}` in addition to the snapshot variables. The index is the plugin's zero-based position in deployment order:
 
 | Field | Platform | Description |
 |-------|----------|-------------|
-| `file` | Both | Path the plugin executable is installed at. On Windows it must end in `.exe`. |
+| `file` | Both | Path where the plugin executable is installed. On Windows it must end in `.exe`. |
 | `task_folder` | Windows | Folder of the scheduled task that starts the plugin at logon, such as `/` or `/Microsoft/Windows/Maintenance/`. |
 | `task_name` | Windows | The scheduled task's name. |
 | `task_description` | Windows | The scheduled task's description. |
@@ -142,7 +142,7 @@ These detonation slots apply to [plugins with a helper executable](/reference/pl
 
 | Field | Description |
 |-------|-------------|
-| `dir` | Staging directory. May start with a [folder token](#folder-tokens); must resolve to an absolute path. |
+| `dir` | Staging directory. May start with a [folder token](#folder-tokens). Must resolve to an absolute path. |
 | `helper` | File name of the helper, without extension. `.exe` is appended on Windows. |
 | `spec` | File name of the launch spec the helper reads. |
 
@@ -150,14 +150,14 @@ These detonation slots apply to [plugins with a helper executable](/reference/pl
 
 ### `[sample]`
 
-These detonation slots control where the daemon copies the sample. Archive siblings are copied beside it, preserving the files needed for an archive-contained sample to run.
+These detonation slots control where the daemon copies the sample. The daemon copies archive siblings beside it, so that a sample from an archive still has the files it needs to run.
 
 | Field | Description |
 |-------|-------------|
-| `dir` | Destination directory. Exactly `"{sample_dir}"` uses the guest plugins' sample directory and preserves the usual relative `{sample}` expansion in detonation packages. Any other pattern may start with a [folder token](#folder-tokens) and must resolve to an absolute path. In that case, the package's [`{sample}`](/reference/orchestration/detonation-packages#templates) expands to an absolute path, and its working directory is resolved relative to the chosen sample directory. |
-| `name` | Sample path relative to `dir`. Supports `{original_name}` (the original relative placement path), `{original_stem}` (the final file name without its extension), and `{ext}` (the extension including its dot, or empty). It must remain relative, contain no `..` path component, and name a file. Within path components, characters outside `A-Z`, `a-z`, `0-9`, `.`, `_`, and `-` are sanitized. |
+| `dir` | Destination directory. The exact value `"{sample_dir}"` uses the guest plugins' sample directory and keeps the usual relative `{sample}` expansion in detonation packages. Any other pattern may start with a [folder token](#folder-tokens) and must resolve to an absolute path. In that case, the package's [`{sample}`](/reference/orchestration/detonation-packages#templates) expands to an absolute path, and its working directory is resolved relative to the chosen sample directory. |
+| `name` | Sample path relative to `dir`. Supports `{original_name}` (the original relative placement path), `{original_stem}` (the final file name without its extension), and `{ext}` (the extension including its dot, or empty). It must stay relative, contain no `..` path component, and name a file. Within path components, characters outside `A-Z`, `a-z`, `0-9`, `.`, `_`, and `-` are sanitized. |
 
-Preserve `{ext}` when renaming a sample if its process creator or file association depends on the extension, for example `name = "{random:10}{ext}"`. Detonation package prepare actions run in the guest plugins' `sample_dir`, even when `[sample] dir` places the sample elsewhere.
+If the process creator or file association of a sample depends on the extension, keep `{ext}` when you rename the sample. For example, use `name = "{random:10}{ext}"`. Detonation package prepare actions run in the guest plugins' `sample_dir`, even when `[sample] dir` places the sample elsewhere.
 
 ## Slot values
 
@@ -172,7 +172,7 @@ A slot can be:
 | Generator | Value |
 |-----------|-------|
 | `{ from = "random", class = "<class>", len = N }` | `N` random characters of `class`. `len = [min, max]` picks a length in that range. Lengths are 1–256. |
-| `{ from = "wordlist", list = "<file>" }` | A random line of `<file>`, a path relative to `profiles_dir` without `..`. Lines are trimmed; empty lines and lines starting with `#` are skipped. An empty list is an error. |
+| `{ from = "wordlist", list = "<file>" }` | A random line of `<file>`, a path relative to `profiles_dir` without `..`. Lines are trimmed. Empty lines and lines that start with `#` are skipped. An empty list is an error. |
 | `{ from = "range", min = A, max = B }` | A random integer from `A` to `B`, both included, in decimal. |
 | `{ from = "fixed", value = "<text>" }` | `<text>` as written, without pattern expansion. |
 
@@ -195,11 +195,11 @@ server_name = { from = "wordlist", list = "hostnames.txt" }
 
 ## Patterns
 
-A string slot is a pattern. Tokens in braces expand using the variables available in that slot's scope; text outside tokens stays unchanged.
+A string slot is a pattern. Tokens in braces expand with the variables available in that slot's scope. Text outside tokens stays unchanged.
 
 | Token | Value |
 |-------|-------|
-| `{name}` | A variable: a `[vars]` entry; `machine_label` (the machine name as a DNS label); in per-plugin slots also `plugin`, `index` and `port`; in `[sample] name` also `original_name`, `original_stem` and `ext`. |
+| `{name}` | A variable: a `[vars]` entry or `machine_label` (the machine name as a DNS label). Per-plugin slots also accept `plugin`, `index` and `port`. `[sample] name` also accepts `original_name`, `original_stem` and `ext`. |
 | `{name\|filter}` | A variable passed through a filter. |
 | `{random:N}` | `N` random characters of `a-z` and `0-9` (1–256). |
 | `{int:A-B}` | A random integer from `A` to `B`, both included. |
@@ -215,7 +215,7 @@ Unknown tokens or filters fail template loading. Use doubled braces when the res
 
 ### Folder tokens
 
-Folder tokens refer to the guest account's directories, not paths on the daemon host. They are allowed only as the first token in `[stage] dir` or `[sample] dir`. The daemon resolves them for each detonation using the guest agent's folder report:
+Folder tokens refer to the guest account's directories, not paths on the daemon host. They are allowed only as the first token in `[stage] dir` or `[sample] dir`. The daemon uses the guest agent's folder report to resolve them for each detonation:
 
 | Token | Windows | Linux |
 |-------|---------|-------|
@@ -228,7 +228,7 @@ Folder tokens refer to the guest account's directories, not paths on the daemon 
 | `{programdata}` | `%PROGRAMDATA%` | `/var/lib` |
 | `{sample_dir}` | The guest profile's `sample_dir` | The guest profile's `sample_dir` |
 
-If the agent cannot report a folder used by the guest profile, the detonation fails with `the guest agent reports no folder for {<token>}`. An unset guest environment variable can cause this failure. Preview output uses example folders and does not establish that the real guest can report them.
+If the agent cannot report a folder used by the guest profile, the detonation fails with `the guest agent reports no folder for {<token>}`. An unset guest environment variable can cause this failure. Preview output uses example folders and does not prove that the real guest can report them.
 
 ## Validation
 
@@ -236,41 +236,43 @@ Loading checks slot syntax, draws a trial snapshot instance for each declared pl
 
 Resolved instances must satisfy these rules:
 
-- Paths are written with `/`; on Windows they are converted to `\`. Directories, `file`, `autostart`, `[stage] dir` and a `[sample] dir` other than `{sample_dir}` must resolve to absolute paths (`X:/...` on Windows, `/...` on Linux), and no path may contain a `..` component.
+- Paths are written with `/`. On Windows they are converted to `\`.
+- Directories, `file`, `autostart`, `[stage] dir` and a `[sample] dir` other than `{sample_dir}` must resolve to absolute paths (`X:/...` on Windows, `/...` on Linux).
+- No path may contain a `..` component.
 - The five directories must all differ.
-- Per plugin, `file`, `task_folder` with `task_name`, `firewall_rule` and `autostart` must differ from every other plugin's (case-insensitively on Windows). On a clash, that plugin's slots are drawn again, up to 16 times, then provisioning fails with `guest profile <template>: slot <slot> resolves to the same value for plugins <a> and <b>; use {plugin}, {index} or a random token`.
+- Per plugin, `file`, `task_folder` with `task_name`, `firewall_rule` and `autostart` must differ from every other plugin's (case-insensitively on Windows). On a clash, that plugin's slots are drawn again, up to 16 times. If the clash remains, provisioning fails with `guest profile <template>: slot <slot> resolves to the same value for plugins <a> and <b>; use {plugin}, {index} or a random token`.
 
 Errors name the guest profile and the slot, such as `guest profile stealth: slot server_name: 'Win_PC' is not a valid DNS name`.
 
 ## Instances and snapshots
 
-Provisioning saves the resolved instance with the new snapshot. A later step starting from that snapshot retains the instance when `--guest-profile` is omitted or names the same template. Existing plugins keep their executable paths, startup entries, indexes, and ports; newly added plugins receive the next indexes and ports.
+Provisioning saves the resolved instance with the new snapshot. A later step that starts from that snapshot keeps the instance when `--guest-profile` is omitted or names the same template. Existing plugins keep their executable paths, startup entries, indexes, and ports. Newly added plugins receive the next indexes and ports.
 
 You cannot switch that snapshot to a different template. Start from a snapshot without a guest profile, such as `base`, to draw a new instance. Naming the same template again does not redraw its values or apply edits to the template.
 
-Editing a file does not update existing snapshot instances, including their saved detonation patterns. Re-provision from an appropriate starting snapshot to apply those changes. A detonation on a snapshot with no guest profile fails and asks you to re-provision it; this includes snapshots made before guest profile support.
+Editing a file does not update existing snapshot instances, including their saved detonation patterns. To apply those changes, re-provision from an appropriate starting snapshot. A detonation on a snapshot with no guest profile fails and asks you to re-provision the snapshot. This includes snapshots made before guest profile support.
 
 ### Detonation names
 
-Each detonation resolves `[stage]` and `[sample]` from the saved instance and records the result with the job. Random tokens are drawn for that detonation; fixed values and snapshot variables remain unchanged.
+Each detonation resolves `[stage]` and `[sample]` from the saved instance and records the result with the job. Random tokens are drawn for that detonation. Fixed values and snapshot variables stay unchanged.
 
-On Windows, the built-in `default` stages a launch helper as `<temp>\<8 random characters>\<8 random characters>.exe`. Its sample remains in the guest plugins' sample directory under the original placement name.
+On Windows, the built-in `default` stages a launch helper as `<temp>\<8 random characters>\<8 random characters>.exe`. Its sample stays in the guest plugins' sample directory under the original placement name.
 
 ## Previewing a guest profile
 
-Before running this command, save the named template and any word lists in `profiles_dir`. The command draws snapshot and task instances and prints both as JSON without contacting or changing a machine:
+Before you run this command, save the named template and any word lists in `profiles_dir`. The command draws snapshot and task instances and prints both as JSON. It does not contact or change a machine:
 
 ```bash
 malbox daemon guest profile stealth --platform windows --machine win10-dev --plugins scanner injector
 ```
 
-`--machine` supplies the name used by `{machine_label}`; `--plugins` supplies the plugin names and order for the preview. Folder tokens use example folders rather than a live guest's values. See [`malbox daemon guest profile`](/reference/cli/malbox-daemon#guest-profile) for the complete CLI contract.
+`--machine` supplies the name used by `{machine_label}`. `--plugins` supplies the plugin names and order for the preview. Folder tokens use example folders rather than a live guest's values. See [`malbox daemon guest profile`](/reference/cli/malbox-daemon#guest-profile) for the complete CLI contract.
 
 ## Example
 
 ### Linux container
 
-This Linux template shares a random code across its account, directories, and certificate name. Executable and startup-script names use separate random values. Save it as `stealth.toml`; it needs no word lists.
+This Linux template shares a random code across its account, directories, and certificate name. Executable and startup-script names use separate random values. Save it as `stealth.toml`. It needs no word lists.
 
 For the container provider's default command, keep startup scripts in `/opt/malbox/autostart/`. A different directory requires a matching container `command`.
 
@@ -309,7 +311,7 @@ name = "{random:10}{ext}"
 
 ### Windows desktop
 
-This template uses word lists to keep the account and vendor names consistent within a snapshot. It places samples in the guest profile account's Downloads folder while retaining the original file name. Save all three files in `profiles_dir` before previewing or provisioning `office`.
+This template uses word lists to keep the account and vendor names consistent within a snapshot. It places samples in the Downloads folder of the guest profile's account and keeps the original file name. Save all three files in `profiles_dir` before you preview or provision `office`.
 
 <CodeGroup>
 

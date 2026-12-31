@@ -16,15 +16,15 @@ icon: "container"
 
 ## How it works
 
-The compose bundle runs two services: `malboxd` (the daemon, with the web UI, every provider and the Ansible provisioner) and `postgres`. A third service, `toolchain`, runs one-shot plugin and guest builds on demand. An optional overlay adds `opensearch` for the OpenSearch search backend.
+The compose bundle runs two services: `malboxd` and `postgres`. `malboxd` is the daemon, with the web UI, every provider and the Ansible provisioner. A third service, `toolchain`, runs one-shot plugin and guest builds on demand. An optional overlay adds `opensearch` for the OpenSearch search backend.
 
-- The images never contain or run a hypervisor. The daemon reaches the host's libvirt or container engine through its socket, mounted into the container, and uses host networking to dial guests on their bridge addresses.
+- The images never contain or run a hypervisor. The daemon reaches the host's libvirt or container engine through its socket, which is mounted into the container. The daemon uses host networking to connect to guests on their bridge addresses.
 - `/etc/malbox` (configuration and secrets) and `/var/lib/malbox` (images, plugins, PKI, state) are mounted at the **same paths** inside the container. libvirt opens image files at the paths the daemon stores, so these paths must not change.
 - Access to the libvirt or Docker socket is root-equivalent on the host. Treat the `malboxd` container, and anyone who can sign in as an administrator, accordingly.
 - Run one daemon per database. Do not start a bare-metal `malboxd` against the compose database.
 
 <Note>
-  Inside the images, `malbox daemon install`, `upgrade`, `start` and `provider install|uninstall|rebuild` refuse to run: compose runs the daemon, and the image tag selects its version.
+  Inside the images, `malbox daemon install`, `upgrade`, `start` and `provider install|uninstall|rebuild` refuse to run, because compose runs the daemon and the image tag selects its version.
 </Note>
 
 ## Install
@@ -48,14 +48,14 @@ The compose bundle runs two services: `malboxd` (the daemon, with the web UI, ev
     | --- | --- |
     | `MALBOX_VERSION` | Image tag: a release tag such as `v0.2.0`, `nightly` (the newest release, pre-releases included) or `latest` (the newest release without a pre-release suffix). Release bundles pin it to their release. |
     | `MALBOX_DB_PASSWORD` | Password of the PostgreSQL role `malbox`, for example from `openssl rand -hex 24`. Only read when the database volume is first created. |
-    | `COMPOSE_FILE` | `compose.yaml` plus the overlay of each provider you use: `compose.libvirt.yaml`, `compose.docker.yaml` or `compose.podman.yaml`, and `compose.opensearch.yaml` for [OpenSearch search](#search-with-opensearch), separated by `:` |
+    | `COMPOSE_FILE` | `compose.yaml` plus overlays, separated by `:`. Add the overlay of each provider you use: `compose.libvirt.yaml`, `compose.docker.yaml` or `compose.podman.yaml`. For [OpenSearch search](#search-with-opensearch), also add `compose.opensearch.yaml`. |
   </Step>
   <Step title="Install the configuration">
     ```bash
     sudo cp malbox.toml /etc/malbox/malbox.toml
     ```
 
-    Edit `[providers]` in `/etc/malbox/malbox.toml`: enable the providers whose overlay is in `COMPOSE_FILE`. The image contains every provider, so any subset works. For the container provider, add `"container"` to `enabled` and uncomment `[providers.container]`, with `socket = "unix:///run/podman/podman.sock"` on Podman.
+    In `/etc/malbox/malbox.toml`, edit `[providers]` to enable the providers whose overlay is in `COMPOSE_FILE`. The image contains every provider, so any subset works. For the container provider, add `"container"` to `enabled` and uncomment `[providers.container]`. On Podman, also set `socket = "unix:///run/podman/podman.sock"` there.
   </Step>
   <Step title="Start Malbox">
     ```bash
@@ -72,7 +72,9 @@ The compose bundle runs two services: `malboxd` (the daemon, with the web UI, ev
     sudo cat /etc/malbox/secrets/initial-admin-password
     ```
 
-    Open `http://127.0.0.1:8080/auth/login`, sign in as `admin` and change the password. Check CLI access inside the container, which reads `/etc/malbox/secrets/cli-token`:
+    Open `http://127.0.0.1:8080/auth/login` and sign in as `admin`. Then change the password.
+
+    Check CLI access inside the container, where the CLI reads `/etc/malbox/secrets/cli-token`:
 
     ```bash
     docker compose exec malboxd malbox auth whoami
@@ -86,13 +88,13 @@ The daemon listens on `127.0.0.1:8080` of the host. To expose it, set `[http] ho
 
 ### VM images
 
-Place image files under `/var/lib/malbox/incoming` on the host, then register them:
+Place image files under `/var/lib/malbox/incoming` on the host. Then register them:
 
 ```bash
 docker compose exec malboxd malbox image register --name win10 --platform windows --arch x64 --path /var/lib/malbox/incoming/win10.qcow2
 ```
 
-The daemon hard-links or copies the file into `/var/lib/malbox/images`, at a path libvirt on the host can open.
+The daemon hard-links or copies the file into `/var/lib/malbox/images`, at a path that libvirt on the host can open.
 
 ### Plugins
 
@@ -110,7 +112,7 @@ docker compose run --rm toolchain malbox plugin install <name> --source --local
 
 The same applies to a Python plugin whose dependencies have no wheel for its Python version and compile a C extension at install time. The daemon image has no C compiler, so install such a plugin with `docker compose run --rm toolchain malbox plugin install <name> --local`.
 
-Both write to `/var/lib/malbox/plugins`, which the daemon reads. Python plugins get their interpreter under `/var/lib/malbox/uv/python`, so it survives image upgrades.
+Both ways of installing write to `/var/lib/malbox/plugins`, which the daemon reads. Python plugins get their interpreter under `/var/lib/malbox/uv/python`, so it survives image upgrades.
 
 ### Guest variants
 
@@ -122,7 +124,7 @@ docker compose run --rm toolchain malbox daemon guest build --source /var/lib/ma
 
 ### Search with OpenSearch
 
-Search runs on PostgreSQL by default. `compose.opensearch.yaml` adds a single-node OpenSearch like the one `malbox daemon install` manages: OpenSearch 3.10.1 on `127.0.0.1:9200`, with the security plugin disabled and a 1 GB heap. Stop any other OpenSearch on port 9200 first.
+Search runs on PostgreSQL by default. `compose.opensearch.yaml` adds a single-node OpenSearch like the one `malbox daemon install` manages. It runs OpenSearch 3.10.1 on `127.0.0.1:9200`, with the security plugin disabled and a 1 GB heap. First stop any other OpenSearch on port 9200.
 
 OpenSearch needs `vm.max_map_count` at 262144 or higher on the host:
 
@@ -131,13 +133,13 @@ sudo sysctl -w vm.max_map_count=262144
 echo 'vm.max_map_count=262144' | sudo tee /etc/sysctl.d/99-malbox-opensearch.conf
 ```
 
-Add `compose.opensearch.yaml` to `COMPOSE_FILE` in `.env` and uncomment `[search]` and `[search.opensearch]` in `/etc/malbox/malbox.toml`. Then start OpenSearch and restart the daemon, which does not notice configuration changes on its own:
+Add `compose.opensearch.yaml` to `COMPOSE_FILE` in `.env`. Uncomment `[search]` and `[search.opensearch]` in `/etc/malbox/malbox.toml`. Then start OpenSearch and restart the daemon, because the daemon does not detect configuration changes on its own:
 
 ```bash
 docker compose up -d && docker compose restart malboxd
 ```
 
-The daemon logs indexer retries until OpenSearch answers, then reindexes existing samples into it; searches return partial results until it finishes. Follow progress with:
+The daemon logs indexer retries until OpenSearch answers, then reindexes existing samples into it. Searches return partial results until the reindex finishes. Follow progress with:
 
 ```bash
 docker compose exec malboxd malbox index status
@@ -145,7 +147,7 @@ docker compose exec malboxd malbox index status
 
 ### Ansible
 
-The daemon runs `ansible-playbook` itself. Pass playbooks as absolute paths under `/etc/malbox` or `/usr/share/malbox/ansible/playbooks/...`, the bundled playbooks. Put SSH keys in `/etc/malbox/ssh/` and point Ansible at them by adding `ANSIBLE_PRIVATE_KEY_FILE` under `services.malboxd.environment` in `compose.yaml`:
+The daemon runs `ansible-playbook` itself. Pass playbooks as absolute paths under `/etc/malbox`, or under `/usr/share/malbox/ansible/playbooks/...` for the bundled playbooks. Put SSH keys in `/etc/malbox/ssh/`. To make Ansible use them, add `ANSIBLE_PRIVATE_KEY_FILE` under `services.malboxd.environment` in `compose.yaml`:
 
 ```yaml
 services:
@@ -156,13 +158,13 @@ services:
 
 ### Upgrading
 
-With a release tag in `MALBOX_VERSION`, set it to the new tag; `nightly` and `latest` move on their own. Then pull both images and recreate the daemon:
+The `nightly` and `latest` tags move on their own. If `MALBOX_VERSION` is a release tag, set it to the new tag. Then pull both images and recreate the daemon:
 
 ```bash
 docker compose --profile toolchain pull && docker compose up -d
 ```
 
-`docker compose up -d` alone keeps the cached `nightly` or `latest` image. `docker compose pull` without the profile skips the toolchain image, which leaves plugin and guest builds on the previous release.
+`docker compose up -d` alone keeps the cached `nightly` or `latest` image. `docker compose pull` without the profile skips the toolchain image, so plugin and guest builds stay on the previous release.
 
 Migrations run when the daemon starts. An older image refuses a newer database schema, so there is no downgrade.
 
@@ -179,4 +181,4 @@ docker compose down -v
 sudo rm -rf /etc/malbox /var/lib/malbox
 ```
 
-`down -v` deletes the database, cache and OpenSearch volumes; removing the directories deletes configuration, secrets, images, plugins and the PKI.
+`down -v` deletes the database, cache and OpenSearch volumes. Removing the directories deletes configuration, secrets, images, plugins and the PKI.

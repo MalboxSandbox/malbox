@@ -21,7 +21,7 @@ Host analysis can run before and after that execution. An extractor might first 
 
 Guest plugins must be deployed into the analysis environment before they can take part in a detonation. Installing a plugin on the daemon host alone does not make it available inside every VM.
 
-[Provisioning](/machines/provisioning) prepares the machine, installs the selected plugins with their connection settings, and can save the prepared environment as a snapshot. A [guest profile](/guest-plugins/guest-profiles) supplies their names and deployment paths; optional [build presets](/guest-plugins/build-presets) change how the deployed binaries are built.
+[Provisioning](/machines/provisioning) prepares the machine, installs the selected plugins with their connection settings, and can save the prepared environment as a snapshot. A [guest profile](/guest-plugins/guest-profiles) supplies their names and deployment paths. Optional [build presets](/guest-plugins/build-presets) change how the deployed binaries are built.
 
 When planning a detonation, Malbox needs a machine matching the required platform, architecture and guest plugins. See [Detonation selection](/reference/orchestration/detonation#selection) for the selection rules.
 
@@ -39,7 +39,14 @@ Once the plugins are ready, the daemon launches the sample. Each plugin performs
 
 ### Stop and collect
 
-When the timeout expires, every process of the sample has exited, a package rule or the plugin running the detonation ends it, or the task is canceled, the daemon tells the guest plugins to stop and collects their results. Plugins can finish their analysis and return supporting files, such as logs or other captured outputs.
+The daemon tells the guest plugins to stop and collects their results when one of these events occurs:
+
+- The timeout expires.
+- Every process of the sample has exited.
+- A package rule or the plugin that runs the detonation ends the detonation.
+- The task is canceled.
+
+Plugins can finish their analysis and return supporting files, such as logs or other captured outputs.
 
 Their lifetime is tied to the detonation environment. They are not reusable host workers that keep models or analysis state loaded for unrelated tasks. See the [sample execution lifecycle](/orchestration/detonation) for launch and shutdown coordination.
 

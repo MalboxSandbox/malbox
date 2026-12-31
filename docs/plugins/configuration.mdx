@@ -23,11 +23,11 @@ A plugin's type determines where it runs. Host plugins have two runtimes, with d
 
 | Type | Where it runs | Suitable for |
 |------|---------------|--------------|
-| **Native host** | A separate process with the daemon user's privileges | Local tools, libraries and datasets; resources kept loaded between jobs |
+| **Native host** | A separate process with the daemon user's privileges | Local tools, libraries and datasets. Resources kept loaded between jobs |
 | **WASM host** | A restricted WebAssembly environment inside the daemon | Sandboxed file analysis and external-service integrations |
 | **Guest** | Inside the analysis VM | Observing the sample's behavior during detonation |
 
-Both host runtimes use `type = "host"`. A `component` entry selects a WebAssembly component instead of a native program. Guest plugins use `type = "guest"` and are started as part of a detonation, rather than routed to files as host plugins are.
+Both host runtimes use `type = "host"`. A `component` entry selects a WebAssembly component instead of a native program. Guest plugins use `type = "guest"`. They are started as part of a detonation, whereas host plugins are routed to files.
 
 Choosing a host runtime does not decide which files the plugin analyzes. [Routing](#routing) makes that decision. See [Host plugins](/host-plugins/overview) for native and WASM execution, or [Guest plugins](/guest-plugins/overview) for the detonation environment.
 
@@ -35,7 +35,7 @@ Choosing a host runtime does not decide which files the plugin analyzes. [Routin
 
 Runtime settings cover practical concerns such as timeouts, logging and automatic collection of output files. They let a plugin fit into the analysis environment without putting these details into its analysis logic.
 
-Host settings are read from the manifest. With plugin watching enabled, changes reload automatically, and a busy persistent instance finishes its current job before restarting. With watching disabled, restart the daemon. Guest runtime settings are embedded when the plugin is built, so changing them requires a rebuild. A guest plugin's port and working directories are not runtime settings: provisioning writes them into the binary from the machine's [guest profile](/reference/guest-plugins/guest-profiles).
+Host settings are read from the manifest. When plugin watching is enabled, changes reload automatically, and a busy persistent instance finishes its current job before it restarts. When watching is disabled, restart the daemon. Guest runtime settings are embedded when the plugin is built, so changing them requires a rebuild. A guest plugin's port and working directories are not runtime settings: provisioning writes them into the binary from the machine's [guest profile](/reference/guest-plugins/guest-profiles).
 
 For Python dependency environments, see [Native runtime](/host-plugins/native#python-environments). [Loading and registry](/reference/plugins/loading) documents plugin reload behavior.
 
@@ -74,7 +74,7 @@ See the [parameter reference](/reference/plugins/manifest#parameters) for suppor
 
 ## Cooperation between plugins
 
-Plugins cooperate through work coordinated by the daemon, not by calling one another. Extracted files become inputs for matching plugins; later stages can receive earlier indicators. Native plugins can exchange task-wide values through [shared data](/reference/orchestration/jobs#shared-data-between-plugins), including recovered passwords that trigger another extraction attempt.
+Plugins cooperate through work coordinated by the daemon, not by calling one another. Extracted files become inputs for matching plugins. Later stages can receive earlier indicators. Native plugins can exchange task-wide values through [shared data](/reference/orchestration/jobs#shared-data-between-plugins), including recovered passwords that trigger another extraction attempt.
 
 [Event hooks](/host-plugins/event-hooks) are lifecycle notifications, not a way to transfer results. Use [task connectors](/host-plugins/connectors#task-connectors) to deliver consolidated findings to another system.
 

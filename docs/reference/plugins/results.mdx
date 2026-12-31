@@ -38,14 +38,14 @@ The names `malbox.shared` and `malbox.drop` are reserved for these purposes.
 
 A job log is a diagnostic output of a job, such as a status JSON or a tool's log file. Push one with `ResultSink::push_log` in Rust and C++, or `ctx.results().push_log(result)` in Python. WASM plugins cannot push logs.
 
-- The result's name is the log's name and must not be empty. A JSON result that parses keeps the `json` format; other results are stored as `text` when they are valid UTF-8, and `bytes` otherwise.
+- The result's name is the log's name and must not be empty. A JSON result that parses keeps the `json` format. Other results are stored as `text` when they are valid UTF-8, and as `bytes` otherwise.
 - Logs are not deduplicated, identified, analysed or linked from reports, and do not count toward `max_total_bytes` or the job's artifact budget.
-- What each guest plugin logs during a detonation is stored as a log of the detonation job, named `guest-boot<n>.log` for boot `n`, also when the job fails. A guest plugin's log is capped at 8 MiB per boot.
+- What each guest plugin logs during a detonation is stored as a log of the detonation job, also when the job fails. The log is named `guest-boot<n>.log` for boot `n`. A guest plugin's log is capped at 8 MiB per boot.
 - All logs of a job run share [`max_job_log_bytes`](/reference/orchestration/settings#per-task-limits). A log that does not fit is truncated (a truncated JSON log becomes `text`), and later logs are dropped. When a job succeeds, the plugins' logs are stored before the guest logs.
-- A log that cannot be stored is skipped with a warning in the daemon log; it never fails the job.
+- A log that cannot be stored is skipped with a warning in the daemon log. Such a log never fails the job.
 - A job whose result came from the result cache has no logs.
 
-Reading logs requires the `log:read` permission. List a job's logs with `GET /v1/tasks/{id}/jobs/{job_id}/logs` and download one with `GET /v1/tasks/{id}/jobs/{job_id}/logs/{log_id}/content`. You can also read them with [`malbox task logs`](/reference/cli/malbox#task-logs). In the report, **Logs and telemetry** on the **Details** tab lists the logs of every job, and **Logs** next to a job in the run menu (**Jobs**) lists that job's logs.
+Reading logs requires the `log:read` permission. List a job's logs with `GET /v1/tasks/{id}/jobs/{job_id}/logs` and download one with `GET /v1/tasks/{id}/jobs/{job_id}/logs/{log_id}/content`. You can also read them with [`malbox task logs`](/reference/cli/malbox#task-logs). In the report, **Logs and telemetry** on the **Details** tab lists the logs of every job. Also in the report, **Logs** next to a job in the run menu (**Jobs**) lists that job's logs.
 
 ## Reports
 
@@ -86,7 +86,7 @@ A plugin that bundles several tools can list each one as a source in the report'
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `id` | `string` | Yes | Identifier that sections refer to, unique in the report |
-| `display_name` | `string` | No | Human-friendly name; `id` is shown when absent |
+| `display_name` | `string` | No | Human-friendly name. When it is absent, `id` is shown |
 | `version` | `string` | No | Version of the tool |
 | `summary` | `string` | No | Short summary of this tool's findings |
 | `verdict` | `Verdict` | No | This tool's own verdict |
@@ -96,16 +96,16 @@ A plugin that bundles several tools can list each one as a source in the report'
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `id` | `string` | Yes | Section identifier, used for anchors; unique in the report, nested sections included |
+| `id` | `string` | Yes | Section identifier, used for anchors. Unique in the report, nested sections included |
 | `title` | `string` | Yes | Section title |
 | `blocks` | `Block[]` | No | Ordered presentation blocks |
 | `source` | `string` | No | `id` of the source this section comes from |
 | `collapsed` | `bool` | No | Start the section collapsed, for bulky detail such as full string listings (default `false`) |
 | `view` | `string` | No | `id` of the [view](#views) that shows this section instead of the Static or Dynamic analysis tab |
-| `topic` | `string` | No | What the section is about; see [Topics](#topics) |
+| `topic` | `string` | No | What the section is about. See [Topics](#topics) |
 | `children` | `Section[]` | No | Nested sections, shown after the blocks and indented under this section in the sidebar |
 
-`source`, `view` and `topic` are read on top-level sections only; nested sections belong to their parent's.
+`source`, `view` and `topic` are read on top-level sections only. Nested sections belong to those of their parent.
 
 <Tabs>
   <Tab title="Rust">
@@ -155,7 +155,7 @@ A plugin that bundles several tools can list each one as a source in the report'
 
 ### Topics
 
-A results tab (Static analysis, Dynamic analysis, or a [view](#views)) is one page of topics, each holding every plugin's sections about it. The imports from one tool sit next to the imports from another. A section names its topic in `topic`. Topics appear in the order below. Any other value becomes a topic of its own, labelled with the value (`my_findings` shows as "My findings") and placed after the well-known topics, before Diagnostics. A section without a topic goes under its source's name, or its plugin's.
+A results tab (Static analysis, Dynamic analysis, or a [view](#views)) is one page of topics. Each topic holds every plugin's sections about it. The imports from one tool sit next to the imports from another. A section names its topic in `topic`. Topics appear in the order below. Any other value becomes a topic of its own. That topic is labelled with the value (`my_findings` shows as "My findings") and placed after the well-known topics, before Diagnostics. A section without a topic goes under its source's name, or its plugin's name.
 
 | Topic | Label | For |
 |-------|-------|-----|
@@ -179,7 +179,7 @@ A results tab (Static analysis, Dynamic analysis, or a [view](#views)) is one pa
 | `behavior` | Behavior | General runtime behavior, timelines, behavioral signatures |
 | `diagnostics` | Diagnostics | About the analysis rather than the sample: parser warnings, tool messages, skipped inputs, tool failures |
 
-Sections from every plugin sit side by side under a topic, so title a section for what it shows, not "Overview" or "Results": "PE file" under File summary, "String extraction" under Strings. Put a tool's summary of its own run (its version, settings, run time, counts) in the topic of what the tool looks at, rather than in `summary`. Title it for that topic, such as "String extraction" for a string extractor. The plugin's name is shown beside each section, so titles need not repeat it.
+Sections from every plugin sit side by side under a topic, so title a section for what it shows, not "Overview" or "Results". For example, use "PE file" under File summary and "String extraction" under Strings. Do not put a tool's summary of its own run (its version, settings, run time, counts) in `summary`. Put it in the topic of what the tool looks at. Title it for that topic, such as "String extraction" for a string extractor. The plugin's name is shown beside each section, so titles need not repeat it.
 
 #### Files, registry, network and detections
 
@@ -195,21 +195,21 @@ The web UI merges the tables of some topics into one list per topic, across ever
 | `detections`, pattern totals | `rule`, `pattern`, `count` | |
 | `detections`, rule metadata | `rule`, `key`, `value` | |
 
-Other columns show in the entry's details. Times are dates (`2026-01-31T10:00:00Z`). With a [process tree](#process-trees) in the same report, entries are split into those of the sample and the processes it started, and those of every other process. A detection without a level or a score is shown without one.
+Other columns show in the entry's details. Times are dates (`2026-01-31T10:00:00Z`). When the same report has a [process tree](#process-trees), entries are split into two groups. One group holds the entries of the sample and the processes it started. The other group holds the entries of every other process. A detection without a level or a score is shown without one.
 
-Everything else in these topics, including tables with other columns and tables in [collapsed](#section) sections, is shown as a section below the list.
+Everything else in these topics is shown as a section below the list. This includes tables with other columns and tables in [collapsed](#section) sections.
 
-On the Static analysis tab, Network lists the addresses in the plugins' `indicators`, with how each was found, and Embedded content lists the files that plugins extracted.
+On the Static analysis tab, Network lists the addresses in the plugins' `indicators`, with how each was found. On the same tab, Embedded content lists the files that plugins extracted.
 
 ### Views
 
-A plugin can add tabs of its own to the report page, next to Overview, Static analysis and the others, by listing them in the report's `views` array. A section joins a view by naming it in `view`. A view shows only when at least one section joins it. Views appear after Dynamic analysis; past three, the extra ones move into a "More" menu.
+A plugin can add tabs of its own to the report page, next to Overview, Static analysis and the others. To add tabs, list them in the report's `views` array. A section joins a view by naming it in `view`. A view shows only when at least one section joins it. Views appear after Dynamic analysis. When there are more than three views, the extra ones move into a "More" menu.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `id` | `string` | Yes | Identifier that sections refer to, unique in the report |
 | `title` | `string` | Yes | Tab label |
-| `icon` | `string` | No | Sidebar icon: `overview`, `file`, `activity`, `files`, `target`, `info`, `layers`, `list`, `code`, `globe` or `shield`; any other value, or none, shows `layers` |
+| `icon` | `string` | No | Sidebar icon: `overview`, `file`, `activity`, `files`, `target`, `info`, `layers`, `list`, `code`, `globe` or `shield`. Any other value, or none, shows `layers` |
 
 <Tabs>
   <Tab title="Rust">
@@ -243,11 +243,11 @@ Report schema version 3 (plugin API 2.1) added `views`, `view` and `children`.
 
 ### Gaps
 
-A plugin that completes without everything it should have collected says so in the report's `gaps` array. Any gap marks the task's results as [incomplete](/reference/orchestration/tasks#incomplete-results), and the user sees what is missing and which setting to raise. Declare a gap only when results a user would expect are missing, and only in the plugin that lost the data: a plugin that reads another plugin's incomplete output does not repeat its gap. Do not write markers such as `(truncated)` into file contents. Added in plugin API 3.7.
+A plugin that completes without everything it should have collected says so in the report's `gaps` array. Any gap marks the task's results as [incomplete](/reference/orchestration/tasks#incomplete-results), and the user sees what is missing and which setting to raise. Declare a gap only when results that a user would expect are missing, and only in the plugin that lost the data. A plugin that reads another plugin's incomplete output does not repeat its gap. Do not write markers such as `(truncated)` into file contents. Added in plugin API 3.7.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `code` | `string` | Yes | Why data is missing; see [gap codes](/reference/orchestration/tasks#gap-codes) |
+| `code` | `string` | Yes | Why data is missing. See [gap codes](/reference/orchestration/tasks#gap-codes) |
 | `message` | `string` | Yes | What is missing, for the user |
 | `count` | `integer` | No | How many events, files or runs are affected |
 | `setting` | `string` | No | The setting or plugin parameter that raises the limit |
@@ -299,7 +299,7 @@ An indicator of compromise (IOC) observed during analysis.
 
 #### Indicator kinds
 
-`kind` must be one of these wire names, or a custom kind. Each kind is also a search field; see [indicator fields](/results/search#indicator-fields).
+`kind` must be one of these wire names, or a custom kind. Each kind is also a search field. See [indicator fields](/results/search#indicator-fields).
 
 | Kind | Description |
 |------|-------------|
@@ -443,12 +443,12 @@ The Tree block's optional `style` field selects how nodes are drawn.
 
 ### Process trees
 
-The web UI shows a `process` tree in its section with a **Graph**, **Tree** and **List** switch, opening on **Graph**, and the section header counts the processes. The Overview tab previews the first process tree as **Processes**, and clicking a process there opens it selected in its section.
+The web UI shows a `process` tree in its section with a **Graph**, **Tree** and **List** switch. The tree opens on **Graph**, and the section header counts the processes. The Overview tab previews the first process tree as **Processes**, and clicking a process there opens it selected in its section.
 
 The UI reads each node's label and `meta` as follows:
 
 - A node is a process when its label contains `(PID n)`, looks like a file name such as `cmd.exe`, or has children. A label containing `->` is never a process.
-- Any other leaf is something its parent did, such as `credential dump -> lsass.exe (PID 680)`. The text before `->` names the action. A target with `(PID n)` links to that process, and a target that is a `host:port`, URL, domain or address becomes a network destination node. An action counts as a finding of its process when it has a `technique` or `severity`, or its name says what it was, such as `credential dump` or `C2 beacon`. Anything else that reaches a node, such as `DNS lookup -> example.com`, is only drawn as an arrow.
+- Any other leaf is something its parent did, such as `credential dump -> lsass.exe (PID 680)`. The text before `->` names the action. A target with `(PID n)` links to that process, and a target that is a `host:port`, URL, domain or address becomes a network destination node. An action counts as a finding of its process when it has a `technique` or `severity`, or when its name says what it was, such as `credential dump` or `C2 beacon`. Anything else that reaches a node, such as `DNS lookup -> example.com`, is only drawn as an arrow.
 - Under its name, a process shows one icon per kind of finding.
 - `[tag]` in a label is a finding of that process. `[injected]` on a child process draws the parent's injection into it instead of a start.
 - Times in `meta` place processes and actions in the replay. They accept `+2.9s`, `T+8.4s`, `1m 5s`, a number of seconds or an ISO 8601 date.
@@ -457,7 +457,7 @@ The UI reads each node's label and `meta` as follows:
 |------------|----------|
 | `timestamp`, `started`, `start`, `first_seen`, `time` | When the process or action was first seen |
 | `ended`, `exited`, `end` | When the process ended, or `running` |
-| `severity` | `malicious`, `critical` or `high` mark it malicious; `suspicious` or `medium` mark it suspicious |
+| `severity` | `malicious`, `critical` or `high` mark it malicious. `suspicious` or `medium` mark it suspicious |
 | `technique` | ATT&CK technique ID of the finding |
 | `commandline`, `command_line`, `cmdline`, `command` | Command line |
 | `path`, `image_path` | Executable path |
@@ -499,7 +499,7 @@ Used by the Table block.
 |-------|------|---------|-------------|
 | `key` | `string` | - | JSON key for row lookup |
 | `label` | `string` | - | Column header text |
-| `type` | `string` | `"string"` | How cells are displayed and sorted; see [Column types](#column-types) |
+| `type` | `string` | `"string"` | How cells are displayed and sorted. See [Column types](#column-types) |
 
 #### Column types
 
@@ -509,7 +509,7 @@ Used by the Table block.
 | `number` | Numeric quantity, shown with digit grouping (`122,790`) and sorted numerically |
 | `bool` | Boolean value |
 | `datetime` | ISO 8601 timestamp, displayed in UTC with seconds (e.g. `2026-12-05 08:34:26 UTC`) |
-| `mono` | Monospace text for hashes, paths and identifiers such as PIDs and ports; numbers are shown as is and still sorted numerically |
+| `mono` | Monospace text for hashes, paths and identifiers such as PIDs and ports. Numbers are shown as is and still sorted numerically |
 | `hex` | `0x…` strings, monospace, sorted numerically and right-aligned |
 | `link` | http(s) reference rendered as an external link. Only for trusted references such as documentation, never for indicators. Values that are not http(s) URLs render as text |
 

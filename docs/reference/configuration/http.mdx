@@ -7,7 +7,7 @@ keywords: ["http server", "tls", "cors", "upload size", "malbox.toml"]
 icon: "globe"
 ---
 
-This page documents the `[http]` section of `malbox.toml`. It controls where the daemon serves its API, whether it uses TLS, which browser origins may call it, and how large a sample upload may be.
+This page documents the `[http]` section of `malbox.toml`. It controls where the daemon serves its API and whether it uses TLS. It also controls which browser origins may call the API and how large a sample upload may be.
 
 ## `[http]`
 
@@ -45,9 +45,9 @@ key_path = "/etc/malbox/tls/privkey.pem"
 
 ### CORS
 
-An empty `cors_origins` list sends no CORS headers, so only pages served from the API's own origin (such as the front-end served from `web_dir`) can call it. List an origin when the front-end runs elsewhere, for example the Vite dev server. Every entry must be a valid origin, otherwise the daemon refuses to start.
+An empty `cors_origins` list sends no CORS headers, so only pages served from the API's own origin (such as the front-end served from `web_dir`) can call it. List an origin when the front-end runs elsewhere, for example the Vite dev server. Every entry must be a valid origin. Otherwise, the daemon refuses to start.
 
-Pages on another origin cannot use a login session; they authenticate with an [API key](/reference/configuration/auth#api-keys).
+Pages on another origin cannot use a login session. They authenticate with an [API key](/reference/configuration/auth#api-keys).
 
 ### Upload size
 

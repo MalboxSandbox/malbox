@@ -25,7 +25,7 @@ Malbox uses the first of these that is set:
 2. The `route` of the [detonation profile](/reference/orchestration/settings#detonation-profiles).
 3. `default_route` in the `[network]` section.
 
-`open` and the `wireguard`, `socks5` and `tor` kinds let samples contact real systems. Naming one in a submission needs the [`network:live`](/reference/configuration/auth#roles-and-permissions) permission, which analysts and above have. Routes chosen by a profile or by `default_route` are not checked: they are the operator's decision.
+`open` and the `wireguard`, `socks5` and `tor` kinds let samples contact real systems. Naming one in a submission needs the [`network:live`](/reference/configuration/auth#roles-and-permissions) permission, which analysts and above have. Routes chosen by a profile or by `default_route` are not checked, because they are the operator's decision.
 
 The `Detonation lifecycle` report shows the route as **Network route**, with the exit's country and address when known. Its timeline lists what the guest could still reach on the host or on other machines.
 
@@ -48,7 +48,7 @@ config = "vpn-de.conf"
 country = "DE"
 ```
 
-Route names have at most 32 lowercase letters, digits and `-`. Files are names inside the gateway's configuration directory, `/etc/malbox/gateway`, not paths.
+Route names have at most 32 lowercase letters, digits and `-`. Give each file as a name inside the gateway's configuration directory, `/etc/malbox/gateway`, not as a path.
 
 ### Gateway settings
 
@@ -57,7 +57,7 @@ Every configured route needs a `[network.gateway]` section. All its fields are o
 | Field | Default | Description |
 | --- | --- | --- |
 | `socket` | `"/run/malbox-gateway/gateway.sock"` | Socket of the gateway. |
-| `exit_ip_url` | `"https://api.ipify.org"` | Address asked through a live exit before each detonation, to check the exit and report its IP address. It must answer with the address as text. `""` disables the check. |
+| `exit_ip_url` | `"https://api.ipify.org"` | Address requested through a live exit before each detonation, to check the exit and report its IP address. It must answer with the address as text. `""` disables the check. |
 | `blocked_ports` | `[25, 135, 139, 445, 465, 587]` | TCP and UDP ports blocked on live exits. |
 | `max_upload_mb` | `256` | Data one guest may send per detonation. |
 | `max_connections_per_sec` | `50` | New connections allowed on live exits. |
@@ -69,12 +69,12 @@ Every configured route needs a `[network.gateway]` section. All its fields are o
 | Field | Default | Description |
 | --- | --- | --- |
 | `backend` | Required | `fakenet-ng`, or a [backend you define](#add-a-simulator). |
-| `config` | the backend's own | Configuration file replacing the backend's. |
-| `dns_response` | `"23.192.228.80"` | Address every name resolves to. |
+| `config` | the backend's own | Configuration file that replaces the backend's. |
+| `dns_response` | `"23.192.228.80"` | Address that every name resolves to. |
 
 The simulator's log, its report and the bodies of HTTP `POST` requests are stored with the sample as `gateway/<file>`.
 
-HTTPS is signed by a certificate authority that Malbox installs while [provisioning](/machines/provisioning). Provision existing snapshots again to add it; without it, samples that verify certificates refuse the connection.
+HTTPS is signed by a certificate authority that Malbox installs while [provisioning](/machines/provisioning). Provision existing snapshots again to add it. Without it, samples that verify certificates refuse the connection.
 
 ### External machine
 
@@ -82,7 +82,7 @@ HTTPS is signed by a certificate authority that Malbox installs while [provision
 
 ### WireGuard
 
-`kind = "wireguard"` uses a `wg-quick` file named by `config`. It needs `PrivateKey`, an IPv4 `Address` and `DNS` under `[Interface]`, and an `Endpoint` under `[Peer]`. Commands such as `PostUp` are ignored. The optional `country` is shown in reports.
+`kind = "wireguard"` uses a `wg-quick` file named by `config`. The file needs `PrivateKey`, an IPv4 `Address` and `DNS` under `[Interface]`, and an `Endpoint` under `[Peer]`. Commands such as `PostUp` are ignored. The optional `country` is shown in reports.
 
 ### SOCKS5
 
@@ -98,13 +98,13 @@ UDP other than DNS works only if the proxy supports it.
 
 ### Tor
 
-`kind = "tor"` has no settings. It carries TCP and DNS; other UDP is dropped. The exit address can change between connections, so a sample may use another address than the reported one.
+`kind = "tor"` has no settings. It carries TCP and DNS. Other UDP is dropped. The exit address can change between connections, so a sample may use a different address from the reported one.
 
 ## Network gateway
 
 `malbox-gateway` is a separate privileged service on the daemon's host. It moves guest traffic into isolated network namespaces, where the simulators and exits run. The daemon itself needs no extra privileges.
 
-With the [container installation](/installation/container), add `compose.gateway.yaml` to `COMPOSE_FILE` and put VPN and credential files in `/etc/malbox/gateway` on the host.
+With the [container installation](/installation/container), add `compose.gateway.yaml` to `COMPOSE_FILE`. Also put VPN and credential files in `/etc/malbox/gateway` on the host.
 
 Guests stay blocked when the gateway or an exit fails:
 
@@ -141,7 +141,14 @@ nat_redirect = true
 glob = "fakenet.log"
 ```
 
-`{dir}` is the session's directory, `{config}` the configuration file, `{ca_cert}` and `{ca_key}` the certificate authority, and `{dns_response}` the route's setting. The configuration file can use them too. Files matching `outputs` are stored with the sample, up to 32 MiB each and 64 MiB together.
+The placeholders have these values:
+
+- `{dir}`: the session's directory
+- `{config}`: the configuration file
+- `{ca_cert}` and `{ca_key}`: the certificate authority
+- `{dns_response}`: the route's `dns_response` setting
+
+The configuration file can use them too. Files matching `outputs` are stored with the sample, up to 32 MiB each and 64 MiB together.
 
 ## Provider support
 

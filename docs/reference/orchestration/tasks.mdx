@@ -9,7 +9,7 @@ keywords: ["analysis tasks", "task status", "verdict", "visibility", "ownership"
 
 This page lists task statuses, completion fields, and limits. See [Task completion](/orchestration/overview#task-completion) for the conceptual overview, and the [Artifacts](/reference/results/artifacts) and [Jobs](/reference/orchestration/jobs) references for the files and work within a task.
 
-A task finishes when no jobs remain queued or running. A completed task can include failed jobs; the fields below record failures and what is missing from the results.
+A task finishes when no jobs remain queued or running. A completed task can include failed jobs. The fields below record failures and what is missing from the results.
 
 ## Task statuses
 
@@ -17,7 +17,7 @@ A task finishes when no jobs remain queued or running. A completed task can incl
 |--------|---------|
 | `pending` | Created, not started yet. |
 | `running` | Jobs are queued or running. |
-| `completed` | Finished. Individual jobs may have failed; see `error_count`. |
+| `completed` | Finished. Individual jobs may have failed. See `error_count`. |
 | `failed` | Every job on the submitted sample failed. |
 | `canceled` | Canceled by a user. |
 
@@ -26,8 +26,8 @@ A task finishes when no jobs remain queued or running. A completed task can incl
 | Field | Meaning |
 |-------|---------|
 | `owner` | Submitter's username. |
-| `owner_id` | Submitter's user ID; absent on tasks created before accounts existed. |
-| `visibility` | `private` or `instance`; see [Task visibility](#task-visibility). |
+| `owner_id` | Submitter's user ID. Absent on tasks created before accounts existed. |
+| `visibility` | `private` or `instance`. See [Task visibility](#task-visibility). |
 | `error_count` | Number of failed jobs, excluding task connectors. |
 | `artifact_count` | Number of analysed artifacts. |
 | `partial` | True when the results are [incomplete](#incomplete-results). |
@@ -39,11 +39,13 @@ The task verdict is the most severe classification reported on any artifact in t
 
 See [Incomplete results](/results/incomplete) for what to do about them.
 
-A completed task has `partial` set when its results are incomplete: data was cut off, lost or never collected, a job failed, or a limit or a cancel left work undone. `gaps`, in `GET /v1/tasks/{id}`, the task's report and the [artifact tree](/reference/api/artifacts/get-artifact-tree), lists what is missing. It is empty for a complete analysis. Task lists carry only `partial`.
+A completed task has `partial` set when its results are incomplete. Results are incomplete when data was cut short, lost or never collected, a job failed, or a limit or a cancellation left work undone.
+
+`gaps` lists what is missing. It appears in `GET /v1/tasks/{id}`, the task's report and the [artifact tree](/reference/api/artifacts/get-artifact-tree). It is empty for a complete analysis. Task lists carry only `partial`.
 
 | Field | Meaning |
 |-------|---------|
-| `kind` | What `code` is about; see the next table. |
+| `kind` | What `code` is about. See the next table. |
 | `code` | Why something is missing. |
 | `message` | What is missing, in words. The text can change between releases, so match on `kind` and `code`. |
 | `count` | How many jobs, artifacts, events or files are affected. |
@@ -51,7 +53,7 @@ A completed task has `partial` set when its results are incomplete: data was cut
 | `plugin`, `source`, `section` | The plugin, the tool inside it, and the report section the data is missing from. |
 | `artifact_id`, `job_id` | The artifact and job, when it is a single one. |
 
-Fields that do not apply are left out.
+Fields that do not apply are omitted.
 
 | `kind` | Something is missing because | `code` is one of |
 |--------|------------------------------|------------------|
@@ -61,24 +63,29 @@ Fields that do not apply are left out.
 | `artifact_dropped` | A limit kept an artifact from being analysed or stored. | [Drop reasons](/reference/results/artifacts#artifact-states) |
 | `canceled` | An artifact or a job was canceled. | [Cancel causes](/reference/orchestration/jobs#cancel-causes) |
 
-Artifacts an [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) discarded and [task connectors](/plugin-guides/creating-a-connector#task-connectors) that failed do not count: the results miss nothing because of them.
+Artifacts that an [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) discarded and [task connectors](/plugin-guides/creating-a-connector#task-connectors) that failed do not count: the results miss nothing because of them.
 
-A sample that was still running when its detonation ended is not a gap either, since many never exit on their own. A detonation job's `detonation_end` tells how the observation ended: its `reason`, `observed_secs` out of `window_secs`, and `sample_running`. That is `null` when the daemon cannot tell: when the sample has exited but a program it may have had Windows start has not, in which case the detonation's timeline names those programs, or when the guest agent stopped reporting processes.
+A sample that was still running when its detonation ended is not a gap either, because many samples never exit on their own. A detonation job's `detonation_end` tells how the observation ended: its `reason`, `observed_secs` out of `window_secs`, and `sample_running`.
+
+`sample_running` is `null` when the daemon cannot tell whether the sample was still running. This happens in two cases:
+
+- The sample has exited, but a program that it may have had Windows start has not. In this case, the detonation's timeline names those programs.
+- The guest agent stopped reporting processes.
 
 ### Gap codes
 
 | Code | Meaning |
 |------|---------|
-| `time_limit` | Work stopped at its time limit; what came after is missing. |
+| `time_limit` | Work stopped at its time limit. What came after is missing. |
 | `event_limit` | Only the first events were evaluated: an event limit was reached. |
 | `events_lost` | Events were lost before they could be recorded. |
 | `file_limit` | Files were left out: a limit on their number was reached. |
 | `size_limit` | Data was cut short or left out: a size limit was reached. |
-| `tool_failed` | A bundled tool failed; its results are missing. |
-| `stopped_early` | A tool ended its analysis before the input did, such as an emulator that met something it does not support. |
+| `tool_failed` | A bundled tool failed, so its results are missing. |
+| `stopped_early` | A tool ended its analysis before the end of the input, such as an emulator that met something it does not support. |
 | `monitor_failed` | The monitor failed or was stopped while the sample ran. |
 | `monitor_silent` | The monitor went quiet while the sample was still running. |
-| `plugin_failed` | A plugin of a detonation failed; its results are missing. |
+| `plugin_failed` | A plugin of a detonation failed, so its results are missing. |
 | `capture_failed` | The network capture failed or is incomplete. |
 | `log_limit` | Logs were cut short or not stored: the job's log limit was reached. |
 | `unknown` | A code this version of Malbox does not know, from a newer plugin. The message says what is missing. |
@@ -87,7 +94,7 @@ A sample that was still running when its detonation ended is not a gap either, s
 
 A `private` task is visible to its owner and users with `task:all`. An `instance` task is visible to every user with `task:read`. Visibility does not give other users permission to change your task.
 
-Set `visibility` when you [submit](/reference/orchestration/submission-parameters#visibility), or change it with `PATCH /v1/tasks/{id}`. Changing visibility requires `task:create` and ownership, or `task:all` in place of ownership. Tasks created before accounts existed have no owner and remain `instance`; they cannot be made private.
+Set `visibility` when you [submit](/reference/orchestration/submission-parameters#visibility), or change it with `PATCH /v1/tasks/{id}`. Changing visibility requires `task:create` and ownership, or `task:all` in place of ownership. Tasks created before accounts existed have no owner and remain `instance`. They cannot be made private.
 
 See [Task visibility and sharing](/authentication/task-visibility) for an introduction, [Accounts and access](/reference/configuration/auth#task-visibility) for sample access and [Task API](/reference/api/tasks#authentication) for action permissions.
 

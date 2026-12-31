@@ -13,17 +13,17 @@ Malbox runs a detonation as one job on an analysis machine, with selected guest 
 
 An analysed artifact can have at most one [detonation job](/reference/orchestration/jobs#job-types). Malbox selects its settings in the following order:
 
-1. If the submission names a `platform`, `snapshot_id`, or `machine_id`, the submitted sample is detonated there. The job is named `submission` and uses the submission's `timeout` and `plugins`. An archive is handled differently; see [Submitted archives](#submitted-archives).
+1. If the submission names a `platform`, `snapshot_id`, or `machine_id`, the submitted sample is detonated there. The job is named `submission` and uses the submission's `timeout` and `plugins`. An archive is handled differently. See [Submitted archives](#submitted-archives).
 2. If the submission names a profile in `params.detonation.profile`, the submitted sample uses that profile.
-3. Otherwise, the first [detonation profile](/reference/orchestration/settings#detonation-profiles) whose `accepts` matches the artifact type is used. This is also how child artifacts get their detonation, except when you [pick archive members](#picking-archive-members).
+3. Otherwise, Malbox uses the first [detonation profile](/reference/orchestration/settings#detonation-profiles) whose `accepts` matches the artifact type. This is also how child artifacts get their detonation, except when you [pick archive members](#picking-archive-members).
 
-`params.detonate` overrides this selection. Setting it to `"never"` disables detonation. With `"always"`, the submitted sample receives a detonation job even if no profile or explicit machine matches; in that case, the job fails because no machine can serve it.
+`params.detonate` overrides this selection. Setting it to `"never"` disables detonation. With `"always"`, the submitted sample receives a detonation job even if no profile or explicit machine matches. In that case, the job fails because no machine can serve it.
 
-A detonation job waits for an available machine with the required platform, architecture, snapshot, tags, and guest plugins. If no configured machine can meet those requirements, the job fails with the [error code](/reference/orchestration/jobs#error-codes) `no_machine`. If the only machines that meet them are out of service, it fails with `machine_unavailable` and the message says why.
+A detonation job waits for an available machine with the required platform, architecture, snapshot, tags, and guest plugins. If no configured machine can meet those requirements, the job fails with the [error code](/reference/orchestration/jobs#error-codes) `no_machine`. If the only machines that meet these requirements are out of service, the job fails with `machine_unavailable` and the message says why.
 
 ## Sample launch
 
-The daemon starts the sample once, with the selected guest plugins observing the same execution. The [detonation package](/reference/orchestration/detonation-packages) defines the command and any preparation or event rules; the [process creator](/reference/orchestration/detonators) creates the process. See [Detonation lifecycle](/orchestration/detonation) for the conceptual overview.
+The daemon starts the sample once, with the selected guest plugins observing the same execution. The [detonation package](/reference/orchestration/detonation-packages) defines the command and any preparation or event rules. The [process creator](/reference/orchestration/detonators) creates the process. See [Detonation lifecycle](/orchestration/detonation) for the conceptual overview.
 
 ### Placement and readiness
 
@@ -31,51 +31,70 @@ The snapshot must have a [guest profile](/reference/guest-plugins/guest-profiles
 
 Before starting the sample, the daemon:
 
-1. Connects to the guest agent, the first of the detonation's guest plugins, on its port from the guest profile and requests the guest's folders. No response within 30 seconds fails the job with [`machine_lost`](/reference/orchestration/jobs#error-codes).
-2. Draws and records the guest profile's [detonation names](/reference/guest-plugins/guest-profiles#detonation-names), including the sample's location and any creator helper's staging path. A name that depends on a folder the agent does not report fails the job without a retry.
+1. Connects to the guest agent and requests the guest's folders. The guest agent is the first of the detonation's guest plugins, and its port comes from the guest profile. If there is no response within 30 seconds, the job fails with [`machine_lost`](/reference/orchestration/jobs#error-codes).
+2. Draws and records the guest profile's [detonation names](/reference/guest-plugins/guest-profiles#detonation-names), including the sample's location and any creator helper's staging path. If a name depends on a folder that the agent does not report, the job fails without a retry.
 3. Copies the sample and its [archive siblings](#archive-siblings) into place.
-4. Starts the guest plugins and the listed host plugins, and waits until each is ready: its `DetonationStarted` handler has returned. This readiness wait has a one-minute total deadline. Plugins that miss it are left out and recorded in the detonation lifecycle report.
+4. Starts the guest plugins and the listed host plugins, and waits until each is ready. A plugin is ready when its `DetonationStarted` handler has returned. This readiness wait has a one-minute total deadline. Plugins that miss the deadline are excluded and recorded in the detonation lifecycle report.
 
 ### Creation and observation
 
-Without a plugin that runs the detonation, the daemon runs the package's prepare steps and asks the process creator to create the process. A failed prepare step prevents launch.
+If no plugin runs the detonation, the daemon runs the package's prepare steps and asks the process creator to create the process. A failed prepare step prevents launch.
 
-With the default process creator, `malbox.agent`, the process is created suspended. Every plugin receives a `SampleCreated` event with the process id, and the daemon waits for each to acknowledge it (by returning from its handler) before resuming the process. Each plugin has 10 seconds to respond; a missed response is recorded in the detonation lifecycle report rather than blocking launch indefinitely. A guest plugin that declares [`attach = "required"`](/reference/plugins/manifest#required-attach) is the exception: if it fails or misses the deadline, the daemon kills the sample without resuming it and the launch fails. Other process creators provide only their declared [capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities).
+With the default process creator, `malbox.agent`, the process is created suspended. Every plugin receives a `SampleCreated` event with the process id. The daemon waits for each plugin to acknowledge the event before it resumes the process. A plugin acknowledges the event by returning from its handler. Each plugin has 10 seconds to respond. A missed response is recorded in the detonation lifecycle report and does not block launch indefinitely.
 
-Required attach needs a process creator that guarantees a PID. Malbox rejects `malbox.exec` before launch when any guest plugin requires attach. Use `malbox.agent` for suspended creation.
+A guest plugin that declares [`attach = "required"`](/reference/plugins/manifest#required-attach) is the exception. If it fails or misses the deadline, the daemon kills the sample without resuming it, and the launch fails.
 
-During observation, daemon and plugin events are available to package rules or to the plugin that runs the detonation. The exit of the root process alone does not end a detonation: it [ends early](#ending-early) once every process of the sample is gone. To stop on the exit of the root process, use a package rule or a running plugin with a process creator that provides `exit`.
+Other process creators provide only their declared [capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities).
+
+Required attach needs a process creator that guarantees a process id. Malbox rejects `malbox.exec` before launch when any guest plugin requires attach. Use `malbox.agent` for suspended creation.
+
+During observation, daemon and plugin events are available to package rules or to the plugin that runs the detonation. The exit of the root process alone does not end a detonation: it [ends early](#ending-early) once every process of the sample is gone. To stop on the exit of the root process, use a package rule or a plugin that runs the detonation. Either one needs a process creator that provides `exit`.
 
 ### Running the detonation and timeouts
 
-A host plugin with the `RunDetonation` job replaces the built-in sequence and handles events itself; package rules do not run. When it calls `run_package`, the package's prepare steps, command, and rules run as without it. When it calls `launch` without a command line, the prepare steps run once per detonation before the package's command is launched, but rules do not apply. Launching a plugin-supplied command skips the prepare steps. A `run_detonation` that returns without launching records a launch failure. Other listed host plugins follow events without controlling the sequence. See [Detonation session API](/reference/orchestration/sessions) for the APIs.
+A host plugin with the `RunDetonation` job (the running plugin) replaces the built-in sequence and handles events itself. Package rules do not run unless the plugin calls `run_package`. The plugin's calls have these effects:
 
-The timeout starts at sample launch without a running plugin, or when the running plugin is allowed to begin acting with one. Preparation extends the guest plugins' observation window by the prepare actions' total `timeout_secs` and `sleep_secs`.
+- When it calls `run_package`, the package's prepare steps, command, and rules run as they do without a running plugin.
+- When it calls `launch` without a command line, the prepare steps run once per detonation before the package's command is launched, but rules do not apply.
+- When it launches a command that it supplies itself, the prepare steps are skipped.
 
-A detonation ends on timeout, [once every process of the sample has exited](#ending-early), on an explicit stop from a package rule or the running plugin, `run_detonation` returning, or task cancellation. The daemon then stops the guest plugins, collects their results, and allows host plugins to finish.
+If `run_detonation` returns without launching, a launch failure is recorded. Other listed host plugins follow events without controlling the sequence. See [Detonation session API](/reference/orchestration/sessions) for the APIs.
+
+Without a running plugin, the timeout starts at sample launch. With a running plugin, it starts when that plugin is allowed to begin acting. Preparation extends the guest plugins' observation window by the prepare actions' total `timeout_secs` and `sleep_secs`.
+
+A detonation ends when one of these events occurs:
+
+- The timeout expires.
+- [Every process of the sample has exited](#ending-early).
+- A package rule or the running plugin explicitly stops the detonation.
+- `run_detonation` returns.
+- The task is canceled.
+
+The daemon then stops the guest plugins, collects their results, and allows host plugins to finish.
 
 ### Ending early
 
-About once a second, the daemon reads the guest's process table through the guest agent. When no process of the sample has been running for [`sample_exit_grace_secs`](/reference/orchestration/settings#sample-launch) (30 seconds by default), it ends the detonation with the reason `sample_exited`. A new process of the sample starts the wait over.
+About once a second, the daemon reads the guest's process table through the guest agent. When no process of the sample has been running for [`sample_exit_grace_secs`](/reference/orchestration/settings#sample-launch) (30 seconds by default), it ends the detonation with the reason `sample_exited`. A new process of the sample restarts the wait.
 
 The sample's processes are its root process and everything descending from it. The daemon also counts:
 
-- a new process whose parent is unknown, because the parent may have started and exited between two reads;
-- a new process started by a system program that malware uses to start others on its behalf: the WMI provider host, the service control manager, the Task Scheduler and COM (`svchost.exe`), COM surrogates, Explorer, and on Linux `systemd`, `cron`, `dbus-daemon` and process 1. Windows' own maintenance programs, services and logon programs are left out, by their full path;
-- a process that a package rule's `exec` started;
-- a process a plugin names with a [`sample.process` event](/reference/orchestration/detonation-packages#events), such as an injection target. A target that never exits, like `explorer.exe`, keeps the detonation going until the timeout.
+- A new process whose parent is unknown, because the parent may have started and exited between two reads.
+- A new process started by a system program that malware uses to start other processes on its behalf. These programs are the WMI provider host, the service control manager, the Task Scheduler and COM (`svchost.exe`), COM surrogates, and Explorer. On Linux, they are `systemd`, `cron`, `dbus-daemon`, and process 1. Windows' own maintenance programs, services, and logon programs are excluded by their full path.
+- A process that a package rule's `exec` started.
+- A process that a plugin names with a [`sample.process` event](/reference/orchestration/detonation-packages#events), such as an injection target. A target that never exits, like `explorer.exe`, keeps the detonation running until the timeout.
 
 The detonation always runs until the timeout when:
 
-- a plugin runs the detonation;
-- the guest was rebooted, so programs the sample configured to start on boot are observed;
-- the package has a rule that has not fired and whose event could still arrive;
-- the guest agent cannot list processes, because its plugin was built against a plugin API older than 3.7, or its process table could not be read before the first launch;
-- the guest reports more processes than the daemon follows: over 8,192 running at once, or over 1,024 named by plugins that are not running;
+- A plugin runs the detonation.
+- The guest was rebooted. The detonation continues so that programs the sample configured to start on boot are observed.
+- The package has a rule that has not fired and whose event could still arrive.
+- The guest agent cannot list processes because its plugin was built against a plugin API older than 3.7.
+- The guest's process table could not be read before the first launch.
+- The guest reports more processes than the daemon follows. The limits are 8,192 processes running at once, and 1,024 processes that plugins name but that are not running.
 - `sample_exit_grace_secs` is `0`, or the submission sets [`full_window`](/reference/orchestration/submission-parameters#fields).
 
 <Warning>
-A sample can exit and arrange to run again later, for example with a scheduled task or service due after the wait, or inside a system process no plugin reports. Submit it with `full_window` (`malbox submit --full-window`) when you expect such delays.
+A sample can exit and arrange to run again later. For example, it can use a scheduled task or service that is due after the wait. It can also run inside a system process that no plugin reports. When you expect such delays, submit the sample with `full_window` (`malbox submit --full-window`).
 </Warning>
 
 ### Network
@@ -86,18 +105,18 @@ A sample reaches nothing outside its machine unless its [network route](/referen
 
 Every detonation produces a `Detonation lifecycle` report from `malbox.detonation`. It records the package, process creator, running plugin, command line, working directory, and process id. Its timeline includes:
 
-- plugin readiness and missed acknowledgements;
-- prepare steps, process creation, and resume;
-- matched rules, plugin events, the exit of the root process, and the exit of the sample's last process;
-- the reason observation ended.
+- Plugin readiness and missed acknowledgements
+- Prepare steps, process creation, and resume
+- Matched rules, plugin events, the exit of the root process, and the exit of the sample's last process
+- The reason observation ended
 
-If launch fails, the daemon still collects and stores the guest plugins' results and the detonation lifecycle report. The job then ends `failed` with `launch_failed`. It is not retried. Package resolution, parameter or template errors, missing process creator capabilities, and failed preparation can all prevent launch; see the [package reference](/reference/orchestration/detonation-packages).
+If launch fails, the daemon still collects and stores the guest plugins' results and the detonation lifecycle report. The job then ends `failed` with `launch_failed`. It is not retried. Errors in package resolution, parameters, or templates can prevent launch. Missing process creator capabilities and failed preparation can also prevent it. See the [package reference](/reference/orchestration/detonation-packages).
 
 For launch overrides, use the [submission parameters](/reference/orchestration/submission-parameters#fields). They can select a package, set its parameters, and change arguments, environment, working directory, or plugins. These overrides also apply to [picked archive members](#picking-archive-members), but other descendants resolve their own settings.
 
 ### Reboots
 
-A package rule or the running plugin can reboot the guest at most twice per detonation. Reboots are unavailable on container machines. A rule's refused reboot is recorded in the launch timeline; the session API returns `unsupported`.
+A package rule or the running plugin can reboot the guest at most twice per detonation. Reboots are unavailable on container machines. A rule's refused reboot is recorded in the launch timeline. For the running plugin's refused reboot, the session API returns `unsupported`.
 
 Guest plugins stop before reboot and start again after the guest returns. Each plugin's earlier reports appear as `Before reboot <n>` sections in its final report. The guest's downtime is added to the detonation timeout.
 
@@ -107,21 +126,21 @@ Malbox does not launch the sample again after reboot. Programs the sample config
 
 A sample may depend on nearby files, such as a DLL or configuration file included in the same archive. Before detonating an extracted file, Malbox copies the other files from that archive into the guest, preserving their paths within the archive.
 
-This copy is limited by `detonation_companion_max_files` and `detonation_companion_max_bytes`. These limits cannot be changed by submissions; see the [archive sibling configuration](/reference/orchestration/settings#archive-siblings) for their values. Set `params.detonate_alone` to run the extracted file without its siblings.
+This copy is limited by `detonation_companion_max_files` and `detonation_companion_max_bytes`. Submissions cannot change these limits. See the [archive sibling configuration](/reference/orchestration/settings#archive-siblings) for their values. Set `params.detonate_alone` to run the extracted file without its siblings.
 
 ## Submitted archives
 
-Opening an archive in the guest runs nothing. When a submission chooses an archive's detonation with a `platform`, `snapshot_id`, `machine_id`, or `params.detonation.profile`, Malbox passes that detonation on to the files extracted from it:
+Opening an archive in the guest runs nothing. When a submission chooses an archive's detonation with a `platform`, `snapshot_id`, `machine_id`, or `params.detonation.profile`, Malbox passes that detonation to the files extracted from the archive:
 
-- Extracted executables, installers, scripts, shortcuts, Java and Android files, and documents are detonated with the submission's settings, the same as [picked members](#picking-archive-members), and compete for the [detonation budget](#detonation-budget).
-- An extracted archive passes the detonation on to its own members in the same way.
+- Extracted executables, installers, scripts, shortcuts, Java and Android files, and documents are detonated with the submission's settings, the same as [picked members](#picking-archive-members). They compete for the [detonation budget](#detonation-budget).
+- An extracted archive passes the detonation to its own members in the same way.
 - The archive's own detonation job is `skipped` with the reason `members_detonated`.
 
-The archive is detonated itself when no extracted file takes over, for example when no installed plugin extracts it, or its password is unknown. An archive detonated through a [detonation profile](/reference/orchestration/settings#detonation-profiles) matching its type is detonated as usual. To choose which members run, [pick them](#picking-archive-members).
+The archive itself is detonated when no extracted file receives the detonation. For example, this occurs when no installed plugin extracts the archive or when its password is unknown. An archive detonated through a [detonation profile](/reference/orchestration/settings#detonation-profiles) matching its type is detonated as usual. To choose which members run, [pick them](#picking-archive-members).
 
 ## Picking archive members
 
-To run files within an archive instead of the archive itself, give them an [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) with `detonate = "submission"`, usually matching their `name` with glob patterns such as `*.exe` or `bin/loader.dll`. Name matching is case-insensitive and checks both the member's full path within the archive and its file name. To run nothing else, end the list with a catch-all rule that never detonates:
+To run files within an archive instead of the archive itself, give them an [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) with `detonate = "submission"`. The rule usually matches their `name` with glob patterns such as `*.exe` or `bin/loader.dll`. Name matching is case-insensitive and checks both the member's full path within the archive and its file name. To run nothing else, end the list with a catch-all rule that never detonates:
 
 ```json
 {
@@ -132,9 +151,9 @@ To run files within an archive instead of the archive itself, give them an [arti
 }
 ```
 
-`malbox submit --pick '*.exe'` and **Only run files matching** in the web UI add these two rules. When some rule has `detonate = "submission"`:
+`malbox submit --pick '*.exe'` and **Only run files matching** in the web UI add these two rules. When a rule has `detonate = "submission"`:
 
-- The submitted sample itself is not detonated, and archives do not pass their detonation on to their members.
+- The submitted sample itself is not detonated, and archives do not pass their detonation to their members.
 - Each artifact whose rule says `submission` receives a detonation job, with priority over other candidates in the [detonation budget](#detonation-budget). [Recursion prevention](#recursion-prevention) does not block it. If it has neither a matching detonation profile nor an explicit machine, its job fails because no machine can serve it.
 - The submission's detonation settings apply to it: its explicit machine, `timeout` and `plugins`, and its `detonation.profile`, `package`, `package_params`, `args`, `cwd`, `env` and `plugins`.
 - Other child artifacts follow their own rule.
@@ -159,6 +178,6 @@ Files produced during detonation can themselves become candidates for detonation
 
 At the plugin level, a host plugin can list categories in [`recursion_prevention`](/reference/plugins/manifest#routing). Descendants of an artifact processed by that plugin do not receive jobs from the listed categories. The category `dynamic` refers to detonation. To ignore these lists for a submission, set `params.ignore_recursion_prevention`.
 
-At the submission level, the `detonate` value of an artifact's [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) controls whether it is eligible. By default (`auto`, also for artifacts no rule matches), children of a detonated artifact, including files it dropped, are not detonated again. Files extracted from an artifact that was not detonated remain eligible. A plugin can override this restriction for an artifact with `allow_dynamic_recursion`.
+At the submission level, the `detonate` value of an artifact's [artifact rule](/reference/orchestration/submission-parameters#artifact-rules) controls whether it is eligible. The default is `auto`, which also applies to artifacts that no rule matches. With `auto`, children of a detonated artifact, including files it dropped, are not detonated again. Files extracted from an artifact that was not detonated remain eligible. A plugin can override this restriction for an artifact with `allow_dynamic_recursion`.
 
 `profile` lets a matching artifact be detonated even below a detonated parent. `never` disables detonation for it, and for its descendants unless their own rule says `profile`.

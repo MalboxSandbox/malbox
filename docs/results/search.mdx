@@ -13,9 +13,9 @@ Search runs on PostgreSQL by default, with no extra service. For large deploymen
 
 ## Access and visibility
 
-Search, facets, and histograms require `task:read` and only include tasks you can see, reports from those tasks, and samples contained in those tasks. [Task visibility](/authentication/task-visibility) decides which tasks those are. Sample verdicts, scores, and aggregate counts remain instance-wide once you can see a sample.
+Search, facets, and histograms require `task:read`. They only include tasks you can see, reports from those tasks, and samples contained in those tasks. [Task visibility](/authentication/task-visibility) decides which tasks those are. Sample verdicts, scores, and aggregate counts remain instance-wide once you can see a sample.
 
-Without `task:all`, you search report content such as indicators, labels, and TTPs in the `results` index (**Findings**), not in `samples`, because sample-level report content combines analyses from tasks you might not be allowed to read. The capabilities endpoint lists the fields available to your credential.
+Without `task:all`, you search report content such as indicators, labels, and TTPs in the `results` index (**Findings**), not in `samples`. The reason is that sample-level report content combines analyses from tasks you might not be allowed to read. The capabilities endpoint lists the fields available to your credential.
 
 Reindexing requires `search:admin`. See [Accounts and access](/reference/configuration/auth#roles-and-permissions).
 
@@ -43,12 +43,12 @@ You can search from two places:
 
 One query runs against all three indexes. The results are split into the **Samples**, **Runs** (`tasks`), and **Findings** (`results`) tabs, and each tab shows its number of matches. If the query is invalid, the error is shown in place of the results.
 
-- The filter rail next to the results lists the most common values of each [facetable field](#fields) of the current tab, with **Verdict** first, and how many results have each value. Click a value to add it as a filter, and click it again to remove it. Several values of one field match any of them. A field's counts ignore that field's own picks, so you still see the other values you could add.
+- The filter rail next to the results lists the most common values of each [facetable field](#fields) of the current tab, with **Verdict** first. It also shows how many results have each value. Click a value to add it as a filter, and click it again to remove it. Several values of one field match any of them. A field's counts ignore the values you selected for that field, so you still see the other values you could add.
 - The date filter keeps results from the **Last 24 hours**, **Last 7 days**, or **Last 30 days**. It is labelled **First seen** on **Samples**, **Created** on **Runs**, and **Found** on **Findings**. Where the tab has a score, enter a **Min** and **Max** to filter on a score range.
-- **Indicators** groups indicator kinds into **Network**, **Host**, **Files**, **Hashes**, **Imports and exports**, **Certificates**, **Detections**, **Attribution**, and **Other**. Open a kind to see its most common values and pick them like any other value.
+- **Indicators** groups indicator kinds into **Network**, **Host**, **Files**, **Hashes**, **Imports and exports**, **Certificates**, **Detections**, **Attribution**, and **Other**. Open a kind to see its most common values. Select them like any other value.
 - **Add a filter** filters on any other field by an exact value, such as a hash.
 - Active filters appear above the results, such as `Verdict is any of Malicious, Suspicious` or `Score ≥ 80`. Remove one, or choose **Clear all**.
-- A filter on a field a tab does not have is left out of that tab's query.
+- If a tab does not have the field that a filter uses, that tab's query omits the filter.
 - Select a sample result to see a preview with its indicators. Double-click a result to open the sample's report.
 - **Load more** fetches the next 25 results.
 
@@ -56,14 +56,14 @@ A banner appears while the index is being rebuilt (results may be incomplete) or
 
 ### Indicator pages
 
-Each [indicator](/reference/plugins/results#indicator), such as a domain, IP address, or mutex, has its own page. It shows how many samples and findings contain the indicator, how many of those samples are malicious or suspicious, when it was first and last seen, and the samples seen per day. Its tabs are **Relations**, **Graph**, **Samples**, and **Findings**.
+Each [indicator](/reference/plugins/results#indicator), such as a domain, IP address, or mutex, has its own page. It shows how many samples and findings contain the indicator, and how many of those samples are malicious or suspicious. It also shows when the indicator was first and last seen, and the samples seen per day. Its tabs are **Relations**, **Graph**, **Samples**, and **Findings**.
 
-- **Relations** lists other indicators reported in the same samples, grouped like the report's **Indicators** tab, with how many of those samples report each one. Counts come from every sample that reports the indicator, not only the most recent ones. ATT&CK techniques and custom indicators are counted in the 100 most recent findings.
+- **Relations** lists other indicators reported in the same samples, grouped like the report's **Indicators** tab. It also shows how many of those samples report each one. Counts come from every sample that reports the indicator, not only the most recent ones. ATT&CK techniques and custom indicators are counted in the 100 most recent findings.
 - **Graph** draws the indicator with the samples that report it, the indicator connectors' answers, and related indicators. Expand a node to show its own links, or open its page.
 
 Custom indicator kinds (`custom.<name>`) have indicator pages too.
 
-To open an indicator page, pick an indicator in the top bar's suggestions, or right-click an indicator on a sample page and choose **Open indicator page**. The same menu's **Search samples with it** opens a sample search for that indicator, such as `network.domain:"evil.example"`.
+To open an indicator page, select an indicator in the search bar's suggestions. You can also right-click an indicator on a sample page and choose **Open indicator page**. In the same menu, **Search samples with it** opens a sample search for that indicator, such as `network.domain:"evil.example"`.
 
 ## Query language
 
@@ -85,7 +85,7 @@ The syntax is close to Lucene query syntax.
 | `_exists_:summary` | The field has a value. |
 | empty query, `*` | Matches everything. |
 
-`AND`, `OR`, and `NOT` are case-sensitive; lowercase `and` is an ordinary term. `AND` binds tighter than `OR`, so `a b OR c` means `(a AND b) OR c`.
+`AND`, `OR`, and `NOT` are case-sensitive. Lowercase `and` is an ordinary term. `AND` binds tighter than `OR`, so `a b OR c` means `(a AND b) OR c`.
 
 ### Values
 
@@ -97,10 +97,10 @@ The syntax is close to Lucene query syntax.
 | Regular expression | `network.domain:/evil\..*/` | The whole value must match. See [Regular expressions](#regular-expressions). |
 | Range | `score:[50 TO 100]`, `score:{0 TO 50}`, `score:[50 TO *]` | `[` `]` include the bound, `{` `}` exclude it, `*` is open. `TO` is uppercase. |
 | Comparison | `score:>=70`, `created:<2026-11-01` | `>`, `>=`, `<`, `<=`. |
-| Fuzzy | `summary:comand~1` | Up to 1 edit away. `~` alone means 2; the maximum is 2. OpenSearch only. |
+| Fuzzy | `summary:comand~1` | Up to 1 edit away. `~` alone means 2. The maximum is 2. OpenSearch only. |
 | Proximity | `summary:"command server"~3` | The words appear within 3 positions. OpenSearch only. |
 
-To use a special character literally in a term, escape it with `\`: whitespace, `(`, `)`, `:`, `"`, `\`, `[`, `]`, `{`, `}`, `~`, `/`, and `*`/`?` (which otherwise make a wildcard). Quoting the value also works: `host.file_path:"C:\\Users\\Public\\a.exe"`.
+To use a special character literally in a term, escape it with `\`. The special characters are whitespace, `(`, `)`, `:`, `"`, `\`, `[`, `]`, `{`, `}`, `~`, `/`, and `*`/`?` (which otherwise make a wildcard). Quoting the value also works: `host.file_path:"C:\\Users\\Public\\a.exe"`.
 
 ### Field types
 
@@ -121,19 +121,19 @@ A value the field cannot accept fails with a message such as ``range queries are
 
 Date values can be:
 
-- `YYYY-MM-DD`: a whole UTC day. `created:2026-11-28` matches the entire day; `created:[2026-11-01 TO 2026-11-30]` includes all of November 30.
+- `YYYY-MM-DD`: a whole UTC day. `created:2026-11-28` matches the entire day. `created:[2026-11-01 TO 2026-11-30]` includes all of November 30.
 - An RFC 3339 instant, quoted because it contains `:`: `created:>"2026-11-28T10:00:00Z"`.
 - `now`, or `now-<n>` followed by `d` (days), `h` (hours), or `m` (minutes): `created:>now-7d`.
 
 ### Regular expressions
 
-Regular expressions work on keyword fields and must match the whole value; `^` and `$` are implicit and rejected. Both backends accept the same subset:
+Regular expressions work on keyword fields and must match the whole value. `^` and `$` are implicit and rejected. Both backends accept the same subset:
 
-- literals and `.`;
-- character classes `[...]` and `[^...]`;
-- groups `(...)` and alternation `|`;
-- repetition `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`;
-- `\d`, `\s`, `\w` and their negations `\D`, `\S`, `\W`.
+- literals and `.`
+- character classes `[...]` and `[^...]`
+- groups `(...)` and alternation `|`
+- repetition `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`
+- `\d`, `\s`, `\w` and their negations `\D`, `\S`, `\W`
 
 `#`, `@`, `&`, `<`, `>`, `~`, and `"` must be escaped. Flags and `(?...)` groups are not supported.
 
@@ -143,7 +143,7 @@ A bare term (or phrase, or wildcard) without a field is searched in these fields
 
 | Index | Default fields |
 |-------|----------------|
-| `samples` | `sha256`, `sha1`, `md5`, `sha512`, and every indicator value (with `task:all`; otherwise only the hashes) |
+| `samples` | `sha256`, `sha1`, `md5`, `sha512`, and, with `task:all`, every indicator value. Without `task:all`, only the hashes. |
 | `tasks` | `target`, `tag`, `owner`, `sha256` |
 | `results` | `summary`, `label`, and every indicator value |
 | `indicators` | `value`, `label` |
@@ -175,7 +175,7 @@ A query may be at most 4096 bytes, contain at most 256 predicates, and nest at m
 | `ttp` | keyword, multi, uppercased | No | MITRE ATT&CK technique IDs from every report on the sample, such as `T1055` |
 | [indicator kinds](#indicator-fields) | keyword, multi | Yes | Indicator values from every report on the sample |
 
-`label`, `ttp`, and the indicator fields combine the reports of every task on a sample, including tasks you can't see, so searching or faceting them on `samples` requires `task:all`. Without it, you get an error that points to the `results` index, where each report is checked on its own. This also applies to an administrator's API key that omits `task:all`.
+`label`, `ttp`, and the indicator fields combine the reports of every task on a sample, including tasks you can't see. For this reason, searching or faceting them on `samples` requires `task:all`. Without it, you get an error that points to the `results` index, where each report is checked on its own. This also applies to an administrator's API key that omits `task:all`.
 
 ### `tasks`
 
@@ -243,7 +243,7 @@ Plugin-specific `custom.<name>` kinds are searchable as fields too (`custom.my_t
 
 ## HTTP API
 
-All endpoints are under the daemon's API address (by default `http://127.0.0.1:8080`). `{index}` is `samples`, `tasks`, `results`, or `indicators`; any other value returns 404.
+All endpoints are under the daemon's API address (by default `http://127.0.0.1:8080`). `{index}` is `samples`, `tasks`, `results`, or `indicators`. Any other value returns 404.
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -251,7 +251,7 @@ All endpoints are under the daemon's API address (by default `http://127.0.0.1:8
 | `GET` | `/v1/search/{index}/facets` | Value counts for up to five fields |
 | `GET` | `/v1/search/{index}/histogram` | Result counts over time |
 | `GET` | `/v1/search/capabilities` | Backend, index state, and the field list of every index |
-| `POST` | `/v1/search/reindex` | Queue a full rebuild of the index; returns `202` |
+| `POST` | `/v1/search/reindex` | Queue a full rebuild of the index (returns `202`) |
 
 ### Search
 
@@ -295,7 +295,7 @@ curl -s --get 'http://127.0.0.1:8080/v1/search/samples' \
 }
 ```
 
-To get the next page, pass `next_cursor` as `cursor` with the same `q`. `has_more` is `false` on the last page. `total` is exact up to 10,000; above that it reads `{"value": 10000, "relation": "gte"}`.
+To get the next page, pass `next_cursor` as `cursor` with the same `q`. `has_more` is `false` on the last page. `total` is exact up to 10,000. Above that, it reads `{"value": 10000, "relation": "gte"}`.
 
 Task items carry `id`, `status`, `target`, `platform`, `owner`, `tags`, `created`, `completed`, `verdict`, `score`, `sha256`, `partial`, `error_count`, and `artifact_count`. Result items carry `id`, `task_id`, `artifact_id`, `sha256`, `type`, `plugin`, `plugin_version`, `verdict`, `score`, `confidence`, `labels`, `summary`, `ttps`, `source`, `created`, `indicator_count`, and `indicators` (the first 50 indicators of the report, as `{"kind", "value"}`).
 
@@ -333,7 +333,7 @@ curl -s --get 'http://127.0.0.1:8080/v1/search/results/facets' \
 | `q` | `string` | `*` | Query |
 | `interval` | `string` | `day` | `day`, `week`, or `month` |
 
-The response has `interval`, `buckets` (each with a UTC `start` and a `count`; empty buckets are left out), and `window_days` as for facets.
+The response has `interval`, `buckets`, and `window_days` (the same as for facets). Each bucket has a UTC `start` and a `count`. Empty buckets are omitted.
 
 ### Capabilities
 
@@ -342,7 +342,7 @@ The response has `interval`, `buckets` (each with a UTC `start` and a `count`; e
 | Field | Description |
 |-------|-------------|
 | `backend` | `postgres` or `opensearch` |
-| `state` | `ready`; `reindexing` while a full reindex runs; `degraded` when the indexer's last attempt failed |
+| `state` | `ready`, `reindexing` (while a full reindex runs), or `degraded` (when the indexer's last attempt failed) |
 | `operators` | `{"fuzzy": bool, "proximity": bool}` |
 | `trigram_index` | PostgreSQL only: whether the `pg_trgm` extension is installed. `null` on OpenSearch. |
 | `facet_window_days` | PostgreSQL only: the facet and histogram window. `null` on OpenSearch. |
@@ -372,20 +372,20 @@ Both backends accept the same query language and return the same results, with t
 
 ## Index updates and reindexing
 
-Changes that affect the index are queued in the database in the same transaction, and a background indexer applies the queue to the search backend about once a second. With OpenSearch, every change to samples, tasks, plugin reports, artifacts, or verdicts is queued. With PostgreSQL, only plugin report changes are queued, because samples and tasks are searched directly in their tables. If the backend is unreachable, the queue grows and the indexer retries with a backoff of up to 30 seconds; nothing is lost.
+Changes that affect the index are queued in the database in the same transaction. A background indexer applies the queue to the search backend about once a second. With OpenSearch, every change to samples, tasks, plugin reports, artifacts, or verdicts is queued. With PostgreSQL, only plugin report changes are queued, because samples and tasks are searched directly in their tables. If the backend is unreachable, the queue grows and the indexer retries with a backoff of up to 30 seconds. Nothing is lost.
 
 The daemon starts a full reindex on its own when:
 
-- it starts for the first time with search support, which indexes existing data;
-- the configured backend differs from the one the index was built for;
-- its OpenSearch indices are missing, for example on a new cluster or after switching a managed OpenSearch between native and container;
-- a new Malbox release changes the index layout.
+- it starts for the first time with search support, which indexes existing data
+- the configured backend differs from the one the index was built for
+- its OpenSearch indices are missing, for example on a new cluster or after switching a managed OpenSearch between native and container
+- a new Malbox release changes the index layout
 
-You can also queue one by hand:
+You can also queue a full reindex by hand:
 
 ```bash
 malbox index rebuild
 malbox index status
 ```
 
-or with `POST /v1/search/reindex`. While a reindex runs, `state` is `reindexing` and searches may return incomplete results. See [`malbox index`](/reference/cli/malbox#index).
+You can also use `POST /v1/search/reindex`. While a reindex runs, `state` is `reindexing` and searches may return incomplete results. See [`malbox index`](/reference/cli/malbox#index).

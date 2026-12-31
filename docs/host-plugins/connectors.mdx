@@ -14,7 +14,7 @@ A connector is a [WASM host plugin](/host-plugins/wasm) with a declared **trigge
 
 ## Place in the system
 
-An ordinary host analysis plugin works on artifacts selected by its routing rules. A connector adds a service-integration role: its input may be an artifact, indicators from earlier analysis, a consolidated task summary or a hash requested during submission.
+An ordinary host analysis plugin works on artifacts selected by its routing rules. A connector adds a service-integration role. Its input may be an artifact, indicators from earlier analysis, a consolidated task summary or a hash requested during submission.
 
 Each connector has one trigger. When a service supports several roles, such as looking up files and downloading them, those roles are configured as separate connectors under different plugin names.
 
@@ -30,11 +30,11 @@ The MalwareBazaar lookup example uses this trigger to ask what the service knows
 
 ## Indicator connectors
 
-An indicator connector enriches information that earlier plugins have already reported. Instead of inspecting the file itself, it can ask a service what it knows about a domain, address, URL or hash found in that file's analysis.
+An indicator connector enriches information that earlier plugins have already reported. It does not inspect the file itself. Instead, it can ask a service for information about a domain, address, URL or hash found in that file's analysis.
 
 The connector selects the indicator kinds it understands and runs in a later analysis stage. It reads matching indicators reported on the current artifact by earlier stages, not those on ancestor artifacts or from its own stage.
 
-Its SDK combines the answers into one report for the artifact, keeping external intelligence alongside the findings that prompted the lookup. If there are no matching indicators, there is no lookup to perform; if none are known to the service, there is nothing to report.
+Its SDK combines the answers into one report for the artifact, keeping external intelligence alongside the findings that prompted the lookup. If there are no matching indicators, there is no lookup to perform. If the service knows none of them, there is nothing to report.
 
 The URLhaus example uses this trigger to enrich domains, IPv4 addresses and URLs reported by earlier analysis.
 
@@ -82,7 +82,7 @@ See [Deferral and transient failures](/host-plugins/wasm#deferral-and-transient-
 
 A connector can use its plugin-local key/value store to cache service responses, including lookups that found nothing. Cached entries can expire so later analyses can obtain fresh information.
 
-Request quotas limit calls to the external service. They are shared across the connector's instances and survive daemon restarts, so increasing concurrency does not give each worker a separate quota. This is separate from caching an entire analysis result in Malbox.
+Request quotas limit calls to the external service. They are shared across the connector's instances and survive daemon restarts, so increasing concurrency does not give each instance a separate quota. This is separate from caching an entire analysis result in Malbox.
 
 See [Key-value store and rate limits](/host-plugins/wasm#key-value-store-and-rate-limits) for these controls.
 
@@ -110,7 +110,7 @@ kinds = ["network.domain", "network.url"]
 
 Indicator connectors run in `post` or `review` and read matching indicators from earlier reports on the current artifact, not its ancestors or its own stage. They do not use `uses_indicators`. When there are no matching indicators, there is no lookup to perform.
 
-Task and fetch connectors do not use ordinary artifact routing; only their timeout is configurable in `[routing]`. Fetch connectors cannot request sample access because the sample is what they are being asked to retrieve. Use separate connector configurations when one service needs multiple triggers.
+Task and fetch connectors do not use ordinary artifact routing. Only their timeout is configurable in `[routing]`. Fetch connectors cannot request sample access because the sample is what they are being asked to retrieve. Use separate connector configurations when one service needs multiple triggers.
 
 See [Task connectors](/host-plugins/connectors#task-connectors) for summary delivery and its failure behavior, and [Fetch connectors](/host-plugins/connectors#fetch-connectors) for sample retrieval by hash.
 

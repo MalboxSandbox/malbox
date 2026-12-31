@@ -82,7 +82,7 @@ Core plugin identity. This section is required.
 | `authors` | `string[]` | No | List of author names. |
 | `type` | `string` | Yes | Plugin type: `"host"` or `"guest"`. |
 | `binary` | `string` | No | Executable filename. Defaults to the plugin directory name. Relevant for Python plugins (`"main.py"`). |
-| `component` | `string` | No | WebAssembly component file, relative to the plugin directory. Makes the plugin a [WASM plugin](/host-plugins/wasm#capabilities). Host plugins only; cannot be combined with `binary`, `[runtime.python]` or `[data]`, and requires `api`. The file must be a component, not a core module. |
+| `component` | `string` | No | WebAssembly component file, relative to the plugin directory. Makes the plugin a [WASM plugin](/host-plugins/wasm#capabilities). Host plugins only. It cannot be combined with `binary`, `[runtime.python]` or `[data]`, and it requires `api`. The file must be a component, not a core module. |
 | `api` | `string` | Python and WASM plugins, and binaries built with the SDK's `quiet` feature | Plugin API the plugin targets, as `"MAJOR.MINOR"` (e.g. `"3.0"`). See [Plugin API](#plugin-api). |
 
 ### Plugin API
@@ -90,10 +90,10 @@ Core plugin identity. This section is required.
 The plugin API is the compatibility contract between Malbox and its plugins. The daemon only runs plugins whose API it supports: the same major version, and no newer than its own API.
 
 - **Compiled plugins** (Rust, C++) get the API from the SDK they were built with, which embeds it in the binary. `api` is optional. If you set it, it must match the API in the binary.
-- **Compiled plugins without an embedded API**, such as guest binaries built with the SDK's [`quiet` feature](/reference/guest-plugins/build-presets#the-quiet-sdk-feature), take it from `api`, which they must then declare.
+- **Compiled plugins without an embedded API** must declare `api`, and they get the API from that key. Guest binaries built with the SDK's [`quiet` feature](/reference/guest-plugins/build-presets#the-quiet-sdk-feature) are one example.
 - **Python and other interpreted plugins** and **WASM plugins** must set `api`, because a script or component carries no embedded API.
 
-A plugin that declares, or whose binary was built against, an unsupported API is never registered. The daemon logs a warning that says whether to upgrade Malbox or rebuild the plugin, and the plugin doesn't appear in plugin lists or plugin selection.
+A plugin is never registered if it declares an unsupported API, or if its binary was built against one. The daemon logs a warning that says whether to upgrade Malbox or rebuild the plugin. The plugin doesn't appear in plugin lists or plugin selection.
 
 ### Unknown keys
 
@@ -110,7 +110,7 @@ A guest plugin's listen address and port, its directories, and its TLS credentia
 | `state` | `string` | Yes | - | Plugin state management mode (`"ephemeral"`, `"persistent"`, or `"scoped"`). |
 | `execution` | `string` | Yes | - | Execution context (`"exclusive"`, `"sequential"`, `"parallel"`, or `"unrestricted"`). |
 | `log_filter` | `string` | No | `"info"` | Tracing directive string (same syntax as `tracing_subscriber::EnvFilter`). Examples: `"info"`, `"debug"`, `"info,hyper=warn"`. A valid `RUST_LOG` environment variable overrides this value at runtime. |
-| `analysis_timeout` | `integer` | No | `300` | Maximum analysis time in seconds. Must be >= 1. For host plugins, `[routing] timeout` takes precedence. In detonations, the daemon sends the detonation timeout with each job, which takes precedence. |
+| `analysis_timeout` | `integer` | No | `300` | Maximum analysis time in seconds. Must be >= 1. For host plugins, `[routing] timeout` takes precedence. In detonations, the daemon sends the detonation timeout with each job, and that timeout takes precedence. |
 
 ### Plugin types
 
@@ -137,7 +137,7 @@ The daemon currently runs at most one job at a time on each host plugin, whateve
 | Value | Description |
 |-------|-------------|
 | `"persistent"` | Stays running between tasks. Host plugins only. |
-| `"ephemeral"` | Spun up per task and torn down immediately after. |
+| `"ephemeral"` | Started for each task and stopped immediately after it. |
 | `"scoped"` | Lives for the duration of an analysis scope (e.g. a batch). Requires a `[scope]` section. |
 
 <Warning>
@@ -170,7 +170,7 @@ For artifacts, the runtime skips files you already sent explicitly (via `ctx.res
 
 ##### `[[runtime.auto_collect.artifacts.rules]]`
 
-Rules push matching collected files as artifacts with a relation, so they can be analysed like files a plugin pushed with `push_artifact`. For each file, the first rule whose `include` matches and whose `exclude` does not decides. Files that no rule matches are collected as plain outputs.
+Rules push matching collected files as artifacts with a relation, so they can be analysed like files a plugin pushed with `push_artifact`. For each file, the runtime applies the first rule whose `include` matches and whose `exclude` does not match. Files that no rule matches are collected as plain outputs.
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
@@ -192,7 +192,7 @@ Rules are only supported for `artifacts`, not `external_logs`.
 
 ### `[runtime.python]`
 
-Host plugins written in Python. With this table, `malbox plugin install` uses [uv](https://docs.astral.sh/uv/) to create a virtual environment in the plugin's `.venv` directory and installs the Malbox Python SDK and the plugin's requirements into it. The daemon then runs the entry point with that environment's interpreter. The daemon's own Python and environment variables (`PYTHONPATH`, `PYTHONHOME`) play no part.
+This table is for host plugins written in Python. With this table, `malbox plugin install` uses [uv](https://docs.astral.sh/uv/) to create a virtual environment in the plugin's `.venv` directory. It then installs the Malbox Python SDK and the plugin's requirements into that environment. The daemon then runs the entry point with that environment's interpreter. The daemon's own Python and environment variables (`PYTHONPATH`, `PYTHONHOME`) have no effect.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -206,23 +206,23 @@ Requires plugin API 1.1 (`api = "1.1"`).
 requirements = "requirements.txt"
 ```
 
-- **uv** must be on `PATH` when installing (or set `MALBOX_UV` to its path).
-- **Interpreter.** Malbox asks uv for a uv-managed Python (python-build-standalone), downloading it on first use, so PyPI wheels load regardless of how the host's Python was built. Set `UV_PYTHON_PREFERENCE` to change that, for example `system` on an offline machine.
-- **SDK wheel.** Each release ships one abi3 wheel (`malbox_plugin_sdk-<version>-cp310-abi3-manylinux_2_28_x86_64.whl`) for every Python from 3.10 up. `malbox daemon install` (or `upgrade`) puts it in `share/malbox/python/` next to the `bin/` holding `malbox`, `~/.local/share/malbox/python/` by default. A source install builds it with `maturin` when that is on `PATH`. Plugin install looks in `MALBOX_PYTHON_SDK_WHEEL` (a file or a directory) first, then `<prefix>/share/malbox/python/` next to the `malbox` binary, then `~/.local/share/malbox/python/`, and takes the wheel matching its own version. For a development build, run `maturin build --release -o ~/.local/share/malbox/python` in `back-end/crates/malbox-plugin-sdk-python`.
-- **At run time** the daemon starts `.venv/bin/python -E -s <entry>` with `.venv/bin` first on `PATH` and `VIRTUAL_ENV` set, so command-line tools installed by the requirements are found. The entry point does not need to be executable.
-- A plugin whose `.venv` is missing is skipped at scan time; reinstall it to recreate the environment.
+- **uv** must be on `PATH` when you install the plugin. Alternatively, set `MALBOX_UV` to its path.
+- **Interpreter.** Malbox asks uv for a uv-managed Python (python-build-standalone), which is downloaded on first use. PyPI wheels therefore load regardless of how the host's Python was built. Set `UV_PYTHON_PREFERENCE` to change that, for example `system` on an offline machine.
+- **SDK wheel.** Each release ships one abi3 wheel (`malbox_plugin_sdk-<version>-cp310-abi3-manylinux_2_28_x86_64.whl`) for every Python from 3.10 up. `malbox daemon install` (or `upgrade`) puts it in `share/malbox/python/` next to the `bin/` directory that holds `malbox`. The default location is `~/.local/share/malbox/python/`. A source install builds the wheel with `maturin` when `maturin` is on `PATH`. Plugin install looks in `MALBOX_PYTHON_SDK_WHEEL` (a file or a directory) first, then `<prefix>/share/malbox/python/` next to the `malbox` binary, then `~/.local/share/malbox/python/`. It takes the wheel that matches its own version. For a development build, run `maturin build --release -o ~/.local/share/malbox/python` in `back-end/crates/malbox-plugin-sdk-python`.
+- **At run time** the daemon starts `.venv/bin/python -E -s <entry>` with `.venv/bin` first on `PATH` and `VIRTUAL_ENV` set. Command-line tools installed by the requirements are therefore found. The entry point does not need to be executable.
+- A plugin whose `.venv` is missing is skipped at scan time. Reinstall the plugin to recreate the environment.
 - Host plugins only.
 
 ## `[routing]`
 
-Host plugins only. Decides which artifacts the plugin runs on and in which stage. Every field is optional; without the section, the plugin runs in the `static` stage on every analysed artifact. Routing applies only to plugins that implement the `analyze_artifact` job; other host plugins are never planned as analysers. See [Orchestration](/orchestration/overview) for how routing, stages, and caching fit together.
+This section is for host plugins only. It decides which artifacts the plugin runs on and in which stage. Every field is optional. Without the section, the plugin runs in the `static` stage on every analysed artifact. Routing applies only to plugins that implement the `analyze_artifact` job. Other host plugins are never planned as analysers. See [Orchestration](/orchestration/overview) for how routing, stages, and caching fit together.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `stage` | `string` | `"static"` | `"filter"`, `"extract"`, `"static"`, `"post"`, `"review"`, or `"final"`. `"dynamic"` is reserved for detonations. A `"final"` plugin runs once per completed task, after every other job, and reads the task's reports; only native (Rust, Python, C++) host plugins may choose it, and their `[routing]` may set only `stage` and `timeout`. WASM plugins use a [task connector](#connector) instead. |
+| `stage` | `string` | `"static"` | `"filter"`, `"extract"`, `"static"`, `"post"`, `"review"`, or `"final"`. `"dynamic"` is reserved for detonations. A `"final"` plugin runs once per completed task, after every other job, and reads the task's reports. Only native (Rust, Python, C++) host plugins may choose `"final"`, and their `[routing]` may set only `stage` and `timeout`. WASM plugins use a [task connector](#connector) instead. |
 | `category` | `string` | stage name | Category used by other plugins' `recursion_prevention`. |
 | `accepts` | `string` | `".*"` | Regular expression over the [artifact type](/reference/results/artifact-types). Anchored: it must match the whole type. |
-| `rejects` | `string` | `""` | Regular expression over the artifact type; matching artifacts are skipped. Empty rejects nothing. |
+| `rejects` | `string` | `""` | Regular expression over the artifact type. Matching artifacts are skipped. An empty value rejects nothing. |
 | `sources_exclude` | `string[]` | `[]` | Plugin names. Artifacts produced by these plugins are skipped. |
 | `timeout` | `integer` | `analysis_timeout`, else `300` | Job timeout in seconds. |
 | `cacheable` | `bool` | `true` | Whether results may be reused from the [result cache](/reference/orchestration/jobs#result-cache). |
@@ -232,7 +232,7 @@ Host plugins only. Decides which artifacts the plugin runs on and in which stage
 
 ## `[parameters]`
 
-Each `[parameters.<name>]` table declares a parameter of a host or guest plugin. Plugins read the resolved values with `params()` on the task info; each plugin receives only its own parameters.
+Each `[parameters.<name>]` table declares a parameter of a host or guest plugin. Plugins read the resolved values with `params()` on the task info. Each plugin receives only its own parameters.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
@@ -241,9 +241,9 @@ Each `[parameters.<name>]` table declares a parameter of a host or guest plugin.
 | `description` | `string` | No | Human-readable description. |
 | `scope` | `string` | No | Who may set the value: `"task"` (default) or `"admin"`. Added in plugin API 3.2. |
 
-A submission sets a `task` parameter through `params.plugin_params.<plugin>.<name>`, or `malbox submit --param <plugin>.<name>=<value>`; a list value replaces the whole list. `GET /v1/plugins` and `malbox plugin show <plugin>` list a plugin's `task` parameters with their types, defaults and descriptions.
+A submission sets a `task` parameter through `params.plugin_params.<plugin>.<name>`, or `malbox submit --param <plugin>.<name>=<value>`. A list value replaces the whole list. `GET /v1/plugins` and `malbox plugin show <plugin>` list a plugin's `task` parameters with their types, defaults and descriptions.
 
-Only the operator sets an `admin` parameter, in [`[plugins.overrides.<plugin>.parameters]`](/reference/host-plugins/settings#per-plugin-overrides); without one the plugin gets the manifest default. Submissions cannot set or see `admin` parameters. Use `admin` for paths, credentials, targets and other operator policy. Launch-helper guest plugins and fetch connectors receive no task, so submissions cannot set their parameters.
+Only the operator sets an `admin` parameter, in [`[plugins.overrides.<plugin>.parameters]`](/reference/host-plugins/settings#per-plugin-overrides). Without an override, the plugin gets the manifest default. Submissions cannot set or see `admin` parameters. Use `admin` for paths, credentials, targets and other operator policy. Launch-helper guest plugins and fetch connectors receive no task, so submissions cannot set their parameters.
 
 <Note>
 The `[events]` section from earlier releases has been removed. Manifests that still contain it are rejected.
@@ -251,7 +251,13 @@ The `[events]` section from earlier releases has been removed. Manifests that st
 
 ## `[detonation]`
 
-Use this table to declare what a plugin guarantees when it creates the sample process in [sample launch](/orchestration/detonation), to give a guest plugin a helper executable, or to wrap the launch command with a guest tool. A plugin's jobs, such as running the detonation or creating the process, are declared in its code, not here.
+Use this table for one or more of these purposes:
+
+- Declare what a plugin guarantees when it creates the sample process in [sample launch](/orchestration/detonation).
+- Give a guest plugin a helper executable.
+- Wrap the launch command with a guest tool.
+
+A plugin's jobs, such as running the detonation or creating the process, are declared in its code, not here.
 
 ```toml
 [detonation]
@@ -262,12 +268,17 @@ capabilities = ["suspend"]
 |-------|------|----------|-------------|
 | `helper` | table | No | Map each supported guest platform (`linux-x64`, `windows-x64`) to a helper executable within the plugin directory. Requires a guest plugin and `[plugin] api`. A plugin with a helper creates the process. |
 | `wrap` | `string[]` | No | Guest plugins only. Prepend these arguments to the launch command whenever the plugin participates, so the sample runs under the plugin's tool. |
-| `capabilities` | `string[]` | No | Additional [process creator capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities) the plugin guarantees when it creates the sample process. All may declare `suspend`; host plugins may also declare `pid`. Guest plugins already provide `pid`. Only plugins with a helper may list `exit` and `kill`, which they provide automatically. |
+| `capabilities` | `string[]` | No | Additional [process creator capabilities](/reference/orchestration/detonation-packages#process-creator-capabilities) the plugin guarantees when it creates the sample process. All may declare `suspend`. Host plugins may also declare `pid`. Guest plugins already provide `pid`. Only plugins with a helper may list `exit` and `kill`, which they provide automatically. |
 | `attach` | `string` | No | Guest plugins without a helper only. `"optional"` (default) or `"required"`. With `"required"`, the launch fails if the plugin's `SampleCreated` handler returns an error or does not answer within 10 seconds. Added in plugin API 3.3. See [Required attach](#required-attach). |
 
-The `hooks` key from earlier releases has been removed; manifests that still contain it are rejected with ``unknown field `hooks` ``. WASM plugins cannot declare `[detonation]`.
+The `hooks` key from earlier releases has been removed. Manifests that still contain it are rejected with ``unknown field `hooks` ``. WASM plugins cannot declare `[detonation]`.
 
-A guest plugin either creates the process through its `create_process` handler while running in the snapshot, or supplies a short-lived `helper` executable that the daemon stages in the guest. A plugin with a helper is installed on the host, not provisioned into the snapshot, and is chosen by listing it in a detonation's `plugins`.
+A guest plugin creates the process in one of two ways:
+
+- The plugin runs in the snapshot and creates the process through its `create_process` handler.
+- The plugin supplies a short-lived `helper` executable that the daemon stages in the guest.
+
+A plugin with a helper is installed on the host, not provisioned into the snapshot. To choose it, list it in a detonation's `plugins`.
 
 See [Detonation session API](/reference/orchestration/sessions) for host plugins in detonations and [Creating the sample process](/plugin-guides/creating-a-rust-plugin#creating-the-sample-process) for guest plugins.
 
@@ -280,11 +291,13 @@ A plugin that must be in place before the sample runs, such as a monitor that in
 attach = "required"
 ```
 
-If its `SampleCreated` handler returns an error or misses the 10-second deadline, the daemon kills the suspended sample instead of resuming it, and records `kill: pid <pid>: required attach failed` in the detonation timeline. The detonation then stops as a launch failure (`launch failed:`), with the plugin's error, such as `<plugin> did not attach: <error>` or `<plugin> did not attach within 10 s`. With `"optional"`, a failed or late answer is only recorded in the timeline, and the sample resumes.
+If its `SampleCreated` handler returns an error or misses the 10-second deadline, the daemon kills the suspended sample instead of resuming it. The daemon also records `kill: pid <pid>: required attach failed` in the detonation timeline. The detonation then stops as a launch failure (`launch failed:`), with the plugin's error, such as `<plugin> did not attach: <error>` or `<plugin> did not attach within 10 s`. With `"optional"`, a failed or late answer is only recorded in the timeline, and the sample resumes.
 
-If the plugin's `DetonationStarted` handler fails, the plugin is left out of the detonation and the timeline records `ready: <plugin> failed to start: <error>`. With `"required"`, the launch then fails before the prepare steps run and before the sample is created, with `<plugin> failed to start: <error>`; the same happens with `not ready within 60 s` when the plugin is not ready within 60 seconds. With `"optional"`, the sample runs without the plugin. The timeline and the launch error keep the first 300 bytes of the plugin's error; the plugin's own error and its guest log keep all of it.
+If the plugin's `DetonationStarted` handler fails, the plugin is left out of the detonation and the timeline records `ready: <plugin> failed to start: <error>`. With `"required"`, the launch then fails with `<plugin> failed to start: <error>`, before the prepare steps run and before the sample is created. With `"required"`, the launch fails at the same point with `not ready within 60 s` when the plugin is not ready within 60 seconds. With `"optional"`, the sample runs without the plugin.
 
-Choose a process creator that reports a PID. Malbox rejects `malbox.exec` before launch when any guest plugin requires attach. Use `malbox.agent` to keep the sample suspended until the handlers finish. A creator that reports a PID but cannot suspend the process allows it to run before monitoring starts.
+The timeline and the launch error keep the first 300 bytes of the plugin's error. The plugin's own error and its guest log keep all of it.
+
+Choose a process creator that reports a PID. Malbox rejects `malbox.exec` before launch when any guest plugin requires attach. Use `malbox.agent` to keep the sample suspended until the handlers finish. If a creator reports a PID but cannot suspend the process, the process can run before monitoring starts.
 
 A host plugin, or a guest plugin with a `helper`, that sets `attach = "required"` is rejected with `[detonation] attach = "required" is only valid for guest plugins without a helper`.
 
@@ -296,7 +309,7 @@ If the guest profile names a build preset, the daemon stages a [helper variant](
 
 ## `[build]`
 
-Optional. Tells [`malbox dev package`](/reference/cli/malbox#dev-package), source installs and [`malbox daemon guest build`](/reference/guest-plugins/build-presets#building-variants) how to build the plugin. Without it, every default below applies.
+This section is optional. It tells [`malbox dev package`](/reference/cli/malbox#dev-package), source installs and [`malbox daemon guest build`](/reference/guest-plugins/build-presets#building-variants) how to build the plugin. Without it, every default below applies.
 
 ```toml
 [build]
@@ -320,19 +333,19 @@ A non-guest plugin that sets `platforms` is rejected with `[build] platforms is 
 A guest plugin that needs more than its executable, such as a tool it runs or a configuration file, declares a directory with `[build] assets`. Unless the plugin has an [`assets.lock`](#pinned-asset-downloads), the directory must exist. It may contain only regular files and directories. Neither the path to the directory nor anything inside it may be a symbolic link.
 
 - `malbox dev package` and source installs preserve the declared relative path and all its contents, including subdirectories named `dist` or `target`. For `assets = "tools/data"`, the installed path is `<plugins.directory>/<name>/tools/data/`. With an [`assets.lock`](#pinned-asset-downloads), the directory is downloaded instead. Without either, the build fails with `assets directory <assets> not found and no assets.lock to fetch it from`.
-- Provisioning checks the installed assets before starting the run. If they are missing or unsafe, the request returns `400 Bad Request`. Reinstall the plugin with its complete asset directory before retrying.
+- Provisioning checks the installed assets before starting the run. If they are missing or unsafe, the request returns `400 Bad Request`. Reinstall the plugin with its complete asset directory before you retry.
 - Provisioning copies the directory into the guest as `assets\` (Windows) or `assets/` (Linux) next to the plugin executable. This also applies when a [build preset](/reference/guest-plugins/build-presets) deploys a variant of the executable.
 - At runtime, the Rust SDK's `malbox::guest_assets_dir()` returns that directory, or `None` when it is absent.
 
 The daemon rejects an `assets` value with these errors:
 
-- set by a host plugin: `[build] assets is only valid for guest plugins`;
-- set by a guest plugin with a launch helper: `[build] assets is not valid for guest plugins with a helper`;
-- not a relative path inside the plugin directory: `[build] assets must be a relative path inside the plugin directory`.
+- Set by a host plugin: `[build] assets is only valid for guest plugins`
+- Set by a guest plugin with a launch helper: `[build] assets is not valid for guest plugins with a helper`
+- Not a relative path inside the plugin directory: `[build] assets must be a relative path inside the plugin directory`
 
 #### Pinned asset downloads
 
-To keep third-party binaries out of your repository, list them in an `assets.lock` file next to `plugin.toml`. `malbox dev package`, local installs and installs from source then build the assets directory from the lock file, ignoring any copy in the plugin directory. Each line has five tab-separated fields, `kind url sha256 member dest`, and lines starting with `#` are comments:
+To keep third-party binaries out of your repository, list them in an `assets.lock` file next to `plugin.toml`. `malbox dev package`, local installs and installs from source then build the assets directory from the lock file and ignore any copy in the plugin directory. Lines that start with `#` are comments. Every other line has five tab-separated fields, `kind url sha256 member dest`:
 
 | `kind` | Action |
 |--------|--------|
@@ -341,7 +354,7 @@ To keep third-party binaries out of your repository, list them in an `assets.loc
 | `targz` | Download, then extract the directory `member` recursively to `<assets>/<dest>/`. |
 | `local` | Copy `<plugin dir>/<member>` to `<assets>/<dest>`. `url` and `sha256` are `-`. |
 
-URLs must be `https://` (or `file://`). Every download is checked against its `sha256`; a mismatch fails the build with `<url>: expected sha256 <sha256>, got <actual>`. `dest` and `member` must be relative paths without `..`, archives may only contain regular files and directories, and each download or extracted member is limited to 1 GiB.
+URLs must be `https://` (or `file://`). Every download is checked against its `sha256`. A mismatch fails the build with `<url>: expected sha256 <sha256>, got <actual>`. `dest` and `member` must be relative paths without `..`. Archives may only contain regular files and directories. Each download or extracted member is limited to 1 GiB.
 
 ```text
 zip	https://example.org/tool-1.0.zip	<sha256>	tool-1.0/tool.exe	tool.exe
@@ -385,13 +398,13 @@ memory_mb = 256
 |-------|------|---------|-------------|
 | `sample` | `bool` | `false` | May read the sample bytes. |
 | `egress` | `string[]` | `[]` | `host:port` destinations the plugin may reach, over HTTPS only. The host is a DNS name or an IPv4 address. Host-local destinations are refused: `localhost`, `*.localhost`, and loopback (`127.0.0.0/8`), unspecified (`0.0.0.0`) and link-local (`169.254.0.0/16`) addresses. Private ranges such as `10.0.0.0/8` are allowed. A name that resolves to a host-local address is refused when the request is made. |
-| `secrets` | `string[]` | `[]` | Names of the [secrets](/host-plugins/wasm#secrets) the plugin may use. Each matches `[A-Za-z0-9_]+`; names must be unique. |
-| `rate` | `string[]` | `[]` | HTTP request limits as `"N/unit"`, where `N` is from 1 to 2147483647 and `unit` is `s`, `min`, `h`, `day` or `week`. At most one entry per unit. A request over a limit is denied with the seconds until its window ends. |
+| `secrets` | `string[]` | `[]` | Names of the [secrets](/host-plugins/wasm#secrets) the plugin may use. Each matches `[A-Za-z0-9_]+`. Names must be unique. |
+| `rate` | `string[]` | `[]` | HTTP request limits as `"N/unit"`, where `N` is from 1 to 2147483647 and `unit` is `s`, `min`, `h`, `day` or `week`. At most one entry per unit. A request over a limit is denied, and the denial gives the seconds until the limit's window ends. |
 | `memory_mb` | `integer` | `256` | Linear memory in MiB. At least 16. Capped by the operator's `[plugins.wasm] memory_mb`. |
 
 ## `[connector]`
 
-[WASM plugins](/host-plugins/wasm#capabilities) only. Makes the plugin a [connector](/plugin-guides/creating-a-connector) with one trigger; its component implements the `connector` world instead of `plugin`. A connector must set `[plugin] api` to `"3.6"` or newer when it sets it.
+[WASM plugins](/host-plugins/wasm#capabilities) only. Makes the plugin a [connector](/plugin-guides/creating-a-connector) with one trigger. Its component implements the `connector` world instead of `plugin`. When a connector sets `[plugin] api`, the value must be `"3.6"` or newer.
 
 ```toml
 [connector]
@@ -401,16 +414,16 @@ kinds = ["network.domain", "network.url"]
 
 | `trigger` | Other keys | Runs |
 |-----------|------------|------|
-| `"artifact"` | `max_depth` (integer, optional): skip artifacts deeper than this; `0` is the submitted sample | Per artifact, as `[routing]` selects. |
-| `"indicator"` | `kinds` (string[], required): [indicator kinds](/reference/plugins/results#indicator-kinds) to look up. `ttl_secs` (integer, default `86400`): how long a found answer stays fresh. `ttl_missing_secs` (integer, default `21600`): how long a not-found or failed answer stays fresh. `0` asks again at every task. | Per artifact that has indicators of these kinds in reports of earlier stages; reports of its own stage are not read, since they may not be done yet. Only indicators without a [fresh stored answer](/plugin-guides/creating-a-connector#stored-answers) are asked about. `[routing] stage` must be `"post"` or `"review"`, and `uses_indicators` cannot be set. The answers are shared by every task, so `[capabilities] sample` cannot be set and every parameter needs `scope = "admin"`. A job without matching indicators is skipped. Also runs outside tasks for manual lookups. |
+| `"artifact"` | `max_depth` (integer, optional): skip artifacts deeper than this. `0` is the submitted sample. | Per artifact, as `[routing]` selects. |
+| `"indicator"` | `kinds` (string[], required): [indicator kinds](/reference/plugins/results#indicator-kinds) to look up. `ttl_secs` (integer, default `86400`): how long a found answer stays fresh. `ttl_missing_secs` (integer, default `21600`): how long a not-found or failed answer stays fresh. `0` asks again at every task. | Per artifact that has indicators of these kinds in reports of earlier stages. Reports of its own stage are not read, because they may not be complete yet. Only indicators without a [fresh stored answer](/plugin-guides/creating-a-connector#stored-answers) are asked about. `[routing] stage` must be `"post"` or `"review"`, and `uses_indicators` cannot be set. The answers are shared by every task, so `[capabilities] sample` cannot be set and every parameter needs `scope = "admin"`. A job without matching indicators is skipped. The connector also runs outside tasks for manual lookups. |
 | `"task"` | none | Once per task that completed, after every other job, on the root artifact. `[routing]` may only set `timeout`. The report's verdict is dropped, and a failure neither fails the task nor counts in its error count. |
-| `"fetch"` | `priority` (integer, default `0`): higher is asked first | When a task is submitted by hash and the sample is unknown. `[routing]` may only set `timeout`; `[capabilities] sample` cannot be set. |
+| `"fetch"` | `priority` (integer, default `0`): higher is asked first | When a task is submitted by hash and the sample is unknown. `[routing]` may only set `timeout`. `[capabilities] sample` cannot be set. |
 
 Keys of another trigger are rejected.
 
 ## `[data.<name>]`
 
-Native host plugins only; a WASM plugin has no filesystem to read a dataset from. Each table declares a dataset, such as a rule set or model, that `malbox plugin install` downloads, checks and unpacks into `malbox-data/<name>/` in the plugin directory. The name may only contain `A-Z`, `a-z`, `0-9`, `_` and `-`.
+This section is for native host plugins only. A WASM plugin has no filesystem to read a dataset from. Each table declares a dataset, such as a rule set or model, that `malbox plugin install` downloads, checks and unpacks into `malbox-data/<name>/` in the plugin directory. The name may only contain `A-Z`, `a-z`, `0-9`, `_` and `-`.
 
 ```toml
 [data.rules]
@@ -422,28 +435,40 @@ sha256 = "<64 lowercase hex characters>"
 |-------|------|---------|-------------|
 | `url` | `string` | required | Download URL. Must start with `https://`. |
 | `sha256` | `string` | required | Expected SHA-256 of the download, 64 lowercase hex characters. The install fails on a mismatch. |
-| `archive` | `string` | `"tar.gz"` | `"tar.gz"` unpacks a gzip-compressed tarball; `"none"` stores the file as is. |
+| `archive` | `string` | `"tar.gz"` | `"tar.gz"` unpacks a gzip-compressed tarball. `"none"` stores the file as is. |
 
-The daemon passes the plugin directory in `MALBOX_PLUGIN_DIR`. In Rust, `malbox_plugin_sdk::data_dir("<name>")` returns a dataset's directory. The install records the dataset hashes in `malbox-pins.json`. Together with the plugin version (and, for WASM plugins, the SHA-256 of the component), they form the plugin's fingerprint, which is part of the [result cache](/reference/orchestration/jobs#result-cache) key. Editing a WASM plugin's component therefore invalidates its cached results.
+The daemon passes the plugin directory in `MALBOX_PLUGIN_DIR`. In Rust, `malbox_plugin_sdk::data_dir("<name>")` returns a dataset's directory. The install records the dataset hashes in `malbox-pins.json`. Together with the plugin version (and, for WASM plugins, the SHA-256 of the component), they form the plugin's fingerprint. The fingerprint is part of the [result cache](/reference/orchestration/jobs#result-cache) key. Editing a WASM plugin's component therefore invalidates its cached results.
 
 ## Validation
 
-The daemon validates each plugin directory when scanning and registers only plugins that pass every check. It skips every other directory and logs a warning that names the reason. A skipped plugin never appears in `malbox plugin list`, `GET /v1/plugins` or plugin selection in the web UI. A plugin is skipped when:
+The daemon validates each plugin directory when scanning and registers only plugins that pass every check. It skips every other directory and logs a warning that names the reason. A skipped plugin never appears in `malbox plugin list`, `GET /v1/plugins` or plugin selection in the web UI. A plugin is skipped when at least one of these conditions is true:
 
-- its manifest is not valid TOML, contains unknown keys (including the `[isolation]` and `[package]` tables removed in plugin API 2.2), or breaks a name, version, scope, routing, or parameter rule below;
-- its runtime settings are invalid;
-- its entry point is missing, or (for host plugins without `[runtime.python]` or `component`) not executable;
-- it declares `[runtime.python]` but its `.venv` interpreter is missing;
-- its `component` is not a WebAssembly component (for example, a core module);
-- it uses `[data]` as a guest or WASM plugin, breaks a rule in that section, or has a dataset that was not pinned at install;
-- it sets `component` together with `binary` or `[runtime.python]`, or as a guest plugin, or has `[capabilities]` without `component`, or breaks a `[capabilities]` rule;
-- it has `[connector]` without `component` or breaks a `[connector]` rule;
-- its `[connector]` and its component disagree: a component implementing the `plugin` world with `[connector]`, or the `connector` world without it;
-- a compiled binary has no embedded plugin API (not built with the malbox SDK, or built with the `quiet` feature) and no `api` is declared, its `api` differs from the binary's, or a Python or WASM plugin has no `api`;
-- its plugin API is one this Malbox does not support;
-- it is a native or Python host plugin and running it with `--describe` fails: it exits with an error, runs longer than 30 seconds, prints more than 64 KiB, or its last non-empty output line is not `{"jobs":[...]}`;
-- it has a `[detonation]` table that breaks a rule of that section, such as `hooks` (removed), `helper` or `wrap` on a host plugin, a helper path outside the plugin directory, `helper` without `[plugin] api`, `exit` or `kill` in `capabilities` without `helper`, or `attach = "required"` on a host plugin or a plugin with `helper`;
-- it has a `[build]` table as a host plugin, with a platform other than `windows-x64` and `linux-x64`, or with an `assets` path outside the plugin directory.
+- Its manifest is not valid TOML, contains unknown keys, or breaks a name, version, scope, routing, or parameter rule below. Unknown keys include the `[isolation]` and `[package]` tables removed in plugin API 2.2.
+- Its runtime settings are invalid.
+- Its entry point is missing.
+- It is a host plugin without `[runtime.python]` or `component`, and its entry point is not executable.
+- It declares `[runtime.python]`, but its `.venv` interpreter is missing.
+- Its `component` is not a WebAssembly component (for example, a core module).
+- It is a guest or WASM plugin and uses `[data]`.
+- It breaks a rule in the `[data]` section, or has a dataset that was not pinned at install.
+- It sets `component` together with `binary` or `[runtime.python]`, or sets `component` as a guest plugin.
+- It has `[capabilities]` without `component`, or breaks a `[capabilities]` rule.
+- It has `[connector]` without `component`, or breaks a `[connector]` rule.
+- It has `[connector]`, but its component implements the `plugin` world.
+- It does not have `[connector]`, but its component implements the `connector` world.
+- It is a compiled binary with no embedded plugin API, and no `api` is declared. A binary has no embedded API when it was not built with the malbox SDK, or was built with the `quiet` feature.
+- Its `api` differs from the API in its binary.
+- It is a Python or WASM plugin and has no `api`.
+- Its plugin API is one that this Malbox does not support.
+- It is a native or Python host plugin, and running it with `--describe` fails. This run fails when the plugin exits with an error, runs longer than 30 seconds, or prints more than 64 KiB. It also fails when the last non-empty output line is not `{"jobs":[...]}`.
+- It has a `[detonation]` table that breaks a rule of that section, for example:
+  - `hooks` (removed)
+  - `helper` or `wrap` on a host plugin
+  - A helper path outside the plugin directory
+  - `helper` without `[plugin] api`
+  - `exit` or `kill` in `capabilities` without `helper`
+  - `attach = "required"` on a host plugin or a plugin with `helper`
+- It has a `[build]` table as a host plugin, with a platform other than `windows-x64` and `linux-x64`, or with an `assets` path outside the plugin directory.
 
 The daemon enforces the following constraints:
 
@@ -461,16 +486,16 @@ The daemon enforces the following constraints:
 | `routing.accepts`, `routing.rejects` | Must be valid regular expressions. |
 | Parameter names | Must match `[A-Za-z0-9_]+`. |
 | Parameter defaults | Must match the declared `type`. |
-| Auto-collect rules | `relation` must be a known relation other than `root`; globs must be valid; only allowed under `artifacts`. |
-| `[plugin] component` | Host plugins only; relative path inside the plugin directory; not with `binary`, `[runtime.python]` or `[data]`; requires `api`. |
+| Auto-collect rules | `relation` must be a known relation other than `root`. Globs must be valid. Rules are only allowed under `artifacts`. |
+| `[plugin] component` | Host plugins only. Must be a relative path inside the plugin directory. Must not be combined with `binary`, `[runtime.python]` or `[data]`. Requires `api`. |
 | `[capabilities]` | Only with `[plugin] component`. |
-| `capabilities.egress` | Each entry `host:port`, the host a DNS name or an IPv4 address; not `localhost`, `*.localhost`, or a loopback, unspecified or link-local address. |
+| `capabilities.egress` | Each entry must be `host:port`, where the host is a DNS name or an IPv4 address. The host must not be `localhost`, `*.localhost`, or a loopback, unspecified or link-local address. |
 | `capabilities.secrets` | Non-empty, `[A-Za-z0-9_]+`, unique. |
-| `capabilities.rate` | Each entry `N/unit` with `N` from 1 to 2147483647 and `unit` one of `s`, `min`, `h`, `day`, `week`; no two entries with the same unit. |
+| `capabilities.rate` | Each entry must be `N/unit`, with `N` from 1 to 2147483647 and `unit` one of `s`, `min`, `h`, `day`, `week`. No two entries may have the same unit. |
 | `capabilities.memory_mb` | Must be >= 16. |
 | `detonation.attach` | `"required"` only on guest plugins without `helper`. |
-| `build.assets` | Guest plugins only; relative path inside the plugin directory. |
+| `build.assets` | Guest plugins only. Must be a relative path inside the plugin directory. |
 
 <Note>
-Changing any runtime setting requires rebuilding the plugin (for guest plugins) or restarting the daemon (for host plugins).
+After you change any runtime setting, you must rebuild the plugin (for guest plugins) or restart the daemon (for host plugins).
 </Note>

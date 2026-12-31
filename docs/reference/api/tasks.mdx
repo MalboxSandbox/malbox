@@ -18,9 +18,9 @@ Every endpoint needs a browser session or an [API key](/reference/configuration/
 | Read tasks, trees, jobs, reports, and events | `task:read` |
 | Download artifact content | `artifact:download` |
 | Submit a task, change task visibility, or promote an artifact | `task:create` |
-| Cancel tasks, artifacts, or jobs; rescan; change priorities | `task:control` |
+| Cancel tasks, artifacts, or jobs, rescan artifacts, or change priorities | `task:control` |
 
-A task you cannot see answers `404`. Changing a task, including promotion, also requires ownership or `task:all`; otherwise the answer is `403`. `task:all` does not replace the endpoint's permission. See [Task visibility](/reference/configuration/auth#task-visibility).
+A task you cannot see answers `404`. Changing a task, including promotion, also requires ownership or `task:all`. Otherwise, the answer is `403`. `task:all` does not replace the endpoint's permission. See [Task visibility](/reference/configuration/auth#task-visibility).
 
 ## Endpoints
 
@@ -34,7 +34,7 @@ A typical client uses the endpoints in this order:
     [Stream events](/reference/api/events/stream-events) with `task_id` set to the task, or poll [the task](/reference/api/tasks/get-task) until its status is final.
   </Step>
   <Step title="Inspect its artifacts">
-    [Get the artifact tree](/reference/api/artifacts/get-artifact-tree) for every artifact, edge and job, and [download an artifact](/reference/api/artifacts/download-artifact) to retrieve stored content.
+    [Get the artifact tree](/reference/api/artifacts/get-artifact-tree) for every artifact, edge and job. [Download an artifact](/reference/api/artifacts/download-artifact) to retrieve stored content.
   </Step>
   <Step title="Read the reports">
     [Get the task report](/reference/api/reports/get-task-report) for every plugin's summary, or [one plugin's report](/reference/api/reports/get-task-plugin-report) with its sections.

@@ -22,7 +22,7 @@ watch = true
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `directory` | `path` | Platform config dir under `malbox/plugins` | Directory the daemon loads plugins from. |
-| `watch` | `bool` | `true` | Pick up plugins added to, changed in, or removed from `directory` while the daemon runs, without a restart. |
+| `watch` | `bool` | `true` | Apply plugin additions, changes, and removals in `directory` while the daemon runs, without a restart. |
 
 With `watch = true`, the daemon reloads a plugin's directory shortly after its files stop changing, so you can install a plugin by copying its directory into `directory`:
 
@@ -32,7 +32,7 @@ With `watch = true`, the daemon reloads a plugin's directory shortly after its f
 
 Reloads never interrupt a running analysis: a persistent plugin that is busy finishes its current job before it stops or restarts. If a changed `plugin.toml` fails to parse, the daemon keeps the previous version and logs a warning. Hidden files and `__pycache__` directories are ignored.
 
-With `watch = false`, the daemon loads plugins at startup. Plugins installed, updated or removed through the daemon's marketplace API are still loaded or unloaded right away; plugins changed on disk by other means need a restart.
+With `watch = false`, the daemon loads plugins at startup. Plugins installed, updated or removed through the daemon's marketplace API are still loaded or unloaded immediately. Plugins changed on disk by other means need a restart.
 
 ## Registries
 
@@ -67,10 +67,10 @@ An empty list (`registries = []`) disables registry installs.
 | `name` | `string` | - | Required. Lowercase letters, digits, `-` and `_`, starting with a letter or digit. Unique among registries. |
 | `git` | `string` | - | Git repository URL starting with `https://`, `ssh://`, `git@` or `file://`. |
 | `branch` | `string` | `main` | Branch to follow. Only with `git`. |
-| `rev` | `string` | - | Full 40-character commit to stay on. Only with `git`; not with `branch`. |
+| `rev` | `string` | - | Full 40-character commit to stay on. Only with `git`, and not with `branch`. |
 | `path` | `path` | - | Absolute path to a registry directory on this host. |
 
-Set exactly one of `git` and `path`. A `path` registry is read as it is on disk each time, and its releases may point at `file://` archives; a `git` registry's releases may not.
+Set exactly one of `git` and `path`. A `path` registry is read as it is on disk each time. Its releases may point at `file://` archives, but a `git` registry's releases may not.
 
 ### Settings
 
@@ -78,16 +78,16 @@ Set exactly one of `git` and `path`. A `path` registry is read as it is on disk 
 | --- | --- | --- | --- |
 | `registries` | `array` | the official registry | Registries in lookup order. See [Registry fields](#registry-fields). |
 | `registry_cache_dir` | `path` | Platform cache dir under `malbox/registry` | Where fetched copies of git registries are kept. |
-| `registry_refresh_secs` | `integer` | `21600` | Fetch a git registry again when its copy is older than this. The daemon also refreshes them on this interval. `0` fetches only a registry never fetched, or on `malbox plugin registry refresh`. |
+| `registry_refresh_secs` | `integer` | `21600` | Fetch a git registry again when its copy is older than this. The daemon also refreshes them on this interval. With `0`, a registry is fetched only if it was never fetched, or on `malbox plugin registry refresh`. |
 | `allow_direct` | `bool` | `true` | Allow installing straight from a GitHub `owner/repo`, outside any registry. |
 | `require_verified_build` | `bool` | `false` | Only install registry releases built and attested by the shared Malbox release workflow. |
 | `asset_mirror` | `string` | - | Absolute directory path or `http(s)://` base URL where archives are looked up as `<sha256>` before their own URL. Fill one with [`malbox plugin registry mirror`](/reference/cli/malbox#plugin-registry). |
 
 ### Fetching and rollback protection
 
-Commands that read registries fetch stale git registries first; pass `--offline` to use the copies already fetched. When a git registry cannot be fetched, Malbox warns and uses its last copy.
+Commands that read registries fetch stale git registries first. Pass `--offline` to use the copies already fetched. When a git registry cannot be fetched, Malbox warns and uses its last copy.
 
-A branch registry may only move forward. If the branch no longer contains the commit fetched before (for example after a force-push), the fetch fails with a rollback error and the previous copy stays in use. After checking that the change is intended, accept it with:
+A branch registry may only move forward. If the branch no longer contains the commit fetched before (for example after a force-push), the fetch fails with a rollback error. The previous copy then stays in use. Check that the change is intended. Then accept it with this command:
 
 ```bash
 malbox plugin registry refresh <name> --reset

@@ -7,7 +7,7 @@ keywords: ["postgresql", "database configuration", "malbox.toml", "pguser", "pgp
 icon: "database"
 ---
 
-The `[database]` section of `malbox.toml` configures the daemon's PostgreSQL connection. The database is named `malbox`; `malbox daemon install` creates it during [PostgreSQL setup](/reference/cli/malbox-daemon#postgresql-setup).
+The `[database]` section of `malbox.toml` configures the daemon's PostgreSQL connection. The database is named `malbox`. `malbox daemon install` creates it during [PostgreSQL setup](/reference/cli/malbox-daemon#postgresql-setup).
 
 ## `[database]`
 
@@ -29,4 +29,4 @@ password = "secret"
 | `user` | `string` | No | Connection role. If omitted, uses `PGUSER`, then the OS user running the daemon. |
 | `password` | `string` | No | Password for `user`. Honors `PGPASSWORD` when omitted. Not required for local trust or peer authentication. |
 
-The database name is fixed, so it is not a configurable field. Connection-user resolution follows `psql`: an explicit `user` takes precedence over `PGUSER`, followed by the daemon's OS user.
+The database name is fixed, so it is not a configurable field. The connection user is resolved in the same way as in `psql`. An explicit `user` takes precedence over `PGUSER`, and `PGUSER` takes precedence over the daemon's OS user.

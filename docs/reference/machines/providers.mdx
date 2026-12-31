@@ -11,7 +11,7 @@ Malbox providers are compiled into the daemon and configured in `malbox.toml`. T
 
 ## Provider configuration
 
-The `[providers]` section names enabled providers in `enabled` and can select a `default`. Each enabled provider needs a corresponding `[providers.<name>]` configuration section and must be compiled into the daemon.
+The `[providers]` section names enabled providers in `enabled` and can select a `default`. Each enabled provider needs a corresponding `[providers.<name>]` configuration section. Each one must also be compiled into the daemon.
 
 ## libvirt
 
@@ -40,7 +40,7 @@ Each detonation connects the machine's NIC to the network of its [route](/refere
 | `drop` | `malbox-closed`: isolated, without DNS. The guest cannot start connections, not even to the host or to other machines. |
 | gateway routes | `malbox-gateway`: forwarded only by the [network gateway](/reference/orchestration/network-routes#network-gateway) |
 
-Malbox creates the last two on first use, and reserves an address on them for each machine. Change their names or subnets if they collide with yours:
+Malbox creates the last two networks on first use, and reserves an address on them for each machine. If their names or subnets collide with yours, change them:
 
 ```toml
 [providers.libvirt.links]
@@ -50,22 +50,22 @@ gateway_network = "malbox-gateway"
 gateway_subnet = "192.168.161.0/24"
 ```
 
-Subnets must be `/24`. An existing network is used as it is: it needs a DHCP range, no `<forward>` element for `closed_network`, and `<forward mode='open'/>` for `gateway_network`.
+Subnets must be `/24`. Malbox uses an existing network as it is. The network needs a DHCP range. For `closed_network`, it must have no `<forward>` element. For `gateway_network`, it needs `<forward mode='open'/>`.
 
-These networks need libvirt's network filters, which use `ebtables`. `sudo ebtables -t nat -L` must work on the host. Where it does not, such as on the default WSL 2 kernel, detonations on any route but `open` fail with `configuration`.
+These networks need libvirt's network filters, which use `ebtables`. `sudo ebtables -t nat -L` must work on the host. Where it does not work, such as on the default WSL 2 kernel, detonations on any route except `open` fail with `configuration`.
 
-Without the `br_netfilter` kernel module, guests on `drop` can still reach services on the host; the detonation's report says so. Load the module, or run the network gateway, to block that:
+Without the `br_netfilter` kernel module, guests on `drop` can still reach services on the host. The detonation's report says so. To block that access, load the module or run the network gateway:
 
 ```bash
 echo br_netfilter | sudo tee /etc/modules-load.d/malbox.conf
 sudo modprobe br_netfilter
 ```
 
-libvirt machines accept no `[machines.provider_config]`; the daemon rejects a machine that has one.
+libvirt machines accept no `[machines.provider_config]`. The daemon rejects a machine that has one.
 
 ### Packet capture
 
-With capture enabled, the provider records each detonation's network traffic with tcpdump on the VM's tap device: the `<target dev>` of the running domain `malbox-<machine id>`, such as `vnet7`. The daemon must run on the libvirt host so tcpdump can access that device. Capture starts before the sample is launched and stops when observation ends or the size limit is reached.
+With capture enabled, the provider records each detonation's network traffic with tcpdump on the VM's tap device. This device is the `<target dev>` of the running domain `malbox-<machine id>`, such as `vnet7`. The daemon must run on the libvirt host so tcpdump can access that device. Capture starts before the sample is launched and stops when observation ends or the size limit is reached.
 
 ```toml
 [providers.libvirt.capture]
@@ -80,7 +80,7 @@ max_bytes = 67108864
 | `tcpdump` | `"tcpdump"` | tcpdump executable, a path or a name searched on `PATH`. |
 | `max_bytes` | `67108864` (64 MiB) | Hard limit including the 24-byte pcap header. Only complete packets that fit are saved. |
 
-Keep `max_bytes` below `[orchestration] max_file_size` (100 MiB by default) so even a truncated capture qualifies for analysis.
+Keep `max_bytes` below `[orchestration] max_file_size` (100 MiB by default) so that even a truncated capture qualifies for analysis.
 
 The daemon runs without capabilities, so give them to tcpdump instead:
 
@@ -88,23 +88,23 @@ The daemon runs without capabilities, so give them to tcpdump instead:
 sudo setcap cap_net_raw,cap_net_admin=eip /usr/bin/tcpdump
 ```
 
-The capture is stored as `network.pcap`, a child artifact of the detonated sample with relation `pcap` and type `network/pcap`, and is analysed like other artifacts. The `Detonation lifecycle` report's timeline gets a `capture` entry:
+The capture is stored as `network.pcap`, a child artifact of the detonated sample with relation `pcap` and type `network/pcap`. It is analysed like other artifacts. The `Detonation lifecycle` report's timeline gets a `capture` entry:
 
 | Entry | Meaning |
 | --- | --- |
 | `capture: <N> bytes from <interface>` | The capture was stored. ` (truncated at the size limit)` is appended when `max_bytes` stopped it. |
-| `capture: no packets` | No packet was captured; nothing is stored. The truncation note is appended if no packet fit. |
+| `capture: no packets` | No packet was captured, so nothing is stored. The truncation note is appended if no packet fit. |
 | `capture: failed: <error>` | The capture did not start or stop cleanly, for example because tcpdump lacks permission or exited early. No partial capture is stored. |
 
 A failed capture never stops the detonation.
 
-While a capture runs, the daemon writes it to `<data_dir>/captures/` ([storage paths](/reference/configuration/storage)) and deletes it once it has been stored or discarded. On start, the daemon removes captures left there by a previous run.
+While a capture runs, the daemon writes it to `<data_dir>/captures/` ([storage paths](/reference/configuration/storage)). The daemon deletes this file after the capture has been stored or discarded. On start, the daemon removes captures left there by a previous run.
 
 ## container
 
-The container provider runs **Linux only** through the Docker Engine API or Podman's compatible API over a Unix socket. It requires the daemon's `provider-container` feature, which is not enabled by default, and supports **Allocate**, **Snapshot**, **GuestAccess** and **NetworkControl**.
+The container provider runs **Linux only** through the Docker Engine API or Podman's compatible API over a Unix socket. It requires the daemon's `provider-container` feature, which is not enabled by default. It supports **Allocate**, **Snapshot**, **GuestAccess** and **NetworkControl**.
 
-Normal mode requires rootful Docker or rootful Podman: container IPs on a rootless engine are not reachable from the host. [Hardened mode](#hardened-mode) instead requires a rootless engine.
+Normal mode requires rootful Docker or rootful Podman, because the host cannot reach container IPs on a rootless engine. [Hardened mode](#hardened-mode) instead requires a rootless engine.
 
 ```toml
 [providers.container]
@@ -123,24 +123,24 @@ internal = false                         # true = no egress
 | `closed_subnet` | the block after `subnet` | Subnet of the `<network>-closed` network, used by the `drop` route. |
 | `gateway_subnet` | the block after that | Subnet of the `<network>-gateway` network, used by gateway routes. |
 | `internal` | `false` | Create the network without egress when `true`. |
-| `runtime` | Unset | Default OCI runtime; individual machines can override it. |
+| `runtime` | Unset | Default OCI runtime. Individual machines can override it. |
 | `hardened` | Unset | Optional table enabling [hardened mode](#hardened-mode) for all machines of this provider. |
 
-Unknown container provider configuration fields are rejected.
+The container provider rejects unknown configuration fields.
 
 ### Container networks
 
-`network` serves the `open` [route](/reference/orchestration/network-routes) and provisioning. Malbox creates `<network>-closed` and `<network>-gateway` on first use. The three subnets must be private, equally large and must not overlap.
+`network` serves the `open` [route](/reference/orchestration/network-routes) and provisioning. Malbox creates `<network>-closed` and `<network>-gateway` on first use. The three subnets must be private and equally large, and they must not overlap.
 
 - Containers on `drop` can still reach services on the host, unless the network gateway runs. On Podman they can also reach each other. The detonation's report says so.
-- Gateway routes need Docker 27 or newer; Podman does not support them.
+- Gateway routes need Docker 27 or newer. Podman does not support them.
 - A machine whose `cap_add` contains `NET_RAW`, `NET_ADMIN`, `SYS_ADMIN` or `ALL` runs only on `open`, because it could forge addresses.
 
 ### Images and snapshots
 
-Container images can be `docker save` or OCI archives registered like other Malbox images. At the provider interface, the archive path is supplied as `base_image`. Alternatively, the per-machine `image` override selects a registry image reference, which the provider pulls if missing. Supply one source, not both; the provider rejects both a missing source and simultaneous archive and registry sources.
+Container images can be `docker save` or OCI archives registered like other Malbox images. At the provider interface, the archive path is supplied as `base_image`. Alternatively, the per-machine `image` override selects a registry image reference, which the provider pulls if missing. Supply one source, not both. The provider rejects a machine with no source, and a machine with both an archive source and a registry source.
 
-A container snapshot is a committed image. Restoring a snapshot recreates the container from that image rather than restoring a running VM.
+A container snapshot is a committed image. Restoring a snapshot recreates the container from that image. It does not restore a running VM.
 
 ### Per-machine overrides
 
@@ -150,21 +150,21 @@ The container provider accepts these fields in `[machines.provider_config]`:
 | --- | --- | --- |
 | `runtime` | String | Overrides the provider's default OCI runtime. |
 | `cap_add` | Array of strings | Adds Linux capabilities in normal mode. Hardened containers still drop all capabilities. |
-| `command` | Array of strings | Full argument vector replacing the default autostart command. The image's `ENTRYPOINT` does not supply an additional command prefix. |
-| `image` | String | Registry image reference used instead of an archive in `base_image`; pulled if missing. |
+| `command` | Array of strings | Full argument vector that replaces the default autostart command. The image's `ENTRYPOINT` does not supply an additional command prefix. |
+| `image` | String | Registry image reference used instead of an archive in `base_image`. Pulled if missing. |
 | `binds` | Array of strings | Bind mounts in `host:container[:opts]` form. |
 | `pids` | Integer | Hardened mode only: overrides the provider's process limit. |
 | `tmp_mb` | Integer | Hardened mode only: overrides the `/tmp` tmpfs size in MiB. |
 
-The machine's `disk_size` is ignored. Its CPU and memory settings supply the container's CPU and memory limits. Unknown override fields are rejected. `pids` and `tmp_mb` are rejected unless hardened mode is enabled.
+The machine's `disk_size` is ignored. Its CPU and memory settings supply the container's CPU and memory limits. The provider rejects unknown override fields. It also rejects `pids` and `tmp_mb` unless hardened mode is enabled.
 
 ### Guest access and provisioning
 
-The provider's **GuestAccess** capability uses the `docker-exec` transport for file transfer and command execution. Relative guest paths resolve under its `sample_dir`, which defaults to `/opt/malbox/samples`. During a detonation, the sample directory of the snapshot's [guest profile](/reference/guest-plugins/guest-profiles) is used instead.
+The provider's **GuestAccess** capability uses the `docker-exec` transport for file transfer and command execution. Relative guest paths resolve under its `sample_dir`, which defaults to `/opt/malbox/samples`. During a detonation, the provider uses the sample directory of the snapshot's [guest profile](/reference/guest-plugins/guest-profiles) instead.
 
 Ansible provisioning uses `community.docker.docker_api` and does not require `sshd` inside the container. The container needs `/bin/sh` and `python3`.
 
-The default container command starts executable scripts in `/opt/malbox/autostart/`, then keeps the container running. The `linux/deploy-guest-plugin-container.yml` playbook installs guest plugins and starts each plugin as the profile's unprivileged user from the profile's sample directory. Samples launched by those plugins run as that user from that directory. With the built-in `default` guest profile, this is the `sandbox` user and `/tmp/malbox/samples`; choose other names with a [guest profile](/reference/guest-plugins/guest-profiles). Keep the profile's `autostart` scripts in `/opt/malbox/autostart/`, or set a `command` that runs them. A `command` override replaces this autostart behavior.
+The default container command starts executable scripts in `/opt/malbox/autostart/`, then keeps the container running. The `linux/deploy-guest-plugin-container.yml` playbook installs guest plugins. It starts each plugin as the guest profile's unprivileged user from the guest profile's sample directory. Samples launched by those plugins run as that user from that directory. With the built-in `default` guest profile, this is the `sandbox` user and `/tmp/malbox/samples`. To choose other names, use a [guest profile](/reference/guest-plugins/guest-profiles). Keep the guest profile's `autostart` scripts in `/opt/malbox/autostart/`, or set a `command` that runs them. A `command` override replaces this autostart behavior.
 
 ## Hardened mode
 
@@ -186,13 +186,21 @@ tmp_mb = 512                                              # default /tmp size in
 | `pids` | Integer | No | `128` | Process limit per container. |
 | `tmp_mb` | Integer | No | `512` | Size of the `/tmp` tmpfs in MiB. |
 
-Hardened containers have no network, no machine IP address, a read-only root filesystem, no Linux capabilities, the Malbox seccomp profile, and hard memory, CPU and process limits. The provider's `network`, `subnet` and `internal` settings do not configure networking in this mode. Per-machine `pids` and `tmp_mb` override the provider defaults.
+Hardened containers have these restrictions:
 
-Images used in hardened mode **must not declare a `VOLUME`**; the provider rejects them. Bind mounts remain explicit per-machine configuration, so consider the host paths and permissions you expose when configuring `binds`.
+- No network and no machine IP address
+- A read-only root filesystem
+- No Linux capabilities
+- The Malbox seccomp profile
+- Hard memory, CPU and process limits
+
+The provider's `network`, `subnet` and `internal` settings do not configure networking in this mode. Per-machine `pids` and `tmp_mb` override the provider defaults.
+
+Images used in hardened mode **must not declare a `VOLUME`**. The provider rejects images that declare one. Bind mounts remain explicit per-machine configuration, so consider the host paths and permissions that you expose when you configure `binds`.
 
 ## Capabilities
 
-Providers implement capability traits. **Allocate** is mandatory; the other capabilities are optional.
+Providers implement capability traits. **Allocate** is mandatory. The other capabilities are optional.
 
 | Capability | Required | Contract | libvirt | container |
 | --- | --- | --- | --- | --- |
@@ -204,7 +212,7 @@ Providers implement capability traits. **Allocate** is mandatory; the other capa
 | `PacketCapture` | No | Capture a machine's network traffic into a pcap file for one detonation. | Yes | No |
 | `NetworkControl` | No | Connect a machine to the network of its detonation's route. Without it, only `open` works. | Yes | Yes |
 
-`ProviderHandle` wraps the trait objects for a provider's supported capabilities. The `malbox_machinery::register_provider!` macro creates the handle and registers `ProviderMetadata` through the `inventory` crate at compile time. Metadata contains the provider name and a factory that creates a handle from provider-specific TOML configuration. Provider implementations can live in their own crates, but must be compiled into the daemon to be available.
+`ProviderHandle` wraps the trait objects for a provider's supported capabilities. The `malbox_machinery::register_provider!` macro creates the handle and registers `ProviderMetadata` through the `inventory` crate at compile time. The metadata contains the provider name and a factory that creates a handle from provider-specific TOML configuration. Provider implementations can live in their own crates, but must be compiled into the daemon to be available.
 
 ```rust
 malbox_machinery::register_provider!(
@@ -216,4 +224,4 @@ malbox_machinery::register_provider!(
 
 At runtime, `create_provider(name, config)` finds the registered metadata and calls its factory. It fails if the name is not registered or the factory rejects the configuration.
 
-Use `has_capability("snapshot")` to query an individual capability or `list_capabilities()` to list supported names. The recognized names are `allocate`, `snapshot`, `clone`, `migrate`, `guest_access`, `packet_capture` and `network_control`; unknown names return `false`. Allocation is always available, while optional capability accessors return `Option`.
+Use `has_capability("snapshot")` to query an individual capability or `list_capabilities()` to list supported names. The recognized names are `allocate`, `snapshot`, `clone`, `migrate`, `guest_access`, `packet_capture` and `network_control`. Unknown names return `false`. Allocation is always available, while optional capability accessors return `Option`.

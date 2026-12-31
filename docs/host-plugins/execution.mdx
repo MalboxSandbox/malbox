@@ -8,18 +8,18 @@ icon: "gauge"
 tag: "WIP"
 ---
 
-Malbox runs each host job on one plugin instance. You choose whether native processes stay alive between jobs and how many instances can work concurrently; WASM jobs still receive fresh component memory on every run.
+Malbox runs each host job on one plugin instance. You choose whether native processes stay alive between jobs and how many instances can work concurrently. WASM jobs still receive fresh component memory on every run.
 
 ## Execution contexts
 
-Execution settings describe how work can be served, while the daemon's pool limits determine how many host instances are available. Each host instance handles one job at a time; concurrent jobs use separate instances.
+Execution settings describe how work can be served, while the daemon's pool limits determine how many host instances are available. Each host instance handles one job at a time. Concurrent jobs use separate instances.
 
 | Context | Current behavior |
 |---------|------------------|
 | `sequential` | One instance handles jobs one at a time. Job priority still determines their order. |
 | `parallel` | Separate instances can work concurrently, up to the configured pool maximum. |
 | `unrestricted` | Uses the same pool and daemon-wide concurrency limits. |
-| `exclusive` | Uses the pool limits; daemon-wide exclusive execution is not currently enforced. |
+| `exclusive` | Uses the pool limits. Daemon-wide exclusive execution is not currently enforced. |
 
 For example, a plugin can allow concurrent work:
 
@@ -53,9 +53,9 @@ Plugins configured with `state = "scoped"` cannot currently start.
 
 ## Instance pools
 
-An instance pool is the daemon's set of workers for a host plugin. It lets you balance throughput against the cost of starting workers and keeping their resources loaded.
+An instance pool is the daemon's set of instances for a host plugin. It lets you balance throughput against the cost of starting instances and keeping their resources loaded.
 
-The minimum controls how many persistent instances stay available. The maximum bounds concurrent jobs for that plugin. Recycling replaces a persistent instance after a chosen number of jobs; zero disables it.
+The minimum controls how many persistent instances stay available. The maximum bounds concurrent jobs for that plugin. Recycling replaces a persistent instance after a chosen number of jobs. Zero disables recycling.
 
 ```toml
 [plugins.defaults]
