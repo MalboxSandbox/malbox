@@ -13,6 +13,8 @@
     #            order. Each binary is already configured with its port,
     #            directories and TLS credentials. `assets` is the host directory
     #            copied to `assets\` next to the binary, or null.
+    #   network_ca_pem: PEM certificate of the CA network simulators use; only
+    #            defined when a simulator route is configured.
     guest_plugins: []
 
   tasks:
@@ -43,6 +45,33 @@
         name: HiberbootEnabled
         data: 0
         type: dword
+
+    # Samples then accept the TLS servers a network simulator plays.
+    - name: Trust the network simulator CA
+      when: network_ca_pem is defined
+      block:
+        - name: Create a temporary certificate file
+          ansible.windows.win_tempfile:
+            suffix: .pem
+          register: network_ca_file
+
+        - name: Write the certificate
+          win_copy:
+            content: "{{ network_ca_pem }}"
+            dest: "{{ network_ca_file.path }}"
+
+        - name: Add the certificate to the machine's trusted roots
+          ansible.windows.win_certificate_store:
+            path: "{{ network_ca_file.path }}"
+            state: present
+            store_location: LocalMachine
+            store_name: Root
+      always:
+        - name: Delete the temporary certificate file
+          win_file:
+            path: "{{ network_ca_file.path }}"
+            state: absent
+          when: network_ca_file.path is defined
 
     - name: Create guest profile directories
       win_file:

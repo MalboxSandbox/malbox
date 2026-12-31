@@ -285,7 +285,8 @@ fn inventory_content(
 
 /// Extra variables for the playbook: the configured `extra_vars`, the
 /// configured guest plugins as a `guest_plugins` list to loop over (in
-/// deployment order) and the snapshot guest profile as `guest_profile`.
+/// deployment order), the snapshot guest profile as `guest_profile` and the
+/// CA the guest must trust as `network_ca_pem`.
 fn extra_vars(
     config: &AnsibleConfig,
     context: &ProvisionContext,
@@ -304,6 +305,9 @@ fn extra_vars(
     }
     if let Some(profile) = &context.guest_profile {
         vars["guest_profile"] = profile.clone();
+    }
+    if let Some(ca) = &context.network_ca_pem {
+        vars["network_ca_pem"] = serde_json::Value::from(ca.as_str());
     }
     Ok(vars)
 }
@@ -481,6 +485,7 @@ mod tests {
             access,
             guest_profile: None,
             guest_plugins: Vec::new(),
+            network_ca_pem: None,
         }
     }
 
@@ -661,7 +666,9 @@ mod tests {
         ctx.guest_plugins = vec![plugin("zeta", 20000), plugin("alpha", 20001)];
         ctx.guest_profile =
             Some(serde_json::json!({"template": "office", "user": {"name": "ann"}}));
+        ctx.network_ca_pem = Some("-----BEGIN CERTIFICATE-----".into());
         let vars = extra_vars(&provisioner.config, &ctx).unwrap();
+        assert_eq!(vars["network_ca_pem"], "-----BEGIN CERTIFICATE-----");
         assert_eq!(
             vars["guest_plugins"][0]["name"], "zeta",
             "deployment order kept"

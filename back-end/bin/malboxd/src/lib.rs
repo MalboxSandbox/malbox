@@ -5,7 +5,7 @@ use malbox_config::Config;
 use malbox_database::repositories::{indicators, plugin_store};
 use malbox_database::{PgPool, init_database};
 use malbox_file_identification::{Identifier, Reload, SourcesWatcher};
-use malbox_guest::pki::GuestPki;
+use malbox_guest::pki::{GuestPki, NetworkCa};
 use malbox_http::http;
 use malbox_hunt::{HuntCore, HuntHandle, WorkerCommand};
 use malbox_machinery::ProviderHandle;
@@ -125,7 +125,8 @@ pub async fn run(config: &Config, shutdown_token: CancellationToken) -> error::R
             .map_err(|e| DaemonError::Internal(format!("Plugin registry task failed: {e}")))??
     };
 
-    let (pki, machine_pool) = init_machine_pool(config, &provider_arc, &db)?;
+    let network_ca = init_network_ca(config)?;
+    let (pki, machine_pool) = init_machine_pool(config, &provider_arc, &db, network_ca.as_deref())?;
     reconcile_machines(&machine_pool, config).await?;
 
     // Spawn the IPC reactor thread (owns all daemon-side iceoryx2 state)
@@ -288,6 +289,9 @@ fn validate_config(config: &Config) -> error::Result<()> {
 
     malbox_config::validate_orchestration(&config.orchestration)
         .map_err(|e| DaemonError::Configuration(format!("Invalid orchestration config: {e}")))?;
+
+    malbox_config::validate_network(&config.network, &config.orchestration)
+        .map_err(|e| DaemonError::Configuration(format!("Invalid network config: {e}")))?;
 
     malbox_config::validate_storage(&config.storage)
         .map_err(|e| DaemonError::Configuration(format!("Invalid storage config: {e}")))?;
@@ -487,6 +491,21 @@ fn init_registry(plugins: &malbox_config::PluginsConfig) -> error::Result<Arc<Pl
     Ok(registry)
 }
 
+/// Loads or creates the CA of network simulators when a route is one.
+fn init_network_ca(config: &Config) -> error::Result<Option<Arc<NetworkCa>>> {
+    let simulated = config
+        .network
+        .routes
+        .values()
+        .any(|route| matches!(route, malbox_config::RouteConfig::Simulator { .. }));
+    if !simulated {
+        return Ok(None);
+    }
+    NetworkCa::load_or_create(&config.paths.data_dir.join("pki"))
+        .map(|ca| Some(Arc::new(ca)))
+        .map_err(|e| DaemonError::Internal(format!("Failed to load network simulator CA: {e}")))
+}
+
 /// Loads the guest plugin CA from `<data_dir>/pki`, creating it (and the
 /// daemon's client certificate) on first start, and creates the machine pool,
 /// which issues guest plugin credentials from it at provisioning.
@@ -494,6 +513,7 @@ fn init_machine_pool(
     config: &Config,
     provider: &Arc<ProviderHandle>,
     db: &PgPool,
+    network_ca: Option<&NetworkCa>,
 ) -> error::Result<(Arc<GuestPki>, Arc<MachinePool>)> {
     let _span = info_span!("init.guest_pki").entered();
     let pki = GuestPki::load_or_create(&config.paths.data_dir.join("pki"))
@@ -509,6 +529,7 @@ fn init_machine_pool(
             default_profile: guest.default_profile.clone(),
             build_presets: malbox_guest::build::PresetStore::new(&guest.build_presets_dir),
             variants: malbox_guest::build::VariantStore::new(&guest.variants_dir),
+            network_ca_pem: network_ca.map(|ca| ca.cert_pem().to_string()),
         },
     );
     Ok((pki, Arc::new(pool)))

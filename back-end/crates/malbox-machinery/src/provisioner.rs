@@ -52,6 +52,9 @@ pub struct ProvisionContext {
     /// Guest plugins this step deploys, in deployment order. Each binary
     /// already embeds its configuration (port, directories, TLS credentials).
     pub guest_plugins: Vec<DeployedGuestPlugin>,
+    /// PEM certificate of the CA network simulators use, for the guest to
+    /// trust; `None` when no simulator is configured.
+    pub network_ca_pem: Option<String>,
 }
 
 /// A configured guest plugin binary and the guest profile names it is

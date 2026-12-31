@@ -63,6 +63,9 @@ pub struct GuestArtifacts {
     /// Built guest variants (`[guest] variants_dir`), deployed for guest
     /// profiles with a build preset.
     pub variants: VariantStore,
+    /// PEM certificate of the CA network simulators use; provisioning makes
+    /// guests trust it. `None` when no simulator is configured.
+    pub network_ca_pem: Option<String>,
 }
 
 impl MachinePool {

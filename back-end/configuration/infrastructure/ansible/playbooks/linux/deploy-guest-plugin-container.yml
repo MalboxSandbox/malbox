@@ -20,6 +20,8 @@
     #            deployment order. Each binary is already configured with its port,
     #            directories and TLS credentials. `assets` is the host directory
     #            copied to `assets/` next to the binary, or null.
+    #   network_ca_pem: PEM certificate of the CA network simulators use; only
+    #            defined when a simulator route is configured.
     guest_plugins: []
 
   tasks:
@@ -43,6 +45,26 @@
         owner: "{{ guest_profile.user.name }}"
         mode: "0755"
       loop: "{{ guest_profile.dirs.values() | list }}"
+
+    # Samples then accept the TLS servers a network simulator plays.
+    - name: Trust the network simulator CA
+      when: network_ca_pem is defined
+      block:
+        - name: Create the directory of additional CA certificates
+          ansible.builtin.file:
+            path: /usr/local/share/ca-certificates
+            state: directory
+            mode: "0755"
+
+        - name: Write the certificate
+          ansible.builtin.copy:
+            content: "{{ network_ca_pem }}"
+            dest: /usr/local/share/ca-certificates/network.crt
+            mode: "0644"
+
+        - name: Rebuild the CA bundle
+          ansible.builtin.shell: >-
+            if command -v update-ca-certificates >/dev/null; then update-ca-certificates; fi
 
     - name: Create guest plugin install and autostart directories
       ansible.builtin.file:

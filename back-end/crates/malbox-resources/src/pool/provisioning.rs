@@ -537,6 +537,7 @@ impl MachinePool {
             access,
             guest_profile: Some(profile.playbook_vars()),
             guest_plugins,
+            network_ca_pem: self.guest.network_ca_pem.clone(),
         };
 
         info!(

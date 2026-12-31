@@ -153,6 +153,7 @@ fn machine_pool(pool: &PgPool, provider: &Arc<FakeProvider>) -> MachinePool {
             default_profile: "default".into(),
             build_presets: PresetStore::new(dir.path()),
             variants: VariantStore::new(dir.path()),
+            network_ca_pem: None,
         },
     )
 }
