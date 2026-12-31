@@ -6,9 +6,9 @@
 //! is structured.
 
 use super::{
-    ArtifactRef, Block, CalloutLevel, Classification, Column, Confidence, GraphEdge, GraphNode,
-    Indicator, IndicatorKind, KvPair, PluginInfo, Report, ReportSource, ReportView, SCHEMA_VERSION,
-    Section, TimelineEvent, TreeNode, TreeStyle, Ttp, Verdict,
+    ArtifactRef, Block, CalloutLevel, Classification, Column, Confidence, Gap, GraphEdge,
+    GraphNode, Indicator, IndicatorKind, KvPair, PluginInfo, Report, ReportSource, ReportView,
+    SCHEMA_VERSION, Section, TimelineEvent, TreeNode, TreeStyle, Ttp, Verdict,
 };
 
 // ---------- Small constructors on the leaf types ----------
@@ -213,6 +213,7 @@ impl ReportBuilder {
                 sections: Vec::new(),
                 sources: Vec::new(),
                 views: Vec::new(),
+                gaps: Vec::new(),
                 raw: None,
             },
         }
@@ -292,6 +293,13 @@ impl ReportBuilder {
     #[must_use]
     pub fn view(mut self, view: ReportView) -> Self {
         self.report.views.push(view);
+        self
+    }
+
+    /// Declare something the analysis is missing; see [`Gap`].
+    #[must_use]
+    pub fn gap(mut self, gap: Gap) -> Self {
+        self.report.gaps.push(gap);
         self
     }
 

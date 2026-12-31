@@ -16,35 +16,16 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Declares a unit enum and its `ALL` list from one variant list, so the
-/// generated SDK catalogues cannot miss a variant.
-macro_rules! enum_with_all {
-    (
-        $(#[$meta:meta])*
-        $vis:vis enum $name:ident {
-            $($(#[$variant_meta:meta])* $variant:ident,)+
-        }
-    ) => {
-        $(#[$meta])*
-        $vis enum $name {
-            $($(#[$variant_meta])* $variant,)+
-        }
-
-        impl $name {
-            /// Every variant, in declaration order.
-            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
-        }
-    };
-}
-
 pub mod builder;
 mod enrichment;
+mod gap;
 mod indicator_kind;
 #[cfg(feature = "report-reader")]
 mod reader;
 
 pub use builder::{ReportBuilder, SectionBuilder};
 pub use enrichment::{Answer, AnswerRetry, Answers, Enrichment, IndicatorAnswer};
+pub use gap::{Gap, GapCode};
 pub use indicator_kind::{CustomKind, IndicatorKind, IndicatorKindError};
 #[cfg(feature = "report-reader")]
 pub use reader::{ReportError, ReportReader};
@@ -109,6 +90,11 @@ pub struct Report {
     /// section joins is not shown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub views: Vec<ReportView>,
+
+    /// What the analysis is missing: data that was cut off, lost or never
+    /// collected. Any entry marks the task as incomplete.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gaps: Vec<Gap>,
 
     /// Escape hatch for plugin-native JSON that doesn't fit the typed schema.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -664,6 +650,7 @@ mod tests {
             sections: vec![],
             sources: vec![],
             views: vec![],
+            gaps: Vec::new(),
             raw: None,
         }
     }
@@ -803,6 +790,7 @@ mod tests {
                 title: "Extra".into(),
                 icon: None,
             }],
+            gaps: Vec::new(),
             raw: Some(json!({"native": 1})),
         };
 

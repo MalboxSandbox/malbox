@@ -46,6 +46,29 @@ enum class ArtifactRelation : int32_t {
     Telemetry = 8,
 };
 
+/// Why a plugin fails its task; thrown with `malbox::Failure`.
+/// `PluginError`: no more specific code fits. `Configuration`: a setting,
+/// secret or asset the plugin needs is missing or invalid. `InvalidInput`:
+/// the input is damaged. `UnsupportedInput`: the plugin does not handle this
+/// kind of input. `ToolFailed`, `ToolTimeout`: a tool the plugin runs failed
+/// or did not finish in time. `ResourceLimit`: out of memory, disk or another
+/// resource. `Unavailable`: a service the plugin depends on did not answer;
+/// the job is run again.
+enum class FailureCode { PluginError, Configuration, InvalidInput, UnsupportedInput, ToolFailed, ToolTimeout, ResourceLimit, Unavailable };
+inline const char* to_snake(FailureCode v) {
+    switch (v) {
+        case FailureCode::PluginError:      return "plugin_error";
+        case FailureCode::Configuration:    return "configuration";
+        case FailureCode::InvalidInput:     return "invalid_input";
+        case FailureCode::UnsupportedInput: return "unsupported_input";
+        case FailureCode::ToolFailed:       return "tool_failed";
+        case FailureCode::ToolTimeout:      return "tool_timeout";
+        case FailureCode::ResourceLimit:    return "resource_limit";
+        case FailureCode::Unavailable:      return "unavailable";
+    }
+    return "plugin_error";
+}
+
 } // namespace malbox
 
 namespace malbox::report {
@@ -95,6 +118,26 @@ inline const char* to_snake(TreeStyle v) {
         case TreeStyle::Plain:   return "plain";
     }
     return "process";
+}
+/// Why data is missing from a completed analysis. The daemon declares
+/// `PluginFailed`, `CaptureFailed` and `LogLimit` itself.
+enum class GapCode { TimeLimit, EventLimit, EventsLost, FileLimit, SizeLimit, ToolFailed, StoppedEarly, MonitorFailed, MonitorSilent, PluginFailed, CaptureFailed, LogLimit };
+inline const char* to_snake(GapCode v) {
+    switch (v) {
+        case GapCode::TimeLimit:     return "time_limit";
+        case GapCode::EventLimit:    return "event_limit";
+        case GapCode::EventsLost:    return "events_lost";
+        case GapCode::FileLimit:     return "file_limit";
+        case GapCode::SizeLimit:     return "size_limit";
+        case GapCode::ToolFailed:    return "tool_failed";
+        case GapCode::StoppedEarly:  return "stopped_early";
+        case GapCode::MonitorFailed: return "monitor_failed";
+        case GapCode::MonitorSilent: return "monitor_silent";
+        case GapCode::PluginFailed:  return "plugin_failed";
+        case GapCode::CaptureFailed: return "capture_failed";
+        case GapCode::LogLimit:      return "log_limit";
+    }
+    return "tool_failed";
 }
 
 /// Typed indicator kinds; `custom.<name>` kinds are strings.

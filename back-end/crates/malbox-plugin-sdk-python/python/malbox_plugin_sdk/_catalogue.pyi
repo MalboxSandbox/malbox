@@ -46,6 +46,37 @@ ArtifactRelation: TypeAlias = Literal[
     "telemetry",
 ]
 
+FailureCode: TypeAlias = Literal[
+    "plugin_error",
+    "configuration",
+    "invalid_input",
+    "unsupported_input",
+    "tool_failed",
+    "tool_timeout",
+    "resource_limit",
+    "unavailable",
+]
+"""Why a plugin fails its task; raised with ``TaskError``. ``configuration`` = a setting,
+secret or asset is missing or invalid; ``unavailable`` = a service the plugin depends on did
+not answer, so the job is run again; ``plugin_error`` = no more specific code fits."""
+
+GapCode: TypeAlias = Literal[
+    "time_limit",
+    "event_limit",
+    "events_lost",
+    "file_limit",
+    "size_limit",
+    "tool_failed",
+    "stopped_early",
+    "monitor_failed",
+    "monitor_silent",
+    "plugin_failed",
+    "capture_failed",
+    "log_limit",
+]
+"""Why data is missing from a completed analysis. The daemon declares ``plugin_failed``,
+``capture_failed`` and ``log_limit`` itself."""
+
 class Classification:
     Clean: Classification
     Suspicious: Classification

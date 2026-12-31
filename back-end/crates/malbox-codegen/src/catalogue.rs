@@ -1,5 +1,5 @@
 //! The C++ and Python catalogues of the plugin contract: event names, artifact
-//! relations and the report's enums and constants, rendered from
+//! relations, failure codes and the report's enums and constants, rendered from
 //! `malbox-plugin-core` so the bindings cannot drift from it.
 
 use std::collections::HashSet;
@@ -8,8 +8,9 @@ use std::fmt::Write as _;
 use malbox_plugin_core::REPORT_RESULT_NAME;
 use malbox_plugin_core::artifact::ArtifactRelation;
 use malbox_plugin_core::event::EventKind;
+use malbox_plugin_core::failure::FailureCode;
 use malbox_plugin_core::report::{
-    CalloutLevel, Classification, Confidence, IndicatorKind, SCHEMA_VERSION, TreeStyle,
+    CalloutLevel, Classification, Confidence, GapCode, IndicatorKind, SCHEMA_VERSION, TreeStyle,
 };
 use serde::Serialize;
 
@@ -25,6 +26,22 @@ const PYTHON_BANNER: &str = "\
 # cargo run -p malbox-codegen -- --lang python-catalogue --output crates/malbox-plugin-sdk-python/python/malbox_plugin_sdk/_catalogue.pyi
 ";
 
+const FAILURE_CODE_DOC: [&str; 8] = [
+    "Why a plugin fails its task; thrown with `malbox::Failure`.",
+    "`PluginError`: no more specific code fits. `Configuration`: a setting,",
+    "secret or asset the plugin needs is missing or invalid. `InvalidInput`:",
+    "the input is damaged. `UnsupportedInput`: the plugin does not handle this",
+    "kind of input. `ToolFailed`, `ToolTimeout`: a tool the plugin runs failed",
+    "or did not finish in time. `ResourceLimit`: out of memory, disk or another",
+    "resource. `Unavailable`: a service the plugin depends on did not answer;",
+    "the job is run again.",
+];
+
+const GAP_CODE_DOC: [&str; 2] = [
+    "Why data is missing from a completed analysis. The daemon declares",
+    "`PluginFailed`, `CaptureFailed` and `LogLimit` itself.",
+];
+
 const CALLOUT_LEVEL_DOC: [&str; 3] = [
     "`Error` = malicious, `Warn` = suspicious, `Info`/`Success` = informational.",
     "`Note` is not a signal: a remark about the analysis itself (tool failed,",
@@ -35,6 +52,17 @@ const TREE_STYLE_DOC: [&str; 2] = [
     "How a tree block is drawn. `Process` (default) parses `(PID n)` and",
     "`[tag]` in labels; `Plain` is a generic hierarchy with labels verbatim.",
 ];
+
+const PYTHON_FAILURE_CODE_DOC: &str = "\
+\"\"\"Why a plugin fails its task; raised with ``TaskError``. ``configuration`` = a setting,
+secret or asset is missing or invalid; ``unavailable`` = a service the plugin depends on did
+not answer, so the job is run again; ``plugin_error`` = no more specific code fits.\"\"\"
+";
+
+const PYTHON_GAP_CODE_DOC: &str = "\
+\"\"\"Why data is missing from a completed analysis. The daemon declares ``plugin_failed``,
+``capture_failed`` and ``log_limit`` itself.\"\"\"
+";
 
 const PYTHON_CALLOUT_LEVEL_DOC: &str = "\
 \"\"\"``error`` = malicious, ``warn`` = suspicious, ``info``/``success`` = informational;
@@ -135,6 +163,8 @@ impl Catalogue {
 struct Catalogues {
     events: Catalogue,
     relations: Catalogue,
+    failure: Catalogue,
+    gap: Catalogue,
     classification: Catalogue,
     confidence: Catalogue,
     callout: Catalogue,
@@ -159,6 +189,8 @@ impl Catalogues {
         Ok(Self {
             events: Catalogue::checked("EventKind", events)?,
             relations: Catalogue::new("ArtifactRelation", relations)?,
+            failure: Catalogue::of("FailureCode", FailureCode::ALL)?,
+            gap: Catalogue::of("GapCode", GapCode::ALL)?,
             classification: Catalogue::of("Classification", Classification::ALL)?,
             confidence: Catalogue::of("Confidence", Confidence::ALL)?,
             callout: Catalogue::of("CalloutLevel", CalloutLevel::ALL)?,
@@ -239,7 +271,10 @@ pub(crate) fn cpp() -> Result<String, String> {
         let ident = c.relations.ident_of(relation.as_str())?;
         let _ = writeln!(out, "    {ident} = {},", u8::from(*relation));
     }
-    out.push_str("};\n\n} // namespace malbox\n\nnamespace malbox::report {\n\n");
+    out.push_str("};\n\n");
+    cpp_doc(&mut out, &FAILURE_CODE_DOC);
+    cpp_snake_enum(&mut out, &c.failure, FailureCode::default().as_str())?;
+    out.push_str("\n} // namespace malbox\n\nnamespace malbox::report {\n\n");
     let _ = writeln!(out, "constexpr uint32_t SCHEMA_VERSION = {SCHEMA_VERSION};");
     let _ = writeln!(
         out,
@@ -255,6 +290,8 @@ pub(crate) fn cpp() -> Result<String, String> {
     cpp_snake_enum(&mut out, &c.callout, &wire(&CalloutLevel::Info)?)?;
     cpp_doc(&mut out, &TREE_STYLE_DOC);
     cpp_snake_enum(&mut out, &c.tree, &wire(&TreeStyle::default())?)?;
+    cpp_doc(&mut out, &GAP_CODE_DOC);
+    cpp_snake_enum(&mut out, &c.gap, GapCode::ToolFailed.as_str())?;
     out.push_str("\n/// Typed indicator kinds; `custom.<name>` kinds are strings.\nenum class IndicatorKind {\n");
     for ident in c.indicator.idents() {
         let _ = writeln!(out, "    {ident},");
@@ -308,6 +345,12 @@ pub(crate) fn python() -> Result<String, String> {
     out.push_str(PYTHON_TREE_STYLE_DOC);
     out.push('\n');
     python_literal(&mut out, "ArtifactRelation", c.relations.wires());
+    out.push('\n');
+    python_literal(&mut out, "FailureCode", c.failure.wires());
+    out.push_str(PYTHON_FAILURE_CODE_DOC);
+    out.push('\n');
+    python_literal(&mut out, "GapCode", c.gap.wires());
+    out.push_str(PYTHON_GAP_CODE_DOC);
     out.push('\n');
     python_class(&mut out, &c.classification);
     out.push('\n');

@@ -307,6 +307,7 @@ pub(crate) fn synthesize_report(
         sections,
         sources: vec![],
         views: vec![],
+        gaps: vec![],
         raw: None,
     }
 }
