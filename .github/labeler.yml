@@ -79,6 +79,7 @@
           - 'back-end/crates/malbox-wasm-sdk/**'
           - 'back-end/scripts/test-python-plugins.sh'
           - 'docs/plugin-guides/creating-a-*-plugin.mdx'
+          - 'docs/plugin-guides/creating-a-process-creator.mdx'
           - '.github/workflows/*-plugin-sdk.yml'
 
 'area: connectors':
