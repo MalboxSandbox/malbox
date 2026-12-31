@@ -100,6 +100,7 @@ malbox-auth = { path = "crates/malbox-auth" }
 malbox-config = { path = "crates/malbox-config" }
 malbox-database = { path = "crates/malbox-database" }
 malbox-file-identification = { path = "crates/malbox-file-identification" }
+malbox-gateway-api = { path = "crates/malbox-gateway-api" }
 malbox-guest = { path = "crates/malbox-guest" }
 malbox-http = { path = "crates/malbox-http" }
 malbox-hunt = { path = "crates/malbox-hunt" }

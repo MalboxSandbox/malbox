@@ -1,0 +1,23 @@
+# FakeNet-NG 3.5: answers DNS, HTTP(S), SMTP, FTP, IRC and any other port.
+#
+# Placeholders: {dir} the session's directory, {config} the configuration
+# file, {ca_cert} and {ca_key} the CA guests trust, {dns_response} the route's
+# setting. They are also replaced in the configuration file.
+command = ["fakenet", "-c", "{config}", "-l", "{dir}/fakenet.log", "-f", "{dir}/stop", "-n"]
+config_template = "fakenet-ng.ini"
+dirs = ["certs-http", "certs-proxy"]
+capabilities = ["net_admin", "net_raw", "net_bind_service"]
+stop_file = "{dir}/stop"
+stop_timeout_secs = 15
+start_timeout_secs = 45
+
+[ready]
+listen = ["tcp:80", "tcp:443", "udp:53"]
+nat_redirect = true
+
+[[outputs]]
+glob = "fakenet.log"
+[[outputs]]
+glob = "report_*.html"
+[[outputs]]
+glob = "http_*.txt"

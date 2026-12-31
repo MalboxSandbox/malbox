@@ -3655,6 +3655,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "malbox-gateway"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "globset",
+ "malbox-gateway-api",
+ "nix 0.31.4",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "toml 1.1.6+spec-1.1.0",
+ "tonic",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "malbox-gateway-api"
 version = "0.1.0"
 dependencies = [

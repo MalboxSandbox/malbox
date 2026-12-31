@@ -1,0 +1,30 @@
+[package]
+name = "malbox-gateway"
+version.workspace = true
+rust-version.workspace = true
+edition = "2024"
+description = "Network gateway of Malbox detonations: simulators and live exits"
+
+[dependencies]
+malbox-gateway-api = { workspace = true, features = ["server"] }
+tonic = { version = "0.14.6", default-features = false, features = ["server", "router"] }
+tokio = { workspace = true }
+tokio-stream = { workspace = true, features = ["net"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+globset = { workspace = true }
+sha2 = { workspace = true }
+uuid = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4.6.1", features = ["derive", "env"] }
+nix = { version = "0.31", features = ["fs", "signal", "user"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+nix = { version = "0.31", features = ["mount", "sched"] }
+
+[lints]
+workspace = true
