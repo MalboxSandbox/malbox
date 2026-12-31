@@ -197,6 +197,22 @@ uri = "qemu:///system"
 # watch = true                         # reload when a source file changes
 
 # -----------------------------------------------------------------------------
+# Hunts
+# -----------------------------------------------------------------------------
+# Limits of retrohunt runs and livehunts: saved YARA rules scanned over stored
+# files. Every key is optional; the values below are the defaults.
+
+# [hunts]
+# max_concurrent_runs = 2              # runs scanned at once, one worker process each
+# max_active_runs_per_user = 2         # unfinished runs one user may have
+# max_live_hunts_per_user = 20
+# scan_timeout_secs = 30               # per file and hunt
+# max_file_bytes = 268435456           # larger files are recorded as skipped
+# max_matches_per_run = 10000          # a run stops, marked truncated, at this many
+# alert_limit_per_day = 500            # per hunt; beyond it the hunt is muted
+# worker_memory_bytes = 2147483648     # Linux only; at least twice max_file_bytes
+
+# -----------------------------------------------------------------------------
 # Orchestration
 # -----------------------------------------------------------------------------
 # Limits and policies for recursive analysis. Every key is optional; the

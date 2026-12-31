@@ -18,6 +18,8 @@ pub mod error;
 pub mod guest;
 /// Guest communication transport settings.
 pub mod guest_access;
+/// Hunts: YARA rules run over stored files (`[hunts]`).
+pub mod hunts;
 /// File identification sources (`[identify]`).
 pub mod identify;
 /// Managed image store settings.
@@ -48,6 +50,7 @@ pub use core::Config;
 pub use error::ConfigError;
 pub use guest::GuestConfig;
 pub use guest_access::{GuestAccessConfig, TransportKind};
+pub use hunts::{HuntsConfig, validate_hunts};
 pub use identify::IdentifyConfig;
 pub use images::ImagesConfig;
 pub use machinery::MachineryConfig;

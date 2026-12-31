@@ -1,9 +1,9 @@
 use crate::{
     Environment, LogLevel, PathConfig, auth::AuthConfig, blob_storage::StorageConfig,
-    guest::GuestConfig, guest_access::GuestAccessConfig, identify::IdentifyConfig,
-    images::ImagesConfig, machinery::MachineryConfig, machines::MachineConfig,
-    orchestration::OrchestrationConfig, plugins::PluginsConfig, providers::ProvidersConfig,
-    search::SearchConfig,
+    guest::GuestConfig, guest_access::GuestAccessConfig, hunts::HuntsConfig,
+    identify::IdentifyConfig, images::ImagesConfig, machinery::MachineryConfig,
+    machines::MachineConfig, orchestration::OrchestrationConfig, plugins::PluginsConfig,
+    providers::ProvidersConfig, search::SearchConfig,
 };
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +45,9 @@ pub struct Config {
     #[serde(default)]
     /// File identification sources.
     pub identify: IdentifyConfig,
+    #[serde(default)]
+    /// Limits of retrohunt runs and livehunts.
+    pub hunts: HuntsConfig,
     #[serde(default)]
     /// Blob store for samples, artifacts and plugin reports.
     pub storage: StorageConfig,
@@ -95,6 +98,7 @@ impl Config {
             orchestration: OrchestrationConfig::default(),
             guest: GuestConfig::default(),
             identify: IdentifyConfig::default(),
+            hunts: HuntsConfig::default(),
             machines: Vec::new(),
         }
     }
