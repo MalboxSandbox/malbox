@@ -46,6 +46,17 @@
         data: 0
         type: dword
 
+    # OneDrive starts at every logon and keeps running. The daemon cannot tell
+    # it from a program the sample had Explorer start, because it runs from a
+    # directory the user can write to, and would observe every detonation
+    # until its timeout.
+    - name: Keep OneDrive from running
+      win_regedit:
+        path: HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive
+        name: DisableFileSyncNGSC
+        data: 1
+        type: dword
+
     # Samples then accept the TLS servers a network simulator plays.
     - name: Trust the network simulator CA
       when: network_ca_pem is defined
