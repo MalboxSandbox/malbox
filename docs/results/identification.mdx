@@ -8,7 +8,7 @@ icon: "scan-search"
 
 import { IdentificationFlow } from "/snippets/identification-flow.jsx"
 
-Malbox identifies the format of each file it stores, including the sample you submit and any [child artifacts](/results/artifacts#relations) that plugins extract or collect during analysis. It examines the file's contents and uses the extension when one is available.
+Malbox identifies the format of each file it stores, including the sample you submit and any [child artifacts](/results/artifacts#relations) that plugins extract or collect during analysis. It examines the file's contents and uses the extension when one is available. The exception is the recordings that detonation collector plugins return as telemetry. Malbox assigns their [recording types](/reference/results/artifact-types#types) without identification.
 
 Malbox records the result as the file's **artifact type**. The [orchestrator](/orchestration/overview#jobs) uses this type along with the task's settings to select host plugins and decide whether to run the file in an analysis machine.
 
