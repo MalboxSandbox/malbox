@@ -140,8 +140,8 @@ struct ArtifactDto {
     /// Path of `GET /v1/tasks/{id}/artifacts/{artifact_id}/content`; `null`
     /// when the content was not stored.
     content_url: Option<String>,
-    /// How the type was identified; `null` for artifacts created before
-    /// identification traces were recorded.
+    /// How the type was identified; `null` for the sandbox's own recordings,
+    /// and for artifacts created before identification traces were recorded.
     #[schema(value_type = Option<malbox_file_identification::IdentifyTrace>)]
     identification: Option<serde_json::Value>,
 }

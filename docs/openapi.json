@@ -11795,7 +11795,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/IdentifyTrace",
-                "description": "How the type was identified; `null` for artifacts created before\nidentification traces were recorded."
+                "description": "How the type was identified; `null` for the sandbox's own recordings,\nand for artifacts created before identification traces were recorded."
               },
               {
                 "type": "null"

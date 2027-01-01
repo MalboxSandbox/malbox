@@ -664,6 +664,33 @@ async fn ingest_shared(
     Ok(())
 }
 
+/// Headers of the recordings the collector plugins push as telemetry, and the
+/// types that route them to their analyser.
+const RECORDING_TYPES: [(&[u8], &str); 2] = [
+    (b"MBXRSTL\x01", "metadata/sandbox/rustinel-recording"),
+    (b"MBXCAPE\x01", "metadata/sandbox/cape-logs"),
+];
+
+/// Type of a collector's recording; `None` for any other artifact. The header
+/// alone proves nothing, since a sample can drop a file that starts with it.
+fn recording_type(relation: ArtifactRelation, data: &[u8]) -> Option<&'static str> {
+    if relation != ArtifactRelation::Telemetry {
+        return None;
+    }
+    RECORDING_TYPES
+        .iter()
+        .find(|(header, _)| data.starts_with(header))
+        .map(|&(_, artifact_type)| artifact_type)
+}
+
+/// What an artifact was found to be.
+struct TypedArtifact {
+    artifact_type: String,
+    mime: String,
+    /// How identification decided; `None` for recordings, which skip it.
+    trace: Option<Value>,
+}
+
 async fn ingest_artifact(
     core: &OrchestratorCore,
     ctx: &IngestContext,
@@ -682,10 +709,23 @@ async fn ingest_artifact(
 
     let identifier = Arc::clone(&core.identifier);
     let id_name = name.clone();
-    let (data, sha256, ident) = tokio::task::spawn_blocking(move || {
+    let (data, sha256, typed) = tokio::task::spawn_blocking(move || {
         let sha256 = hashing::get_sha256(&data);
-        let ident = identifier.identify(&data, Some(&id_name));
-        (data, sha256, ident)
+        let typed = if let Some(artifact_type) = recording_type(meta.relation, &data) {
+            TypedArtifact {
+                artifact_type: artifact_type.to_owned(),
+                mime: "application/octet-stream".to_owned(),
+                trace: None,
+            }
+        } else {
+            let ident = identifier.identify(&data, Some(&id_name));
+            TypedArtifact {
+                trace: serde_json::to_value(&ident.trace).ok(),
+                artifact_type: ident.artifact_type,
+                mime: ident.mime,
+            }
+        };
+        (data, sha256, typed)
     })
     .await
     .map_err(|e| SchedulerError::Internal(format!("identification task failed: {e}")))?;
@@ -694,7 +734,7 @@ async fn ingest_artifact(
         relation: meta.relation.as_str(),
         source: Some(plugin_name),
         name: Some(&name),
-        artifact_type: &ident.artifact_type,
+        artifact_type: &typed.artifact_type,
         depth: ctx.artifact.depth + 1,
         size_bytes: size,
         requested: meta.analyze,
@@ -718,7 +758,6 @@ async fn ingest_artifact(
         None => Blob::Missing(DropReason::MaxTotalBytes),
     };
 
-    let trace_json = serde_json::to_value(&ident.trace).ok();
     let revisit = record_child(
         &mut tx,
         &NewChild {
@@ -726,9 +765,9 @@ async fn ingest_artifact(
             sha256: &sha256,
             size_bytes: size,
             blob,
-            artifact_type: &ident.artifact_type,
-            mime: &ident.mime,
-            identification: trace_json.as_ref(),
+            artifact_type: &typed.artifact_type,
+            mime: &typed.mime,
+            identification: typed.trace.as_ref(),
             decision,
             bypass: meta.allow_dynamic_recursion,
             relation: meta.relation.as_str(),
@@ -848,6 +887,24 @@ mod tests {
 
     fn obj(v: &Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn only_telemetry_is_typed_as_a_recording() {
+        for (data, artifact_type) in [
+            (
+                &b"MBXRSTL\x01data"[..],
+                "metadata/sandbox/rustinel-recording",
+            ),
+            (b"MBXCAPE\x01data", "metadata/sandbox/cape-logs"),
+        ] {
+            assert_eq!(
+                recording_type(ArtifactRelation::Telemetry, data),
+                Some(artifact_type)
+            );
+            assert_eq!(recording_type(ArtifactRelation::Dropped, data), None);
+        }
+        assert_eq!(recording_type(ArtifactRelation::Telemetry, b"other"), None);
     }
 
     #[test]
