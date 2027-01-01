@@ -168,6 +168,23 @@ describe('ruleCounts', () => {
 		expect(matched({ types: ['executable'] }, {})).toBe(0);
 	});
 
+	it('counts telemetry only for a rule naming its relation or type', () => {
+		const recording = file({
+			name: 'rustinel/recording',
+			relation: 'telemetry',
+			type: 'metadata/sandbox/rustinel-recording'
+		});
+		const files = [file({}), recording];
+		expect(ruleCounts([rule({ maxSize: 1000 })], files)).toEqual({ rules: [1], other: 0 });
+		expect(ruleCounts([rule({ name: ['*.dll'] })], files)).toEqual({ rules: [0], other: 1 });
+		for (const named of [
+			{ relation: ['telemetry' as const] },
+			{ types: ['metadata/sandbox/.*'] }
+		]) {
+			expect(ruleCounts([rule(named)], files)).toEqual({ rules: [1], other: 1 });
+		}
+	});
+
 	it('gives no number where the run does not tell', () => {
 		const asked = rule({ name: ['*.exe'], requested: true });
 		const files = [file({}), file({ name: 'b.dll' })];

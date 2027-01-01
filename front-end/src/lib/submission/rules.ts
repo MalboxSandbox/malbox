@@ -257,6 +257,10 @@ function matcher(r: ArtifactRuleConfig): (f: FoundFile) => boolean | null {
 	const names = r.name.map(globRegex);
 	const type = r.types.length > 0 ? compiled(r.types.join('|')) : null;
 	return (f) => {
+		// Only a rule naming a relation or a type can apply to the sandbox's own recordings.
+		if (r.relation.length === 0 && r.types.length === 0 && f.relation === 'telemetry') {
+			return false;
+		}
 		if (r.relation.length > 0 && !r.relation.some((x) => x === f.relation)) return false;
 		if (r.source.length > 0 && !(f.source && r.source.includes(f.source))) return false;
 		if (r.maxDepth !== null && f.depth > r.maxDepth) return false;
@@ -273,9 +277,9 @@ function matcher(r: ArtifactRuleConfig): (f: FoundFile) => boolean | null {
 }
 
 /**
- * How many of `files` each rule decides, and how many no rule matches. Null
- * where a rule before it, or the rule itself, depends on something the run
- * does not tell.
+ * How many of `files` each rule decides, and how many no rule matches;
+ * telemetry no rule matches is in neither. Null where a rule before it, or the
+ * rule itself, depends on something the run does not tell.
  */
 export function ruleCounts(
 	rules: ArtifactRuleConfig[],
@@ -297,6 +301,7 @@ export function ruleCounts(
 				break;
 			}
 		}
+		if (at === rules.length && file.relation === 'telemetry') continue;
 		if (unsure) unknown.add(at);
 		counts[at] = (counts[at] ?? 0) + 1;
 	}
