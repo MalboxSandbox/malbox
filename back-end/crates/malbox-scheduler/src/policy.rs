@@ -57,8 +57,12 @@ struct CompiledRule {
 }
 
 impl CompiledRule {
+    /// Telemetry is the sandbox's own output, not a file of the sample: only
+    /// a rule naming a relation or a type can apply to it.
     fn matches(&self, f: &ArtifactFacts<'_>) -> bool {
-        (self.relations.is_empty() || self.relations.contains(&f.relation))
+        let can_name_telemetry = !self.relations.is_empty() || self.artifact_type.is_some();
+        (can_name_telemetry || f.relation != ArtifactRelation::Telemetry.as_str())
+            && (self.relations.is_empty() || self.relations.contains(&f.relation))
             && (self.sources.is_empty()
                 || f.source
                     .is_some_and(|s| self.sources.iter().any(|x| x == s)))
@@ -300,6 +304,52 @@ mod tests {
             ArtifactPolicy::default().decide(&unrequested),
             decision(Disposition::Store, None)
         );
+    }
+
+    #[test]
+    fn only_a_rule_naming_its_relation_or_type_applies_to_telemetry() {
+        let recording = ArtifactFacts {
+            relation: "telemetry",
+            source: Some("rustinel"),
+            artifact_type: "metadata/sandbox/rustinel-recording",
+            ..facts()
+        };
+        let sample_rules = [
+            rule(
+                ArtifactMatch {
+                    artifact_type: Some("executable/windows/.*".into()),
+                    ..Default::default()
+                },
+                ArtifactAction::Discard,
+            ),
+            rule(ArtifactMatch::default(), ArtifactAction::Store),
+            rule(
+                ArtifactMatch {
+                    max_size: Some(1000),
+                    ..Default::default()
+                },
+                ArtifactAction::Discard,
+            ),
+        ];
+        assert_eq!(
+            policy(&sample_rules).decide(&recording),
+            decision(Disposition::Analyze, None)
+        );
+        for named in [
+            ArtifactMatch {
+                relation: vec!["telemetry".into()],
+                ..Default::default()
+            },
+            ArtifactMatch {
+                artifact_type: Some("metadata/sandbox/.*".into()),
+                ..Default::default()
+            },
+        ] {
+            assert_eq!(
+                policy(&[rule(named, ArtifactAction::Store)]).decide(&recording),
+                decision(Disposition::Store, Some(0))
+            );
+        }
     }
 
     #[test]

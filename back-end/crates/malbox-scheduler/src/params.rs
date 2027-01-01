@@ -74,7 +74,8 @@ pub enum ChildDetonate {
 
 /// Which child artifacts an [`ArtifactRule`] applies to. Every field is
 /// optional; a rule matches when every field it sets matches, so an empty
-/// `match` matches every child.
+/// `match` matches every child. The exception is `telemetry`, the sandbox's
+/// own recordings: only a rule that sets `relation` or `type` can match those.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct ArtifactMatch {

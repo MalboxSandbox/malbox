@@ -2227,6 +2227,73 @@ async fn artifact_rules_store_and_discard() {
     env.finish(run).await;
 }
 
+/// Rules for the sample's files leave the sandbox's recordings alone, and a
+/// file the sample dropped is not taken for a recording.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recordings_are_analysed_despite_a_catch_all_rule() {
+    let Some(env) = Env::new(|_| {}).await else {
+        return;
+    };
+    let host = FakeHostRunner::new(|analyzer, name, _| {
+        if analyzer == "extractor" && name == "a.zip" {
+            Reply::Outputs(vec![
+                artifact(
+                    "recording",
+                    b"MBXRSTL\x01 real",
+                    ArtifactRelation::Telemetry,
+                ),
+                artifact("forged", b"MBXRSTL\x01 forged", ArtifactRelation::Dropped),
+            ])
+        } else {
+            Reply::Outputs(vec![])
+        }
+    });
+    let routing = routing(
+        vec![
+            spec("extractor", Stage::Extract, "archive/zip"),
+            spec("behaviour", Stage::Post, "metadata/sandbox/.*"),
+        ],
+        vec![],
+    );
+    let run = env.start(routing, host, FakeDetonationRunner::none()).await;
+    let params = SubmissionParams {
+        artifact_rules: vec![
+            ArtifactRule {
+                matches: ArtifactMatch {
+                    artifact_type: Some("executable/windows/.*".into()),
+                    ..Default::default()
+                },
+                action: ArtifactAction::Analyze,
+                ..Default::default()
+            },
+            ArtifactRule {
+                action: ArtifactAction::Store,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let task_id = env.submit(&run, ZIP, "a.zip", params).await;
+    let task = env.wait_terminal(task_id).await;
+
+    assert_eq!(task.status, TaskState::Completed);
+    let arts = env.artifacts(task_id).await;
+    let jobs = env.jobs(task_id).await;
+    let recording = &arts["recording"];
+    assert_eq!(
+        recording.artifact_type,
+        "metadata/sandbox/rustinel-recording"
+    );
+    assert_eq!(recording.identification, None);
+    assert_eq!(recording.artifact_rule, None);
+    assert_eq!(jobs_on(&jobs, recording).len(), 1);
+    let forged = &arts["forged"];
+    assert_eq!(forged.artifact_type, "text/plain");
+    assert_eq!(forged.artifact_rule, Some(1));
+    assert!(jobs_on(&jobs, forged).is_empty());
+    env.finish(run).await;
+}
+
 /// A cache replay that would give a discarded row its blob counts those
 /// bytes against `max_total_bytes`: over budget, the job runs instead.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

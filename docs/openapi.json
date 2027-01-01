@@ -11953,7 +11953,7 @@
       },
       "ArtifactMatch": {
         "type": "object",
-        "description": "Which child artifacts an [`ArtifactRule`] applies to. Every field is\noptional; a rule matches when every field it sets matches, so an empty\n`match` matches every child.",
+        "description": "Which child artifacts an [`ArtifactRule`] applies to. Every field is\noptional; a rule matches when every field it sets matches, so an empty\n`match` matches every child. The exception is `telemetry`, the sandbox's\nown recordings: only a rule that sets `relation` or `type` can match those.",
         "properties": {
           "relation": {
             "type": "array",
