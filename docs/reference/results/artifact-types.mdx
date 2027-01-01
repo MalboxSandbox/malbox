@@ -41,10 +41,10 @@ The stock mapping table assigns these common types. The first matching row wins.
 
 The stock content also covers AssemblyLine's trusted MIME types and magic patterns.
 
-Stock magic rules also identify the bundles that detonation collector plugins return. A magic match decides the type before the mapping table, so these files are never treated as archives.
+The recordings that detonation collector plugins return do not go through file identification. Malbox assigns their type when a plugin returns them with the `telemetry` relation, and their `identification` field is `null`. A file with the same header from any other source, such as one that a sample drops or that you upload, is not treated as a recording.
 
-| Artifact type | Extension | Detected from |
-|---------------|-----------|---------------|
+| Artifact type | Extension | Header and content |
+|---------------|-----------|--------------------|
 | `metadata/sandbox/rustinel-recording` | `.mbxrstl` | Starts with `MBXRSTL\x01`. A Rustinel ETW recording from the `rustinel` plugin. |
 | `metadata/sandbox/cape-logs` | `.mbxcape` | Starts with `MBXCAPE\x01`. CAPE monitor logs from the `cape-monitor` plugin. |
 

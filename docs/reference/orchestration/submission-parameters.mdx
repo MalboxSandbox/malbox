@@ -76,7 +76,9 @@ If no listed plugin creates the process, `[orchestration] create_process` applie
 }
 ```
 
-A rule matches when every `match` field that it sets holds. `"match": {}` matches every artifact.
+A rule matches when every `match` field that it sets holds. `"match": {}` matches every artifact except telemetry.
+
+Telemetry is what the sandbox itself records during a detonation, such as ETW recordings and API logs. Only a rule that sets `relation` or `type` can apply to it, for example `"relation": ["telemetry"]` or `"type": "metadata/sandbox/.*"`. Without a matching rule, it follows the plugin that recorded it, so rules for the sample's files do not turn off behavior analysis. A `type` that matches everything, such as `.*`, also matches telemetry.
 
 | Match field | Holds when |
 |-------------|------------|
